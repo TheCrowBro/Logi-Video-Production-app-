@@ -103,6 +103,8 @@ export function domainNoticeMail(kind, { domain: d, at, why } = {}) {
 
 /* --------------------------------------------------- the team's part --------------------------------------------------- */
 const codeHash = async (salt, domain, code) => b64u.enc(await sha256(utf8(salt + '|' + domain + '|' + code)));
+// Only a DNS proof, or one that waits for its day, is looked at again by itself (`next`); a mailed one has its end alone.
+const looks = r => !!r.pending || (!!r.proven && r.how === 'dns');
 const stands = (r, t) => !!r && !!r.proven && (r.how === 'dns' || (r.how === 'mail' && t < r.until));
 
 export const domainOps = {
@@ -141,6 +143,8 @@ export const domainOps = {
     const r = await domBox(this.env, domain, 'domainRelease', { tid: this.tid }); if (r.status !== 200) return false;
     // This team was waiting for it: the team that holds it is told it can keep it (if that is lost, it finds out by itself).
     if (r.body.holder) await inTeam(this.env, r.body.holder, 'domainTold', { x: { tid: r.body.holder }, b: { what: 'stays', domain, id: r.body.id } }).catch(() => null);
+    // Another team was waiting for this one's: it is told the domain is free (if that is lost, it has it on its day).
+    if (r.body.next) await inTeam(this.env, r.body.next.tid, 'domainTold', { x: { tid: r.body.next.tid }, b: { what: 'free', domain, id: r.body.next.id } }).catch(() => null);
     return true;
   },
   async domLapse(domain, tok, why) {
@@ -204,7 +208,7 @@ export const domainOps = {
   // Looks the record up and writes down what follows. → { found, held? }
   async domLook(d, r, t) {
     const q = await lookup(d, r.tok), dns = r.how === 'dns' && !!r.proven;
-    if (q.found === 'unreached') { this.domSet(d, r.tok, { next: t + HOUR }); return q; }
+    if (q.found === 'unreached') { if (looks(r)) this.domSet(d, r.tok, { next: t + HOUR }); return q; }
     if (q.found === 'ok') return { ...q, ...(await this.domClaim(d, r.tok, 'dns', { checked: t, ad: q.ad })) };
     if (!dns) { this.domSet(d, r.tok, { checked: t, ...(r.pending ? { next: t + DAY } : {}) }); return q; }
     const failing = r.failing || t, end = failing + DOMAIN.lapseDays * DAY;
@@ -218,6 +222,7 @@ export const domainOps = {
     if (r.how === 'dns' && r.proven && !r.failing) refuse('domain-proof', { why: 'proven' });
     const lock = await domBox(this.env, d, 'domainGet'); if (lock.status !== 200) refuse('server');
     if (lock.body.tid && lock.body.tid !== this.tid) refuse('domain-held', { how: lock.body.how });
+    if (!lock.body.tid && lock.body.next && lock.body.next.tid !== this.tid) refuse('domain-held', { how: 'dns' }); // (a code would not prove it: domainlock.mjs)
     const day0 = this.daily(); if ((day0.dom || 0) >= limit('domainMailsTeamDay', DOMAIN.mailsTeamDay)) refuse('mail-cap', { why: 'team' });
     day0.dom = (day0.dom || 0) + 1; this.put('daily', day0);
     const place = await domBox(this.env, d, 'domainMail'); if (place.status !== 200) refuse('server'); if (!place.body.ok) refuse('mail-cap', { why: 'domain' });
@@ -277,10 +282,13 @@ export const domainOps = {
   //   taking  another team proved this domain by DNS: this one's mailed proof stands until `from`, its admin told now
   //   moved   …and that time is over: it is not this team's any more (answered before the lock moves, so it is never two teams')
   //   stays   …and that team has let it be      owner  the owner released it
+  //   free    this team waits for the domain, and the one that held it has let go: its record is looked up again now
   // { none } when this team does not hold it.
   async op_domainTold(b) {
     const d = String(b.domain || ''), t = now(); if (this.domClaiming && this.domClaiming.has(d) && b.what !== 'stays') refuse('busy');
-    const st = this.log(), r = st && !st.ended && !this.kv('going') ? this.dom(d) : null; if (!r || !r.proven) return { none: true };
+    const st = this.log(), r = st && !st.ended && !this.kv('going') ? this.dom(d) : null;
+    if (b.what === 'free') { if (r && r.pending && r.pending.id === b.id) { this.domSet(d, r.tok, { next: t }); await this.domWake(); } return { ok: true }; }
+    if (!r || !r.proven) return { none: true };
     if (b.what === 'owner') { await this.domLapse(d, r.tok, 'owner'); return { ok: true }; }
     if (b.what === 'stays') { if (r.taking && r.taking.id === b.id) { this.domSet(d, r.tok, { taking: null }); this.domTell(d, 'stays'); } return { ok: true }; }
     if (r.how !== 'mail' || typeof b.id !== 'string') return { ok: false };
@@ -299,7 +307,7 @@ export const domainOps = {
   domDue(t) {
     let at = Infinity; const due = x => { if (x && x < at) at = x; }, all = this.domains();
     for (const d of Object.keys(all)) {
-      const r = all[d]; if (r.next && (r.proven || r.pending)) due(r.next);
+      const r = all[d]; if (r.next && looks(r)) due(r.next);
       if (r.proven && r.how === 'mail') { due(r.until); const w = DOMAIN.warnDays.filter(n => !(r.warned <= n)).map(n => r.until - n * DAY); for (const x of w) due(Math.max(t, x)); }
       if (r.taking) due(r.taking.from + DOMAIN.lapseDays * DAY);
     }
@@ -322,7 +330,7 @@ export const domainOps = {
         }
         if (r.pending && !r.proven && (!hooks.isEnterprise(this.face()) || t >= (r.pending.from || r.next) + DOMAIN.lapseDays * DAY)) { if (await this.domRelease(d)) this.domSet(d, r.tok, { pending: null, next: null }); continue; } // no longer on Enterprise, or its record has gone: the place is given up
         if (r.next && t >= r.next && (r.proven || r.pending)) await this.domLook(d, r, t);
-      } catch { this.domSet(d, r.tok, { next: t + HOUR }); }
+      } catch { if (looks(r)) this.domSet(d, r.tok, { next: t + HOUR }); }
     }
     return Math.max(t + MIN, this.domDue(t));
   },

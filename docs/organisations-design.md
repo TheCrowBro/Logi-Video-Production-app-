@@ -3044,8 +3044,10 @@ One team has a domain. Its lock is a `Mailbox` object named `d:` and the domain'
 answered `domain-held` with the kind of proof, never whose. A DNS proof takes a domain from a team that holds it by a
 code only: that team's admins are told at once (`FRAMES.domainNotice`, an email, the list), and 7 days later the lock
 moves, unless they have proven it by DNS by then. The team that loses it is told, and stops counting it, before the lock
-moves, so it is never two teams' at once. A team that removes a domain, or ends, lets go of its lock (the end waits
-until it has); the owner's page can release one (`domain-release`).
+moves, so it is never two teams' at once. If the holder lets go during those 7 days, the waiting team
+is told and looks its record up again at once; until it has the domain, or leaves its place, no emailed code proves it for
+anyone else. A team that removes a domain, or ends, lets go of its lock (the end waits until it has); the owner's page can
+release one (`domain-release`).
 
 Adding a domain and proving one for the first time need Enterprise (its 30 days included). Keeping one proven, and
 removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and

@@ -4,7 +4,8 @@
 //   tid, how, at   the team that holds the domain, by which proof (`dns` or `mail`), and since when
 //   next           a team that proved the domain by DNS while another holds it by a mailed code only: { tid, id, at,
 //                  from }. It takes over at `from`, which is set only once the team that holds it has been told. The
-//                  first to prove it by DNS keeps the place; one that never comes back for it loses it
+//                  first to prove it by DNS keeps the place, also when the holder lets go meanwhile: no mailed code
+//                  takes the domain past it. One that never comes back for it loses it
 //   mails          when codes were mailed to the domain, whichever team asked: a few a day in all
 // Every step is one request to one object, so two teams can never both take a domain. Which team holds it is told to
 // the Worker and to the Team objects alone, never to a device.
@@ -28,6 +29,7 @@ export const domainLockOps = {
   async op_domainClaim(b, t) {
     if (typeof b.tid !== 'string' || !b.tid || !HOWS.includes(b.how)) return reply({ error: 'bad-request' }, 400);
     const d = this.dom(t);
+    if (!d.tid && b.how === 'mail' && d.next && d.next.tid !== b.tid) return reply({ held: 'dns' }); // free, but another team waits for it with the stronger proof
     if (!d.tid || d.tid === b.tid) {
       const n = { ...d, tid: b.tid, how: b.how, at: d.tid ? d.at : t };
       if (b.how === 'dns' || (n.next && n.next.tid === b.tid)) delete n.next; // proven by DNS: nobody takes it over
@@ -54,11 +56,13 @@ export const domainLockOps = {
   },
   op_domainGet(b, t) { const d = this.dom(t); return reply({ tid: d.tid || null, how: d.tid ? d.how : null, at: d.at || null, next: d.next || null }); },
   // A team lets go: of the domain, or of its place in the queue (then `holder` and `id` say who can stop worrying).
-  // With `any` (the owner's tool) whoever holds it lets go. A team that waits is not moved up here: it proves again.
+  // With `any` (the owner's tool) whoever holds it lets go. A team that waits is not moved up here: it proves again, and
+  // `next` says which team to tell that it can.
   async op_domainRelease(b, t) {
     const d = this.dom(t), was = d.tid || null, out = { ok: true, was: null };
     if (was && (b.any === true || was === b.tid)) { out.was = was; delete d.tid; delete d.how; delete d.at; }
     if (d.next && (b.any === true || d.next.tid === b.tid)) { if (!out.was) { out.holder = was; out.id = d.next.id; } delete d.next; }
+    if (out.was && d.next) out.next = { tid: d.next.tid, id: d.next.id };
     if (this.load()) await this.domSave(d, t); // (nothing is written for a domain nobody did anything with)
     return reply(out);
   },

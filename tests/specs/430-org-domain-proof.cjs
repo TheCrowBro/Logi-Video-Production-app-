@@ -4,7 +4,7 @@
 // end, its tries, its limits); one team a domain, kept by a lock in the Mailbox namespace; a proof by DNS taking a
 // domain from a team that holds it by a code only, seven days after that team is told, unless it proves it by DNS too;
 // the weekly look and the lapse after 14 days; the yearly renewal of a code's proof; the lock let go when a domain is
-// removed, when the team ends and by the owner's tool; Enterprise asked for, and what goes on without it; and, on a real
+// removed, when the team ends and by the owner's tool; the waiting team's place in it, and the alarm set for each date; Enterprise asked for, and what goes on without it; and, on a real
 // device, the admin's card. A domain stands for itself alone, never for the names under it.
 const crypto = require('crypto'), path = require('path');
 const { chromium } = require('playwright');
@@ -243,6 +243,62 @@ function resolver() {
     ok('a team that ends lets go of every domain, and of its place in any queue; its own list goes too', r.status === 200 && waited && !locks[0].m.dom.tid && !locks[1].m.dom.tid && locks[2].m.dom.tid === dan.tid && !locks[2].m.dom.next && !(await get(dan, 'wait.example')).taking && !left.domains, [r, locks, left.domains]);
     r = await dnsProve(dan, 'end.example');
     ok('…and another team can prove them', r.status === 200 && r.body.domains['end.example'].stands, r);
+
+    /* ------------------------------------ the place of the team that proved it by DNS ------------------------------------ */
+    // The holder of a mailed proof lets go during the seven days. The resolver is away just then, so that the waiting team
+    // cannot take the domain at once and the free lock has only its place in the queue to keep it.
+    const ivy = await newTeam('ivy@admin-i.example'), jon = await newTeam('jon@admin-j.example'), kim = await newTeam('kim@admin-k.example');
+    const looked = (domain, n) => until(() => D.asked.slice(n).some(x => x.name === '_vdex-challenge.' + domain), 5000);
+    const leaves = async (p, domain, down) => { D.down = down; const n = D.asked.length; await remove(p, domain); const at = await looked(domain, n); await org.settle(); D.down = false; return !!at; };
+    await mailProve(ivy, 're1.example'); await dnsProve(jon, 're1.example'); await go(DAY);
+    let told = await leaves(ivy, 're1.example', true), mails0 = org.mail.length;
+    r = await mailProve(ivy, 're1.example');
+    ok('a holder that removes the domain during the seven days cannot prove it by a code again: another team has it by DNS (409), and no code is emailed', r.status === 409 && r.body.error === 'domain-held' && r.body.how === 'dns' && !org.mail.slice(mails0).some(x => x.to === 'admin@re1.example'), r);
+    ok('…the waiting team is told at once that the domain is free, and looks its record up again by itself', told);
+    await go(6 * DAY + HOUR); await tick(jon); a = await get(jon, 're1.example'); m = await get(ivy, 're1.example');
+    ok('…and has the domain on its day at the latest', a.stands && a.how === 'dns' && !m.stands && (await lock('re1.example')).m.dom.tid === jon.tid, [a, m]);
+    await add(kim, 're2.example'); after = Date.now(); await api(kim, { do: 'mail', domain: 're2.example', box: 'it' }); const kimCode = await boxCode('it@re2.example', after);
+    await mailProve(ivy, 're2.example'); await dnsProve(jon, 're2.example'); await leaves(ivy, 're2.example', true);
+    r = await api(kim, { do: 'code', domain: 're2.example', code: kimCode });
+    ok('a third team\'s code, sent before all that, does not prove the domain once its holder has left (409 domain-held, how dns)', !!kimCode && r.status === 409 && r.body.error === 'domain-held' && r.body.how === 'dns', r);
+    await go(7 * DAY + HOUR); await tick(jon); a = await get(jon, 're2.example'); m = await get(kim, 're2.example');
+    ok('…the team that proved it by DNS has it on its day', a.stands && a.how === 'dns' && !m.stands && (await lock('re2.example')).m.dom.tid === jon.tid, [a, m]);
+    await mailProve(ivy, 're3.example'); await dnsProve(jon, 're3.example'); const waits3 = (await get(jon, 're3.example')).pending; await leaves(ivy, 're3.example', false);
+    a = await until(async () => { const x = await get(jon, 're3.example'); return x.stands && x; }, 5000);
+    ok('a holder that lets go early gives the domain to the waiting team at once', !!waits3 && a && a.how === 'dns' && !a.pending, a);
+
+    /* ------------------------------------------------- when the alarm is set ------------------------------------------------- */
+    // The hourly jobs set the alarm too, so each date is looked at from five minutes before it, when only the domains can
+    // have asked for an alarm so near. `ahead`: how far off the team's alarm is.
+    const NEAR = 5 * 60e3, ahead = async p => (await org.peek({ team: p.tid })).alarm - Date.now();
+    const quiet = async p => { await tick(p); await org.flush(); return ahead(p); };
+    const toward = async at => go(at - NEAR - org.now());
+    // (at two times: the weekly licence check may fall just after one of them)
+    const twice = async p => { await go(2 * HOUR); const one = await quiet(p); await go(3 * HOUR); return Math.max(one, await quiet(p)); };
+    const lee = await newTeam('lee@admin-l.example'), mia = await newTeam('mia@admin-m.example');
+    ok('a team with no domain has no alarm minutes away', (r = await twice(mia)) > 2 * NEAR, String(r));
+    await dnsProve(lee, 'due1.example'); await add(lee, 'due2.example'); await quiet(lee);
+    let due = (await get(lee, 'due1.example')).checked + 7 * DAY; await toward(due); const before = await ahead(lee);
+    await check(lee, 'due2.example'); r = await ahead(lee);
+    ok('anything done about a domain sets the alarm for the next weekly look', before > 2 * NEAR && r > 0 && r <= NEAR, [before, r]);
+    r = await quiet(lee);
+    ok('…and so does the alarm itself, each time it runs', r > 0 && r <= NEAR, String(r));
+    D.none('due1.example'); await go(2 * NEAR); await tick(lee); a = await get(lee, 'due1.example');
+    await go(13 * DAY + HOUR); await quiet(lee); await toward(a.lapse); r = await quiet(lee);
+    ok('a missing record: the alarm is set for the day it lapses', a.failing > 0 && r > 0 && r <= NEAR, [a, r]);
+    await mailProve(mia, 'due3.example'); await quiet(mia); m = await get(mia, 'due3.example');
+    await toward(m.until - 30 * DAY); r = await quiet(mia);
+    ok('a mailed proof: for the warning 30 days before its end', r > 0 && r <= NEAR, String(r));
+    await toward(m.until); await quiet(mia); r = await quiet(mia); const ends = await get(mia, 'due3.example');
+    ok('…and for its end', ends.stands && r > 0 && r <= NEAR, [ends, r]);
+    await mailProve(mia, 'due4.example'); await dnsProve(lee, 'due4.example'); a = await get(lee, 'due4.example');
+    await toward(a.pending.from); r = await quiet(lee);
+    ok('a takeover: for its day', r > 0 && r <= NEAR, String(r));
+    await go(2 * NEAR); await tick(lee); ok('…when it happens', (await get(lee, 'due4.example')).stands);
+    // A Check that got no answer, of a domain proven by a code: there is nothing to look at again by itself.
+    const ned = await newTeam('ned@admin-n.example'); await mailProve(ned, 'due5.example');
+    D.down = true; r = await check(ned, 'due5.example'); D.down = false; const far = await twice(ned);
+    ok('a Check that gets no answer does not leave a mailed proof\'s team waking every minute', r.status === 409 && r.body.why === 'unreached' && (await get(ned, 'due5.example')).stands && far > 2 * NEAR, [r, far]);
 
     /* ------------------------------------------------ the admin's card ------------------------------------------------ */
     await org.hooks({ reset: true }); await org.skew(0); skew = 0; await org.hooks({ ent: true });
