@@ -14,7 +14,7 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
 const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team, { why: 'test' }); await O.settle(); await new Promise(r => setTimeout(r, 200)); await O.team._.run(() => {}); });
 const click = async (d, text) => { await d.page.locator('.sheet').last().locator('button', { hasText: text }).first().click(); await sleep(150); };
 const sheetText = d => d.page.evaluate(() => { const s = document.querySelectorAll('.sheet'); return s.length ? s[s.length - 1].innerText : ''; });
-const closeAll = d => d.page.evaluate(() => { for (const b of document.querySelectorAll('.sheet button')) if (/^(Close|Done|Cancel|Not now)$/.test(b.innerText.trim())) b.click(); });
+const closeAll = d => d.page.evaluate(() => { for (const b of document.querySelectorAll('.sheet button')) if (/^(Close|Done|Cancel|Not now|Keep them)$/.test(b.innerText.trim())) b.click(); });
 
 // The staff list as the server would answer it (B6, Part C: js/org/scim.js), on one device: `list` null: the server's own.
 const staff = (d, list) => d.page.evaluate(v => {
@@ -121,7 +121,7 @@ const rowOf = (mid, over) => ({ id: '00000000-0000-4000-8000-000000000001', name
     btns = await sheetFor(a, cmid);
     ok('an admin other than the primary: Stop being admin, and Remove, and no Make admin', btns.includes('Stop being admin') && btns.includes('Remove from the team') && !btns.includes('Make admin'), btns);
     // …and what that means for the staff list, when they made its token or the provider has removed them already.
-    const slot = async (d, open) => { await d.page.evaluate(open.fn, open.arg); await until(() => d.page.evaluate(() => !!document.querySelector('.sheet [data-scim-maker]')), 2500); const t = await sheetText(d); await closeAll(d); await until(() => d.page.evaluate(() => !document.querySelector('.sheet'))); return t; };
+    const slot = async (d, open) => { await d.page.evaluate(open.fn, open.arg); await until(() => d.page.evaluate(() => !!([...document.querySelectorAll('.sheet')].pop() || document).querySelector('[data-scim-maker]')), 2500); const t = await sheetText(d); await closeAll(d); await until(() => d.page.evaluate(() => !document.querySelector('.sheet'))); return t; };
     const MAKER = /made the token Okta uses\. When .* stops being an admin it stops working, and Okta cannot tell Vdex who leaves until it has a new one\./, LOCKS = /Okta has removed .*\. Once .* is a member, Vdex locks them out at once: see Staff list then\./;
     await closeAll(a); await staff(a, { token: tokenOf(cmid), rows: [rowOf(cmid, { state: 'told' })] });
     const unmake = { fn: async m => { (await import('./js/org/admins-ui.js')).unmakeSheet(O.team, m); }, arg: cmid }, remove = { fn: async m => { (await import('./js/org/members.js')).removeMember(O.team, m, null); }, arg: cmid }, over = { fn: async m => { (await import('./js/org/offboard.js')).handOverSheet(O.team, m, null); }, arg: cmid };

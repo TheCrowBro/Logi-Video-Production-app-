@@ -626,7 +626,7 @@ async function wordsGroup(browser, org) {
 async function readOnlyGroup(browser, org) {
   const ad = await adminDevice(browser, org, 'kim@example.com', 'Northlight');
   const lu = await memberDevice(browser, org, ad, 'lu@example.com', { name: 'Lu' });
-  await settle(ad.page);
+  await settle(ad.page); await settle(lu.page);   // (her device's own record too, or it waits with the change below)
   await org.hooks({ mayWrite: 'read-only' });
   try {
     await lu.page.evaluate(() => window.vdexTeam.show('team'));
