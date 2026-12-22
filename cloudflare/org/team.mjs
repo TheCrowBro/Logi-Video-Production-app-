@@ -555,13 +555,14 @@ export class Team {
         if (op === 'invite') {
           if (body.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); }
           else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
-          if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
+          if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats', { why: 'open' }); // (`why`: not a seat to buy, but invitations to wait for or cancel)
           // The reducer does not know addresses: a second invitation for one, or for a member, is refused here (§22.5).
           for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== body.ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited'); }
           if (body.link) { const pack = typeof b.pack === 'string' ? bytesOf(b.pack) : null; if (!pack || pack.length > LIMITS.packSealed || pack.length < 32 || magicOf(pack) !== MAGIC.pack) refuse('bad-request'); tx.push(() => this.put('pack:' + body.mid, b.pack)); }
           let email = '';
           if (isObj(b.mail) && b.mail.mid === body.mid) { email = EMAIL(b.mail.email); if (!email || (await ahOf(this.env, email)) !== body.ah) refuse('bad-request'); }
           invites.push({ mid: body.mid, ah: body.ah, exp: body.exp, email });
+          tx.push(() => this.scimInvited(body.mid, body.ah, next)); // (someone the staff list has as gone: the admins are asked to look, B6)
         } else if (op === 'lapse' && st.members[body.mid].state === 'member') {
           // A guest's time ran out (B2): by this server's clock too; they go as a removed member does.
           const m = st.members[body.mid], dids = Object.keys(m.devices);
@@ -570,11 +571,12 @@ export class Team {
           after.push(() => this.bye(a => a.mid === body.mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: 'removed' }));
           tx.push(() => feedForget(this, body.mid)); // (their calendar feed goes with them, as a removed member's: B4c, after review)
+          tx.push(() => this.scimLeft(body.mid, m.ah, 'leave', next)); // (…and what the staff list had to be done about them: B6, scim.mjs. Not `lapse`: that is an invitation nobody used)
           { const was = st; tx.push(() => clinkDepart(this, body.mid, was)); } // (their client links stay, frozen, until they end: B5a, clinks.mjs)
         } else if (op === 'uninvite' || op === 'lapse') {
           const m = st.members[body.mid];
           if (op === 'lapse' && !(t > m.exp)) refuse('bad-entry', { why: 'time' }); // the server's own clock is past it too
-          tx.push(() => { this.closeInvitation(body.mid); this.ssoUnlink(m.ah); });
+          tx.push(() => { this.closeInvitation(body.mid); this.ssoUnlink(m.ah); this.scimLeft(body.mid, m.ah, op, next); }); // (the last: the staff list's part, B6)
           after.push(() => mailbox(this.env, m.ah, 'uninvite', { tid: this.tid, mid: body.mid }));
         } else if (op === 'admit') {
           const m = st.members[body.mid], dev = body.device, via = body.via; let row = null;
@@ -613,6 +615,7 @@ export class Team {
           after.push(() => this.bye(a => a.mid === mid, 'removed'));
           after.push(() => mailbox(this.env, m.ah, 'release', { tid: this.tid, why: op === 'remove' ? 'removed' : 'left' }));
           tx.push(() => feedForget(this, mid)); // (their calendar feed goes with them: B4c, feeds.mjs)
+          tx.push(() => this.scimLeft(mid, m.ah, op, next)); // (a lock-out by the staff list ends with this, and a token they made: B6, scim.mjs)
           { const was = st; tx.push(() => clinkDepart(this, mid, was)); } // (their client links stay, frozen, until they end; an admin can revoke them: B5a, clinks.mjs)
         } else if (op === 'pages') {
           const m = st.members[body.mid], nm = next.members[body.mid], lost = scopesFor(m.role, m.pages, m.chat).filter(sc => !scopesFor(nm.role, nm.pages, nm.chat).includes(sc)), ids = [...Object.keys(m.devices), 'link:' + body.mid];
@@ -625,11 +628,13 @@ export class Team {
           if (m.role !== 'freelancer' && nm.role === 'freelancer' && Array.isArray(b.own)) { const ks = b.own.filter(k => typeof k === 'string' && B22.test(k)).slice(0, FOWN_MAX); tx.push(() => { for (const k of ks) if (this.one("SELECT ver FROM recs WHERE s = 'team' AND k = ?", k)) fownGive(this, k, body.mid); }); }
           if (m.role === 'freelancer' && nm.role !== 'freelancer') tx.push(() => fownForget(this, body.mid));
           if ((m.role === 'freelancer' || m.role === 'guest') && nm.role !== 'freelancer' && nm.role !== 'guest') tx.push(() => lockwordForget(this, { mid: body.mid })); // (their word on their lock is in their own dev: record from now on: B5d, lockword.mjs)
+          if (m.role !== 'member' && nm.role === 'member') this.scimStaff(body.mid, tx, after); // (B6)
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again with its new grants
         } else if (op === 'settings') {
           // B6: company sign-in is only for a team whose admin lets each new device in: a company's word is enough to ask, never
           // to be let in. In the same queue as turning it on (ssosetup.mjs), so neither slips past the other.
           if (body.admit === 'auto' && this.kv('sso')) refuse('sso-strict');
+          if (body.admit === 'auto' && this.kv('scim')) refuse('sso-strict', { why: 'scim' }); // (nor while the staff list has a token: whoever holds it could have a mailbox let in with nobody looking. In one queue with making one, scim.mjs)
         } else if (op === 'rotate') {
           // A key that is not due is the admin's choice: so many a day (each is a wrap for every holder, kept for good).
           if (!st.scopes[body.s].due) { if ((d.rot || 0) + rots >= limit('rotatesPerDay')) refuse('busy', { retry: untilTomorrow(t) }); rots++; } // (counted once taken: commit())
@@ -649,6 +654,7 @@ export class Team {
           const lost = had.filter(sc => !has.includes(sc)), dids = Object.keys(m.devices);
           tx.push(() => { for (const sc of lost) for (const did of dids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', sc, did); this.put('adminsAt', this.adminsAt() || t); this.aAt = undefined; });
           if (body.mid === st.admin) tx.push(() => { this.put('admin', null); this.put('handover', null); }); // the former primary's sealed address goes: the heir's is kept at their next sign-in (auth.mjs)
+          if (nm.role === 'member') this.scimStaff(body.mid, tx, after); // (B6: another admin's doing, or the primary's own step-down. Before what follows: that asks another object, and may fail)
           after.push(() => mailbox(this.env, m.ah, 'role', { tid: this.tid, role: nm.role })); // the Mailbox's role follows the log
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again as what it is now
         } else if (op === 'recovery') {
@@ -730,7 +736,7 @@ export class Team {
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.ah !== ah || m.state === 'gone') continue; refuse(mid === st.admin ? 'self' : m.state === 'member' ? 'member' : 'invited', m.state === 'invited' ? { mid } : {}); }
     if (b.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); } // a guest takes no seat (B2), as the invite itself is checked
     else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
-    if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats');
+    if (this.counts(st).invitations >= LIMITS.invitationsOpen) refuse('seats', { why: 'open' });
     const room = this.daily().inv < this.inviteMailsDay() ? await meter(this.env, 'mail-peek', { cls: 'invite' }) : null;
     return { ah, mail: !!room && room.status === 200 && !!room.body.room };
   }

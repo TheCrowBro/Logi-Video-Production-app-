@@ -2,7 +2,9 @@
 // at a proven domain, is locked out at once, through the real Worker in workerd (tests/org-scim-early.cjs). Every door of
 // the team says so, for each device, socket, ticket, waiting device, join link and calendar feed of theirs, whatever their
 // sign-in; at the end of signing in they are told, and nobody else is told anything; nobody lets them in, invites them
-// again or makes them an admin meanwhile; and once an admin lets them back in it is all as it was.
+// again or makes them an admin meanwhile; and once an admin lets them back in it is all as it was. Also: whoever cannot be
+// locked out as they are (an admin, a freelancer) is as they become a plain member; and nothing is left of it when the log
+// takes them out.
 const path = require('path');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1400) : ''));
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
@@ -17,7 +19,7 @@ const said = a => (a.status === 200 ? 'in' : [a.status, a.body.error, a.body.why
   try {
     org = await S.startOrg({ root: ROOT, vars: { ...S.VARS, ORG_DIGESTS_PER_DAY: '1000' }, limits: { ...S.ROOMY, refusedPerSignInDay: 5000, ssoStartMs: 0, invitePerTeamDay: 200, trialPeekMs: 0, policyCacheMs: 0 }, outbound: D.handle });
     const x = tools(org);
-    await doors(org, D, x); await signing(org, D, x); await company(org, D, x); await sent(org, D, x); await between(org, D, x);
+    await doors(org, D, x); await signing(org, D, x); await company(org, D, x); await sent(org, D, x); await between(org, D, x); await roles(org, D, x); await leaving(org, D, x); await rules(org, D, x);
     ok('no address, name or token in anything the server logged, and no fault', !/@|Family|vsc1\./.test(org.logs.map(l => l.message).join('\n')) && !org.logs.some(l => l.level === 'error' && l.message !== 'org mail resend-500'), org.logs.filter(l => l.level === 'error').map(l => l.message)); // (that one is this spec's)
   } catch (e) { ok('the spec ran to its end', false, String((e && e.stack) || e)); } finally { if (org) await org.stop(); }
 })();
@@ -154,4 +156,71 @@ async function between(org, D, x) {
   // Invited at that moment, by an entry that is on its way.
   const kay = 'kay@wait.example', kr = await T.okta.assign(who(kay)); await wes.sync(); await org.set({ slowMail: { op: 'invite', ms: 900 } }); const inviting = T.asked(kay); await nap(400); const off2 = T.okta.unassign(kr.id), p = await inviting; await off2; await org.set({ slowMail: null });
   r = (await T.inside()).kv; ok('…and so is someone switched off while their invitation is', !!(r.held || {})[p.mid], r);
+}
+
+/* ------------------------------------------------ made a plain member ------------------------------------------------ */
+async function roles(org, D, x) {
+  const { log, keys, proto } = org.K, T = await x.team(D, 'rue@role.example'), rue = T.admin, P = '/t/' + T.tid; let r;
+  const gone = async p => T.okta.unassign((await T.okta.assign(who(p.email))).id), kv = async () => (await T.inside()).kv, held = async p => !!((await kv()).held || {})[p.mid];
+  // An admin made a member by another: off the team at once, though their address's own object fails just then.
+  const bea = await T.member('bea@role.example'); await T.promote(bea.mid); await bea.sync(); await gone(bea); r = [await held(bea), !!(await kv()).told[bea.mid], said(await T.pull(bea))]; ok('an admin whom the provider has gone is not locked out, and is noted', J(r) === J([false, true, 'in']), r);
+  const s = await bea.live(); await s.wait('hello'); await rue.sync(); await org.set({ fail: ['mailbox:role'] }); r = [(await rue.post('admins', { mid: bea.mid, admin: false, pages: ['bookings'] })).status]; const bye = await s.wait('bye', 2000); await org.set({ fail: [] });
+  r.push(!!bye, await held(bea), said(await T.pull(bea))); ok('made a plain member they are locked out by that same entry, and their sockets closed, though the address\'s own object cannot be told', J(r.slice(1)) === J([true, true, HELD]), r);
+  await rue.sync(); r = await T.admin.entry('pages', { mid: bea.mid, pages: ['bookings', 'crew'] }); r = await rue.api('POST', P + '/log', { prev: rue.state.head, entries: [r] }); ok('(a member already is not acted on again)', r.status === 200 && await held(bea), r); await rue.sync();
+  // A freelancer.
+  const fin = await T.member('fin@role.example', [], { role: 'freelancer' }), gil = await T.member('gil@role.example', [], { role: 'freelancer' }), hal = await T.member('hal@role.example', [], { role: 'freelancer' }); await gone(fin); await gone(hal); r = [await held(fin), said(await T.pull(fin))];
+  const now_ = async (p, pages, role) => { await rue.sync(); const a = await rue.post('pages', { mid: p.mid, pages, ...(role ? { role, chat: true } : {}) }); if (a.status !== 200) throw new Error('role not changed ' + J(a.body)); };
+  await now_(hal, [], 'freelancer'); r.push(await held(hal)); await now_(fin, ['bookings']); await now_(gil, ['bookings']); r.push(await held(fin), said(await T.pull(fin)), await held(gil));
+  ok('a freelancer is not locked out, nor by a change of what they see; made a member they are, and one the provider has never let go is not', J(r) === J([false, 'in', false, true, HELD, false]), r);
+  // The primary steps down.
+  const eve = await T.member('eve@role.example'); await T.promote(eve.mid); await gone(rue); r = [await held(rue), said(await T.pull(rue))]; await eve.supply(); await rue.supply(); await rue.sync(); await eve.sync();
+  const step = await rue.entry('admins', { mid: rue.mid, admin: false, pages: ['bookings'], heir: eve.mid }); r.push((await rue.api('POST', P + '/handover', { entry: step })).status);
+  const fresh = await keys.newRecovery(), a = await log.reduce(eve.state, step), e2 = await log.append(a, eve.dev, 'recovery', { ...fresh.pub, kc: fresh.kc }, org.now() + 2), b = await log.reduce(a, e2), list = []; for (const c of proto.SCOPES) for (let e = 1; e <= b.scopes[c].e; e++) list.push({ s: c, e, to: 'recovery' });
+  const took = await eve.api('POST', P + '/log', { prev: eve.state.head, entries: [step, e2], bundle: fresh.bundle, wraps: await eve.wraps(list, b) }); r.push(took.status, await held(rue), said(await T.pull(rue)));
+  ok('the primary admin the provider has let go stays in, until they have stepped down', J(r) === J([false, 'in', 200, 200, true, HELD]), [r, took.body]);
+  ok('…and the token they made stopped with that', (await kv()).scim === null && (await kv()).scimOff.why === 'maker', await kv());
+}
+
+/* --------------------------------------------------- they go, or come back --------------------------------------------------- */
+async function leaving(org, D, x) {
+  const { log } = org.K, T = await x.team(D, 'lea@left.example'), lea = T.admin, P = '/t/' + T.tid; let r;
+  const inside = async p => { const k = await T.inside(); return [!!(k.kv.held || {})[p.mid], !!(k.kv.told || {})[p.mid], ...k.rows.filter(y => y.mid === p.mid).map(y => y.quiet)]; };
+  const people = async () => (await T.people()).body;
+  const bea = await T.member('bea@left.example'), dan = await T.member('dan@left.example'), inv = await T.asked('ivy@left.example'); await T.off(bea); await T.off(dan); await T.off(inv);
+  r = [said(await dan.api('POST', P + '/log', { prev: dan.state.head, entries: [await dan.entry('leave', { mid: dan.mid })] }))]; await T.gone(bea, 'remove'); await T.gone(inv, 'uninvite'); r.push(await inside(bea), await inside(inv)); ok('removed, or their invitation cancelled, by an admin: nothing is left to finish', J(r) === J([HELD, [false, false, 1], [false, false, 1]]), r);
+  // Both of a person's memberships, in one batch: a new address at the company, with the old membership there still.
+  const jo = await T.member('jo@left.example'), old = await T.okta.assign(who(jo.email)); const jo2 = await T.member('jo.new@left.example'); await T.okta.change(old.id, { userName: jo2.email, emails: [{ primary: true, value: jo2.email, type: 'work' }] }); await T.okta.unassign(old.id); r = [await inside(jo), await inside(jo2)];
+  await lea.sync(); const e1 = await lea.entry('remove', { mid: jo2.mid }), e2 = await log.append(await log.reduce(lea.state, e1), lea.dev, 'remove', { mid: jo.mid }, org.now() + 1); r.push((await lea.api('POST', P + '/log', { prev: lea.state.head, entries: [e1, e2] })).status);
+  const k = await T.inside(); r.push(k.kv.held && [jo.mid, jo2.mid].some(m => k.kv.held[m]), k.rows.find(y => y.id === old.id).quiet); ok('two memberships of one person removed in one batch: neither is left locked out, and the row waits for nothing', r[2] === 200 && !r[3] && r[4] === 1, r);
+  // A guest whose time is up.
+  await lea.sync(); const gus = await T.member('gus@left.example', [], { role: 'guest' }), row = await T.okta.assign(who(gus.email)); await T.okta.unassign(row.id); r = [await inside(gus)]; await x.go(7 * DAY + MIN); await lea.signIn('join'); await lea.sync(); const lapse = await lea.post('lapse', { mid: gus.mid }); r.push(lapse.status, await inside(gus)); ok('a guest the provider has let go, whose time runs out: dealt with, as one who has left', J(r) === J([[false, true, 0], 200, [false, false, 1]]), [r, lapse.body]);
+  await T.okta.reassign(row.id); r = (await people()).rows.find(y => y.id === row.id); ok('…and put back by the provider they wait to be invited', r && r.state === 'waiting', r);
+  // Invited again while the provider still has them off.
+  let n = (await people()).counts; const again = await T.asked(bea.email); r = (await people()).rows.find(y => y.mid === again.mid); ok('invited again while still switched off at the provider: not refused, and the admins are asked to look', n.told === 0 && r && r.state === 'told' && r.late === true, [n, r]);
+  await T.hide({ mid: again.mid }); n = (await people()).counts; const cat = await T.asked('cat@left.example'); await T.gone(cat, 'uninvite'); ok('…once: looked at, it is not said again', n.told === 0 && (await people()).counts.told === 0, n);
+  // A team without a staff list is sent nothing of one.
+  const other = await S.team(org, D, 'nan@none.example', { strict: false, domain: '' }), nan = other.admin, s = await nan.live(); await s.wait('hello'); const oz = await nan.invite('oz@none.example', ['bookings']); await nan.sync(); await nan.post('uninvite', { mid: oz.mid }); await nap(400);
+  ok('a team that has never had a staff list hears nothing of one', !s.frames.some(f => /^scim/.test(f.t)), s.frames); s.close();
+}
+
+/* ------------------------------------------------------ the rules ------------------------------------------------------ */
+async function rules(org, D, x) {
+  const { proto } = org.K, T = await S.team(org, D, 'ned@rule.example'), ned = T.admin, P = '/t/' + T.tid; let r; await T.setup();
+  const auto = async () => { await ned.sync(); return ned.api('POST', P + '/log', { prev: ned.state.head, entries: [await ned.entry('settings', { admit: 'auto' })] }); };
+  // Turning automatic admission on waits, tested, on another object, while a token is made: one of the two must see the other.
+  await ned.sync(); const prep = await ned.api('POST', P + '/invite/prepare', { email: 'kim@rule.example' }), { log } = org.K, h = await ned.entry('invite', { mid: 'm_' + 'k'.repeat(16), ah: prep.body.ah, pages: ['bookings'], exp: org.now() + DAY }), both = [h, await log.append(await log.reduce(ned.state, h), ned.dev, 'settings', { admit: 'auto' }, org.now() + 1)];
+  await org.set({ slowMail: { op: 'invite', ms: 700 } }); const going = ned.api('POST', P + '/log', { prev: ned.state.head, entries: both }); await nap(200); const made = await T.make(); r = [(await going).status, made.r.status, made.r.body.error]; await org.set({ slowMail: null });
+  ok('a token asked for while automatic admission is being turned on is refused: there is never both', J(r) === J([200, 409, 'strict-needed']) && !(await T.inside()).kv.scim, [r, made.r.body]);
+  await ned.sync(); await ned.post('settings', { admit: 'strict' }); await T.make(); r = await auto(); ok('automatic admission cannot be turned on while the token stands, and that is said to be why', r.status === 409 && r.body.error === 'sso-strict' && r.body.why === 'scim', r);
+  await T.revoke(); r = await auto(); ok('…and can be once it is off', r.status === 200, r); await ned.sync(); await ned.post('settings', { admit: 'strict' });
+  // Fifty invitations out.
+  await org.hooks({ ent: true, seats: 200 });
+  for (let i = 1; i < proto.LIMITS.invitationsOpen; i++) { const a = await ned.post('invite', { mid: 'm_' + String(i).padStart(16, '0'), ah: String(i).padStart(21, '0') + 'A', pages: ['bookings'], exp: org.now() + DAY }); if (a.status !== 200) throw new Error('not invited ' + i + J(a.body)); }
+  const ah = 'A'.repeat(22);
+  r = [await ned.api('POST', P + '/invite/prepare', { email: 'one@rule.example' })]; const e = await ned.entry('invite', { mid: 'm_' + 'a'.repeat(16), ah, pages: ['bookings'], exp: org.now() + DAY }); r.push(await ned.api('POST', P + '/log', { prev: ned.state.head, entries: [e] }));
+  ok('as many invitations are out as may be: said to be that (`seats`, why `open`), before one is made and as one is taken', r.every(a => a.body.error === 'seats' && a.body.why === 'open'), r);
+  // Enterprise is over: what protects the team goes on; the provider is told no, and counted.
+  const U = await x.team(D, 'ola@over.example'), jim = await U.member('jim@over.example'), kay = await U.member('kay@over.example'); await U.off(jim); await U.off(kay); await org.hooks({ ent: false });
+  const h2 = (await U.inside()).kv.held, no = await U.send('GET', '/Users'), no2 = await U.send('GET', '/Users'); r = [no.status, no2.status, (await U.people()).body.missed.n, said(await U.pull(jim)), (await U.lift(jim.mid, h2[jim.mid].id)).status, said(await U.pull(jim)), (await U.revoke()).status];
+  await U.gone(kay, 'remove'); r.push((await U.inside()).kv.held === null); ok('without Enterprise the provider is refused and counted; whoever is locked out stays so, and can be let back in or removed, and the token switched off', J(r) === J([403, 403, 2, HELD, 200, 'in', 200, true]), r); await org.hooks({ ent: true });
 }
