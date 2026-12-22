@@ -33,12 +33,12 @@
 //                      email }; { tid, freshen: true } reads the live setup's document again if it is a day old
 //   POST /_test/ask    { tid | rid | ah, op, body }: an operation of a team's object, a routing number's or an address's, asked straight, as
 //                      only the Worker can: for the checks an object makes again after the Worker's own
-//   POST /_test/scim   { tid, late?: id, undone?: mid, left?: { mid, ah, op }, demoted?: mid } → { rows, kv, counted }: what a team
+//   POST /_test/scim   { tid, late?: id, undone?: mid, demoted?: mid } → { rows, kv, counted }: what a team
 //                      holds of the staff list (B6: scim.mjs), its rows and its values. `late`: a row read once and written,
 //                      written again and deleted as it was read, and written once more with the token switched off meanwhile →
 //                      `late`, the answers. `undone`: a batch of the log that makes this member a plain one, and fails before
-//                      it is stored → `undone`: { failed, held }, whether they are held after it. `left`, `demoted`: scimLeft()
-//                      and scimDemoted() asked by themselves (tests/org-scim-early.cjs). peek of a team shows the same `held`,
+//                      it is stored → `undone`: { failed, held }, whether they are held after it. `demoted`: scimDemoted()
+//                      asked by itself. peek of a team shows the same `held`,
 //                      `told`, `scim`, `scimOff`, `scimSet` and `scimMiss`, and `scimUsers`, the rows
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
@@ -155,7 +155,6 @@ export class Team extends RealTeam {
     }
     if (p === '/_scim') { // B6: the staff list, as /_test/scim says
       const b = await request.json(); this.tid = b.tid; const more = {};
-      if (b.left) this.state.storage.transactionSync(() => this.scimLeft(b.left.mid, b.left.ah, b.left.op));
       if (b.demoted) { const after = []; this.state.storage.transactionSync(() => this.scimDemoted(b.demoted, after)); for (const f of after) f(); }
       if (b.undone) {
         const st = this.log(); let failed = false;

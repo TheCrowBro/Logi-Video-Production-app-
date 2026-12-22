@@ -89,10 +89,11 @@ try {
 } catch { chan = null; }
 const tabs = t => { try { if (chan) chan.postMessage({ t, why: outWhy }); } catch { /* the channel is closed */ } };
 // stopped(): a sign-in of this device's own member was refused because their company has stopped their access: a device
-// that was signed out for another reason, or knew of none, says that from now on, in every tab.
-export async function stopped() {
-  if (outWhy === 'held' || (await read())) return;
-  outWhy = 'held'; gen++; await keepWhy(); emit('signed-out'); tabs('signed-out');
+// that was signed out for another reason, or knew of none, says that from now on, in every tab. stopped(false): such a
+// sign-in was told that they are no longer in the team, so there is nothing an admin could let them back in to.
+export async function stopped(on = true) {
+  if ((outWhy === 'held') === on || (await read())) return;
+  outWhy = on ? 'held' : ''; gen++; await keepWhy(); emit('signed-out'); tabs('signed-out');
 }
 // This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
 let me, spare = null;   // (spare: keys made to ask whether an address signs in with its company, kept only once it does)

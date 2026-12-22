@@ -7,18 +7,9 @@
 //   const T = await S.team(org, D, 'ada@acme.example');     an Enterprise team that lets devices in by hand and has proven acme.example
 //   T.setup('okta'); T.make(); T.revoke(); T.lift(mid, hold); T.hide(body); T.people(query)      the admins' side
 //   T.send(method, path, { type, body, token, auth, ip })   the provider's, for tests/org-mock-scim.cjs
-const fs = require('fs'), path = require('path'), crypto = require('crypto');
+const crypto = require('crypto');
 const H = require('./org-harness.cjs');
 
-// Whether the team's own log tells the staff list of someone who goes, and of an admin made a member (team.mjs, scim.mjs
-// scimLeft() and scimDemoted()). Until it does, gone() and demote() below ask for it themselves, after the entry; once it
-// does they only post the entry, so nothing is done twice.
-let tells = { left: false, demoted: false };
-function startOrg(options = {}) {
-  const text = fs.readFileSync(path.join(options.root || process.env.VDEX_ROOT || path.resolve(__dirname, '..'), 'cloudflare/org/team.mjs'), 'utf8');
-  tells = { left: /this\.scimLeft\(/.test(text), demoted: /this\.scimDemoted\(/.test(text) };
-  return H.startOrg(options);
-}
 // The resolver domain proof asks: every name in `txt` has that text.
 function resolver() {
   const txt = new Map();
@@ -67,13 +58,13 @@ async function team(org, D, email, { strict = true, domain = email.split('@')[1]
     },
     // Someone goes, as the log says it (`op`: remove, uninvite, or lapse once the time of an inviteAs(…, { ms }) is past)
     // → what the team holds of the list then.
-    async gone(p, op) { await admin.sync(); const r = await admin.post(op, { mid: p.mid }); if (r.status !== 200) throw new Error('not gone ' + JSON.stringify(r.body)); return T.inside(tells.left ? {} : { left: { mid: p.mid, ah: p.ah, op } }); },
+    async gone(p, op) { await admin.sync(); const r = await admin.post(op, { mid: p.mid }); if (r.status !== 200) throw new Error('not gone ' + JSON.stringify(r.body)); return T.inside(); },
     async promote(mid) {
       await admin.sync(); const { log } = org.K, e = await admin.entry('admins', { mid, admin: true }), next = await log.reduce(admin.state, e), m = admin.state.members[mid], had = proto.scopesFor(m.role, m.pages, m.chat), list = [];
       for (const did of Object.keys(m.devices)) for (const s of proto.SCOPES) if (next.scopes[s] && !had.includes(s)) list.push({ s, e: next.scopes[s].e, to: did });
       const r = await admin.api('POST', at('/log'), { prev: admin.state.head, entries: [e], wraps: await admin.wraps(list, next) }); if (r.status !== 200) throw new Error('not promoted ' + JSON.stringify(r.body)); await admin.take([e]);
     },
-    async demote(mid) { await admin.sync(); const r = await admin.post('admins', { mid, admin: false, pages: ['bookings'] }); if (r.status !== 200) throw new Error('not demoted ' + JSON.stringify(r.body)); return T.inside(tells.demoted ? {} : { demoted: mid }); },
+    async demote(mid) { await admin.sync(); const r = await admin.post('admins', { mid, admin: false, pages: ['bookings'] }); if (r.status !== 200) throw new Error('not demoted ' + JSON.stringify(r.body)); return T.inside(); },
     // Someone in the team: invited, and joined. { mid, ah, …person }
     async member(address, pages = ['bookings'], { role = '' } = {}) {
       const inv = role ? await T.inviteAs(role, address, pages) : await admin.invite(address, pages), p = await org.person(address); p.reads = proto.ADMINS_READS;
@@ -87,4 +78,4 @@ async function team(org, D, email, { strict = true, domain = email.split('@')[1]
 }
 const ROOMY = { authStartMs: 0, codesPerRequesterDay: 5000, startCodesPerRequesterDay: 5000, codesPerTrialTeamDay: 5000, codesPerAddressDay: 1000, codesPerAddressHour: 1000, joinsPerRequesterHour: 5000, joinsPerRequesterDay: 5000, openPerMinute: 50000, openPerDay: 500000, deviceBurst: 5000, scimSayMs: 60 };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
-module.exports = { startOrg, resolver, team, inside, ROOMY, VARS };
+module.exports = { startOrg: H.startOrg, resolver, team, inside, ROOMY, VARS };

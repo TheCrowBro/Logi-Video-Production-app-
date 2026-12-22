@@ -12,7 +12,7 @@ import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
-import { css, storeApp } from './where.js';
+import { css, storeApp, STOPPED } from './where.js';
 import * as D from './depts.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -124,13 +124,12 @@ const SERVER_WORDS = {
   cancelled: () => 'That was stopped before it finished. Try again.',
 };
 // The same codes with a `why` that says more ('code why'): the staff list from a company's provider (B6, Part C).
-const HELD_WORDS = c => `Your company has stopped your access to ${teamName(c.team)}. Nothing goes to the team or comes from it. Ask your admin: only they can let you back in.`;
 const WHY_WORDS = {
   'seats open': () => `${LIMITS.invitationsOpen} invitations are out already, which is the most at once. Invite more as people join, or cancel some in Members.`,
   'sso-strict scim': () => 'Your staff list needs an admin to approve each new device. Switch its token off first, in Staff list.',
   'forbidden held': c => `${c.name ? c.name + ' is' : 'They are'} locked out. Let them back in first, in Staff list.`,
   'conflict token': () => 'Another admin changed the token a moment ago. Look again first.',
-  'unauthorised held': HELD_WORDS, 'removed held': HELD_WORDS,
+  'unauthorised held': c => STOPPED(teamName(c.team)), 'removed held': c => STOPPED(teamName(c.team)),
 };
 const LOG_WORDS = {
   chain: 'This device’s copy of the team’s history is behind. Wait a moment and try again.',

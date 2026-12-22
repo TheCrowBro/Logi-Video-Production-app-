@@ -497,7 +497,7 @@ function againSteps(F, t) {
       h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')),
       // (a removed member, or one whose team was deleted, gets no code unless invited again: the way out that needs none; one
       // whose company has stopped their access gets an email that says so, with no code in it)
-      h('p', { class: 'muted small' }, M && M.api.signedOutWhy() === 'held' ? 'If the email says that your company has stopped your access, your admin has not let you back in yet, and no code will work until they have.' : `If no email comes, you may no longer be in ${n}, or it may have been deleted. ` + NO_CODE_WORKS),
+      h('p', { class: 'muted small' }, M && M.api.signedOutWhy() === 'held' ? 'If the email says that your company has stopped your access, your admin has not let you back in yet, and no code will work until they have. If no email comes, your admin may have removed you from the team.' : `If no email comes, you may no longer be in ${n}, or it may have been deleted. ` + NO_CODE_WORKS),
       h('div', { class: 'actions' }, removeBtn()));
   };
   const removeBtn = () => h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`);
@@ -505,6 +505,7 @@ function againSteps(F, t) {
   // again on another device), or not in it at all, with or without an invitation.
   const noLonger = s => {
     const again = s.tid === t.tid, invited = !again && (s.invitations || []).length > 0, who = F.S.email;
+    load().then(m => m.api.stopped(false)).catch(() => {});   // (an admin has removed whom the company's staff list had locked out)
     F.step(again ? `Join ${n} again` : `You are no longer in ${n}`,
       h('p', null, again ? `${who} is in ${n} again, as a new member, so this device’s copy of ${n} is from before and cannot sign in again.`
         : `${who} is no longer in ${n}, so this device cannot sign in to it again.`),

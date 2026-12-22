@@ -3059,7 +3059,7 @@ long ago would not be taken with the length in the same value. Turning it off ne
 but an admin's device, so the primary admin's emailed code is always enough for it. While it is signed on, in force or paused, `off` and
 `clear` of the setup are refused (`sso-only`, why `on`): the admin's device turns the switch off first.
 
-Emailed codes while it is on (`auth.mjs companyOnly()`): the team refuses a covered person's token itself, so what follows is
+Emailed codes while it is on (`auth.mjs standing()`): the team refuses a covered person's token itself, so what follows is
 for the words. Somebody covered who asks for a code to sign in is sent one fixed email instead (`ssoOnlyMail`), which says to
 sign in with the company. It goes after the answer, takes its place in the same counts, and the address's `Mailbox` holds a
 code nobody knows, so neither the answer, its timing nor what a typed code is told says that the address is covered. Once a
@@ -3228,7 +3228,7 @@ provider is not counted against the team's day and goes on while the team is rea
 
 Who is locked out: somebody whose role is `member`, or who is invited as one, at an address whose domain is proven now. Everyone
 else switched off is `told`: the admins are asked to look, in words that say first that Vdex has not locked them out. An admin who is `told` and is
-then made a member is locked out in that same entry. A lock-out has an id of its own, apart from the provider's rows, so
+then made a member is locked out in that same entry. So is a freelancer or guest; both sheets say so before it and after. A lock-out has an id of its own, apart from the provider's rows, so
 nothing the provider sends ends it, not even switching the person on again: only an admin's signed word that names the id
 (`SIGN.scimLift` over `{ t, mid, hold, at }`), or an entry of the log that takes them out. Hearing the same `off` again after that
 does nothing; it takes a new `on` and a new `off`.
@@ -3250,6 +3250,7 @@ line under the top bar, one sheet by itself, Account and the end of a sign-in sa
 in `js/org/where.js`). None of them says that a sign-in ran out or that a code did not come. **Sign in again** stays, since it is
 the way in once an admin has let them back; nothing asks the server again by itself. They cannot leave the team or delete their sign-in meanwhile, and are pointed to
 their admin. A device that was waiting to be let in is told that its request has gone, and makes a new one with its next sign-in.
+Once a sign-in tells them that an admin has removed them, the device says that instead: there is nothing to be let back in to.
 Nobody is emailed about being locked out or let back in, but for the email in place of a code.
 
 The admins hear of it (`scimtell.mjs`) in their notes, in the activity log and, for the primary admin, by email: an hour after
@@ -5215,6 +5216,17 @@ for a usual team (22 devices, 10 hours a day), 0.18 at its caps (50 devices all 
 devices all day), within the figures above. A desktop code's notes go to the Meter only when its list changes past its
 first week, and its weekly check is one row read and written.
 
+The staff list from a provider (B6, §12.11), Enterprise's alone (worked out 22 December 2026 with the same prices, from rows and calls
+measured on the test server). A request from the provider is one request of the Worker and one call of the team's object, and one of the
+routing number's now and then; it does not count against the team's day. A change to a person writes 8 rows (the person's row
+with its indexes), one that adds, locks out or puts back somebody 8 to 22; looking somebody up reads about 5 rows, and a page of the list
+two for each person kept. Usual, 100 people with Entra asking every 40 minutes: under 0.01. A provider's address that is nobody's, or a token that is wrong, is
+one call of the number's object, and one of the team where there is such a team; after 30 wrong ones in a minute from one address, none (spec 139). The most
+that `SCIM.perMin` and `leaveMin` let through is 720 changes a minute. Kept up day and night for a month, which no provider does and only somebody
+with a team's own token could, that is about 31 million changes: about 290, nearly all of it rows written, against about 283 that
+the smallest team on Enterprise pays (83, and 200 for Enterprise). It is the one road on which such a team could cost more than it pays; the budget alert below shows it within
+a day or two.
+
 The owner's protection beyond these limits stays the account's budget alert (`docs/organisations.md`, stage B) and
 the owner's tools (`totals`, the Meter's figures). Other things the limits bound but do not charge to a team: wraps
 kept for keys changed (60 changes a day × each holder, not in the text quota), and the second object call of each
@@ -5225,7 +5237,8 @@ Each extra seat: 2 GiB of files, about 0.03 USD a month in R2 at its quota, agai
 Payment fees (Stripe Managed Payments, with Link as the seller of record): about 64 to 96 USD of each 1,000 USD,
 depending on the card's country and currency. So of 1,000 USD a team pays, about 400 USD is left after fees and a year
 at its caps used as a team would; the account's fixed 60 USD a year is covered by the first team many times over. A
-team costs less than it pays at its caps, used as a team would or in the worst way its admin can make, heavy teams included.
+team costs less than it pays at its caps, used as a team would or in the worst way its admin can make, heavy teams included
+(but for a staff list's token used without pause, above).
 
 ---
 
