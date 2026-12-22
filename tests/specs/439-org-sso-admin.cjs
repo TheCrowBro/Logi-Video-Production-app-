@@ -204,8 +204,8 @@ const I = k => '#org-sso-' + k;
     await dom('check').click(); r = await other(); ok('…and so does Check', r.state === 'new' && r.focus === 'check-yes', r);
     await dom('check-yes').click(); r = await until(async () => { const o = await other(); return o.state === 'dns' && o; });
     ok('…gone on with, it is proven, and whom that took in is said', /other\.example is proven by its DNS record\. From now on its one person signs in with your company\./.test(r.text) && !/As soon as/.test(r.text), r);
-    r = await until(async () => (await other()).focus === 'check'); ok('…with the focus on its Check, as Go on is gone', !!r, await other());
     await is(ada, v => /2 of 2|acme\.example and other\.example/.test(v.heads[0])); r = await dan.page.evaluate(() => O.team._.req('policy').then(() => 'in', e => e.code + ' ' + (e.body || {}).why)); ok('…as the server has it', r === 'unauthorised sso', r);
+    r = await until(async () => (await other()).focus === 'check'); ok('…with the focus on its Check, as Go on is gone', !!r, await other());
     await dom('remove').click(); await dom('remove-yes').click(); await until(async () => !(await other()).state); await is(ada, v => v.heads[0] === 'Your email domains, acme.example is proven');
     r = await until(() => ada.page.evaluate(() => document.activeElement.dataset.dom === 'new')); ok('…and once it is removed, on the box that adds one', !!r, await ada.page.evaluate(() => document.activeElement.outerHTML.slice(0, 200)));
     r = await ada.page.evaluate(async () => { // the card for answers the server could give, drawn aside
