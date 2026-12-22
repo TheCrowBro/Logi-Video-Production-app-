@@ -46,6 +46,7 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `RESEND_API_KEY` | secret | Already set for the licence emails; teams use it too |
 | `REPLY_TO` | variable, already set | Where replies to the licence emails and the team emails go (the support address) |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
+| `ORG_GOOGLE_CLIENT_ID`, `ORG_GOOGLE_CLIENT_SECRET` | variable, secret | Vdex's own client at Google Cloud, for teams on Enterprise whose company sign-in is Google Workspace. Its one redirect address is the one the setup shows for Google. Without both, Google cannot be chosen; other providers need nothing here |
 
 While any Stripe setting is unset nothing can be bought, and every team stays as it is (on its trial, or as Stripe
 last said): no trial runs out, no team turns read-only or is deleted for not being paid for, and no warning is sent.

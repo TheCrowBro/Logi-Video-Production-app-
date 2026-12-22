@@ -329,7 +329,7 @@ The privacy notice must list exactly these (§21.1). Nothing else is kept.
 - **Counts**: how many quote and invoice numbers were handed out; bytes and requests used; devices' last day of use.
 - **Archived bookings**: for each, its scrambled id, whether the copy went to Drive or to a device, its size and the day.
 - **Billing**: Stripe's ids for the subscriptions, their dates and state. No card data.
-- **Cloudflare's own request logs** (decision 19): paths, times, internet addresses, for as long as Cloudflare keeps
+- **Cloudflare's own request logs** (decision 19): paths (not what follows a `?`), times, internet addresses, for as long as Cloudflare keeps
   them. The organisation code writes errors and refusals only (§10.10).
 
 ### 3.4 Stated limits
@@ -496,6 +496,9 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/team.mjs` | The `Team` object |
 | `cloudflare/org/mailbox.mjs` | The `Mailbox` object |
 | `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
+| `cloudflare/org/oidc.mjs` | Company sign-in's protocol: OpenID Connect, and nothing of Vdex's own (§12.11) |
+| `cloudflare/org/ssosetup.mjs`, `cloudflare/org/sso.mjs` | Company sign-in: its setup by an admin; start, callback and finish, and who is linked (§12.11) |
+| `cloudflare/org/rid.mjs` | A team's routing number, which the addresses given to its company's provider carry (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
 | `cloudflare/org/mail.mjs` | Sending, the shares of the day, the queue; the code and invitation emails (S1) |
@@ -1996,7 +1999,7 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/log` | §7.5 → `{ head }`, and with an invitation's `mail`, `mail: 'sent' \| 'cap' \| 'full'` (`full`: the address holds too many open invitations; this one is not listed for it and not emailed, so the admin sends the link instead). Members' devices only (§7.5 step 1) | `head`, `bad-entry`, `bad-wrap`, `seats`, `read-only`, `other-team`, `devices`, `expired`, `too-new`, `busy` |
 | `POST /t/:t/wraps` | `{ wraps: [ … ] }`, at most 50, each sent by the device that made it → `{ taken, refused }` | `bad-wrap`, `wrap-refused` (every wrap was a silenced sender's, §6.4) |
 | `POST /t/:t/wraps/refuse` | `{ s, e, by, why, at, sig }` → `{ ok: true, left }`. An admin sends `{ clear: { by: <mid>, to: <mid> } }` to take a sender's wraps for that receiver again ("until the admin has looked", §6.4) | `not-found`, `busy` |
-| `GET /t/:t/joins` | → `{ joins: [ { mid, req } ] }` | — |
+| `GET /t/:t/joins` | → `{ joins: [ { mid, req, strict? } ] }` (`strict`: made with a company sign-in, for an admin to answer, §12.11) | — |
 | `POST /t/:t/joins/refuse` | admin (strict mode's Refuse): `{ did }` → `{ ok: true }`; that device id is not taken again | `not-found` |
 | `POST /t/:t/invite/prepare` | admin: `{ email }` → `{ ah, mail: true \| false }` (`mail: false`: the day's invitation emails are used up; the invitation can still be made, §11.1) | `self`, `member`, `invited`, `seats`, `over-seats`, `read-only` |
 | `POST /t/:t/invite/resend` | admin: `{ mid, email }` → `{ sent: true, left }`, or `{ sent: false, mail: 'full', left }` when the address holds too many open invitations (nothing went) | `not-found`, `mail-cap`, `expired` |
@@ -2082,9 +2085,9 @@ One per team, named by the team id. SQLite storage:
 | `msgs` | `room, seq, id, ver, mid, e, f, size, at, ct BLOB, PRIMARY KEY (room, seq)`; unique `(room, id)` | The newest version of each message |
 | `reads` | `mid, room, seq, PRIMARY KEY (mid, room)` | Read marks |
 | `files` | `fid PRIMARY KEY, room, msg, mid, size, n, have BLOB, done, at` | Uploads and files |
-| `joins` | `did PRIMARY KEY, mid, req, at, kind, mail` | Join requests that wait, with the device's kind and the joiner's address, sealed. `kv.blocked` holds the device ids the admin refused (the newest 500) |
+| `joins` | `did PRIMARY KEY, mid, req, at, kind, mail, via` | Join requests that wait, with the device's kind and the joiner's address, sealed; `via` is `sso` for one made with a company sign-in, else null (B6, §12.11). `kv.blocked` holds the device ids the admin refused (the newest 500) |
 | `mailq` | `id PRIMARY KEY, kind, to_sealed, due, tries, data` | Emails to send; the address sealed with `k_mail` |
-| `tickets` | `id PRIMARY KEY, kind, exp, used` | Socket tickets used; purchase tickets issued. A used purchase ticket's row is kept 5 days plus 48 hours (its `exp` is set 5 days past its use, and the alarm deletes a row 48 hours past its `exp`); it counts for one payment for 48 hours after its use at `/org/buy` (§12.3) |
+| `tickets` | `id PRIMARY KEY, kind, exp, used` | Socket tickets used; purchase tickets issued; tests of company sign-in (§12.11), by a hash. A used purchase ticket's row is kept 5 days plus 48 hours (its `exp` is set 5 days past its use, and the alarm deletes a row 48 hours past its `exp`); it counts for one payment for 48 hours after its use at `/org/buy` (§12.3) |
 | `events` | `id PRIMARY KEY, at` | Stripe event ids seen, kept 30 days |
 | `arch` | `k PRIMARY KEY, how, size, at` | Bookings whose copy was confirmed |
 | `num` | `kind PRIMARY KEY, n` | Quote and invoice counters |
@@ -2272,7 +2275,8 @@ as above.
 
 ### 10.10 Logs (decisions 19 and 23)
 
-- Cloudflare's own request logs stay on (`observability.enabled`), and the privacy notice says so.
+- Cloudflare's own request logs stay on (`observability.enabled`), without the part of an address after the `?`
+  (`redact_query_string`), and the privacy notice says so.
 - The organisation code logs **errors and refusals only**: one line with the route's name, the error code and the
   team id. Never a line per request, per socket frame or per chunk. Never an address, a token, a code, a ticket, a
   key, a record or a message. Socket pings never run code.
@@ -3052,6 +3056,69 @@ release one (`domain-release`).
 Adding a domain and proving one for the first time need Enterprise (its 30 days included). Keeping one proven, and
 removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
 `op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
+
+**Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). One team's
+first-link codes take at most half of the day's share for codes, so no team can use up what every team depends on.
+
+| Route | Who | What |
+|---|---|---|
+| `GET`/`POST /t/:t/sso` | an admin's device | The setup, never with its secret; saving, testing and turning it on or off, signed |
+| `POST /sso/start` | anyone | An address and a device that signs: where to go to sign in, or that the address uses a code |
+| `GET /sso/callback/:cfg` | the person's browser | The provider's answer. `cfg` names the setup, so an answer meant for another is refused before its code is sent anywhere. Answered with a page, never JSON |
+| `POST /sso/finish` | the device that started | It signs, and has its token. A person's first time also needs a code sent to their address |
+
+The three open routes are counted by requester apart from the others (`ssoLimit`), as a whole office signs in from one
+address on one morning; what does not check there counts as any open request too (`openLimit`). The part of an address
+after the `?` is left out of Cloudflare's logs (`redact_query_string`), since a callback's holds the code.
+
+Setting it up is `{ do, …, at, sig, act? }`, signed with the purpose `policy` over `{ t, sso: { do, … }, at }` (a secret
+goes into the signed text as its hash):
+
+| `do` | Needs | What |
+|---|---|---|
+| `draft { provider }` | Enterprise | Starts a draft, whose redirect address the admin gives the provider |
+| `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
+| `test { device, back, at, proof }` (a sign-in's own signature) | Enterprise | Where to go for a sign-in that lets nobody in |
+| `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
+| `off` | nothing | The live setup becomes the draft, still tested; links stay |
+| `discard`, `clear`, `unlink { mid }` | nothing | Drops the draft; drops everything but the routing number; drops one person's link |
+
+The live setup and the draft stand side by side, so a new secret or another provider is tried while people go on signing
+in. "Exactly this draft" is `setupHash`: everything that decides where people go and what is taken from there, not the
+provider's document, which is read again once a day (the last good one stays if that fails). A secret may be left out of a
+save only while provider, issuer and client id are those it was given for, so it is never sent to another issuer. The
+redirect address stays the same while a draft that has never passed a test is corrected, and for a new secret of the same
+app; any other change makes a new one. Google has one client, Vdex's own (`ORG_GOOGLE_CLIENT_ID`,
+`ORG_GOOGLE_CLIENT_SECRET`), and without it cannot be chosen. When the live setup's provider refuses Vdex's secret or does
+not answer, the admins are told at most once a day, also when it works in between; the next sign-in or test of it that
+works clears `ssoFail`. Nothing is turned off by itself. Every test is remembered by the hash of its state until it runs
+out (`tickets`, kind `ssotest`), so an answer to one that another test has replaced is never taken for a sign-in. The
+primary admin has an email when it is turned on or off: only the last word of those still waiting, and at most 3 a day
+(`ssoMailsTeamDay`), after which the last word goes the next day, so a team cannot use up the day's notices.
+
+What a team keeps: `sso` (live) and `ssoNext` (a draft) with the secret sealed, `ssoTest`, `ssoFail`, the provider's keys
+(`jwks:…`), all in `kv`; `sso_ids`, who is linked: the account's id at the provider, scrambled (`subOf`), one for an
+address and one address for it in a set of links (`linkSet`: issuer, app and connection), taken out when the person leaves;
+`ssoback`, a sign-in waiting for its device, sealed, at most 20 minutes: 5 to come back (`handbackSec`), then, for a
+person's first, 15 for the code (`linkMin`), set once and not moved by a code sent again. Turning it off keeps the setup, as
+a draft that can be turned on again; removing it deletes the setup and the links. All of it goes at once when the team ends. The
+addresses given to a provider carry the team's routing number (`rid`, 32 random hex digits), never its id; the way back
+is a `Mailbox` object named `r:` and the number.
+
+A company's token has `via: 'sso'`, the one team it is good for (`tid`) and, if the company sent one, a session length
+(`cd`). It is held to that team twice: by the Worker before any handler (`ownRoute`: a route that names no team is closed
+to it, but for `/me` and `/join`, which then tell only of that team), and by the team's object before any operation (the
+token's own team goes along as `home`, `forTeam`). A renewal keeps all three, and ends if the address is in another team
+by then. A session is the shorter of the company's and the team's (`ssoDays`).
+
+What a company's word is not enough for: each new device is still let in by an admin, so company sign-in needs the team's
+`admit` to be `strict`, and `strict` cannot be left while it is on (`sso-strict`). The rule is the request's own too: one
+made with a company's token is kept as such (`joins.via`), is shown to admins' devices only, and is never let in by `auto`,
+also once company sign-in is off or removed and the team is back to `auto`. The same device asking again with an emailed
+code is let in as any other. And the primary admin adds a device,
+and takes the team back, with an emailed code only (`sso-link`, why `primary`), since whoever runs the company's sign-in
+is not them. A sign-in with a company tells nothing of the address outside that team: an address in another team is
+refused with nothing written (`ssoIn`).
 
 ## 13. Pages and permissions (decision 4)
 

@@ -81,6 +81,12 @@ const SERVER_WORDS = {
   handover: () => 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
   'domain-held': () => 'Another team has already proven that domain.', // (B6: js/org/domains.js says more)
   'domain-proof': () => 'That domain is not proven. See Domains on the Team page.',
+  'strict-needed': () => 'This needs an admin to approve each new device. Turn on Approve each device myself first.',
+  // Company sign-in (B6): the sign-in screens and the setup card say more.
+  'sso-strict': () => 'New devices cannot be let in automatically while company sign-in is on: an admin approves each one.',
+  'sso-relink': () => 'That address is linked to another company account. An admin can unlink the old one, on the Team page.',
+  'sso-link': () => 'Company sign-in cannot be used for that. Use an emailed code.', // (first-use.js says more, by its `why`)
+  'sso-only': () => 'Your team signs in with your company. Sign in again with your company account.',
   'feeds-off': () => 'The team’s admin has turned calendar links off for the whole team.',
   'links-full': () => 'There are as many live client links as there may be. Revoke one first.', // (B5a)
   clock: () => 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',

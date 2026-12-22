@@ -16,7 +16,7 @@ import * as api from './api.js';
 import * as space from './space.js';
 import * as outbox from './outbox.js';
 import * as live from './live.js';
-import { CacheError } from './idb.js';
+import { CacheError, open as openCache } from './idb.js';
 import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
@@ -745,16 +745,26 @@ export async function bring(t) {
   if (!app || app.inert || tourActive()) return false;
   return show('team');
 }
+// A company sign-in this device started and never finished (js/org/company.js): taken up, or said once, at the next start.
+async function halfWay(t) {
+  if (!(await (await openCache()).get('meta', 'ssoGoing'))) return;
+  askedOut = true; await clear();
+  if (team !== t || (await (await import('./company.js')).unfinished(t))) return;
+  askedOut = false; if (unsigned) { askedOut = true; askOut(); }
+}
 // resume(): at a start on a device that is in a team. From the cache alone, never the network. A copy that cannot
-// be opened is said in words once the app is drawn, and Vdex starts as the person's own.
-export async function resume() {
+// be opened is said in words once the app is drawn, and Vdex starts as the person's own. `at`: what a link brought: with a
+// company sign-in coming back (`sso.…`), or one that was left half-way, its screens take the place of "Sign in again".
+export async function resume(at = '') {
   try {
     const r = await space.resume(), app = document.getElementById('app');
     // The team took longer to open than js/app.js waits, and the person is in a sheet of their own Vdex meanwhile: the
     // team is not put on show under it (what they save there would go into the team). It waits behind the switch.
     const under = !!r && !!drumOf.current() && !!app && app.inert && store.spaceShown() === r.id;
     if (under) space.show(false);
+    askedOut = /^sso\./.test(at);
     const t = await open(r);
+    if (t && !at) halfWay(t).catch(e => console.warn('org:', e));
     if (under) toast(`${name()} is open. Use the switch at the top to show it.`);
     // An admin who came back in by the recovery key and closed Vdex before the new key was set: the team takes nothing until it is.
     if (t && !goneWhy() && t.me.role === 'admin' && t.state.recovery && t.state.recovery.used) clear().then(() => import('./first-use.js')).then(m => m.newKey(t)).catch(() => {});

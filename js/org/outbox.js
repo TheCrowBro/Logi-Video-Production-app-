@@ -14,7 +14,7 @@
 //    what was queued waits.
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
-import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
+import { LIMITS, TIMES, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
 import { dayOfRoom, lockOf } from './proto.js';   // (B5b: a shoot day's room; B5d: the device lock rule)
 const isDay = room => !!dayOfRoom(room);
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
@@ -158,8 +158,12 @@ export function log(team, op, body, extra = {}) { const x = wire(team); return x
 // Nothing is signed for a team this device is out of (the history alert, removed, or the team deleted): the screens
 // offer nothing that would, and the engine refuses it too (§7.6, §11.7), with the reason the device has.
 const outError = x => new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });
+// How often an entry is built again because the head had moved: five times for what people do at the same moment, and once
+// for each scope. When a device or a member is taken out, every scope falls due at once, and the other devices change the
+// keys one after another, each change an entry of its own: what the person asked for here has to outlast all of them.
+const HEAD_TRIES = 5 + SCOPES.length;
 async function doLog(x, build) {
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < HEAD_TRIES; i++) {
     if (x.gone) throw outError(x);
     const st = x.state, plan = await build(st);
     if (!plan) return null;

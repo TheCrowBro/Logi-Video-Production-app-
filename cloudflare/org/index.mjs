@@ -22,13 +22,15 @@
 //   recovery, pack      ?from= pages a long log ({ head, log, more })
 //   room                a page is newest first
 //   end                 the code is one asked for with purpose `forget`
-import { PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
+import { ERR, PROTO_V, ORG_TERMS_VERSION, PREFIX, QUOTA, LIMITS, seatsOf } from '../../js/org/proto.js';
 import { modeOf, appsOf, ready, reply, no, Refusal, refuse, team, readTicket, stubOf } from './secrets.mjs';
-import { TABLE, match, requester, crossSite, readJson, openLimit, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
+import { TABLE, match, requester, crossSite, readJson, openLimit, ssoLimit, forTeam, ownRoute, deviceLimit, refusedLimit, countRefused, logRefusal, busyKnown, busyNoted } from './router.mjs';
 import { digestOff } from './digest.mjs';
 import { calFeed } from './feeds.mjs'; // (B4c: a calendar feed's public address)
 import { clientGet, putClinkFile } from './clinks.mjs'; // (B5a: a client link's public address, and its files' uploads)
 import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
+import { ssoStart, ssoCallback, ssoFinish } from './sso.mjs'; // (B6: company sign-in's open routes)
+import { ssoPage } from './mail.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
 import { geoOf } from './check.mjs';
@@ -124,9 +126,10 @@ const TEAM_OPS = {
   handover: { op: 'handover' }, // (B6: team.mjs)
   policy: { op: 'policy' }, // (B6, A3: policy.mjs)
   domains: { op: 'domains' }, // (B6, B1: domains.mjs)
+  sso: { op: 'sso' }, // (B6: ssosetup.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
-  const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
+  const x = forTeam(auth, params.t), head = request.headers.get('X-Org-Head');
   if (head !== null && /^\d{1,9}$/.test(head)) x.head = Number(head); // the device's own log head: the answer carries the entries since
   const rd = request.headers.get('X-Org-Reads'); if (rd !== null && /^\d{1,2}$/.test(rd)) x.reads = Number(rd); // what the device's Vdex reads: the device lock rule keeps one from before it out (B5d)
   x.geo = geoOf(request); // the request's country and region, for the weekly licence check (check.mjs)
@@ -161,7 +164,9 @@ export async function handleOrg(request, env, ctx) {
   const url = new URL(request.url), found = url.pathname === PREFIX ? null : match(url.pathname), name = found ? found.name : '', params = found ? found.params : {};
   const mode = modeOf(env), who = requester(request);
   let auth = null;
-  const refusal = (code, extra) => { logRefusal(name || 'none', code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); return no(code, extra); };
+  // (page: an address a person's browser is sent to is answered with a page. Only while organisations are off or not
+  // ready is it the same dark answer as everywhere.)
+  const refusal = (code, extra) => { logRefusal(name || 'none', code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); return name && TABLE[name].page && code !== 'not-ready' ? ssoPage(ERR[code] || 500) : no(code, extra); };
   try {
     if (name === 'status' && request.method === 'GET') {
       const m = await orgMode(env);
@@ -169,7 +174,7 @@ export async function handleOrg(request, env, ctx) {
     }
     // Stripe's events are taken in whatever ORG says, so no payment, refund or cancellation is lost while closed
     // (§10.11). S2's handler checks the signature before it calls any object; the stand-in answers not-ready.
-    const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: { ...(info.auth || {}), tid: params.t || (body && body.tid) }, b: body || {}, p: { name: hookName, auth: kind } }) };
+    const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: forTeam(info.auth, params.t || (body && body.tid)), b: body || {}, p: { name: hookName, auth: kind } }) };
     if (name === 'webhook' && request.method === 'POST') return await hooks.routes.webhook(request, env, ctx, info);
     if (mode === 'off') return no('not-ready'); // dark: not logged, nothing looked at
     // While closed, what lets people leave stays open, as the terms promise they always can (review 36): a code to
@@ -188,11 +193,14 @@ export async function handleOrg(request, env, ctx) {
     else if (name === 'cal') res = await calFeed(request, env, params, who); // (B4c: counted per feed, and per requester for addresses that are none)
     else if (name === 'client' || name === 'clientFile') res = await clientGet(request, env, params, who); // (B5a: counted per link, and per requester for proofs that open none)
     else if (route.needs === 'open') {
-      openLimit(who);
+      if (route.sso) ssoLimit(who); else openLimit(who);
       if (name === 'authStart') res = await authStart(request, env, ctx, who);
       else if (name === 'authVerify') res = await authVerify(request, env, ctx);
       else if (name === 'authRefresh') res = await authRefresh(request, env);
       else if (name === 'noInvites') res = await noInvites(request, env);
+      else if (name === 'ssoStart') res = await ssoStart(request, env, ctx, who);
+      else if (name === 'ssoCallback') res = await ssoCallback(request, env, ctx, params, who);
+      else if (name === 'ssoFinish') res = await ssoFinish(request, env, ctx, who);
       else if (name === 'digestOff') res = await digestOff(request, env); // (B1: digest.mjs)
       else res = await hooks.routes[name](request, env, ctx, info); // buy, price
     } else {
@@ -201,6 +209,7 @@ export async function handleOrg(request, env, ctx) {
       info.auth = auth;
       { const rd = request.headers.get('X-Org-Reads'); if (rd !== null && /^\d{1,2}$/.test(rd)) auth.reads = Number(rd); } // (what its Vdex reads, on every road to the team, its billing and joining too: B6, the admins gate)
       if (auth.only === 'forget' && name !== 'authForget') return refusal('banned', { contact: 'support@crowmade.app' }); // a banned person's sign-in to delete it (auth.mjs)
+      if (!ownRoute(auth, name, params)) return refusal('forbidden'); // a company's sign-in, at anything but its own team (B6; the team's object asks again: team.mjs fetch())
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);
       if (name === 'me') res = await me(request, env, ctx, auth);
@@ -220,6 +229,6 @@ export async function handleOrg(request, env, ctx) {
   } catch (e) {
     if (e instanceof Refusal) return refusal(e.code, e.extra);
     console.error('org ' + (name || 'none') + ' server ' + (params.t || '') + ' ' + String((e && e.stack) || '').split('\n').slice(1, 2).join('').trim()); // where, never what
-    return no('server');
+    return TABLE[name] && TABLE[name].page ? ssoPage(ERR.server) : no('server');
   }
 }

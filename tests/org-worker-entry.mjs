@@ -17,6 +17,16 @@
 //                      billing exists
 //   GET  /_test/bucket ?prefix=: the keys in the file bucket; POST ?key=: an object put there by hand
 //   POST /_test/token  { token } → { payload }: a token as the server reads it; { payload } → { token }: one signed with that payload
+//   POST /_test/sso    { tid, setup, meta, secret } → { rid, cfg }: a company sign-in setup put in place as the live one, as if
+//                      an admin had saved, tested and turned it on (B6). peek of a team shows what it holds of it: `sso`,
+//                      `ssoNext`, `ssoTest`, `ssoFail`, `jwks` (whose keys), `ssoMails`, `rid`, `ssoIds`, and `ssoback` without what is sealed
+//   GET  /_test/rid    ?rid=: the team a routing number names, as the Worker looks it up; POST /_test/sso { tid, rid: true } makes a team its own,
+//                      { tid, link: ah } links an address to a company account, { tid, back: [[h, exp], …] } leaves hand-backs waiting,
+//                      { tid, clear: true } takes the live setup away, as an admin's Remove does; { tid, answer: { state, path, code, iss,
+//                      error } } takes a provider's answer to its end for a test or the live setup, and lets nobody in: → { test, why,
+//                      email }; { tid, freshen: true } reads the live setup's document again if it is a day old
+//   POST /_test/ask    { tid | rid | ah, op, body }: an operation of a team's object, a routing number's or an address's, asked straight, as
+//                      only the Worker can: for the checks an object makes again after the Worker's own
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
 //   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
@@ -32,9 +42,11 @@
 // As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
 // turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, trialName, thOf, ahOf, domOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, call, team, mailbox, trialName, thOf, ahOf, domOf, trialbox, signToken, readToken, linkSet } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
+import { newCfg, sealSecret, startFlow, finishFlow } from '../cloudflare/org/oidc.mjs';
+import { teamOfRid } from '../cloudflare/org/rid.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
 testing.anyPlace = true; // the local runtime places no object in a jurisdiction: ORG_PLACE=auto is allowed here, and only here
@@ -99,8 +111,28 @@ export class Team extends RealTeam {
       const b = await request.json().catch(() => ({}));
       return json({ proven: this.provenDomains(), forEmail: (b.emails || []).map(e => this.provenFor(e)) });
     }
+    if (p === '/_sso') { // B6 B2: a live company sign-in put in place, or (`rid`) the team's routing number made
+      const b = await request.json();
+      if (b.link) { const live = this.kv('sso'); this.sql.exec('INSERT OR REPLACE INTO sso_ids VALUES (?, ?, ?, ?, ?, ?, ?)', 'k|' + b.link, live ? await linkSet(live) : 'ls', b.link, 0, 0, 'd', b.days || null); return json({ ok: true }); } // a person linked through the live setup (`days`: the length their company sent)
+      if (b.keys) { this.ssoKeys().put('jwks:' + b.keys, { keys: [] }); return json({ ok: true }); }
+      if (b.start) { const rec = this.ssoLive(); return json(await startFlow(this.env, { rid: await this.rid(true), setup: rec, meta: rec.meta, device: b.start, back: 'web', email: '', prompt: '', ...(await this.ssoAges(rec)) })); } // somebody's sign-in, no test → { url, … }
+      if (b.back) { for (const [h, exp] of b.back) this.sql.exec('INSERT INTO ssoback VALUES (?, ?, ?, ?, ?, ?, ?)', h, exp, 'test', 0, 0, null, ''); return json({ ok: true }); }
+      if (b.clear) { this.put('sso', null); return json({ ok: true }); }
+      if (b.freshen) { await this.ssoFreshen(); return json({ ok: true }); }
+      if (b.answer) {
+        const a = b.answer, { test, rec } = await this.ssoPick(a.state); let out = null, why = '';
+        try { if (!rec) why = 'off'; else out = await finishFlow(this.env, { ...a, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), once: () => true, cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d) }); } catch (e) { if (!e.why) throw e; why = e.why; }
+        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
+        return json({ test, why, email: out ? out.email : null });
+      }
+      const rid = await this.rid(true); if (b.rid) return json({ rid });
+      const cfg = b.setup.cfg || (await newCfg(b.setup.provider, b.setup.clientId)), t = Date.now() + testing.skew;
+      this.put('sso', { ...b.setup, cfg, secret: b.secret ? await sealSecret(this.env, this.tid || this.kv('tid'), b.secret) : null, meta: b.meta, metaAt: t, testedAt: t, testedBy: 'test', at: t, by: 'test', sig: 'test' });
+      return json({ rid, cfg });
+    }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
+      try { this.state.storage.sql.exec('ALTER TABLE joins DROP COLUMN via'); } catch { /* it has none */ }
       this.indexed = false;
       return json({ ok: true, tables: tables(this) });
     }
@@ -110,9 +142,9 @@ export class Team extends RealTeam {
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
       return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, writes: this.mem ? this.mem.w || 0 : 0, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
-        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
+        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), sso: kv('sso'), ssoNext: kv('ssoNext'), ssoTest: kv('ssoTest'), ssoFail: kv('ssoFail'), jwks: rows(this, "SELECT k FROM kv WHERE k LIKE 'jwks:%'").map(r => r.k), ssoMails: kv('ssoMails'), rid: kv('rid'), ssoIds: t.includes('sso_ids') ? rows(this, 'SELECT * FROM sso_ids') : [], ssoback: t.includes('ssoback') ? rows(this, 'SELECT h, exp, stage, tries, sends, done FROM ssoback') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
-        files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });
+        files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT * FROM joins').map(({ did, mid, kind, via }) => ({ did, mid, kind, ...(via ? { via } : {}) })) : [] });
     }
     return super.fetch(request);
   }
@@ -158,6 +190,9 @@ async function test(url, request, env) {
     const b = await request.json().catch(() => ({}));
     return json(typeof b.token === 'string' ? { payload: await readToken(env, b.token) } : { token: await signToken(env, b.payload || {}) });
   }
+  if (p === '/_test/sso') { const b = await request.json(); return stubOf(env, 'TEAM', b.tid).fetch('https://object/_sso', { method: 'POST', body: JSON.stringify(b) }); }
+  if (p === '/_test/ask') { const b = await request.json(), r = b.tid ? await team(env, b.tid, b.op, b.body || {}) : b.rid ? await call(env, 'MAILBOX', 'r:' + b.rid, b.op, b.body || {}) : await mailbox(env, b.ah, b.op, b.body || {}); return json(r.body, r.status); }
+  if (p === '/_test/rid') return json({ tid: await teamOfRid(env, q.get('rid') || '') }); // GET ?rid=: the team a routing number names, as the Worker looks it up (B6)
   if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
   if (p === '/_test/hooks') {
     const b = await request.json();

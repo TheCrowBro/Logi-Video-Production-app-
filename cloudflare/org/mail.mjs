@@ -28,6 +28,12 @@ export async function send(env, { to, subject, text, html, key, headers }) {
 
 const WHAT = { start: 'start a team on Vdex', join: 'sign in to your team on Vdex', recover: 'sign in to your team on Vdex', forget: 'confirm a deletion in Vdex' };
 export function codeMail(code, purpose) {
+  // A first company sign-in (B6: sso.mjs): the code links the person's company account to their place in the team, so
+  // whoever gives it away gives that place away; the words say so.
+  if (purpose === 'link') {
+    const what = 'Type this code in Vdex to link your company account to your place in the team.', life = `Type it within ${LIMITS.codeMinutes} minutes of signing in with your company. If you did not just sign in to Vdex with your company, do not give this code to anyone, and tell your admin.`;
+    return { subject: `Your Vdex code: ${code}`, text: `${code}\n\n${what} ${life}\n`, html: `<p style="font:28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;font-weight:700">${code}</p><p>${what} ${life}</p>` };
+  }
   const what = WHAT[purpose] || WHAT.join, life = `It works for ${LIMITS.codeMinutes} minutes. If you did not ask for it, ignore this email: nobody can do anything without this code.`;
   return {
     subject: `${code} is your Vdex code`,
@@ -45,6 +51,23 @@ export function domainMail(code, domain) {
     text: `${what} ${code}\n\n${life}\n`,
     html: `<p>${esc(what)}</p><p style="font:28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;font-weight:700">${code}</p><p>${esc(life)}</p>`,
   };
+}
+// To the primary admin, about the team's company sign-in (B6: ssosetup.mjs). `provider`: the setup's kind; `domains`: the
+// team's proven domains, plain names the server checked; `why`: for sso-failing, `client-refused` or `unreachable`. No
+// name of a team or a person, nothing an admin typed.
+export const SSO_MAILS = ['sso-on', 'sso-off', 'sso-failing'];
+const PROVIDER = { okta: 'Okta', entra: 'Microsoft Entra ID', google: 'Google Workspace' };
+const listed = names => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
+export function ssoMail(kind, { provider, domains, why } = {}) {
+  if (!SSO_MAILS.includes(kind)) return null;
+  const known = Object.prototype.hasOwnProperty.call(PROVIDER, provider) ? PROVIDER[provider] : '', own = known || 'Your company\u2019s sign-in service', at = Array.isArray(domains) && domains.length ? `people at ${listed(domains)}` : 'your team';
+  const meanwhile = 'Until then people can sign in with an emailed code.';
+  const [subject, words] = kind === 'sso-on' ? ['Company sign-in is on for your team', `${known || 'Company'} sign-in was turned on for ${at}. Nobody was signed out. If no admin of your team did this, open Vdex, Team page, and turn it off.`]
+    : kind === 'sso-off' ? ['Company sign-in is off for your team', `${at[0].toUpperCase() + at.slice(1)} ${domains && domains.length ? 'sign' : 'signs'} in with emailed codes again. Nobody was signed out.`]
+      : ['Your company sign-in has stopped working', why === 'unreachable' ? `Vdex cannot reach ${known || 'your company\u2019s sign-in service'}. ${meanwhile}`
+        : provider === 'google' ? `Google no longer accepts Vdex. This is for us to put right: there is nothing to change in your team. ${meanwhile}` // (Google's client is Vdex's own)
+          : `${own} no longer accepts Vdex\u2019s client secret. It may have run out. Put in a new one: Team page, Company sign-in. ${meanwhile}`];
+  return { subject, text: words + '\n', html: `<p>${esc(words)}</p>` };
 }
 const dateOf = t => new Date(t).toISOString().slice(0, 10);
 // An invitation names the admin's verified sign-in address and nothing else about the team: no team name and no
@@ -75,3 +98,6 @@ export function plainPage(status, title, body) {
     status, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'Referrer-Policy': 'no-referrer', 'X-Robots-Tag': 'noindex', 'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'" },
   });
 }
+// Where a person's browser lands when a company sign-in cannot be told which device it is for (B6): the only page of it
+// that the server draws itself. Everything else goes back to Vdex.
+export const ssoPage = status => plainPage(status, 'Sign-in not finished', '<h1>Sign-in not finished</h1><p>This sign-in has expired or was not started by Vdex. Go back to Vdex and try again. You can close this page.</p>');

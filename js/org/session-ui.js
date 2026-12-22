@@ -7,7 +7,7 @@
 // the shell's own "Sign in again" takes over (js/org/shell.js), which keeps the team's copy and what waits to be sent.
 // Loaded by the Team page (the admin's card) and by the shell once a team opens (watch()).
 import { h, sheet, toast, announce } from '../util.js';
-import { SESSION, TIMES, sessionDays } from './proto.js';
+import { SESSION, TIMES, sessionDays, noticeMs } from './proto.js';
 import { verify } from './keys.js';
 import { seal } from './act.js';
 import * as api from './api.js';
@@ -64,12 +64,11 @@ export function card(el, team) {
   return () => { on = false; };
 }
 
-// The notice: how long before the end it is said, and its words (or '' while it is not due, or for a session from
+// The notice: its words, said noticeMs() (proto.js) before the end (or '' while it is not due, or for a session from
 // before B6, whose end the token alone says).
-export const noticeBefore = days => (days === 1 ? 2 * HOUR : 24 * HOUR);
 export function noticeText(s, t = Date.now()) {
   const end = api.sessionEnd(s); if (!end) return '';
-  const left = end - t; if (left <= 0 || left > noticeBefore(s.days)) return '';
+  const left = end - t; if (left <= 0 || left > noticeMs(s.days)) return '';
   return s.days === 1 ? 'Vdex will ask you to sign in again within two hours.' : 'Vdex will ask you to sign in again tomorrow.';
 }
 // watch(team, signInAgain) → stop(): looks every few minutes while the team is open, and says the notice once for each

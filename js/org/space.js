@@ -769,7 +769,7 @@ async function begin(t) {
   team = t;
   await mark(true);
   x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
-    live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
+    live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req, strict: f.strict }])).catch(oops)),
     live.on('handover', f => { if (f.mid === x.mid()) handoverCheck(t, true); }),   // (B6: the primary admin asks this member to take over: the notice, as handoverCheck makes it)
     live.on('hello', f => { if (f.billing) x.run(() => x.sync.billing(f.billing)).catch(oops); }),
     live.on('bill', f => { if (f.billing) x.run(() => x.sync.billing(f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),

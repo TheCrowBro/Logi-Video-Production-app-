@@ -10,7 +10,7 @@
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { PAGES, ROOT_FILES, DIRS as WEB_DIRS, WORKER_ROUTES } from './site-files.mjs';
+import { PAGES, HELD, ROOT_FILES, DIRS as WEB_DIRS, WORKER_ROUTES } from './site-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const [dest, flag] = process.argv.slice(2);
@@ -19,9 +19,13 @@ const out = path.resolve(root, dest);
 if (out === root || !out.startsWith(root + path.sep)) { console.error('The folder must be inside the repository, and not the repository itself'); process.exit(2); }
 const FILES = [...PAGES, ...ROOT_FILES, 'sw.js'];
 const DIRS = [...WEB_DIRS, '.well-known'];
-// A page at the top of the repository that is not in tools/site-files.mjs would silently never be published.
-const unlisted = readdirSync(root).filter(f => f.endsWith('.html') && !PAGES.includes(f));
-if (unlisted.length) { console.error('Pages not in tools/site-files.mjs (add them to PAGES): ' + unlisted.join(', ')); process.exit(1); }
+// A page at the top of the repository that is not in tools/site-files.mjs would silently never be published. One that is
+// not to be published yet is named in HELD there, which must be true of the tree: it exists, and PAGES does not name it.
+const unlisted = readdirSync(root).filter(f => f.endsWith('.html') && !PAGES.includes(f) && !HELD.includes(f));
+if (unlisted.length) { console.error('Pages not in tools/site-files.mjs (add them to PAGES, or to HELD while they are not to be published): ' + unlisted.join(', ')); process.exit(1); }
+const both = HELD.filter(f => PAGES.includes(f)), gone = HELD.filter(f => !existsSync(path.join(root, f)));
+if (both.length) { console.error('Pages both held and published: ' + both.join(', ')); process.exit(1); }
+if (gone.length) { console.error('Held pages that do not exist: ' + gone.join(', ')); process.exit(1); }
 
 rmSync(out, { recursive: true, force: true });
 mkdirSync(out, { recursive: true });
@@ -36,7 +40,7 @@ const listOf = name => { const m = sw.match(new RegExp(`const ${name} = \\[([\\s
 const shell = listOf('SHELL'), orgShell = listOf('ORG_SHELL');
 const missing = [...shell, ...orgShell].filter(f => !existsSync(path.join(out, f)));
 if (missing.length) { console.error('The offline file list names files that are not published: ' + missing.join(', ')); process.exit(1); }
-const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html|org-subprocessors\.html)$)/.test(p); // as tools/stamp-build.mjs sorts them
+const isOrg = p => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(p); // as tools/stamp-build.mjs sorts them
 const misplaced = [...shell.filter(isOrg), ...orgShell.filter(f => !isOrg(f) || shell.includes(f))];
 if (misplaced.length) { console.error('Files on the wrong offline list (organisation files belong in ORG_SHELL, and nothing else does): ' + misplaced.join(', ')); process.exit(1); }
 // Every local file a page or the manifest points at must be published too.

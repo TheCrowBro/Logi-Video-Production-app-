@@ -13,7 +13,7 @@
 // Each is 32 random bytes or more, base64. Their values are written nowhere in the repository; the tests make their
 // own at run time. None of the five keys leaves this module.
 import { ERR, LIMITS, PLACES } from '../../js/org/proto.js';
-import { b64u, canon, utf8 } from '../../js/org/keys.js';
+import { b64u, canon, utf8, sha256 } from '../../js/org/keys.js';
 
 /* ------------------------------------------- settings, clock, limits ------------------------------------------- */
 // The one seam the tests reach through (tests/org-worker-entry.mjs, and nothing else, writes to it): a clock that can
@@ -142,6 +142,11 @@ export function trialName(email) {
 export async function thOf(env, email) { return b64u.enc(await mac((await keys(env)).addr, 'trial|' + trialName(email))).slice(0, 22); }
 // A company's email domain, as its lock's Mailbox is named (B6: domainlock.mjs): scrambled, like an address.
 export async function domOf(env, domain) { return b64u.enc(await mac((await keys(env)).addr, 'dom|' + String(domain).toLowerCase())).slice(0, 22); }
+// A person's account at their company's provider (B6: company sign-in), scrambled: the provider's own id for them is kept
+// nowhere. It is one for the issuer and the app: a provider may give the same person another id in another app.
+export async function subOf(env, iss, clientId, sub) { return b64u.enc(await mac((await keys(env)).addr, 'sub|' + iss + '|' + clientId + '|' + sub)).slice(0, 22); }
+// The set of links a setup's sign-ins belong to: another issuer, app or connection is another set, which starts empty.
+export async function linkSet(setup) { return b64u.enc(await sha256(utf8(canon([setup.issuer, setup.clientId, setup.connection || ''])))).slice(0, 22); }
 // A requester, as the Meter and the Mailboxes know it: never the internet address itself. `salt` is the day (most
 // counts) or a 30-day window (trial starts).
 export async function tagOf(env, who, salt) { return b64u.enc(await mac((await keys(env)).addr, 'req|' + salt + '|' + who)).slice(0, 16); }
