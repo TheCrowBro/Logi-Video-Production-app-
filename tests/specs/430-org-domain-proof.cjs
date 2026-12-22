@@ -286,7 +286,8 @@ function resolver() {
     D.none('due1.example'); await go(2 * NEAR); await tick(lee); a = await get(lee, 'due1.example');
     await go(13 * DAY + HOUR); await quiet(lee); await toward(a.lapse); r = await quiet(lee);
     ok('a missing record: the alarm is set for the day it lapses', a.failing > 0 && r > 0 && r <= NEAR, [a, r]);
-    await mailProve(mia, 'due3.example'); await quiet(mia); m = await get(mia, 'due3.example');
+    // (renewed a day later: the activity log lets the first proof's entry go a year on, which would be the very time of its end)
+    await mailProve(mia, 'due3.example'); await go(DAY); await mailProve(mia, 'due3.example'); await quiet(mia); m = await get(mia, 'due3.example');
     await toward(m.until - 30 * DAY); r = await quiet(mia);
     ok('a mailed proof: for the warning 30 days before its end', r > 0 && r <= NEAR, String(r));
     await toward(m.until); await quiet(mia); r = await quiet(mia); const ends = await get(mia, 'due3.example');
