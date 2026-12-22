@@ -1,18 +1,274 @@
 // Vdex for Organisations, the server: setting up a team's company sign-in (B6; docs/organisations-design.md §12.11): what
 // an admin saves, tests and turns on. The sign-in itself is sso.mjs, the protocol oidc.mjs. Team kv:
 //   sso, ssoNext  the setup that is live, and the draft beside it: { provider, issuer, clientId, tenant?, hd?, org?,
-//                 connection?, auth?, cfg, secret (sealed), meta, metaAt, secretEnds?, testedAt, testedBy, at, by, sig }
-//   ssoTest       the last test of either, by the hash of its state     ssoFail  why the live one stopped working
+//                 connection?, auth?, cfg, secret (sealed), meta, metaAt, secretEnds?, testedAt, testedBy, at, by, sig,
+//                 used? }. Before the first save a draft is { provider, cfg, at, by, sig }: its redirect address is wanted
+//                 while the provider's own app is being made. `at`, `by`, `sig`: the last signed act on it. `used`: a test
+//                 with its `cfg` has passed once
+//   ssoTest       the last test of either: { s (the hash of its state), slot, v (setupHash of what was tested), mid, did,
+//                 exp, at?, email? (sealed), days?, why? }. It passed if it has `at` and no `why`
+//   ssoFail       why the live one stopped working: { at (since when), why, told (the day the admins were last told) }
 //   jwks:<…>      its provider's public keys, as oidc.mjs keeps them
 //
-// Not built yet: the route answers `not-ready`. These are methods of the Team object (team.mjs adds them to its prototype).
-import { refuse } from './secrets.mjs';
+// Two slots, so that a new secret or another provider is tried while people go on signing in with the live setup. What
+// waits on the provider is done outside the team's queue, and its result is written inside it after everything has been
+// checked again. Making, saving, testing and turning on need Enterprise; signing in, turning off, removing and unlinking
+// do not (B6, A4).
+//
+// For sso.mjs (methods of the Team object, team.mjs adds them to its prototype):
+//   ssoLive()                 the setup that signs people in now, or null
+//   ssoSecret(rec)            the client secret of a setup, opened
+//   ssoAges(rec)              → { maxAge, oldest } in seconds, for startFlow()
+//   ssoPick(state)            the setup an answer is for: { test, slot, rec }; `rec` null: it is there no longer
+//   ssoTested(state, result)  a test's answer: { email, days } or { why } → '' or why it does not count
+//   ssoBroken(rec, why), ssoWorks(rec)   the live setup's provider refused Vdex or could not be reached; and answered well
+//   ssoKeys()                 the `cache` of finishFlow()       ssoFreshen()  its addresses read again once a day
+import { SESSION, FRAMES, TIMES } from '../../js/org/proto.js';
+import { b64u, canon, sha256, utf8, verify as verifySig } from '../../js/org/keys.js';
+import { now, DAY, conf, dayOf, limit, refuse, linkSet, sealText, openText } from './secrets.mjs';
+import { cleanSetup, discover, newCfg, redirectUri, sealSecret, openSecret, secretOk, startFlow, jwksKey, SsoError } from './oidc.mjs';
+import { hooks } from './index.mjs';
+
+const TESTED_FOR = DAY, META_FOR = DAY; // a test counts for turning on this long; the provider's document is read again after this long
+const SIG = /^[A-Za-z0-9_-]{86}$/;
+const isInt = v => Number.isSafeInteger(v), isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+const hash = async text => b64u.enc(await sha256(utf8(text)));
+const pick = (o, names) => Object.fromEntries(names.filter(k => o[k] !== undefined && o[k] !== null).map(k => [k, o[k]]));
+
+// What a setup is, for "was exactly this tested?": everything that decides where a person is sent and what is taken from
+// there. Not its provider's document, which is read again each day, nor the marks of the test and the admin.
+const IS = ['provider', 'issuer', 'clientId', 'tenant', 'hd', 'org', 'connection', 'auth', 'cfg', 'secret'];
+export const setupHash = async rec => (await hash(canon(pick(rec, IS)))).slice(0, 22);
+// Vdex's own client at a provider that has one for all teams, from the Worker's settings, or null. Never kept in a setup,
+// nor taken from what an admin typed.
+export function vdexClient(env, provider) {
+  if (provider !== 'google') return null;
+  const clientId = String(conf(env, 'ORG_GOOGLE_CLIENT_ID') || '').trim(), secret = String(conf(env, 'ORG_GOOGLE_CLIENT_SECRET') || '').trim();
+  return clientId && secretOk(secret) ? { clientId, secret } : null;
+}
+// "Sign in again" and "another account", as each provider understands them (oidc.mjs startFlow `prompt`). Google never
+// signs a person in again when asked; its list of accounts is the nearest it has.
+export const promptOf = (provider, again) => (again === 'fresh' ? (provider === 'google' ? 'select_account' : 'login') : again === 'other' ? (provider === 'google' || provider === 'entra' ? 'select_account' : 'login') : '');
+const same = (a, b) => !!a && !!b && a.provider === b.provider && a.issuer === b.issuer && a.clientId === b.clientId;
+// What each `do` carries beside at, sig and act; and what a saved setup may say, by its provider.
+const DO = { draft: ['provider'], save: ['issuer', 'clientId', 'secret', 'tenant', 'hd', 'auth', 'secretEnds'], on: [], off: [], discard: [], clear: [], unlink: ['mid'] };
+const SAYS = { okta: ['issuer', 'clientId', 'auth'], oidc: ['issuer', 'clientId', 'auth'], entra: ['tenant', 'clientId', 'auth'], google: ['hd'] };
+const no = why => refuse('bad-request', { why });
 
 export const ssoSetupOps = {
-  // GET, POST /t/:t/sso, an admin's device.
-  async op_sso(b, x) { this.count(this.admin(x)); refuse('not-ready'); },
-  // The setup that signs people in now, or null: none, or one Vdex's own client at that provider is not there for.
-  ssoLive() { return null; },
+  // GET  /t/:t/sso, an admin's device → { ent, strict, domains, google, live, next, test, fail, links }, never a secret.
+  // POST { do, …, at, sig, act? } (above), signed by the admin's device with the purpose `policy` over
+  //      { t, sso: { do, …, secret: its hash }, at }; { do: 'test', device, back, at, proof, email?, again?, live? } is not:
+  //      its `proof` is a sign-in's (sso.mjs), and it answers { url, host }. Every other answers as GET does.
+  // Refusals: `enterprise`, `strict-needed`, `domain-proof` (none stands), `not-ready` (Vdex has no client at that
+  // provider), `conflict` (changed meanwhile), and `bad-request` with `why`: one of oidc.mjs WHY, `secret` (it must be
+  // typed), `provider`, `test` (not tested, or too long ago, or changed since).
+  async op_sso(b, x) {
+    const me = this.count(this.admin(x)); if (b.do === undefined) return this.ssoPub();
+    this.notEnding();
+    if (b.do === 'test') return this.serial(() => this.ssoTry(b, this.admin(x)));
+    if (typeof b.do !== 'string' || !own(DO, b.do) || Object.keys(b).some(k => !['do', 'at', 'sig', 'act', ...DO[b.do]].includes(k)) || DO[b.do].some(k => b[k] !== undefined && typeof b[k] !== (k === 'secretEnds' ? 'number' : 'string'))) refuse('bad-request');
+    await this.ssoSigned(b, me);
+    if (b.do === 'save') await this.ssoSave(b, x);
+    else await this.serial(async () => {
+      const still = this.ssoStill(b, x);
+      await this['sso_' + b.do](b, still);
+      if (this.actTake) this.actTake(b.act, null, still.did);
+    });
+    return this.ssoPub();
+  },
+  // The device's word: its own, for this team and now.
+  async ssoSigned(b, me) {
+    if (!isInt(b.at) || typeof b.sig !== 'string' || !SIG.test(b.sig)) refuse('bad-request');
+    const said = pick(b, ['do', ...DO[b.do]]); if (said.secret !== undefined) said.secret = await hash(said.secret);
+    if (!(await verifySig(me.sign, 'policy', { t: this.tid, sso: said, at: b.at }, b.sig))) refuse('forbidden');
+    if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
+  },
+  // Asked in the queue, just before anything is written: still an admin's device, of a team that goes on, and a word
+  // later than the last one kept.
+  ssoStill(b, x) {
+    const me = this.admin(x); this.notEnding();
+    for (const slot of ['sso', 'ssoNext']) { const r = this.kv(slot); if (r && !(b.at > r.at)) refuse('replay'); }
+    return me;
+  },
+  ssoEnt() { if (!hooks.isEnterprise(this.face())) refuse('enterprise'); },
+  // What company sign-in rests on: each new device let in by an admin, and a domain the team has proven (for Google, the
+  // very one its setup names).
+  ssoMay(hd) {
+    if (this.log().admit !== 'strict') refuse('strict-needed');
+    if (!this.provenDomains().length || (hd && !this.ssoProven(hd))) refuse('domain-proof');
+  },
+  ssoProven(domain) { return this.provenDomains().some(d => d.domain === domain); },
+  ssoNames() { return this.provenDomains().map(d => d.domain); },
+  ssoDrop(slot) { this.put(slot, null); const t = this.kv('ssoTest'); if (t && t.slot === slot) this.put('ssoTest', null); },
+
+  /* --------------------------------------------- what an admin does --------------------------------------------- */
+  // A provider is chosen: the draft has its redirect address from now on. The same one again changes nothing.
+  async sso_draft(b, me) {
+    this.ssoEnt();
+    if (!own(SAYS, b.provider)) no('provider');
+    const client = vdexClient(this.env, b.provider); if (b.provider === 'google' && !client) refuse('not-ready');
+    await this.rid(true); // (the state of every sign-in names the team by it)
+    const n = this.kv('ssoNext'); if (n && n.provider === b.provider) return;
+    this.ssoDrop('ssoNext');
+    this.put('ssoNext', { provider: b.provider, cfg: await newCfg(b.provider, client ? client.clientId : ''), at: b.at, by: me.did, sig: b.sig });
+  },
+  // A redirect address stands for one app at one provider: once a sign-in through it has worked it is never given to
+  // another. Until then a typing mistake put right keeps the address the admin has already pasted there.
+  async ssoCfg(rec, n, live) {
+    if (rec.provider === 'google') return newCfg('google', rec.clientId);
+    if (same(rec, live)) return live.cfg;
+    if (n && n.provider === rec.provider && !(live && live.cfg === n.cfg) && (!n.used || same(rec, n))) return n.cfg;
+    return newCfg(rec.provider);
+  },
+  async ssoSave(b, x) {
+    const slots = () => [this.kv('ssoNext'), this.kv('sso')], print = l => JSON.stringify(l.map(r => (r ? [r.at, r.cfg] : null)));
+    const [n, live] = slots(), base = n || live, seen = print([n, live]);
+    this.ssoEnt(); if (!base) refuse('not-found');
+    const p = base.provider, client = vdexClient(this.env, p);
+    if (!own(SAYS, p)) no('provider');
+    if (p === 'google' && !client) refuse('not-ready');
+    if (b.secret !== undefined && (p === 'google' || !secretOk(b.secret))) no('secret');
+    if (['issuer', 'clientId', 'tenant', 'hd', 'auth'].some(k => b[k] !== undefined && !SAYS[p].includes(k))) no(b.clientId !== undefined && p === 'google' ? 'client' : 'setup');
+    if (b.secretEnds !== undefined && !(isInt(b.secretEnds) && b.secretEnds > 0 && b.secretEnds < now() + 20 * 365 * DAY)) no('setup');
+    this.ssoMay();
+    let rec, meta, t;
+    try {
+      rec = await cleanSetup({ provider: p, ...pick(b, SAYS[p]), ...(client ? { clientId: client.clientId } : {}) }, { isProvenDomain: d => this.ssoProven(d) });
+      // A secret is kept without being typed again only for the very app it was made for: never sent to another issuer.
+      const from = b.secret === undefined && !client ? [n, live].find(r => r && r.secret && same(rec, r)) : null;
+      if (b.secret === undefined && !client && !from) no('secret');
+      rec.secret = client ? null : from ? from.secret : await sealSecret(this.env, this.tid, b.secret);
+      if (b.secretEnds !== undefined) rec.secretEnds = b.secretEnds; else if (from && from.secretEnds) rec.secretEnds = from.secretEnds;
+      const every = limit('ssoAskMs', 2000); t = now(); // each save asks an address an admin typed: not a stream of them
+      if (this.ssoAsked !== undefined && t >= this.ssoAsked && t - this.ssoAsked < every) refuse('busy', { retry: every - (t - this.ssoAsked) });
+      this.ssoAsked = t;
+      meta = await discover(rec);
+    } catch (e) { if (e instanceof SsoError) no(e.why); throw e; }
+    await this.serial(async () => {
+      const me = this.ssoStill(b, x); this.ssoEnt(); this.ssoMay(rec.hd);
+      const [n2, live2] = slots(); if (print([n2, live2]) !== seen) refuse('conflict');
+      const cfg = await this.ssoCfg(rec, n2, live2), used = [n2, live2].some(r => r && r.used && r.cfg === cfg);
+      await this.rid(true);
+      this.ssoDrop('ssoNext');
+      this.put('ssoNext', { ...rec, cfg, meta, metaAt: t, ...(used ? { used: 1 } : {}), at: b.at, by: me.did, sig: b.sig });
+      if (this.actTake) this.actTake(b.act, null, me.did);
+    });
+  },
+  // A sign-in that lets nobody in: it shows that the setup works, and who it says somebody is.
+  async ssoTry(b, me) {
+    this.ssoEnt(); this.notEnding();
+    if (Object.keys(b).some(k => !['do', 'device', 'back', 'at', 'proof', 'email', 'again', 'live'].includes(k)) || !isObj(b.device) || !isInt(b.at) || typeof b.proof !== 'string' || !SIG.test(b.proof) || !['web', 'android'].includes(b.back)
+      || (b.email !== undefined && (typeof b.email !== 'string' || !/^[\x21-\x7e]{3,254}$/.test(b.email))) || ![undefined, '', 'fresh', 'other'].includes(b.again)) refuse('bad-request');
+    const at = me.st.members[me.mid].devices[me.did], d = { did: me.did, sign: at.sign, dh: at.dh, kind: b.device.kind }, email = b.email || '', again = b.again || '';
+    if (b.device.did !== d.did || b.device.sign !== d.sign || b.device.dh !== d.dh) refuse('forbidden');
+    if (!(await verifySig(d.sign, 'sso', { email, did: d.did, at: b.at, back: b.back, kind: d.kind, again }, b.proof))) refuse('forbidden');
+    if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
+    const slot = b.live !== true && (this.kv('ssoNext') || {}).meta ? 'ssoNext' : 'sso', rec = this.kv(slot);
+    if (!rec || !rec.meta) refuse('not-found');
+    if (rec.provider === 'google' && !vdexClient(this.env, 'google')) refuse('not-ready');
+    let flow; try { flow = await startFlow(this.env, { rid: await this.rid(true), setup: rec, meta: rec.meta, device: d, back: b.back, email, prompt: promptOf(rec.provider, again), ...(await this.ssoAges(rec)) }); } catch (e) { if (e instanceof SsoError) refuse('bad-request', { why: e.why }); throw e; }
+    this.put('ssoTest', { s: await hash(flow.state), slot, v: await setupHash(rec), mid: me.mid, did: me.did, exp: flow.exp });
+    if (slot === 'sso') this.state.waitUntil(this.ssoFreshen());
+    return { url: flow.url, host: new URL(flow.url).host };
+  },
+  async sso_on(b, me) {
+    const n = this.kv('ssoNext'), t = now(); this.ssoEnt(); if (!n || !n.meta) refuse('not-found');
+    this.ssoMay(n.hd);
+    if (n.provider === 'google' && !vdexClient(this.env, 'google')) refuse('not-ready');
+    if (!n.testedAt || t - n.testedAt > TESTED_FOR) no('test');
+    const ls = await linkSet(n), keys = await jwksKey(n.issuer), test = this.kv('ssoTest'); // (from here nothing waits until all of it is written)
+    this.put('sso', { ...n, at: b.at, by: me.did, sig: b.sig }); this.put('ssoNext', null); this.put('ssoFail', null);
+    if (test) { if (test.slot === 'ssoNext') this.put('ssoTest', { ...test, slot: 'sso' }); else this.put('ssoTest', null); }
+    this.sql.exec('DELETE FROM sso_ids WHERE ls != ?', ls); this.sql.exec("DELETE FROM kv WHERE k LIKE 'jwks:%' AND k != ?", keys); // (another provider's, or another app's: everybody links again)
+    await this.mailAdmin('sso-on', { provider: n.provider, domains: this.ssoNames() });
+  },
+  // Off, and ready to be turned on again: it takes the draft's place, still tested.
+  async sso_off(b, me) {
+    const live = this.kv('sso'); if (!live) return;
+    this.ssoDrop('ssoNext'); this.put('ssoNext', { ...live, at: b.at, by: me.did, sig: b.sig }); this.put('sso', null); this.put('ssoFail', null);
+    const test = this.kv('ssoTest'); if (test) this.put('ssoTest', { ...test, slot: 'ssoNext' });
+    await this.mailAdmin('sso-off', { provider: live.provider, domains: this.ssoNames() });
+  },
+  sso_discard() { this.ssoDrop('ssoNext'); if (!this.kv('sso')) this.sql.exec("DELETE FROM kv WHERE k LIKE 'jwks:%'"); },
+  // Everything of it, but the routing number (the staff list's address uses it too).
+  async sso_clear() {
+    const live = this.kv('sso'), mails = this.kv('ssoMails'); this.ssoForget(); this.put('ssoMails', mails); // (the day's count of codes stands)
+    this.sql.exec('DELETE FROM sso_ids'); this.sql.exec('DELETE FROM ssoback');
+    if (live) await this.mailAdmin('sso-off', { provider: live.provider, domains: this.ssoNames() });
+  },
+  sso_unlink(b, me) { const m = own(me.st.members, b.mid || '') ? me.st.members[b.mid] : null; if (!m) refuse('not-found'); this.ssoUnlink(m.ah); },
+
+  // What an admin's device sees.
+  async ssoPub() {
+    const st = this.log(), t = this.kv('ssoTest'), f = this.kv('ssoFail'), mids = new Map(Object.keys(st.members).filter(m => st.members[m].state !== 'gone').map(m => [st.members[m].ah, m]));
+    const seen = r => (r ? { ...pick(r, ['provider', 'issuer', 'clientId', 'tenant', 'hd', 'auth', 'secretEnds', 'testedAt', 'testedBy', 'at', 'by', 'sig']), redirect: redirectUri(r.cfg), secret: !!r.secret, saved: !!r.meta } : null);
+    const links = this.all('SELECT ah, MIN(at) AS at, MAX(seen) AS seen, days FROM sso_ids GROUP BY ah').filter(r => mids.has(r.ah)).map(r => ({ mid: mids.get(r.ah), at: r.at, seen: r.seen, days: r.days }));
+    const test = t ? { live: t.slot === 'sso', by: t.did, exp: t.exp, ...pick(t, ['at', 'days', 'why']), ...(t.email ? { email: await openText(this.env, t.email) } : {}) } : null;
+    return { ent: !!hooks.isEnterprise(this.face()), strict: st.admit === 'strict', domains: this.ssoNames(), google: !!vdexClient(this.env, 'google'), live: seen(this.kv('sso')), next: seen(this.kv('ssoNext')), test, fail: f ? { at: f.at, why: f.why } : null, links };
+  },
+
+  /* ----------------------------------------------- for the sign-in ----------------------------------------------- */
+  // The setup that signs people in now, or null: none, or one Vdex's own client at that provider is not there for. It
+  // says nothing of the domains, which are asked beside it.
+  ssoLive() {
+    const r = this.exists() ? this.kv('sso') : null; if (!r) return null;
+    if (r.provider === 'google') { const c = vdexClient(this.env, 'google'); if (!c || c.clientId !== r.clientId) return null; }
+    return r;
+  },
+  async ssoSecret(rec) { const c = vdexClient(this.env, rec.provider); return c ? c.secret : rec.secret ? openSecret(this.env, this.tid, rec.secret) : null; },
+  // How lately a person is asked to have signed in at their company: half the shortest session in play (the team's, and
+  // every one the company sent with a link of this set), so that signing in again always moves the session on, and the
+  // address says nothing of one person. What is taken is longer (`oldest`): sso.mjs judges it by the person's own.
+  async ssoAges(rec) {
+    const least = (this.one('SELECT MIN(days) AS d FROM sso_ids WHERE ls = ?', await linkSet(rec)) || {}).d;
+    return { maxAge: Math.floor(Math.min(this.sessionDays(), isInt(least) && least > 0 ? least : Infinity) * 43200), oldest: SESSION.claimMax * 86400 };
+  },
+  // Found by the state itself and not by the address it came to, which a draft with a new secret shares with the live one.
+  async ssoPick(state) {
+    const s = await hash(String(state)), t = this.exists() ? this.kv('ssoTest') : null;
+    if (!t || t.s !== s) return { test: false, slot: 'sso', rec: this.ssoLive() };
+    const rec = this.kv(t.slot); return { test: true, slot: t.slot, rec: rec && rec.meta && (await setupHash(rec)) === t.v ? rec : null };
+  },
+  // A test writes this and nothing else: no session, no link, nothing in any Mailbox. It counts only for what was tested.
+  async ssoTested(state, { email = '', days = null, why = '' } = {}) {
+    const s = await hash(String(state)), sealed = !why && email ? await sealText(this.env, email) : '';
+    return this.serial(async () => {
+      const st = this.log(), t = st && !st.ended && !this.kv('going') ? this.kv('ssoTest') : null; if (!t || t.s !== s) return 'off';
+      if (t.at) return t.why || ''; // (its answer is in: the same one brought again changes nothing)
+      const at = now(), rec = this.kv(t.slot), fits = !!rec && (await setupHash(rec)) === t.v, bad = why || (fits ? '' : 'off');
+      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp']), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}) }) });
+      if (!bad) this.put(t.slot, { ...rec, testedAt: at, testedBy: t.did, used: 1 });
+      return bad;
+    });
+  },
+  // Only what an admin can put right, and only of the live setup: `client-refused` and `unreachable`. The admins' open
+  // Vdex and the activity log are told, and the primary admin gets an email, at most once a day. Nothing is turned off.
+  async ssoBroken(rec, why) {
+    if (why !== 'client-refused' && why !== 'unreachable') return;
+    const v = await setupHash(rec);
+    await this.serial(async () => {
+      const live = this.ssoLive(); if (!live || this.kv('going') || (await setupHash(live)) !== v) return;
+      const f = this.kv('ssoFail'), day = dayOf(), names = this.ssoNames();
+      this.put('ssoFail', { at: f ? f.at : now(), why, told: day });
+      if (f && f.told === day) return;
+      this.broadcast({ t: FRAMES.domainNotice, domain: names[0] || '', what: 'sso-failing' }, a => a.admin);
+      if (this.actNote) this.actNote({ k: 'sso', w: 'failing' });
+      await this.mailAdmin('sso-failing', { provider: live.provider, domains: names, why });
+    });
+  },
+  async ssoWorks(rec) { if (!this.kv('ssoFail')) return; const v = await setupHash(rec), live = this.ssoLive(); if (live && (await setupHash(live)) === v) this.put('ssoFail', null); },
+  ssoKeys() { return { get: k => this.kv(k), put: (k, v) => { if (this.exists() && !this.kv('going') && (this.kv('sso') || this.kv('ssoNext'))) this.put(k, v); } }; },
+  // The live setup's provider may move an endpoint: its document is read again once it is a day old, after somebody has
+  // been sent on their way. While that fails, or gives what a save would refuse, the last good one stays (an hour's rest
+  // between tries).
+  async ssoFreshen() {
+    const live = this.ssoLive(), t = now(); if (!live || t - live.metaAt < META_FOR || (this.ssoTriedAt !== undefined && t >= this.ssoTriedAt && t - this.ssoTriedAt < limit('ssoFreshMs', 3600e3))) return;
+    this.ssoTriedAt = t;
+    const v = await setupHash(live), meta = await discover(live).catch(() => null); if (!meta) return;
+    await this.serial(async () => { const r = this.kv('sso'); if (r && !this.kv('going') && (await setupHash(r)) === v) this.put('sso', { ...r, meta, metaAt: t }); });
+  },
   // The team ends: its setups (with their sealed secrets), the test, the failure and the provider's keys go at once.
   // (Its links and sign-ins on their way are tables: team.mjs destroy().)
   ssoForget() {
