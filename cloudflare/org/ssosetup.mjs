@@ -282,7 +282,7 @@ export const ssoSetupOps = {
       d.ssoFail = true; this.put('daily', d);
       this.broadcast({ t: FRAMES.domainNotice, domain: names[0] || '', what: 'sso-failing' }, a => a.admin);
       if (this.actNote) this.actNote({ k: 'sso', w: 'failing' });
-      await this.mailAdmin('sso-failing', { provider: live.provider, domains: names, why });
+      await this.mailAdmin('sso-failing', { provider: live.provider, domains: names, why, ...(this.ssoNow() ? { only: true } : {}) });
     });
   },
   async ssoWorks(rec) { if (!this.kv('ssoFail')) return; const v = await setupHash(rec), live = this.ssoLive(); if (live && (await setupHash(live)) === v) this.put('ssoFail', null); },

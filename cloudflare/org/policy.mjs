@@ -124,11 +124,12 @@ export const policyOps = {
   // or the switch would come back to life with the next setup, by surprise.
   ssoSwitched() { const p = this.policy(); return !!p && p.ssoOnly === true; },
   // Inside the Worker only (auth.mjs, at a sign-in and a renewal): what the team's policy says for the address `ah`.
-  // No route reaches it (index.mjs TEAM_OPS names none). An id that is no team, or one that ended: the defaults.
+  // `covered`: whether "company sign-in only" holds for that address, at the domain `dom`, in the role it has or is
+  // invited to. No route reaches it (index.mjs TEAM_OPS names none). An id that is no team, or one that ended: the defaults.
   op_policyFor(b) {
     if (!this.exists() || !this.log() || this.log().ended) return { session: SESSION.dflt };
     const st = this.log(), mid = typeof b.ah === 'string' ? Object.keys(st.members).find(m => st.members[m].ah === b.ah && st.members[m].state !== 'gone') : null;
     const e = this.effective(); // (A4: "company sign-in only" only as it applies now, paused after Enterprise's grace)
-    return { session: e.session, ...(e.ssoOnly !== undefined ? { ssoOnly: e.ssoOnly } : {}), ...(mid ? { role: st.members[mid].role, primary: st.admin === mid } : {}) };
+    return { session: e.session, ...(e.ssoOnly !== undefined ? { ssoOnly: e.ssoOnly } : {}), ...(mid ? { role: st.members[mid].role, primary: st.admin === mid, covered: covered(st, mid, typeof b.dom === 'string' ? b.dom : undefined, this.ssoNow()) } : {}) };
   },
 };

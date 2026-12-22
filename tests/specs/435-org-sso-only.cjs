@@ -12,7 +12,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
 (async () => {
   let org = null;
   try {
-    org = await startOrg({ root: ROOT, vars: VARS, limits: { ...ROOMY, ssoAskMs: 0 } }); let r;
+    org = await startOrg({ root: ROOT, vars: VARS, limits: { ...ROOMY, ssoAskMs: 0, invitePerTeamDay: 100 } }); let r;
     const { proto, log, keys } = org.K, READS = proto.ADMINS_READS, { TABLE } = await import(path.join(ROOT, 'cloudflare/org/router.mjs'));
     const T = await ssoTeam(org, { domain: 'acme.example' }), { ada, S } = T, P = '/t/' + T.tid, sync = p => p.api('GET', P + '/sync?since=');
     const no = a => a.status === 401 && a.body.error === 'unauthorised' && a.body.why === 'sso', said = a => (a.status === 200 ? 'in' : [a.status, a.body.error, a.body.why].join(' '));
@@ -122,6 +122,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
 
     /* ------------------------------------------------ turning it on and off ------------------------------------------------ */
     await turning(org, S, { admins });
+    await codes(org, S);
   } catch (e) { ok('the spec ran to its end', false, String((e && e.stack) || e)); } finally { if (org) await org.stop(); }
 })();
 
@@ -169,6 +170,60 @@ async function turning(org, S, { admins }) {
   ok('with the company\'s sign-in broken, the primary admin signs in with an emailed code and turns it off; everybody\'s emailed code works again, and it is in the activity log', r.status === 200 && r.body.policy.ssoOnly === false && J(r.body.effective) === J({ session: 30 }) && inNow.status === 200 && !!log.ct && log.by === ada.did, J([r, log, inNow.status]));
   r = [await set(cal, on), await set(cal, { session: 30, ssoOnly: false }), await set(ada, { session: 7 }), await T.act('off')];
   ok('an admin who signed in with the company this last hour turns it on, with no test; off again, an older Vdex sets the length as ever, and the setup is turned off', r.every(a => a.status === 200) && J(r[2].body.effective) === J({ session: 7 }) && r[3].body.live === null, J(r));
+}
+// Emailed codes while it is on: what is sent, to whom, what a code is worth, and what is told to nobody.
+async function codes(org, S) {
+  const { proto } = org.K, T = await ssoTeam(org, { domain: 'codes.example' }), { ada } = T, P = '/t/' + T.tid, FIXED = 'Sign in to Vdex with your company'; let r;
+  const mails = (email, from = 0) => org.mail.slice(from).filter(m => m.to === email), kind = m => (/^\d{6} is your Vdex code$/.test(m.subject) ? 'code' : m.subject), sixth = m => m.subject.slice(0, 6);
+  const start = (email, purpose, ip) => org.fetch('/org/auth/start', { method: 'POST', ip, body: { email, purpose, terms: proto.ORG_TERMS_VERSION } });
+  const asks = async (p, purpose) => { const from = org.mail.length, a = await start(p.email, purpose, p.ip); for (let i = 0; i < 100 && !mails(p.email, from).length; i++) await new Promise(done => setTimeout(done, 30)); return { a, m: mails(p.email, from) }; };
+  const verify = async (p, code, purpose) => { const at = org.now(), a = await org.fetch('/org/auth/verify', { method: 'POST', ip: p.ip, body: { email: p.email, code, purpose, at, device: { did: p.did, sign: p.dev.pub.sign, dh: p.dev.pub.dh, kind: p.kind }, proof: await p.dev.sign('auth', { email: p.email, purpose, did: p.did, at }) } }); if (a.status === 200) { p.token = a.body.token; p.ah = a.body.ah; } return a; };
+  const bea = await T.member('bea@codes.example'), eli = await T.member('eli@codes.example'), dan = await T.member('dan@far.example'), nobody = await S.person('nobody@codes.example'), held = await asks(bea, 'join'); r = await T.only(); if (r.status !== 200) throw new Error('not on ' + J(r.body));
+
+  /* ------------------------------------------------ in place of the code ------------------------------------------------ */
+  const wrong = String((Number(sixth(held.m[0])) + 1) % 900000 + 100000); r = [await verify(bea, wrong, 'join'), await verify(bea, sixth(held.m[0]), 'join')];
+  ok('a code from before it was turned on: wrong digits are a wrong code, and the right ones are told to use the company (`sso-only`), with no sign-in', held.m.length === 1 && r[0].body.error === 'code' && r[1].status === 403 && r[1].body.error === 'sso-only' && !r[1].body.token && !r[1].body.in, J([held, r]));
+  const old = await asks(eli, 'forget'), j = await asks(eli, 'join'), rec = await asks(eli, 'recover'), sent = [...j.m, ...rec.m];
+  ok('a covered person who asks to sign in, or to come back, is sent one fixed email that says how, with no code and no way in', J(sent.map(kind)) === J([FIXED, FIXED]) && sent.every(m => !/\d{6}/.test(m.text + m.html) && !/https?:/.test(m.text + m.html) && !/codes\.example/.test(m.text + m.html)) && sent[0].text === sent[1].text && /Choose Sign in with your company/.test(sent[0].text), J(sent));
+  r = [await verify(eli, sixth(old.m[0]), 'forget')]; for (let i = 0; i < 5; i++) r.push(await verify(eli, '100000', 'recover'));
+  const them = await asks(dan, 'recover'), other = []; await verify(dan, sixth(them.m[0]) === '100000' ? '100001' : '100000', 'recover'); for (let i = 0; i < 5; i++) other.push(await verify(dan, '100001', 'recover'));
+  ok('…the code sent before it stops working, and typing at it is answered as at any address: wrong, and after five, too many', J(r.map(a => a.body.error)) === J(['code', 'code', 'code', 'code', 'code', 'tries']) && J(other.map(a => a.body.error)) === J(['code', 'code', 'code', 'code', 'tries']), J([r, other]));
+  r = [await asks(ada, 'join'), await asks(dan, 'join')]; ok('…while the primary admin and a member at another domain are sent a code as ever', r.every(x => J(x.m.map(kind)) === J(['code'])), J(r));
+  await org.set({ limits: { codesPerAddressHour: 3 } }); const ann = await S.person('ann@codes.example'), far = await S.person('far@far.example'), n = {}; await ada.sync(); await ada.invite(ann.email); await ada.invite(far.email);
+  for (const p of [ann, far]) { const from = org.mail.length; for (let i = 0; i < 5; i++) { await start(p.email, 'join', p.ip); await org.settle(); } await new Promise(done => setTimeout(done, 500)); n[p.email] = mails(p.email, from).filter(m => /Vdex code|with your company/.test(m.subject)).map(kind); } await org.set({ limits: { codesPerAddressHour: 100 } });
+  ok('it is sent as often as a code would be, and no more; an address invited to such a team is covered as well', J(n) === J({ 'ann@codes.example': [FIXED, FIXED, FIXED], 'far@far.example': ['code', 'code', 'code'] }), J(n));
+
+  /* ------------------------------------------------- told to nobody ------------------------------------------------- */
+  await S.test('set', { slow: { op: 'policyFor', ms: 2000 } }); const from = org.mail.length, took = []; for (const p of [bea, dan, nobody]) { const t = Date.now(), a = await start(p.email, 'join', '10.91.0.' + took.length); took.push([Date.now() - t < 1000, a.status, J(a.body)]); }
+  const atOnce = org.mail.length - from; for (let i = 0; i < 100 && org.mail.length - from < 2; i++) await new Promise(done => setTimeout(done, 60)); await S.test('set', { slow: null });
+  ok('asking for a code is answered alike, and as quickly, for an address it covers, one it does not and one nobody has, however long the team takes to say', took.every(x => J(x) === J([true, 200, took[0][2]])) && atOnce === 0 && J(org.mail.slice(from).map(kind).sort()) === J([FIXED, 'code'].sort()), J([took, atOnce, org.mail.slice(from).map(m => [m.to, m.subject])]));
+  await S.test('set', { fail: ['team:policyFor'] }); r = [await asks(bea, 'join')]; r.push(await verify(bea, sixth(r[0].m[0]), 'join')); await S.test('set', { fail: [] }); r.push(await bea.api('GET', P + '/sync?since='));
+  ok('a team that cannot be asked stops nobody\'s code; it refuses that sign-in itself', J(r[0].m.map(kind)) === J(['code']) && r[1].status === 200 && r[2].status === 401 && r[2].body.why === 'sso', J(r));
+
+  /* -------------------------------------------------- deleting it -------------------------------------------------- */
+  const f = await asks(bea, 'forget'); r = await verify(bea, sixth(f.m[0]), 'forget'); const pl = await S.payload(bea.token), at = org.now();
+  const uses = [await bea.api('GET', '/me'), await bea.api('GET', P + '/sync?since='), await bea.api('GET', '/join'), await bea.api('POST', '/teams/check', {})], renew = await org.fetch('/org/auth/refresh', { method: 'POST', ip: bea.ip, body: { token: bea.token, at, sig: await bea.dev.sign('auth', { token: bea.token, at }) } }), del = await bea.api('POST', '/auth/forget', { code: sixth(f.m[0]) });
+  ok('to delete their sign-in a covered person is sent a code all the same: that sign-in deletes, and is told `sso-only` anywhere else; it is not renewed', J(f.m.map(kind)) === J(['code']) && r.status === 200 && pl.only === 'forget' && pl.onlyWhy === 'sso' && uses.every(a => a.status === 403 && a.body.error === 'sso-only') && renew.status === 401 && del.body.error === 'in-team', J([r, pl, uses, renew, del]));
+
+  /* ------------------------------------------------- invited, in no team ------------------------------------------------- */
+  const uma = await S.team('uma@union.example'), ed = await S.person('ed@codes.example'); await ada.sync(); await ada.invite(ed.email); const alone = await asks(ed, 'join'); await uma.sync(); await uma.invite(ed.email); const both = await asks(ed, 'join'); r = await verify(ed, sixth(both.m[0]), 'join');
+  ok('somebody invited by such a team and by another one is sent a code, for the other\'s sake', J(alone.m.map(kind)) === J([FIXED]) && J(both.m.map(kind)) === J(['code']) && r.status === 200 && r.body.invitations.length === 2, J([alone, both, r]));
+  const begins = await asks(ann, 'start'); r = [await verify(ann, sixth(begins.m[0]), 'start'), await ann.startTeam()]; ok('…and somebody invited by it alone may still start a team of their own', J(begins.m.map(kind)) === J(['code']) && r[0].status === 200 && r[1].status === 201, J([r[1], r[0].status]));
+
+  /* --------------------------------------------- the invitation, the notes --------------------------------------------- */
+  const words = async (email, more) => { const was = org.mail.length; await ada.sync(); if (more) { const prep = await ada.api('POST', P + '/invite/prepare', { email, role: more.role }), mid = 'm_' + org.K.keys.b64u.enc(crypto.getRandomValues(new Uint8Array(12))), e = await ada.entry('invite', { mid, ah: prep.body.ah, pages: [], exp: org.now() + 9 * DAY, ...more }); r = await ada.api('POST', P + '/log', { prev: ada.state.head, entries: [e], mail: { mid, email } }); if (r.status !== 200) throw new Error('not invited ' + J(r.body)); await ada.take([e]); } else await ada.invite(email); await org.alarm({ team: T.tid }); await org.settle(); const m = mails(email, was)[0]; return m && [/choose Sign in with your company\. The first time, Vdex also emails you a 6-digit code/.test(m.text), /choose Sign in with your company\./.test(m.html), /and the 6-digit code Vdex emails you/.test(m.text)]; };
+  r = [await words('new@codes.example'), await words('new@far.example'), await words('free@codes.example', { role: 'freelancer' })];
+  ok('an invitation to somebody it covers says to sign in with the company; to anybody else, to type the code', J(r) === J([[true, true, false], [false, false, true], [false, false, true]]), J(r));
+  const notes = async () => (await ada.api('GET', P + '/activity')).body.entries.filter(e => e.ev && e.ev.k === 'sso' && e.ev.w === 'primary-code').length, n0 = await notes(); await ada.signIn('join'); let n1; for (let i = 0; i < 50 && (n1 = await notes()) === n0; i++) await new Promise(done => setTimeout(done, 40));
+  await T.signIn(ada); await new Promise(done => setTimeout(done, 300)); const n2 = await notes();
+  ok('the primary admin\'s sign-in with an emailed code is noted in the activity log while it is on, and one with the company is not', n1 === n0 + 1 && n2 === n1, J([n0, n1, n2]));
+  const was = org.mail.length, secret = T.idp.secret; T.idp.secret = 'changed'; T.as(eli.email); await S.arrive(eli); await org.alarm({ team: T.tid }); await org.settle(); T.idp.secret = secret; const broken = mails(ada.email, was).filter(m => /stopped working/.test(m.subject));
+  ok('when the company\'s sign-in stops working the primary admin is told that staff have no other way in, that they themselves have, and what they can turn off', broken.length === 1 && /Until then staff cannot sign in once their session ends\. You can, with an emailed code, and you can turn Company sign-in only off\.$/.test(broken[0].text.trim()) && !/people can sign in with an emailed code/.test(broken[0].text), J(broken));
+
+  /* ------------------------------------------------- what is not counted ------------------------------------------------- */
+  eli.tid = T.tid; const left = []; for (let i = 0; i < 25; i++) left.push(await eli.api('GET', P + '/sync?since=')); r = await T.signIn(eli); const inNow = await eli.api('GET', P + '/sync?since=');
+  ok('a tab left open that is refused twenty-five times does not use up the day of the good sign-in after it', left.every(a => a.status === 401 && a.body.why === 'sso') && r.status === 200 && inNow.status === 200, J([left[24], r, inNow.status]));
+  r = await T.only(false); const back = await asks(bea, 'join'); ok('turned off, everybody is sent a code again', r.status === 200 && J(back.m.map(kind)) === J(['code']) && (await verify(bea, sixth(back.m[0]), 'join')).status === 200, J([r, back]));
 }
 // The body of an admin's test.
 async function tryIt(p, org) { const at = org.now(); return { do: 'test', device: { did: p.did, sign: p.dev.pub.sign, dh: p.dev.pub.dh, kind: p.kind }, back: 'web', at, proof: await p.dev.sign('sso', { email: '', did: p.did, at, back: 'web', kind: p.kind, again: '' }) }; }

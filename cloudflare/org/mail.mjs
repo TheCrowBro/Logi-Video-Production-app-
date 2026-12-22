@@ -53,15 +53,16 @@ export function domainMail(code, domain) {
   };
 }
 // To the primary admin, about the team's company sign-in (B6: ssosetup.mjs). `provider`: the setup's kind; `domains`: the
-// team's proven domains, plain names the server checked; `why`: for sso-failing, `client-refused` or `unreachable`. No
+// team's proven domains, plain names the server checked; `why`: for sso-failing, `client-refused` or `unreachable`;
+// `only`: company sign-in only is on, so the staff have no emailed code to fall back on. No
 // name of a team or a person, nothing an admin typed.
 export const SSO_MAILS = ['sso-on', 'sso-off', 'sso-failing'];
 const PROVIDER = { okta: 'Okta', entra: 'Microsoft Entra ID', google: 'Google Workspace' };
 const listed = names => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
-export function ssoMail(kind, { provider, domains, why } = {}) {
+export function ssoMail(kind, { provider, domains, why, only } = {}) {
   if (!SSO_MAILS.includes(kind)) return null;
   const known = Object.prototype.hasOwnProperty.call(PROVIDER, provider) ? PROVIDER[provider] : '', own = known || 'Your company\u2019s sign-in service', at = Array.isArray(domains) && domains.length ? `people at ${listed(domains)}` : 'your team';
-  const meanwhile = 'Until then people can sign in with an emailed code.';
+  const meanwhile = only ? 'Until then staff cannot sign in once their session ends. You can, with an emailed code, and you can turn Company sign-in only off.' : 'Until then people can sign in with an emailed code.';
   const [subject, words] = kind === 'sso-on' ? ['Company sign-in is on for your team', `${known || 'Company'} sign-in was turned on for ${at}. Nobody was signed out. If no admin of your team did this, open Vdex, Team page, and turn it off.`]
     : kind === 'sso-off' ? ['Company sign-in is off for your team', `${at[0].toUpperCase() + at.slice(1)} ${domains && domains.length ? 'sign' : 'signs'} in with emailed codes again. Nobody was signed out.`]
       : ['Your company sign-in has stopped working', why === 'unreachable' ? `Vdex cannot reach ${known || 'your company\u2019s sign-in service'}. ${meanwhile}`
@@ -69,19 +70,29 @@ export function ssoMail(kind, { provider, domains, why } = {}) {
           : `${own} no longer accepts Vdex\u2019s client secret. It may have run out. Put in a new one: Team page, Company sign-in. ${meanwhile}`];
   return { subject, text: words + '\n', html: `<p>${esc(words)}</p>` };
 }
+// In place of a code, to somebody whose team takes its company's sign-in alone (B6: auth.mjs sendCode). One fixed text: no
+// name of a team, and no link that signs anyone in.
+export function ssoOnlyMail() {
+  const first = 'Your team on Vdex now signs in with your company\u2019s sign-in, so Vdex has not sent a code.', steps = ['Open Vdex and type this email address.', 'Choose Sign in with your company.'];
+  const old = 'If you do not see that button, your Vdex is out of date. On a phone or in a web browser, close Vdex and open it again. In the desktop app, open Settings and choose Updates.';
+  const last = 'If your company\u2019s sign-in does not work, ask an admin of your team. If you did not ask for this, there is nothing to do.';
+  return { subject: 'Sign in to Vdex with your company', text: `${first}\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\n${old}\n\n${last}\n`, html: `<p>${first}</p><ol>${steps.map(s => `<li>${s}</li>`).join('')}</ol><p>${old}</p><p>${last}</p>` };
+}
 const dateOf = t => new Date(t).toISOString().slice(0, 10);
 // An invitation names the admin's verified sign-in address and nothing else about the team: no team name and no
 // person's name (the server knows neither). `stop` is the signed link behind "Don't invite this address again".
-export function inviteMail({ admin, exp, stop }) {
+// `company`: whoever has that address there signs in with their company alone (B6).
+export function inviteMail({ admin, exp, stop, company = false }) {
+  const last = company ? 'Type this address and choose Sign in with your company. The first time, Vdex also emails you a 6-digit code.' : 'Type this address and the 6-digit code Vdex emails you.';
   const steps = [
     `Open this link on the phone or computer where you want to use Vdex: ${JOIN_LINK}`,
     'In the Vdex app from Google Play, the App Store or the desktop download instead: on the Bookings page tap Add from a link, and paste that link.',
-    'Type this address and the 6-digit code Vdex emails you.',
+    last,
   ];
   return {
     subject: 'You are invited to a team on Vdex',
     text: `${admin} invited you to their team on Vdex.\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\nThe invitation runs out on ${dateOf(exp)}.\n\nDon't invite this address again: ${stop}\n`,
-    html: `<p>${esc(admin)} invited you to their team on Vdex.</p><ol><li>Open this link on the phone or computer where you want to use Vdex: <a href="${JOIN_LINK}">${JOIN_LINK}</a></li><li>In the Vdex app from Google Play, the App Store or the desktop download instead: on the Bookings page tap <b>Add from a link</b>, and paste that link.</li><li>Type this address and the 6-digit code Vdex emails you.</li></ol><p>The invitation runs out on ${dateOf(exp)}.</p><p><a href="${esc(stop)}">Don't invite this address again</a></p>`,
+    html: `<p>${esc(admin)} invited you to their team on Vdex.</p><ol><li>Open this link on the phone or computer where you want to use Vdex: <a href="${JOIN_LINK}">${JOIN_LINK}</a></li><li>In the Vdex app from Google Play, the App Store or the desktop download instead: on the Bookings page tap <b>Add from a link</b>, and paste that link.</li><li>${last}</li></ol><p>The invitation runs out on ${dateOf(exp)}.</p><p><a href="${esc(stop)}">Don't invite this address again</a></p>`,
   };
 }
 const KIND = { web: 'a web browser', play: 'the Android app', ios: 'the iPhone or iPad app', desktop: 'the desktop app' };

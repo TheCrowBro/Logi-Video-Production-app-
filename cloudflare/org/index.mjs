@@ -105,6 +105,10 @@ export async function orgMode(env) { const m = modeOf(env); return m === 'off' |
 // for byte what it was.
 export async function orgStatus(env) { return modeOf(env) === 'on' && (await ready(env)) ? { mode: 'on', apps: appsOf(env) } : null; }
 const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
+// The refusals that count towards a sign-in's day (router.mjs countRefused). Not a session that ran out, nor one that must be
+// a company's (`unauthorised`, why `session` or `sso`; B6): a tab left open keeps asking, and would use up the day of the
+// good sign-in that follows on the same device.
+const counts = (code, why) => ['removed', 'forbidden', 'not-invited'].includes(code) || (code === 'unauthorised' && why !== 'session' && why !== 'sso');
 const WHILE_CLOSED = ['authStart', 'authVerify', 'authForget', 'end', 'admin'];
 
 /* ------------------------------------------------- team routes ------------------------------------------------- */
@@ -167,7 +171,7 @@ export async function handleOrg(request, env, ctx) {
   let auth = null;
   // (page: an address a person's browser is sent to is answered with a page. Only while organisations are off or not
   // ready is it the same dark answer as everywhere.)
-  const refusal = (code, extra) => { logRefusal(name || 'none', code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); return name && TABLE[name].page && code !== 'not-ready' ? ssoPage(ERR[code] || 500) : no(code, extra); };
+  const refusal = (code, extra) => { logRefusal(name || 'none', code, params.t, who); if (auth && counts(code, extra && extra.why)) countRefused(auth); return name && TABLE[name].page && code !== 'not-ready' ? ssoPage(ERR[code] || 500) : no(code, extra); };
   try {
     if (name === 'status' && request.method === 'GET') {
       const m = await orgMode(env);
@@ -209,7 +213,7 @@ export async function handleOrg(request, env, ctx) {
       if (!auth) { openLimit(who); return refusal('unauthorised'); }
       info.auth = auth;
       { const rd = request.headers.get('X-Org-Reads'); if (rd !== null && /^\d{1,2}$/.test(rd)) auth.reads = Number(rd); } // (what its Vdex reads, on every road to the team, its billing and joining too: B6, the admins gate)
-      if (auth.only === 'forget' && name !== 'authForget') return refusal('banned', { contact: 'support@crowmade.app' }); // a banned person's sign-in to delete it (auth.mjs)
+      if (auth.only === 'forget' && name !== 'authForget') return auth.onlyWhy === 'sso' ? refusal('sso-only') : refusal('banned', { contact: 'support@crowmade.app' }); // a sign-in to delete it, of a banned person or of one who signs in with their company (auth.mjs)
       if (!ownRoute(auth, name, params)) return refusal('forbidden'); // a company's sign-in, at anything but its own team (B6; the team's object asks again: team.mjs fetch())
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);
@@ -222,9 +226,9 @@ export async function handleOrg(request, env, ctx) {
       else { busyKnown(auth, params.t, name, request.method); res = await teamRoute(request, env, ctx, name, params, auth, url); }
     }
     if (res.status >= 400 && res.status !== 101) {
-      let code = '', retry = 0; try { const body = await res.clone().json(); code = body.error || ''; retry = body.why ? 0 : body.retry; } catch { /* a page, or a stream */ }
+      let code = '', why = '', retry = 0; try { const body = await res.clone().json(); code = body.error || ''; why = body.why; retry = body.why ? 0 : body.retry; } catch { /* a page, or a stream */ }
       if (code === 'busy-day' && auth && params.t && name !== 'billing' && name !== 'buyTicket') busyNoted(auth, params.t, name, request.method, retry);
-      if (code) { logRefusal(name, code, params.t, who); if (auth && (code === 'removed' || code === 'forbidden' || code === 'unauthorised' || code === 'not-invited')) countRefused(auth); }
+      if (code) { logRefusal(name, code, params.t, who); if (auth && counts(code, why)) countRefused(auth); }
     }
     return res;
   } catch (e) {

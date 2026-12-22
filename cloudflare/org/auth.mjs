@@ -11,7 +11,7 @@ import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
 import { domainOf } from '../../js/org/domain-name.js';
 import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit, forTeam } from './router.mjs';
-import { send, codeMail, plainPage } from './mail.mjs';
+import { send, codeMail, ssoOnlyMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
 import { cleanTag, CONTACT } from './check.mjs';
 import { ssoDays } from './policy.mjs';
@@ -24,6 +24,7 @@ const banKeys = ({ ah, did, it }) => ['a:' + ah, 'd:' + did, ...(cleanTag(it) ? 
 async function notBanned(env, who, peek = false) { const r = await meter(env, 'ban-peek', { keys: banKeys(who) }).catch(() => null); if (r && r.status === 200 && r.body.banned) { if (peek) return false; refuse('banned', { contact: CONTACT }); } return true; }
 // A banned person may still delete their organisation sign-in (org-privacy.html §8): a code asked for with purpose
 // `forget` gives them a sign-in marked `only: 'forget'`, which index.mjs lets reach Delete my organisation sign-in alone.
+// So does a person who must sign in with their company (`onlyWhy: 'sso'`; companyOnly() below).
 
 const PURPOSES = ['start', 'join', 'recover', 'forget'];
 // The session length of the team an address is in (B6, A3: policy.mjs), asked of the team only after a code was checked
@@ -39,11 +40,22 @@ export async function sessionFor(env, tid) {
   if (r && r.status === 200) { if (policies.size > 20000) policies.clear(); policies.set(tid, { at: t, days }); }
   return days;
 }
+// Whether "company sign-in only" (B6: policy.mjs) covers an address, for the words and emails here alone: the team refuses
+// a covered person's token itself, at every door. Of the team it is in (`tid`), or, for somebody in none who asks to join
+// or to come back, of every team that invites it (`invited`): one team's switch must not stop a stranger's codes, nor
+// anybody's starting a team. Asked anew each time, and never before an answer that must not say whether an address is
+// known. A team that cannot be asked covers nobody.
+async function companyOnly(env, { ah, email, tid, invited = [], purpose }) {
+  const covers = async t => { const r = await team(env, t, 'policyFor', { x: { tid: t }, b: { ah, dom: domainOf(email) } }).catch(() => null); return !!r && r.status === 200 && r.body.covered === true; };
+  if (tid) return covers(tid);
+  if (!['join', 'recover'].includes(purpose) || !invited.length) return false;
+  return (await Promise.all(invited.map(covers))).every(Boolean);
+}
 // A token's end: its 30 days, or its last real sign-in (`aat`) plus the session, whichever comes first.
 const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + days * DAY);
 // The one place a sign-in's token is made (authVerify, and company sign-in: sso.mjs) → the Response the device keeps.
 //   ah, did, kind, it   the address (hashed), the device, its kind, and a desktop's install tag ('' for none)
-//   only                'forget' for a sign-in that may do nothing else
+//   only, onlyWhy       'forget' for a sign-in that may do nothing else; 'sso' where that is for company sign-in only
 //   iat, aat, days      when it is made, the last real sign-in, and the session's length: it ends at endOf()
 //   at, invitations     what the address's Mailbox says it is in ({ tid, mid, role } or null) and is invited to
 //   via, tid, cd        how they signed in; for a company sign-in (`sso`), the one team it is good for, and the session
@@ -52,11 +64,11 @@ const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + d
 //                       type it, or typed another). The token carries its domain (`dom`), as "company sign-in only" goes
 //                       by it and the team knows addresses by their hash alone; it is on the device that knows the address
 // A company sign-in's answer says `own` when the length is the company's and not the team's.
-export async function issue(env, ctx, { ah, did, kind, it = '', only = null, iat, aat, at = null, via, tid, cd = null, days, email, invitations }) {
+export async function issue(env, ctx, { ah, did, kind, it = '', only = null, onlyWhy = '', iat, aat, at = null, via, tid, cd = null, days, email, invitations }) {
   const exp = endOf(iat, aat, days), sso = via === 'sso';
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
-  if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
-  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: domainOf(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
+  if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email, via } }));
+  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only, ...(onlyWhy ? { onlyWhy } : {}) } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: domainOf(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
 }
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const pass = r => reply(r.body, r.status);
@@ -115,7 +127,7 @@ export async function authStart(request, env, ctx, who) {
     const r = await mailbox(env, ah, 'start', { ah, purpose, tag: await tagOf(env, who, dayOf()) });
     if (r.status !== 200) refuse('server');
     left = Math.min(left, r.body.left);
-    if (r.body.send) ctx.waitUntil(sendCode(env, email, ah, purpose, r.body.teams, await tagOf(env, who, dayOf())));
+    if (r.body.send) ctx.waitUntil(sendCode(env, email, ah, purpose, { teams: r.body.teams, tid: r.body.in }, await tagOf(env, who, dayOf())));
   }
   await new Promise(done => setTimeout(done, Math.max(0, limit('authStartMs', 500) - (Date.now() - began))));
   return reply({ sent: true, left });
@@ -123,10 +135,13 @@ export async function authStart(request, env, ctx, who) {
 // The email goes after the answer, if its class still has room in the day's share (and, for a team that has not paid,
 // in that team's three a day). Only then is the code made and recorded in the address's Mailbox: an ask that finds no
 // room spends nothing of the address's, and the code it holds stays good.
-async function sendCode(env, email, ah, purpose, teams, tag) {
+// Somebody who must sign in with their company is told so in place of the code, which nobody then has: everything else,
+// the counts, the tries and what a wrong code is answered, is as for anyone, and the code sent before it stops working.
+async function sendCode(env, email, ah, purpose, { teams, tid }, tag) {
+  const company = purpose !== 'forget' && (await companyOnly(env, { ah, email, tid, invited: teams, purpose }));
   const room = await meter(env, 'mail-take', { cls: purpose === 'start' ? 'start' : 'code', teams: purpose === 'start' ? [] : teams });
   const made = await mailbox(env, ah, 'issue', { ah, purpose, tag, took: room.status === 200 && room.body.ok === true });
-  if (made.status === 200 && made.body.code) await send(env, { to: email, ...codeMail(made.body.code, purpose) });
+  if (made.status === 200 && made.body.code) await send(env, { to: email, ...(company ? ssoOnlyMail() : codeMail(made.body.code, purpose)) });
 }
 // POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, in?, invitations }.
 // `proof` is the device's signature over 'vdex-org auth v1\n' + canon({ email, purpose, did, at }), with the email as sent.
@@ -143,10 +158,14 @@ export async function authVerify(request, env, ctx) {
   if (r.status !== 200) refuse(r.body.error === 'tries' ? 'tries' : r.body.error === 'code' ? 'code' : 'server');
   // The desktop app names its computer's install tag (desktop/main.js), for the weekly licence check's bans.
   const it = dev.kind === 'desktop' ? cleanTag(request.headers.get('X-Vdex-Install')) : '';
-  const only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? 'forget' : null;
+  let only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? 'forget' : null, onlyWhy = '';
   if (!only) await notBanned(env, { ah, did, it });
-  const iat = r.body.iat, at = r.body.in, aat = iat, days = await sessionFor(env, at && at.tid); // (aat: this is a real sign-in; via: how, B6 A3)
-  return issue(env, ctx, { ah, did, kind: dev.kind, it, only, iat, aat, at, via: reviewer(env, email) ? 'trusted' : 'code', days, email, invitations: r.body.invitations });
+  // Who must sign in with their company is told so once the code was right, and never before; to delete their sign-in, a
+  // code is enough. (A code from before it was turned on, one sent anyway, or the reviewers' fixed one.)
+  const iat = r.body.iat, at = r.body.in;
+  if (!only && (await companyOnly(env, { ah, email, tid: at && at.tid, invited: r.body.invitations.map(i => i.tid), purpose }))) { if (purpose !== 'forget') refuse('sso-only'); only = 'forget'; onlyWhy = 'sso'; }
+  const aat = iat, days = await sessionFor(env, at && at.tid); // (aat: this is a real sign-in; via: how, B6 A3)
+  return issue(env, ctx, { ah, did, kind: dev.kind, it, only, onlyWhy, iat, aat, at, via: reviewer(env, email) ? 'trusted' : 'code', days, email, invitations: r.body.invitations });
 }
 // POST /org/auth/refresh { token, at, sig }: the device signs 'vdex-org auth v1\n' + canon({ token, at }).
 export async function authRefresh(request, env) {

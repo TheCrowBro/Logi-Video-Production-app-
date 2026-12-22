@@ -3051,6 +3051,18 @@ by when the company says they signed in; otherwise `sso-only`, why `setup`, `dom
 but an admin's device, so the primary admin's emailed code is always enough for it. While it is signed on, in force or paused, `off` and
 `clear` of the setup are refused (`sso-only`, why `on`): the admin's device turns the switch off first.
 
+Emailed codes while it is on (`auth.mjs companyOnly()`): the team refuses a covered person's token itself, so what follows is
+for the words. Somebody covered who asks for a code to sign in is sent one fixed email instead (`ssoOnlyMail`), which says to
+sign in with the company. It goes after the answer, takes its place in the same counts, and the address's `Mailbox` holds a
+code nobody knows, so neither the answer, its timing nor what a typed code is told says that the address is covered. Once a
+code was right (one from before it was turned on), sign-in answers `sso-only`. Purpose `forget` still gets a code, for a
+sign-in that deletes and nothing else (`only: 'forget'`, `onlyWhy: 'sso'`; `sso-only` anywhere else). An address in no team
+counts as covered only if every team that invites it covers it, and never when it asks to start a team. A refusal `unauthorised`
+with why `sso` or `session` does not count towards the 20 a day of a sign-in, or a tab left open would use up the day of
+the good one after it. The primary admin's sign-in with a code is noted in the activity log (`{ k: 'sso', w: 'primary-code' }`);
+the email that the company's sign-in stopped working says that staff have no other way in; and an invitation to a
+covered address says to sign in with the company.
+
 **Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
 `proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
 a domain (`GET`/`POST /t/:t/domains`, signed `SIGN.policy` over `{ t, domains: { do, domain }, at }`), at most 10 a team,

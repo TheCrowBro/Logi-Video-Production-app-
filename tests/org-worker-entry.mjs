@@ -7,7 +7,8 @@
 //   POST /_test/set    { skew, vars, limits, reset, anyPlace, fail }: the server's clock, its ORG switches and other variables, and
 //                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
-//                      can send a request while the object waits on R2 (as a slow bucket would let it)
+//                      can send a request while the object waits on R2 (as a slow bucket would let it);
+//                      { slow: { op, ms } }: every team's object answers the Worker's operation of that name that much later
 //   GET  /_test/peek   ?team=<tid> | ?mailbox=<ah> | ?trial=<th> | ?domain=<name> (its lock) | ?meter=1: what an object holds, read without
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
@@ -62,6 +63,7 @@ let r2Wait = 0;
 // Calls to an object that fail, as a busy or broken object answers (/_test/set fail: ['check-report'] for the Meter's
 // operation of that name, 'team:check' for every team's): answered 500, the object never reached.
 let failing = new Set();
+let slow = null; // (/_test/set slow)
 const fails = (o, request) => { const op = new URL(request.url).pathname.slice(1); return failing.has(o + op) ? json({ error: 'server' }, 500) : null; };
 const slowBucket = b => new Proxy(b, { get(o, k) { const v = o[k]; if (k === 'list') return async (...a) => { if (r2Wait) await new Promise(r => setTimeout(r, r2Wait)); return v.apply(o, a); }; return typeof v === 'function' ? v.bind(o) : v; } });
 // The objects, each with more addresses of its own: /_alarm runs its alarm, /_due runs it if it goes off soon,
@@ -85,6 +87,7 @@ export class Team extends RealTeam {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often the Worker called this object (it must not, for a socket without a ticket)
     const failed = fails('team:', request); if (failed) return failed;
+    if (slow && p === '/' + slow.op) await new Promise(r => setTimeout(r, slow.ms));
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
     if (p === '/_due') {
       // As the runtime does it: the alarm runs, and is then gone unless the run set another.
@@ -173,7 +176,8 @@ async function test(url, request, env) {
   const p = url.pathname, q = url.searchParams;
   if (p === '/_test/set') {
     const b = await request.json();
-    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); }
+    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); slow = null; }
+    if (b.slow !== undefined) slow = b.slow;
     if (Array.isArray(b.fail)) failing = new Set(b.fail);
     if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
     if (typeof b.skew === 'number') testing.skew = b.skew;
