@@ -17,11 +17,12 @@ const PIN = '246813', DAY = 86400e3;
 let n = 0;
 // A person's device, on Vdex and nothing more.
 async function phone(browser, srv, { width = 360, tour = 'done' } = {}) {
-  const ip = '10.37.0.' + (++n), ctx = await browser.newContext({ viewport: { width, height: 780 }, extraHTTPHeaders: { 'X-Test-IP': ip } }), d = { ctx, ip, errors: [], asked: [] };
+  const ip = '10.37.0.' + (++n), ctx = await browser.newContext({ viewport: { width, height: 780 }, extraHTTPHeaders: { 'X-Test-IP': ip } }), d = { ctx, ip, errors: [], asked: [], starts: [], out: [] };   // (starts: what it sent to start a company sign-in; out: where its own sign-in was refused)
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   if (tour) await ctx.addInitScript(t => { try { localStorage.setItem('logi-tour', t); } catch (e) {} }, tour);
   await ctx.addInitScript(acceptTerms());
-  ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org/')) d.asked.push(u.pathname); });
+  ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org/')) d.asked.push(u.pathname); if (u.pathname === START) d.starts.push(q.postDataJSON()); });
+  ctx.on('response', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org/') && q.status() === 401) d.out.push(u.pathname); });
   if (srv) await srv.browser(d);
   d.page = await ctx.newPage(); d.page.on('pageerror', e => d.errors.push('pageerror: ' + e.message));
   return d;
@@ -32,7 +33,9 @@ const is = async (d, title, ms = 20000) => { const end = Date.now() + ms; let s;
 const tap = (d, label) => d.page.locator('.sheet').last().locator('.sheet-body button', { hasText: label }).first().click();
 const note = d => d.page.evaluate(async () => { const idb = await import('./js/org/idb.js'); return (await idb.exists()) ? (await (await idb.open()).get('meta', 'ssoGoing')) || null : null; });
 const setNote = (d, more) => d.page.evaluate(async m => { const db = await (await import('./js/org/idb.js')).open(), g = await db.get('meta', 'ssoGoing'), now = Date.now(); await db.put('meta', 'ssoGoing', { ...g, ...m, ...(m.until ? { until: now + m.until } : {}), ...(m.back ? { back: now + m.back } : {}) }); }, more);
-// The server's (or the way to it) answers on one path, one after another; the last one stays. → a way to take it off.
+// Everything the server says here is the server's own, but for what one that works cannot be brought to say: that it is
+// broken, not there yet or too busy, that something in between answers for it, that no answer comes. Those are put on one path,
+// one after another; the last one stays. → a way to take it off.
 const answers = async (d, what, ...list) => { const at = u => u.pathname === what, f = q => { const a = list.length > 1 ? list.shift() : list[0]; f.n++; return a === 'cut' ? q.abort() : a === 'hold' ? undefined : a === 'pass' ? q.fallback() : q.fulfill({ status: a[0], contentType: typeof a[1] === 'string' ? 'text/html' : 'application/json', body: typeof a[1] === 'string' ? a[1] : JSON.stringify(a[1]) }); }; f.n = 0; await d.ctx.route(at, f); return { off: () => d.ctx.unroute(at, f), n: () => f.n }; };
 const START = '/org/sso/start', FINISH = '/org/sso/finish';
 const inTeam = (d, email) => until(() => d.page.evaluate(e => { const t = localStorage.getItem('logi-space') && window.vdexTeam && window.vdexTeam.team; return !!t && (!e || t.member(t.me.mid).email === e); }, email), 25000);
@@ -49,7 +52,6 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     const ada = await B.device(browser, '7'); await B.startTeam(org, ada, 'ada@acme.example');
     const srv = await companySignIn({ org, admin: ada, idp, dns, domain: 'acme.example' }), host = new URL(idp.at.authorize).host;
     await org.hooks({ ent: true, seats: 60 });
-    console.log('(the server’s routes: ' + (srv.real ? 'its own' : 'a stand-in') + ')');
     const invite = (email, more = {}) => ada.page.evaluate(a => O.team.admin.invite(a), { email, name: email.split('@')[0], pages: ['bookings'], mail: false, ...more });
     const letIn = () => until(() => ada.page.evaluate(async () => { try { await O.sync.pull(O.team, { why: 'test' }); } catch { /* again */ } const w = [...O.team._.waiting.values()]; for (const req of w) await O.team.admin.admit(req); await O.settle(); return w.length; }), 20000);
     const as = (email, sub = email) => { idp.person = { sub, email, authTime: Date.now() - 60e3, claims: {} }; idp.hostile = {}; };
@@ -212,11 +214,10 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     as('nobody@acme.example'); await trip('nobody@acme.example'); s = await is(zoe, BAD);
     ok('an address nobody invited: which one, and Copy the address', /nobody@acme\.example is not invited to a team on Vdex yet/.test(s.text) && s.buttons.includes('Copy the address') && s.main === 'Close', s);
     as('ada@acme.example'); await trip(); s = await is(zoe, BAD);
-    ok('the primary admin’s company account on somebody’s device: said, with another account and the emailed code there', /primary admin/.test(s.text) && s.buttons.includes('Use another account') && s.buttons.includes('Email me a code instead'), s);
+    ok('the primary admin’s company account on somebody’s device: said, with whose it was, another account first and the emailed code there', /signed you in as ada@acme\.example, not zoe@acme\.example/.test(s.text) && s.main === 'Use another account' && s.buttons.includes('Email me a code instead'), s);
     await trip('ada@acme.example'); s = await is(zoe, BAD);
     ok('the primary admin’s own new device: an emailed code instead', /You are your team’s primary admin/.test(s.text) && s.main === 'Email me a code instead', s);
-    let ans = await answers(zoe, FINISH, [409, { error: 'sso-link', why: 'primary', email: 'ada@acme.example' }]); await trip(); s = await is(zoe, BAD); await ans.off();
-    ok('…where the server says whose account it was, that is said too', /signed you in as ada@acme\.example, not zoe@acme\.example/.test(s.text) && s.main === 'Use another account', s);
+    let ans;
     as('jo@acme.example', 'a-different-account'); await trip(); s = await is(zoe, BAD);
     ok('somebody else’s address with another company account: who is who', /signed you in as jo@acme\.example, not zoe@acme\.example/.test(s.text) && s.main === 'Use another account', s);
     await trip('jo@acme.example'); s = await is(zoe, BAD);
@@ -238,8 +239,8 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     const out1 = async (d = ana, email = 'ana@acme.example') => { srv.stay = true; await address(d, email); await is(d, COMPANY); await tap(d, COMPANY); await d.page.waitForFunction(() => document.title === 'Company'); srv.stay = false; };
     const answer = async (d = ana) => { await d.page.goto('about:blank'); await d.page.goto(String(srv.away.at(-1))); };
     await address(ana, 'ana@acme.example'); await is(ana, COMPANY); const gone = srv.away.length;
-    ans = await answers(ana, START, [200, { sso: true, url: 'https://elsewhere.example/authorize?x=1', host: 'elsewhere.example' }]); await tap(ana, COMPANY); s = await until(async () => { const v = await look(ana); return /has moved/.test(v.text) && v; }); await ans.off();
-    ok('the company’s sign-in is at another address by the time of the press: that is said first, and nothing is opened', s && s.text.includes('elsewhere.example') && srv.away.length === gone && ana.page.url().startsWith(URL0), s || ana.page.url());
+    const moved = mockIdp({ provider: 'okta', domain: 'acme.example' }), newHost = new URL(moved.at.authorize).host; await srv.on(moved); await tap(ana, COMPANY); s = await until(async () => { const v = await look(ana); return /has moved/.test(v.text) && v; }); await srv.on();
+    ok('the company’s sign-in is at another address by the time of the press: that is said first, and nothing is opened', s && s.text.includes(newHost) && srv.away.length === gone && ana.page.url().startsWith(URL0), s || ana.page.url());
     ans = await answers(ana, FINISH, [500, 'x'], [429, { error: 'busy' }], [503, { error: 'not-ready' }], [200, '<h1>Sign in to the wifi</h1>'], 'pass'); await tap(ana, COMPANY); await until(async () => (await look(ana)).text.includes(host)); await tap(ana, COMPANY);   // (it is back where it was, which is said again)
     await is(ana, 'Signing you in'); await sleep(8300); s = await look(ana);
     ok('the server breaking, busy or not ready, or a page from something in between: Vdex goes on trying, says so after a while, and offers an emailed code', s.title === 'Signing you in' && /taking longer than usual\. Vdex is still trying\./.test(s.text) && s.buttons.includes('Email me a code instead') && s.buttons.includes('Close'), s);
@@ -361,79 +362,93 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
 
     /* -------------------------------------------- the team takes the company’s sign-in only -------------------------------------------- */
     await inTeam(jo);
-    // (what the server answers a device that signed in with a code, once the team has that rule)
-    const doors = u => u.pathname.startsWith('/org/t/' + srv.tid + '/'), shut = q1 => q1.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"unauthorised","why":"sso"}' }); await jo.ctx.route(doors, shut);
+    const invited = async d => { after = Date.now(); await tap(d, 'Email me a code instead'); await d.page.waitForSelector('#org-code'); return org.codeFor(d.email, { after }); };   // (→ the code mailed)
+    const type = async (d, code) => { await d.page.fill('#org-code', code || ''); await tap(d, 'Continue'); };
+    Object.assign(jo, { email: 'jo@acme.example' }); Object.assign(uma, { email: 'uma@acme.example' });
+    await signOut(jo); await quiet(jo); await openAgain(jo); await is(jo, COMPANY, 6000); await type(jo, await invited(jo)); await until(() => sessionOf(jo)); await is(jo, '');
+    await go(jo); await unlock(jo); await inTeam(jo);   // (a visit of its own: Vdex asks by itself once in each)
+    jo.out.length = 0; r = await srv.only(true);
     await jo.page.evaluate(async () => { const sy = await import('./js/org/sync.js'); await sy.pull(window.vdexTeam.team, { why: 'test' }).catch(() => {}); }); s = await is(jo, 'Sign in again');
-    ok('company sign-in only, met with an emailed code’s sign-in: said as that, with what was changed kept', s.title === 'Sign in again' && /now uses your company’s sign-in\. Until you sign in with your company, nothing goes to the team or comes from it\. What you changed is kept\./.test(s.text) && !/No code/i.test(s.text), s);
-    ok('…and the device keeps why, for whoever asks', await jo.page.evaluate(async () => (await import('./js/org/api.js')).signedOutWhy()) === 'sso', await jo.page.evaluate(async () => [await (await import('./js/org/api.js')).session()]));
-    await jo.ctx.unroute(doors, shut);
-    await tap(jo, 'Sign in again'); await is(jo, COMPANY, 6000); after = Date.now(); await tap(jo, 'Email me a code instead'); await jo.page.waitForSelector('#org-code');
+    ok('company sign-in only, met with an emailed code’s sign-in: said as that, with what was changed kept', r.ssoOnly === true && !r.paused && s.title === 'Sign in again' && /now uses your company’s sign-in\. Until you sign in with your company, nothing goes to the team or comes from it\. What you changed is kept\./.test(s.text) && !/No code/i.test(s.text), [r, s]);
+    ok('…and the device keeps why, for whoever asks', await jo.page.evaluate(async () => (await import('./js/org/api.js')).signedOutWhy()) === 'sso' && !(await sessionOf(jo)), jo.out);
+    // Codes that were mailed just before the switch was turned on, and are typed after it.
+    await srv.only(false); await tap(jo, 'Sign in again'); await is(jo, COMPANY, 6000); const jcode = await invited(jo);
     s = await look(jo); ok('the code step says that no code will work where the email says so', /If the email says to use company sign-in, no code will work for this address\./.test(s.text), s);
-    ans = await answers(jo, '/org/auth/verify', [403, { error: 'sso-only' }]); await jo.page.fill('#org-code', '123456'); await tap(jo, 'Continue'); s = await is(jo, BAD); await ans.off();
-    ok('an emailed code there: refused in words, with the company’s sign-in as the way on and no other code', /Your team now signs in with your company\. That code cannot be used\./.test(s.text) && s.main === COMPANY && !s.buttons.some(x => /code|Try again/.test(x)) && !s.wide, s);
-    await tap(jo, COMPANY); await unlock(jo); r = await until(async () => /signed in to .* again/.test((await look(jo)).toast), 25000);
-    ok('…which signs in', !!r, await look(jo));
-    await address(uma, 'uma@acme.example'); await is(uma, COMPANY); await tap(uma, 'Email me a code instead'); await uma.page.waitForSelector('#org-code');
-    ans = await answers(uma, '/org/auth/verify', [403, { error: 'sso-only' }]); await uma.page.fill('#org-code', '123456'); await tap(uma, 'Continue'); s = await is(uma, BAD); await ans.off();
-    ok('…the same for somebody who joins', /That code cannot be used/.test(s.text) && s.main === COMPANY, s);
-    as('uma@acme.example'); await invite('uma@acme.example'); await tap(uma, COMPANY); await is(uma, CODE); ans = await answers(uma, FINISH, [429, { error: 'mail-cap', why: 'day' }]); await tap(uma, 'Send the code'); r = await until(async () => (await look(uma)).said); s = await look(uma); await ans.off();
+    await invite('uma@acme.example'); await address(uma, 'uma@acme.example'); await is(uma, COMPANY); const ucode = await invited(uma); await srv.only(true);
+    await type(jo, jcode); s = await is(jo, BAD);
+    ok('an emailed code there: refused in words, with the company’s sign-in as the way on and no other code', !!jcode && /Your team now signs in with your company\. That code cannot be used\./.test(s.text) && s.main === COMPANY && !s.buttons.some(x => /code|Try again/.test(x)) && !s.wide, s);
+    as('jo@acme.example'); await tap(jo, COMPANY); await unlock(jo); r = await until(() => sessionOf(jo), 25000);
+    ok('…which signs in', !!r && r.mid === jomid, [r, await look(jo)]);
+    await type(uma, ucode); s = await is(uma, BAD);
+    ok('…the same for somebody who joins', !!ucode && /That code cannot be used/.test(s.text) && s.main === COMPANY, s);
+    as('uma@acme.example'); await tap(uma, COMPANY); await is(uma, CODE); await org.set({ limits: { ssoCodesTeamDay: 0 } }); await tap(uma, 'Send the code'); r = await until(async () => (await look(uma)).said); s = await look(uma); await org.set({ limits: { ssoCodesTeamDay: null } });
     ok('no more first-time codes today, the whole team’s or this person’s: said without blaming them', /cannot send any more of these codes today/.test(s.said) && !/\byou(r)? have\b|used up/i.test(s.said), s);
 
     /* -------------------------------------------- the same rule, met at Join and while waiting -------------------------------------------- */
-    const tia = await phone(browser, srv); as('tia@acme.example'); await invite('tia@acme.example');
-    const JOIN = u => u.pathname === '/org/join', refuse = (method, why) => { const f = q1 => (q1.request().method() === method ? (f.n++, q1.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'unauthorised', why }) })) : q1.fallback()); f.n = 0; return f; };
-    const byCode = async () => { after = Date.now(); await tap(tia, 'Email me a code instead'); await tia.page.waitForSelector('#org-code'); await tia.page.fill('#org-code', await org.codeFor('tia@acme.example', { after })); await tap(tia, 'Continue'); };
-    await address(tia, 'tia@acme.example'); await is(tia, COMPANY); await byCode(); await is(tia, 'You are invited');
-    let no = refuse('POST', 'sso'); await tia.ctx.route(JOIN, no); await tap(tia, 'Join'); s = await is(tia, BAD, 6000); await tia.ctx.unroute(JOIN, no);
-    ok('a good code, and the team it is for takes the company’s sign-in only: said at Join, with that as the way on', s.title === BAD && /That code cannot be used/.test(s.text) && s.main === COMPANY && !s.buttons.some(x => /code|Try again/.test(x)), s);
-    // (the way there was named before the code: pressed once)
-    await tap(tia, COMPANY); if ((await is(tia, CODE, 6000)).title !== CODE) { await tap(tia, COMPANY); await is(tia, CODE); }
-    after = Date.now(); await tap(tia, 'Send the code'); await tia.page.waitForSelector('#org-code'); await tia.page.fill('#org-code', await until(() => srv.codeFor('tia@acme.example', { after }))); await tap(tia, 'Continue'); s = await is(tia, 'Waiting for your admin');
-    ok('…and it leads on to the same team', s.title === 'Waiting for your admin', s);
-    no = refuse('GET', 'sso'); await tia.ctx.route(JOIN, no); s = await is(tia, BAD, 20000); await tia.ctx.unroute(JOIN, no);
-    ok('the team turns to the company’s sign-in only while a device waits: its screen says so, with the way on', s.title === BAD && s.main === COMPANY && no.n === 1, [s, no.n]);
-    await tap(tia, COMPANY); if ((await is(tia, 'Waiting for your admin', 8000)).title !== 'Waiting for your admin') { await tap(tia, COMPANY); } s = await is(tia, 'Waiting for your admin');
-    ok('…signed in so, it waits on', s.title === 'Waiting for your admin', s);
-    no = refuse('GET', 'session'); await tia.ctx.route(JOIN, no); s = await is(tia, 'Join a team', 20000); r = await until(async () => (await look(tia)).said); await tia.ctx.unroute(JOIN, no);
-    ok('a sign-in that runs out while a device waits: the step to sign in again, which says why and that the request is kept', s.title === 'Join a team' && /ran out while you waited.*request to join is kept/.test(r) && await tia.page.inputValue('#org-email') === 'tia@acme.example', [s, r]);
+    // Invited by another team too, which takes codes: so a code is mailed, and good, and only the team itself can refuse it.
+    const pia = await org.person('pia@other.example'); pia.reads = org.K.proto.ADMINS_READS; await org.trialClear(pia.email); await pia.signIn('start'); r = await pia.startTeam(); await pia.signIn('join');
+    const theirs = await pia.invite('tia@acme.example', ['bookings'], { mail: false, days: 3 }); ok('(another team, without company sign-in, invites the same person)', r.status === 201 && theirs.res && theirs.res.status === 200, [r, theirs.res]);
+    const tia = await phone(browser, srv), tom = await phone(browser, srv); Object.assign(tia, { email: 'tia@acme.example' }); Object.assign(tom, { email: 'tom@acme.example' }); await invite('tia@acme.example'); await invite('tom@acme.example');
+    const joins = d => d.out.filter(p => p === '/org/join').length, WAIT = 'Waiting for your admin', MORE = 'You are invited to more than one team';
+    const joinOurs = async () => { await is(tia, MORE); await tia.page.evaluate(() => { const no = new Date(Date.now() + 3 * 86400e3).toLocaleDateString(undefined, { day: 'numeric', month: 'long' }); [...document.querySelectorAll('.org-invites label')].find(l => !l.textContent.includes(no)).querySelector('input').click(); }); await tap(tia, 'Join'); };
+    const company = async (d, title) => { await tap(d, COMPANY); s = await is(d, title, 8000); if (s.title !== title) { await tap(d, COMPANY); s = await is(d, title); } return s; };   // (the way there was named before the code: pressed once; if not, twice)
+    const firstCode = async d => { after = Date.now(); await tap(d, 'Send the code'); await d.page.waitForSelector('#org-code'); await type(d, await until(() => srv.codeFor(d.email, { after }))); return is(d, WAIT); };
+    await address(tia, tia.email); await is(tia, COMPANY); await type(tia, await invited(tia)); await joinOurs(); s = await is(tia, BAD, 6000);
+    ok('a good code, and the team it is for takes the company’s sign-in only: said at Join, with that as the way on', s.title === BAD && /That code cannot be used/.test(s.text) && s.main === COMPANY && !s.buttons.some(x => /code|Try again/.test(x)) && joins(tia) === 1, [s, tia.out]);
+    // (signed in at the company two days ago: good for this team's seven, and no longer once it asks every day)
+    as('tia@acme.example'); idp.person.authTime = Date.now() - 2 * DAY; await company(tia, CODE); s = await firstCode(tia);
+    ok('…and it leads on to the same team', s.title === WAIT && /Your company has said who you are/.test(s.text), s);
+    const length = days => ada.page.evaluate(async d => { await (await import('./js/org/session-ui.js')).set(O.team, d); }, days);
+    tia.out.length = 0; await length(1); s = await is(tia, 'Join a team', 20000); r = await until(async () => (await look(tia)).said); await length(7);
+    ok('a sign-in that runs out while a device waits: the step to sign in again, which says why and that the request is kept', s.title === 'Join a team' && /ran out while you waited.*request to join is kept/.test(r) && joins(tia) === 1 && await tia.page.inputValue('#org-email') === 'tia@acme.example', [s, r, tia.out]);
     await go(tia); s = await is(tia, 'Sign in again', 8000);
     ok('…closed there and opened again: Vdex says it, once, instead of nothing', s.title === 'Sign in again' && /waiting to be let in to a team, and its sign-in has run out/.test(s.text) && s.main === 'Sign in again' && s.buttons.includes('Not now') && !s.wide, s);
     await tap(tia, 'Not now'); await is(tia, ''); await tia.page.evaluate(async () => { const e = document.createElement('div'); e.className = 'org-account'; document.body.append(e); await (await import('./js/org/account.js')).draw(e); }); r = await until(() => tia.page.evaluate(() => { const e = document.querySelector('.org-account'); return !!e && /its sign-in has ended/.test(e.textContent) && [...e.querySelectorAll('button')].map(b => b.textContent); }), 8000);
     ok('…and Account says the same, with Sign in again and Cancel my request', !!r && r.includes('Sign in again') && r.includes('Cancel my request'), r);
-    await address(tia, 'tia@acme.example'); await is(tia, COMPANY); await tap(tia, COMPANY); s = await is(tia, 'Waiting for your admin'); await tap(tia, 'Close'); await is(tia, '');
-    no = refuse('GET', 'sso'); await tia.ctx.route(JOIN, no); s = await is(tia, 'Sign in again', 20000); await tia.ctx.unroute(JOIN, no);
-    ok('with the waiting screen closed, a screen of its own says it', /now uses your company’s sign-in/.test(s.text) && s.main === 'Sign in again', s);
-    await tap(tia, 'Sign in again'); await is(tia, 'Join a team'); await tia.page.check('#org-agree'); await tap(tia, 'Continue'); await is(tia, COMPANY); await tap(tia, COMPANY); s = await is(tia, 'Waiting for your admin'); await letIn(); r = await inTeam(tia, 'tia@acme.example');
-    ok('…and signed in from there, the same request is let in', !!r, [s, await look(tia)]);
+    // The switch turned on while two devices wait that signed in with a code: one with its screen open, one with it closed.
+    await srv.only(false); await address(tia, tia.email); await is(tia, COMPANY); await type(tia, await invited(tia)); await joinOurs(); await is(tia, WAIT);
+    await address(tom, tom.email); await is(tom, COMPANY); await type(tom, await invited(tom)); await is(tom, 'You are invited'); await tap(tom, 'Join'); r = await is(tom, WAIT); await tap(tom, 'Close'); await is(tom, '');
+    tia.out.length = tom.out.length = 0; await srv.only(true); s = await is(tia, BAD);
+    ok('the team turns to the company’s sign-in only while a device waits: its screen says so, with the way on', s.title === BAD && s.main === COMPANY && joins(tia) === 1, [s, tia.out]);
+    as('tia@acme.example'); s = await company(tia, WAIT);
+    ok('…signed in so, it waits on', s.title === WAIT, s);
+    s = await is(tom, 'Sign in again');
+    ok('with the waiting screen closed, a screen of its own says it', r.title === WAIT && /now uses your company’s sign-in/.test(s.text) && s.main === 'Sign in again' && joins(tom) === 1, [r, s, tom.out]);
+    as('tom@acme.example'); await tap(tom, 'Sign in again'); await is(tom, 'Join a team'); await tom.page.check('#org-agree'); await tap(tom, 'Continue'); await is(tom, COMPANY); await tap(tom, COMPANY); await is(tom, CODE); s = await firstCode(tom); await letIn(); r = [await inTeam(tom, tom.email), await inTeam(tia, tia.email)];
+    ok('…and signed in from there, the same request is let in', !!r[0] && !!r[1], [s, await look(tom), await look(tia)]);
+    await srv.only(false);
 
     /* -------------------------------------------- the iPhone app -------------------------------------------- */
-    // The website inside Capacitor (stand-in, as in spec 113). The server’s way back to it is answered for here: what is
-    // held to is this side of it, the window, its answer and that Vdex stays where it is.
+    // The website inside Capacitor (stand-in, as in spec 113). The phone's own window is one too: it goes to the company and
+    // back as the real one does (srv.walk), and hands over the address the server ends it on.
     const iphone = async (window_ = true) => {
       const d = await phone(browser, srv); d.opened = [];
       await d.ctx.exposeFunction('__opened', u => { d.opened.push(u); return d.comes ? d.comes(u) : null; });
       await d.ctx.addInitScript(has => { const plug = new Proxy({}, { get: (t, k) => (k === 'addListener' ? async () => ({ remove() {} }) : k === 'then' ? undefined : async () => ({})) }), all = { WebAuth: { start: async ({ url }) => ({ url: await window.__opened(url) }) } }; window.Capacitor = { isNativePlatform: () => true, getPlatform: () => 'ios', Plugins: new Proxy({}, { get: (t, k) => (k === 'WebAuth' ? (has ? all.WebAuth : undefined) : k === 'then' ? undefined : plug), has: (t, k) => k !== 'WebAuth' || has }) }; }, window_);
-      d.starts = []; await d.ctx.route(u => u.pathname === START, q1 => { d.starts.push(q1.request().postDataJSON()); return q1.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sso: true, url: 'https://' + host + '/authorize?state=trip-' + d.starts.length, host }) }); });
       return d;
     };
-    const short = state => require('crypto').createHash('sha256').update(state).digest('base64url').slice(0, 22), comes = (u, what, n0) => 'vdex://signin?sso=' + what + '&n=' + (n0 || short(new URL(u).searchParams.get('state')));
-    const ivy = await iphone(); await address(ivy, 'ivy@acme.example'); s = await is(ivy, COMPANY); await ivy.page.evaluate(() => { window.__same = 1; });
+    as('ivy@acme.example'); await invite('ivy@acme.example'); const ivy = await iphone(); ivy.email = 'ivy@acme.example'; await address(ivy, 'ivy@acme.example'); s = await is(ivy, COMPANY); await ivy.page.evaluate(() => { window.__same = 1; });
     ivy.comes = () => null; await tap(ivy, COMPANY); await until(async () => /window was closed/.test((await look(ivy)).text)); s = await look(ivy);
     ok('the iPhone app opens the phone’s sign-in window; closed before the end, that is said and nothing was changed', s.title === COMPANY && /The sign-in window was closed before it finished\. Nothing was changed\./.test(s.text) && ivy.opened.length === 1 && ivy.starts.every(b => b.back === 'ios') && (await note(ivy)) === null, [s, ivy.starts.map(b => b.back)]);
-    ivy.comes = u => comes(u, 'x.denied', 'somebody-elses-answer1'); await tap(ivy, COMPANY); s = await is(ivy, BAD);
-    ok('…an answer that names another trip is not taken', /Tell your admin: unknown/.test(s.text), s);
-    let hand = 'h'.repeat(60) + '.' + 'k'.repeat(32); ans = await answers(ivy, FINISH, [200, { link: 'code', email: 'ivy@acme.example' }]);
-    ivy.comes = u => comes(u, hand); await tap(ivy, 'Try again'); s = await is(ivy, CODE);
-    ok('…the right one finishes on the same page, with nothing loaded again', s.title === CODE && ans.n() === 1 && await ivy.page.evaluate(() => window.__same === 1) && ((await note(ivy)) || {}).h === hand, [s, ans.n()]); await ans.off();
+    const earlier = await srv.walk(ivy.opened[0]); sent = srv.finishes.length; ivy.comes = () => earlier; await tap(ivy, COMPANY); s = await is(ivy, BAD);
+    ok('…an answer to another trip is not taken, and nothing is asked of the server', /^vdex:\/\/signin\?sso=v1\./.test(earlier) && /Tell your admin: unknown/.test(s.text) && srv.finishes.length === sent, [earlier, s]);
+    ivy.comes = u => srv.walk(u); idp.hostile = { error: 'access_denied' }; await tap(ivy, 'Try again'); s = await until(async () => { const v = await look(ivy); return v.title === BAD && /it was cancelled/.test(v.text) && v; }) || await look(ivy); idp.hostile = {};
+    ok('…refused at the company: that is what is said', /it was cancelled, or your company has not given you Vdex/.test(s.text), s);
+    await tap(ivy, 'Try again'); s = await is(ivy, CODE);
+    ok('…the right one finishes on the same page, with nothing loaded again', s.title === CODE && srv.finishes.length === sent + 1 && await ivy.page.evaluate(() => window.__same === 1) && /^v1\./.test(((await note(ivy)) || {}).h || ''), [s, srv.finishes.length - sent]);
+    s = await firstCode(ivy); await letIn(); r = await inTeam(ivy, ivy.email); const ipay = (await org.fetch('/_test/token', { method: 'POST', body: { token: await ivy.page.evaluate(async () => (await (await (await import('./js/org/idb.js')).open()).get('meta', 'session')).token) } })).body.payload;
+    ok('…and from the window to the team it is one go, signed in as an iPhone with the company', s.title === WAIT && !!r && ipay.kind === 'ios' && ipay.via === 'sso' && await ivy.page.evaluate(() => window.__same === 1), [s, ipay]);
     const isa = await iphone(false); await address(isa, 'ivy@acme.example'); s = await is(isa, COMPANY);
     ok('an iPhone app from before the sign-in window: how to update, and the emailed code meanwhile', /Update Vdex from the App Store to sign in with your company\./.test(s.text) && s.main === 'Email me a code instead' && !s.buttons.includes(COMPANY), s);
 
     /* -------------------------------------------- the desktop app -------------------------------------------- */
-    // Its bridge (desktop/preload.js), stood in for; the app itself is held to it in tests/desktop.mjs.
-    const desk = async bridge => { const d = await phone(browser, srv, { width: 900 }); d.starts = []; d.cancels = 0; await d.ctx.exposeFunction('__sso', u => d.comes(u)); await d.ctx.exposeFunction('__ssoStop', () => { d.cancels++; if (d.stop) d.stop(); });
+    // Its bridge (desktop/preload.js), stood in for: the app itself is held to it, with the real server too, in
+    // tests/desktop.mjs. What comes back through it is the server's own answer (srv.walk).
+    const comeBack = async u => ({ sso: new URL(await srv.walk(u)).searchParams.get('sso') });
+    const desk = async bridge => { const d = await phone(browser, srv, { width: 900 }); d.cancels = 0; d.opened = []; await d.ctx.exposeFunction('__sso', u => { d.opened.push(u); return d.comes(u); }); await d.ctx.exposeFunction('__ssoStop', () => { d.cancels++; if (d.stop) d.stop(); });
       await d.ctx.addInitScript(b => { window.vdexDesktop = { org: true, updateState: async () => ({ status: 'dev' }), onStatus() {}, ...(b ? { companySignIn: u => window.__sso(u), cancelCompanySignIn: async () => { window.__ssoStop(); } } : {}) }; }, bridge);
-      await d.ctx.route(u => u.pathname === START, q1 => { d.starts.push(q1.request().postDataJSON()); return q1.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ sso: true, url: 'https://' + host + '/authorize?state=trip-' + d.starts.length, host }) }); }); return d; };
-    const dee = await desk(true); await address(dee, 'dee@acme.example'); s = await is(dee, COMPANY);
+      return d; };
+    as('dee@acme.example'); await invite('dee@acme.example'); const dee = await desk(true); await address(dee, 'dee@acme.example'); s = await is(dee, COMPANY);
     ok('the desktop app says that the company’s page opens in the web browser', /It opens in your web browser\./.test(s.text) && dee.starts[0].back === 'desktop' && dee.starts[0].port === Number(new URL(URL0).port), [s, dee.starts[0]]);
     dee.comes = () => new Promise(res => { dee.stop = () => res({ error: 'cancelled' }); dee.give = res; }); const WEB = 'Finish in your web browser';
     await tap(dee, COMPANY); s = await is(dee, WEB);
@@ -441,12 +456,12 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     await tap(dee, 'Cancel'); s = await is(dee, COMPANY); r = await dee.page.evaluate(() => document.activeElement.textContent);
     ok('…Cancel goes back with the focus where it was, and lets go of the trip', dee.cancels === 1 && r === COMPANY && (await note(dee)) === null, [dee.cancels, r]);
     await tap(dee, COMPANY); await is(dee, WEB); const first = dee.give; let n0 = 0; dee.comes = () => { n0++; first({ error: 'replaced' }); return new Promise(res => { dee.give = res; }); }; let asks = dee.starts.length; await tap(dee, 'Open the page again'); await until(() => n0 === 1); await sleep(300); s = await look(dee);
-    ok('…the page opened again: still waiting, at the same address, and the first one ending says nothing', s.title === WEB && dee.starts.length === asks, s);
-    const urls = []; dee.comes = u => { urls.push(u); return new Promise(res => { dee.give = res; }); }; await dee.page.evaluate(() => { const real = Date.now; window.__back = () => { Date.now = real; }; Date.now = () => real() + 9 * 60e3; });
-    await tap(dee, 'Open the page again'); await until(() => urls.length === 1, 6000); await dee.page.evaluate(() => window.__back()); s = await is(dee, WEB);
-    ok('…pressed 9 minutes on, when that address is nearly out of date: a new one is asked for, and opened', s.title === WEB && dee.starts.length === asks + 1 && urls.length === 1 && urls[0].endsWith('state=trip-' + (asks + 1)), [dee.starts.length - asks, urls]);
-    ans = await answers(dee, FINISH, [200, { link: 'code', email: 'dee@acme.example' }]); dee.give({ sso: hand }); s = await is(dee, CODE); await ans.off();
-    ok('…its answer finishes the sign-in here', s.title === CODE && ans.n() === 1, s);
+    ok('…the page opened again: still waiting, at the same address, and the first one ending says nothing', s.title === WEB && dee.starts.length === asks && dee.opened.at(-1) === dee.opened.at(-2), s);
+    const old = dee.opened.length; dee.comes = () => new Promise(res => { dee.give = res; }); await org.skew(9 * 60e3); await dee.page.evaluate(() => { const real = Date.now; window.__back = () => { Date.now = real; }; Date.now = () => real() + 9 * 60e3; });
+    await tap(dee, 'Open the page again'); await until(() => dee.opened.length > old, 6000); await dee.page.evaluate(() => window.__back()); await org.skew(0); s = await is(dee, WEB);
+    ok('…pressed 9 minutes on, when that address is nearly out of date: a new one is asked for, and opened', s.title === WEB && dee.starts.length === asks + 1 && dee.opened.length === old + 1 && !dee.opened.slice(0, old).includes(dee.opened[old]), [dee.starts.length - asks, dee.opened]);
+    sent = srv.finishes.length; dee.give(await comeBack(dee.opened[old])); s = await is(dee, CODE);
+    ok('…its answer finishes the sign-in here', s.title === CODE && srv.finishes.length === sent + 1, s);
     for (const [error, says, main] of [['timed_out', /That took too long, so the sign-in has run out\./, 'Try again'], ['address_taken', /another program on this computer is using the connection Vdex needs/, 'Email me a code instead']]) {
       await address(dee, 'dee@acme.example'); await is(dee, COMPANY); dee.comes = () => ({ error }); await tap(dee, COMPANY); s = await is(dee, BAD);
       ok(`the desktop app’s own trouble (${error}) is said, with a way on`, says.test(s.text) && s.buttons.includes(main), s);
@@ -454,8 +469,8 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     await dee.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN); await address(dee, 'dee@acme.example').catch(() => {}); if (await dee.page.$('.lock')) { await unlock(dee); }
     await is(dee, COMPANY, 4000); if ((await look(dee)).title !== COMPANY) { await is(dee, 'Join a team'); await dee.page.fill('#org-email', 'dee@acme.example'); await dee.page.check('#org-agree'); await tap(dee, 'Continue'); await is(dee, COMPANY); }
     dee.comes = () => new Promise(res => { dee.give = res; }); await tap(dee, COMPANY); await is(dee, WEB); await dee.page.evaluate(async () => { (await import('./js/lock.js')).lockNow(); }); await dee.page.waitForSelector('.lock');
-    ans = await answers(dee, FINISH, [200, { link: 'code', email: 'dee@acme.example' }]); dee.give({ sso: hand }); await sleep(1200); const locked = ans.n(); await unlock(dee); s = await is(dee, CODE);
-    ok('an answer that comes while Vdex is locked waits for the PIN, then finishes', locked === 0 && s.title === CODE && ans.n() === 1, [locked, s]); await ans.off();
+    sent = srv.finishes.length; dee.give(await comeBack(dee.opened.at(-1))); await sleep(1200); const locked = srv.finishes.length - sent; await unlock(dee); s = await is(dee, CODE);
+    ok('an answer that comes while Vdex is locked waits for the PIN, then finishes', locked === 0 && s.title === CODE && srv.finishes.length === sent + 1, [locked, s]);
     const dan = await desk(false); after = Date.now(); await address(dan, 'dee@acme.example'); s = await is(dan, 'Check your email');
     ok('a desktop app from before this has no way there: the emailed code, and nothing asked about a company', s.title === 'Check your email' && dan.starts.length === 0, s);
 
@@ -472,7 +487,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('a device in no team loads neither of the new files', !fresh.files.some(f => /js\/org\/company/.test(f)));
     ok('nothing went to an address of crowmade.app', srv.leaks.length === 0, srv.leaks);
     ok('no device asked for a hand-back that was not its own, and jo is the same member still', srv.finishes.length > 0 && before === 0 && await jo.page.evaluate(m => window.vdexTeam.team.me.mid === m, jomid));
-    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, uma, tia, ivy, isa, dee, dan, xl, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
+    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, uma, tia, tom, ivy, isa, dee, dan, xl, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close().catch(() => {});
   if (org) await org.stop();
