@@ -77,6 +77,8 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
     await a.page.locator('#org-stub [data-scim-row$="02"] [data-scim=invite-other]').click(); await a.page.waitForSelector('#org-invite-email'); r = [await a.page.inputValue('#org-invite-email'), await a.page.inputValue('#org-invite-name'), await sheetText()];
     ok('…Invite… opens the ordinary invitation, filled in, with the address shown large', r[0] === 'far@other.example' && r[1] === 'Far' && /Look at the address before you send this/.test(r[2]) && (await a.page.locator('[data-scim-big]').innerText()) === 'far@other.example', r);
     await a.page.locator('.sheet [aria-label=Close]').last().click();
+    r = await state({ token: tok, counts: { ...none, waiting: 2, all: 2 }, rows: [rowOf(1, { name: '\u0639\u0644\u06CC\u200C\u0631\u0636\u0627 Rad\u00ADford', address: 'ali\u200B@acme.example' }), rowOf(2)] });
+    ok('an invisible character stands for no space: the name and the address stay whole', r.includes('\u0639\u0644\u06CC\u0631\u0636\u0627 Radford') && r.includes('ali@acme.example'), r);
     // To finish
     const cyr = { ...rowOf(9, { id: '', name: '', address: '', state: 'told', mid: amid, proven: false }) };
     r = await state({ token: tok, counts: { ...none, held: 1, all: 1 }, rows: [rowOf(1, { name: 'Bea Poe', address: 'bea@acme.example', state: 'held', mid: bmid, hold: { id: 'A'.repeat(12), at: now } })] });
@@ -86,6 +88,10 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
     ok('not locked out is said first, and why: a domain not proven', /Vdex has not locked TEAM-SECRET bea out\. Okta removed TEAM-SECRET, but other\.example is not a domain you have proven\./.test(r) && /Leave them in/.test(r), r);
     ok('…and the primary admin, who alone can hand that over', /who is the primary admin\. Only .* can hand that over/.test(r), r);
     r = await state({ token: tok, counts: { ...none, held: 1, all: 1 }, rows: [rowOf(1, { state: 'back', mid: bmid, hold: { id: 'A'.repeat(12), at: now } })] }); ok('put back at the provider: still locked out until an admin says', /Okta has put TEAM-SECRET bea back\. TEAM-SECRET stays locked out until you let TEAM-SECRET in\./.test(r), r);
+    r = await state({ token: tok, counts: { ...none, told: 1, all: 1 }, rows: [rowOf(1, { state: 'told', late: true, mid: bmid, address: 'bea@acme.example' })] });
+    ok('switched off already when they were invited: said as that, with both ways on', /Vdex has not locked TEAM-SECRET bea out\. TEAM-SECRET was switched off in Okta already when they were invited\. If TEAM-SECRET has left, remove them\. If not, put that right in Okta\./.test(r) && /Remove from the team/.test(r) && /Leave them in/.test(r), r);
+    await state({ token: tok, counts: { ...none, left: 2, all: 2 }, rows: [rowOf(1, { name: 'Can Cel', state: 'removed', how: 'uninvite' }), rowOf(2, { name: 'Re Moved', state: 'removed', how: 'remove', was: now - DAY })] }); r = await a.page.evaluate(() => { document.querySelector('#org-stub [data-scim-part=out]').open = true; return [...document.querySelectorAll('#org-stub [data-state=removed]')].map(x => x.innerText); });
+    ok('an invitation cancelled is not called a removal', /The invitation was cancelled\. Still in Okta/.test(r[0]) && !/Removed/.test(r[0]) && /Removed on .*\. Still in Okta/.test(r[1]), r);
     const four = [1, 2, 3, 4].map(n => rowOf(n, { name: 'Gone ' + n, state: 'held', mid: 'm_' + String(n).repeat(16), hold: { id: 'A'.repeat(12), at: now - n * 60e3 } }));
     r = await state({ token: tok, counts: { ...none, held: 4, all: 4 }, rows: four });
     ok('several at once are one row, most likely one mistake', /Okta removed 4 people since .*They are all locked out\./.test(r) && (await a.page.locator('#org-stub [data-state=held]').count()) === 0 && /This was a mistake/.test(r) && !/all from the team/i.test(r), r);
@@ -96,6 +102,45 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
     ok('…let back in together: one signed word for each', r.n === 4 && r.all && r.mids === 4, r); await top().locator('button', { hasText: 'Done' }).click();
     // faults
     r = await a.page.evaluate(() => { window.FAKE = () => ({ error: 'server' }); }) || await show(a); ok('a list that cannot be read says so, with Try again', /could not be read/.test(r) && /Try again/.test(r), r);
+    // a read that fails after a good one
+    const waits = { ...plain, token: { ...tok, used: false }, counts: { ...none, waiting: 1, all: 1 }, rows: [rowOf(1)] }, greyed = () => a.page.locator('#org-stub [data-scim=invite]').isDisabled();
+    for (const [how, again] of [['Try again', () => a.page.locator('#org-stub [data-scim=again]').click()], ['the connection coming back', () => a.page.evaluate(() => window.dispatchEvent(new Event('online')))], ['the live connection opening', () => a.page.evaluate(async () => { const l = await import('./js/org/live.js'); l.close(); l.connect(O.team); })]]) {
+      await state(waits); await a.page.locator('#org-stub [data-scim-part=setup]').evaluate(x => { x.open = true; }); await a.page.evaluate(() => { window.FAKE = () => ({ error: 'offline' }); }); await a.page.locator('#org-stub [data-scim=check]').click();
+      r = [!!(await until(async () => /As of .*You are offline\./.test(await text()))), await greyed(), await a.page.locator('#org-stub [data-scim=again]').isEnabled()]; await a.page.evaluate(v => { window.FAKE = () => v; }, waits); await again();
+      r.push(!!(await until(async () => !/As of/.test(await text()) && !(await greyed()), 5000))); ok(`a list read before stays shown when it cannot be read again, and ${how} brings its buttons back`, r.every(Boolean), r);
+    }
+    // everyone, when one cannot be invited and then the seats run out
+    r = await a.page.evaluate(async v => {
+      const m = await import('./js/org/scim.js'), real = O.team.admin.invite; window.FAKE = o => (o.query && o.query.id ? { ...v, rows: v.rows.filter(x => x.id === o.query.id) } : v);
+      O.team.admin.invite = async p => { if (p.email === 'jo2@acme.example') throw new O.api.ApiError('other-team', { status: 409, body: {} }); if (p.email === 'jo4@acme.example') throw new O.api.ApiError('seats', { status: 402, body: {} }); return { mail: 'sent' }; };
+      try {
+        if (O.off) O.off(); const el = document.querySelector('#org-stub'); el.replaceChildren(); O.off = m.card(el, O.team); await O.wait(() => el.querySelector('[data-scim=everyone]')); el.querySelector('[data-scim=everyone]').click();
+        const top = () => [...document.querySelectorAll('.sheet')].pop(), press = t => [...top().querySelectorAll('button')].find(b => b.textContent.startsWith(t)).click();
+        await O.wait(() => top() && /Invite 6 people\?/.test(top().innerText)); press('Invite 6'); await O.wait(() => /Try those again/.test(top().innerText)); const t = top().innerText; press('Done'); return t;
+      } finally { O.team.admin.invite = real; }
+    }, { ...plain, token: tok, counts: { ...none, waiting: 6, all: 6 }, rows: [1, 2, 3, 4, 5, 6].map(n => rowOf(n, { name: 'P' + n + ' Poe' })) });
+    ok('everyone: whoever could not be invited for a reason of their own is named with it, and only the others still wait', /2 invited and emailed/.test(r) && /P2 Poe: P2 is in another team in Vdex/.test(r) && /3 people still wait\./.test(r) && !/P4 Poe:/.test(r), r);
+    // the token's sheet, when something else happens meanwhile
+    const sheetOf = async v => { await a.page.evaluate(async v => { window.POSTS = []; window.NOW = v; window.FAKE = o => { if (!o.body) return window.NOW; window.POSTS.push(o.body); return window.ANSWER; }; const m = await import('./js/org/scim.js'); m.setupSheet(O.team, await m.read(O.team), { again: true }); }, v); }, posts = () => a.page.evaluate(() => window.POSTS), press = t => top().locator('button', { hasText: t }).click(), shut = async () => { await a.page.locator('.sheet [aria-label=Close]').last().click(); await until(() => a.page.evaluate(() => !document.querySelector('.sheet'))); };
+    const mine = { ...plain, token: tok }, bens = { ...plain, token: { ...tok, at: tok.at + 500, used: false } };
+    await sheetOf(mine); await a.page.locator('.sheet input[value=stop]').check(); await a.page.evaluate(v => { window.NOW = v; window.ANSWER = { error: 'offline' }; }, bens); await press('Make a new token');
+    r = !!(await until(async () => /Another admin changed the token a moment ago\. Look again first\./.test(await sheetText()), 4000)); ok('another admin made a token while the sheet was open: none is made over it, and the admin looks again', r && (await posts()).length === 0 && /The old token/i.test(await sheetText()), [await posts(), await sheetText()]);
+    await press('Make a new token'); await until(async () => (await posts()).length); r = await posts(); ok('…and then may, over the one they were shown', r.length === 1 && r[0].was === bens.token.at, r); await shut();
+    for (const late of [false, true]) {
+      await sheetOf(mine); await a.page.evaluate(() => { window.ANSWER = { error: 'offline' }; }); await press('Make a new token'); await until(async () => /could not tell whether/.test(await sheetText()));
+      await a.page.evaluate(([v, late]) => { window.REAL = Date.now; if (late) Date.now = () => window.REAL() + 90e3; window.NOW = v; }, [bens, late]); await press('Try again');
+      r = !!(await until(async () => /Another admin changed the token a moment ago/.test(await sheetText()), 4000)); ok(`an answer lost, and another admin's token since${late ? ', tried again after more than a minute' : ''}: theirs is left alone`, r && (await posts()).length === 1, await posts()); await a.page.evaluate(() => { Date.now = window.REAL; }); await shut();
+    }
+    await sheetOf(mine); await press('Make a new token'); await until(async () => /could not tell whether/.test(await sheetText())); await a.page.evaluate(() => { window.REAL = Date.now; Date.now = () => window.REAL() + 90e3; }); await press('Try again'); await until(async () => (await posts()).length === 2); await a.page.evaluate(() => { Date.now = window.REAL; });
+    r = await posts(); ok('…with nothing changed meanwhile it is signed again for the same token', r.length === 2 && r[1].was === r[0].was && r[1].hash === r[0].hash && r[1].at > r[0].at && r[1].sig !== r[0].sig, r); await shut();
+    await sheetOf(mine); await a.page.evaluate(() => { window.ANSWER = { error: 'clock' }; }); await press('Make a new token');
+    r = !!(await until(async () => /clock is too far from the right time/.test(await sheetText()), 4000)); ok('a device whose clock is wrong is told so, not that nobody can tell', r && !/could not tell/.test(await sheetText()), await sheetText()); await shut();
+    // which provider
+    r = await a.page.evaluate(async v => { const m = await import('./js/org/scim.js'); window.POSTS = []; window.NOW = v; m.setupSheet(O.team, await m.read(O.team)); return document.querySelectorAll('.sheet input[name=org-scim-provider]:checked').length; }, { ...plain, provider: null }); await press('Carry on');
+    ok('none is chosen beforehand: the admin says which', r === 0 && !!(await until(async () => /Choose who keeps your staff list\./.test(await sheetText()))) && (await posts()).length === 0, r); await shut();
+    await state({ token: tok, counts: { ...none, all: 3 } }); await a.page.evaluate(v => { window.POSTS = []; window.FAKE = o => { if (o.body) { window.POSTS.push(o.body); window.NOW = v; } return window.NOW; }; }, { ...plain, provider: 'entra', token: tok, counts: { ...none, all: 3 } });
+    await a.page.locator('#org-stub [data-scim-part=setup]').evaluate(x => { x.open = true; }); await a.page.locator('#org-stub [data-scim=provider]').click(); await a.page.locator('.sheet input[value=entra]').check(); await press('Save');
+    ok('the provider can be put right later, with the token left as it is', !!(await until(async () => /Staff list from Microsoft Entra/.test(await text()))) && J(await posts()) === J([{ do: 'setup', provider: 'entra' }]), [await posts(), await text()]);
     r = await a.page.evaluate(async v => { const m = await import('./js/org/scim.js'); window.FAKE = () => v; const mine = await m.makerNote(O.team, O.team.me.mid), other = await m.makerNote(O.team, 'm_x'); window.FAKE = () => ({ error: 'offline' }); return [mine && mine.textContent, other, await m.makerNote(O.team, O.team.me.mid), ['held', 'told', 'back', 'waiting', 'token'].map(what => m.noticeWords(O.team, { kind: 'scim', what, mid: ['held', 'told', 'back'].includes(what) ? O.team.me.mid : undefined }))]; }, { ...plain, token: tok });
     ok('a sheet on which the token\'s maker stops being an admin is told of it; anyone else\'s, or one that cannot ask, is not', /You made the token Okta uses\. When you stop being an admin it stops working/.test(r[0]) && r[1] === null && r[2] === null, r);
     ok('every notice has its words', r[3].every(w => /[Ss]taff list/.test(w)) && /is locked out/.test(r[3][0]) && /^Vdex has not locked /.test(r[3][1]), r[3]);

@@ -23,8 +23,8 @@ import { say, said, flow, act, closeBtn, pinOk, refusedOut, inviteSheet, removeM
 const DAY = 86400e3, HOUR = 3600e3, isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const NAMES = { okta: 'Okta', entra: 'Microsoft Entra', other: 'your provider' };
 const nameOf = provider => NAMES[provider] || NAMES.other, cap = t => t.slice(0, 1).toUpperCase() + t.slice(1);
-// What a provider sent, fit to show: no invisible characters (some turn text round), on one line.
-const clean = t => String(t || '').replace(/[\p{Cf}\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim();
+// What a provider sent, fit to show: without its invisible characters (some turn text round; none stands for a space), on one line.
+const clean = t => String(t || '').replace(/\p{Cf}/gu, '').replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/g, ' ').trim();
 // More (js/util.js) is newer than 1.6.0: a page started on an older build shows what it holds as buttons.
 const moreOf = (items, o) => (U.moreButton ? U.moreButton(items, o) : items.filter(Boolean).map(i => h('button', { class: 'btn ghost small', type: 'button', onclick: i.onclick }, i.label)));
 
@@ -53,9 +53,10 @@ export async function newToken(base) {
   const token = 'vsc1.' + rid + '.' + b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
   return { token, hash: b64u.enc(await sha256(utf8(token))) };
 }
-// The request that has a token taken: made once, and sent again as it is while its answer is not known.
-export async function askFor(team, got, hash, revokeNow) {
-  const scim = { do: 'make', hash, was: got.token ? got.token.at : 0, revokeNow };
+// The request that has a token taken: made once, and sent again as it is while its answer is not known. `was`: the token
+// the admin was shown (0: none): the server refuses when it is another by now.
+export async function askFor(team, got, hash, revokeNow, was = got.token ? got.token.at : 0) {
+  const scim = { do: 'make', hash, was, revokeNow };
   return { ...scim, ...(await signedOver(team, 'policy', { scim }, Math.max(Date.now(), (got.floor || 0) + 1))) };
 }
 
@@ -158,6 +159,10 @@ const STEPS = {
 };
 const steps = provider => STEPS[provider] || STEPS.other;
 const ONCE = 'Vdex shows this token once. It cannot show it again; you can always make a new one. Treat it like a password: anyone who has it can lock your staff out.';
+const providers = now => h('fieldset', { class: 'org-pages' }, h('legend', null, 'Your provider'), ['okta', 'entra', 'other'].map(v => radio('org-scim-provider', v, v === 'other' ? 'Another provider' : NAMES[v], v === now)));
+const provided = F => { const v = (F.s.el.querySelector('[name=org-scim-provider]:checked') || {}).value; if (!v) throw said('Choose who keeps your staff list.'); return v; };
+// The token as an admin was shown it: another by now, or switched off since, is another admin's doing.
+const markOf = got => [got.token ? got.token.at : 0, got.off ? got.off.at : 0].join();
 const radio = (name, value, label, on) => h('label', { class: 'check' }, h('input', { type: 'radio', name, value, checked: on }), h('span', null, label));
 
 // The setup, one thing a step: which provider, what will happen, the address and the token, and the wait for its first
@@ -165,7 +170,7 @@ const radio = (name, value, label, on) => h('label', { class: 'check' }, h('inpu
 export function setupSheet(team, got, { again = false, redraw = () => {} } = {}) {
   if (refusedOut(team)) return null;
   css('people');
-  let provider = got.provider || 'okta', secret = null, body = null, pasted = false, wait = 0; // (secret: the token. Nothing else ever holds it.)
+  let provider = got.provider, seen = markOf(got), secret = null, body = null, pasted = false, wait = 0; // (secret: the token. Nothing else ever holds it.)
   const wipe = () => { secret = null; body = null; };
   const open = first => {
     const F = flow(again ? 'Make a new token' : 'Set up the staff list', { keeps: true });
@@ -181,12 +186,12 @@ export function setupSheet(team, got, { again = false, redraw = () => {} } = {})
     first(F);
   };
   const which = F => F.step('Who keeps your staff list?',
-    h('fieldset', { class: 'org-pages' }, h('legend', null, 'Your provider'), ['okta', 'entra', 'other'].map(v => radio('org-scim-provider', v, v === 'other' ? 'Another provider' : NAMES[v], v === provider))),
+    providers(provider),
     h('p', { class: 'muted small' }, 'Google Workspace: not offered yet.'),
     team.members().filter(m => m.role === 'admin').length < 2 ? h('p', { class: 'small', 'data-scim-alone': '' }, 'You are the only admin. If you leave, nobody can lock you out or take over without your recovery words. Make a second admin first: open someone in Members.') : null,
-    h('div', { class: 'actions' }, act(F, 'Carry on', async () => { provider = (F.s.el.querySelector('[name=org-scim-provider]:checked') || {}).value || provider; got = await setup(team, provider); what(F); }, 'btn primary', { team }), closeBtn(F, 'Not now')));
+    h('div', { class: 'actions' }, act(F, 'Carry on', async () => { provider = provided(F); got = await setup(team, provider); what(F); }, 'btn primary', { team }), closeBtn(F, 'Not now')));
   const what = F => {
-    const p = nameOf(provider), one = got.domains.length === 1 ? got.domains[0] : 'a domain you have proven';
+    seen = markOf(got); const p = nameOf(provider), one = got.domains.length === 1 ? got.domains[0] : 'a domain you have proven';
     F.step('What will happen',
       h('ul', null, h('li', null, 'New people wait here until an admin invites them. They take no seat until then.'),
         h('li', null, `When ${p} removes someone at ${one}, Vdex locks them out at once. You then finish by removing them.`),
@@ -196,27 +201,33 @@ export function setupSheet(team, got, { again = false, redraw = () => {} } = {})
       h('div', { class: 'actions' }, act(F, 'Make the token', () => make(F, false), 'btn primary', { team }), closeBtn(F, 'Not now')));
   };
   const change = F => {
-    const p = nameOf(provider), t = got.token, bad = t && got.made !== 'ok', name = t ? whoIs(team, { mid: got.maker }) : '';
+    seen = markOf(got); const p = nameOf(provider), t = got.token, bad = t && got.made !== 'ok', name = t ? whoIs(team, { mid: got.maker }) : '';
     F.step('Make a new token',
       t ? [bad ? h('p', { class: 'small warn' }, got.made === 'gone' ? `${name === 'someone' ? 'An admin' : name} made the old token on a device that is no longer in the team.` : 'Vdex could not check who made the old token.') : null,
         h('fieldset', { class: 'org-pages' }, h('legend', null, 'The old token'), radio('org-scim-old', 'keep', 'The old one keeps working for 7 days', !bad), radio('org-scim-old', 'stop', 'Stop the old one now', bad)),
         h('p', { class: 'muted small' }, `Once the old one stops, ${p} cannot tell Vdex who leaves until you paste the new one in.`)] : h('p', null, `You then paste it in at ${p}.`),
       h('div', { class: 'actions' }, act(F, 'Make a new token', () => make(F, !!t && (F.s.el.querySelector('[name=org-scim-old]:checked') || {}).value === 'stop'), 'btn primary', { team }), closeBtn(F, 'Not now')));
   };
+  // The list as it is now, unless another admin changed the token since this one was shown it: they look again first.
+  const fresh = async F => {
+    const g = await read(team), same = (body && g.token && g.token.made && g.token.made.hash === body.hash) || markOf(g) === seen; got = g; if (same || !F.alive) return F.alive;
+    body = null; if (got.token || got.off) change(F); else what(F);
+    throw said(scimSay({ code: 'conflict', body: { why: 'token' } }, team));
+  };
   const make = async (F, stopOld) => {
     if (refusedOut(team) || !(await pinOk(`make a token for ${nameOf(provider)}`))) return;
-    got = await read(team); if (!F.alive) return;
+    body = null; if (!(await fresh(F))) return;
     const made = await newToken(got.base); body = await askFor(team, got, made.hash, stopOld);
     await send(F, made.token);
   };
   // `held`: the token, not shown until the server is known to have taken it.
   const send = async (F, held) => {
     try { got = await post(team, body); } catch (e) {
-      if (!['offline', 'timeout', 'server', 'busy', 'clock', 'replay'].includes(e && e.code)) throw said(scimSay(e, team));
+      if (!['offline', 'timeout', 'server', 'busy', 'replay'].includes(e && e.code)) throw said(scimSay(e, team));
       F.step('The token is not made yet', h('p', null, 'Vdex could not tell whether the token was made. Try again.'), h('div', { class: 'actions' }, act(F, 'Try again', async () => {
-        const g = await read(team);
-        if (g.token && g.token.made && g.token.made.hash === body.hash) { got = g; arrived(F, held); return; }
-        if (Math.abs(Date.now() - body.at) > 60e3) body = await askFor(team, g, body.hash, body.revokeNow);
+        if (!(await fresh(F))) return;
+        if (got.token && got.token.made && got.token.made.hash === body.hash) { arrived(F, held); return; }
+        if (Math.abs(Date.now() - body.at) > 60e3) body = await askFor(team, got, body.hash, body.revokeNow, body.was);
         await send(F, held);
       }, 'btn primary', { team }), closeBtn(F, 'Not now')));
       return;
@@ -255,6 +266,12 @@ export function setupSheet(team, got, { again = false, redraw = () => {} } = {})
   };
   open(again ? change : which);
   return true;
+}
+function providerSheet(team, got, redraw) {
+  if (refusedOut(team)) return;
+  css('people'); const F = flow('Change provider', { keeps: true });
+  F.step('Who keeps your staff list?', providers(got.provider), h('p', { class: 'small' }, 'This changes the names and the steps Vdex shows. The address and the token stay as they are. If you are moving to another provider, make a new token for it too.'),
+    h('div', { class: 'actions' }, act(F, 'Save', async () => { const v = provided(F); try { await setup(team, v); } catch (e) { throw said(scimSay(e, team)); } F.close(); redraw(); toast(`Your staff list comes from ${nameOf(v)}.`); }, 'btn primary', { team }), closeBtn(F, 'Not now')));
 }
 function offSheet(team, got, redraw) {
   if (refusedOut(team)) return;
@@ -349,9 +366,9 @@ async function everyone(team, got, redraw) {
       try { if ((await invite(team, r, got)) === 'sent') mailed++; return []; } catch (e) { const w = inviteSay(e, team, short(whoIs(team, r))); if (e && FOR_ALL.includes(e.code)) stop = w; throw said(w); }
     }, { onProgress: (i, k) => { line.textContent = `${i} of ${k}`; } });
     redraw(); if (!F.alive) return;
-    const done = out.filter(o => o.state === 'done').length, left = out.filter(o => o.state !== 'done'), text = [mailed ? `${mailed} invited and emailed` : '', done - mailed ? `${done - mailed} invited without an email` : '', !done ? 'Nobody was invited' : ''].filter(Boolean).join(', ') + '.'; announce(text);
-    F.step(done ? 'Invited' : 'Not invited', h('p', { role: 'status' }, text), left.length && stop ? h('p', null, `${stop} ${plural(left.length, 'person', 'people')} still ${left.length === 1 ? 'waits' : 'wait'}.`) : null,
-      stop ? null : left.length ? h('ul', { class: 'org-list' }, left.map(o => h('li', { class: 'small' }, `${whoIs(team, o.item)}: ${o.why}`))) : null,
+    const done = out.filter(o => o.state === 'done').length, left = out.filter(o => o.state !== 'done'), rest = left.filter(o => stop && (o.state === 'skipped' || o.why === stop)), bad = left.filter(o => !rest.includes(o)), text = [mailed ? `${mailed} invited and emailed` : '', done - mailed ? `${done - mailed} invited without an email` : '', !done ? 'Nobody was invited' : ''].filter(Boolean).join(', ') + '.'; announce(text);
+    F.step(done ? 'Invited' : 'Not invited', h('p', { role: 'status' }, text), rest.length ? h('p', null, `${stop} ${plural(rest.length, 'person', 'people')} still ${rest.length === 1 ? 'waits' : 'wait'}.`) : null,
+      bad.length ? h('ul', { class: 'org-list' }, bad.map(o => h('li', { class: 'small' }, `${whoIs(team, o.item)}: ${o.why}`))) : null,
       h('div', { class: 'actions' }, left.length ? act(F, 'Try those again', () => go(left.map(o => o.item)), 'btn ghost', { team }) : null, done > mailed ? h('button', { class: 'btn ghost', type: 'button', onclick: () => copy(asked(team), 'Message') }, 'Copy a message') : null, closeBtn(F, 'Done')));
   };
   if (F.alive) F.step(`Invite ${plural(n, 'person', 'people')}?`, h('p', null, words), h('div', { class: 'actions' }, act(F, `Invite ${plural(n, 'person', 'people')}`, () => go(list), 'btn primary', { team }), closeBtn(F, 'Not now')));
@@ -368,6 +385,7 @@ export function card(el, team) {
   const keyOf = r => r.id || r.mid;
   const redraw = () => fetchNow();
   const button = (label, k, fn, o = {}) => h('button', { type: 'button', id: id + k, class: 'btn ' + (o.cls || 'ghost') + ' small', disabled: busy || !!failed, 'data-scim': o.data || k, 'aria-label': o.name || null, onclick: fn }, label);
+  const again = () => h('button', { type: 'button', class: 'btn ghost small', id: id + 'again', 'data-scim': 'again', onclick: () => fetchNow() }, 'Try again');
   // One thing at a time. `fn` → a line to say, or nothing; the list is read again after it either way.
   const run = async (r, fn) => {
     if (busy || refusedOut(team)) return; busy = true; const k = r ? keyOf(r) : ''; lines.delete(k); draw();
@@ -387,13 +405,15 @@ export function card(el, team) {
   const finish = r => {
     const name = whoIs(team, r), s = short(name), p = nameOf(got.provider), P = cap(p), m = member(team, r.mid) || {}, primary = team.state && team.state.admin === r.mid;
     const letIn = (cls = 'ghost') => button(`Let ${s} back in`, 'back' + keyOf(r), () => backSheet(team, got, [r], redraw), { cls, data: 'let-in', name: `Let ${name} back in` });
-    if (r.state === 'held' && m.state === 'invited') return li(r, [h('p', null, h('strong', null, `${P} removed `, known(r), ','), ' who had not joined yet. The invitation no longer works.'), h('div', { class: 'actions' }, button('Cancel the invitation', 'un' + r.mid, () => run(r, async () => { await team.admin.uninvite(r.mid); return `The invitation of ${name} is cancelled.`; }), { data: 'uninvite', name: `Cancel the invitation of ${name}` }), letIn())]);
+    const cancel = () => button('Cancel the invitation', 'un' + r.mid, () => run(r, async () => { await team.admin.uninvite(r.mid); return `The invitation of ${name} is cancelled.`; }), { data: 'uninvite', name: `Cancel the invitation of ${name}` });
+    if (r.state === 'held' && m.state === 'invited') return li(r, [h('p', null, h('strong', null, `${P} removed `, known(r), ','), ' who had not joined yet. The invitation no longer works.'), h('div', { class: 'actions' }, cancel(), letIn())]);
     if (r.state === 'held') return li(r, [h('p', null, h('strong', null, `${P} removed `, known(r), '.'), ` ${s} is locked out since ${when(r.hold.at)}: nothing goes to ${s}’s devices or comes from them. Finish by removing ${s}.`), h('div', { class: 'actions' }, removes(r, name), letIn()),
       h('p', { class: 'muted small' }, `${s} still takes a seat until removed. What is already on ${s}’s devices stays there. Changes ${s} had not sent are still on ${s}’s device and will not arrive.`)]);
     if (r.state === 'back') return li(r, [h('p', null, h('strong', null, `${P} has put `, known(r), ' back.'), ` ${s} stays locked out until you let ${s} in.`), h('div', { class: 'actions' }, letIn('primary'), button('Remove from the team', 'rm' + keyOf(r), () => removeMember(team, r.mid, null, redraw), { data: 'remove', name: `Remove ${name} from the team` }))]);
-    const done = label => button(label, 'done' + r.mid, () => run(r, async () => { await hide(team, { mid: r.mid }); }), { data: 'done', name: `${label}: ${name}` }), rm = button('Remove from the team', 'rm' + keyOf(r), () => removeMember(team, r.mid, null, redraw), { data: 'remove', name: `Remove ${name} from the team` });
+    const done = label => button(label, 'done' + r.mid, () => run(r, async () => { await hide(team, { mid: r.mid }); }), { data: 'done', name: `${label}: ${name}` }), rm = m.state === 'invited' ? cancel() : button('Remove from the team', 'rm' + keyOf(r), () => removeMember(team, r.mid, null, redraw), { data: 'remove', name: `Remove ${name} from the team` });
     const head = h('strong', null, 'Vdex has not locked ', known(r), ' out.'), dom = r.address.split('@')[1] || '';
     const [why, does] = primary ? [` ${P} removed ${s}, who is the primary admin. Only ${s} can hand that over: ask ${s} to step down on their own device.`, [done('Done')]]
+      : r.late ? [` ${s} was switched off in ${p} already when they were invited. If ${s} has left, ${m.state === 'invited' ? 'cancel the invitation' : 'remove them'}. If not, put that right in ${p}.`, [rm, done('Leave them in')]]
       : m.role === 'admin' ? [` ${P} removed ${s}, but ${s} is an admin. Make ${s} a member again and Vdex locks them out at once, or remove them.`, [rm, button('Stop being admin', 'unadmin' + r.mid, () => import('./admins-ui.js').then(a => a.unmakeSheet(team, r.mid, redraw), () => toast('That could not be loaded. Check the connection and try again.')), { data: 'unadmin', name: `${name}: stop being admin` })]]
         : m.role === 'freelancer' || m.role === 'guest' ? [` ${P} removed ${s}, who is in the team as a ${m.role}.`, [rm, done('Leave them in')]]
           : [` ${P} removed ${s}, but ${dom && !r.proven ? `${dom} is not a domain you have proven` : 'their address was not at a domain you had proven'}.`, [rm, done('Leave them in')]];
@@ -446,7 +466,7 @@ export function card(el, team) {
   const part = (key, title, kids, open = false) => h('details', { class: 'org-earlier', 'data-scim-part': key, open: opened.has(key) || (open && !opened.has('-' + key)) }, h('summary', null, title), kids);
 
   /* the rest */
-  const gone = r => li(r, [h('p', null, h('strong', null, known(r))), h('p', { class: 'small' }, `${r.how === 'leave' ? 'Left' : 'Removed'}${r.was ? ` on ${dateOf(r.was)}` : ''}. Still in ${nameOf(got.provider)}: take Vdex away from them there too.`), h('div', { class: 'actions' }, button('Invite again…', 'inv' + keyOf(r), () => otherWay(team, r, got, redraw), { data: 'invite-other', name: `Invite ${whoIs(team, r)} again…` }))]);
+  const gone = r => li(r, [h('p', null, h('strong', null, known(r))), h('p', { class: 'small' }, `${r.how === 'uninvite' ? 'The invitation was cancelled' : r.how === 'leave' ? 'Left' : 'Removed'}${r.was ? ` on ${dateOf(r.was)}` : ''}. Still in ${nameOf(got.provider)}: take Vdex away from them there too.`), h('div', { class: 'actions' }, button('Invite again…', 'inv' + keyOf(r), () => otherWay(team, r, got, redraw), { data: 'invite-other', name: `Invite ${whoIs(team, r)} again…` }))]);
   const left = r => li(r, [h('p', null, h('strong', null, known(r))), r.name && r.address ? h('p', { class: 'small', dir: 'ltr' }, r.address) : null, h('div', { class: 'actions' }, button('Put back', 'put' + keyOf(r), () => run(r, async () => { await hide(team, { id: r.id, on: false }); return `${whoIs(team, r)} is waiting again.`; }), { data: 'put-back', name: `Put ${whoIs(team, r)} back` }))]);
   const moved = r => { const m = member(team, r.mid), s = short(whoIs(team, r)); return h('p', { class: 'small', 'data-scim-moved': r.mid }, `${cap(nameOf(got.provider))} now has ${s} at ${r.address}. In Vdex ${s} is still ${(m && m.email) || 'at the old address'}. To change it, invite the new address, then hand over from the old one.`); };
   const settings = w => {
@@ -454,6 +474,7 @@ export function card(el, team) {
     return h('div', { class: 'stack' }, got.base && t ? copyRow(`Address for ${w.p}`, got.base, 'address') : null,
       t ? h('p', { class: 'muted small', 'data-scim-by': '' }, got.made === 'ok' ? `Made by ${got.maker === team.me.mid ? 'you' : whoIs(team, { mid: got.maker })} on ${long(t.at)}.` : `Made on ${long(t.at)}.`) : null,
       h('div', { class: 'actions' }, !may ? null : got.provider && (t || got.off) ? button('Make a new token', 'make', () => setupSheet(team, got, { again: true, redraw }), { cls: t ? 'ghost' : 'primary', data: 'make' }) : button('Set up', 'setup', () => setupSheet(team, got, { redraw }), { cls: 'primary', data: 'setup' }),
+        got.ent && got.provider && (t || got.off) ? button('Change provider', 'provider', () => providerSheet(team, got, redraw), { data: 'provider' }) : null,
         t && !t.used ? button('Check again', 'check', () => run(null, async () => ''), { data: 'check' }) : null, t ? button('Switch the token off', 'off', () => offSheet(team, got, redraw), { data: 'off' }) : null));
   };
   const domains = () => { const d = document.querySelector('[data-part=domains]'); if (d) { d.scrollIntoView({ block: 'start' }); const f = d.querySelector('input, button'); if (f) f.focus({ preventScroll: true }); } else toast('See Domains on the Team page.'); };
@@ -466,12 +487,12 @@ export function card(el, team) {
     const shell = (title, ...kids) => el.replaceChildren(h('section', { class: 'card org-card org-domains', 'data-part': 'scim', 'aria-labelledby': id + 'h', 'aria-busy': busy ? 'true' : null }, h('h2', { id: id + 'h', tabIndex: -1 }, title), kids));
     if (!got) {
       if (storeApp()) { el.replaceChildren(); return; } // (which team it is for is not known yet)
-      shell('Staff list from your provider', failed ? [h('p', { class: 'small warn' }, failed), h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn ghost small', id: id + 'again', 'data-scim': 'again', onclick: fetchNow }, 'Try again'))] : h('p', { class: 'muted small' }, 'Fetching…'));
+      shell('Staff list from your provider', failed ? [h('p', { class: 'small warn' }, failed), h('div', { class: 'actions' }, again())] : h('p', { class: 'muted small' }, 'Fetching…'));
     } else {
       const w = scimWords(team, got), all = rows(), by = (...s) => all.filter(r => s.includes(r.state)), todo = by('held', 'back', 'told'), wait = by('waiting'), out = by('removed'), hid = by('left-out'), mv = all.filter(r => r.moved && r.state === 'member'), bare = w.lines[0] && w.lines[0].key === 'sell';
       if (!w.lines.length) { el.replaceChildren(); return; }
       const has = !!got.token || got.counts.all > 0 || todo.length > 0;
-      shell(w.title, failed ? h('p', { class: 'small warn' }, `As of ${clock(at)}. ${failed}`) : null, w.lines.map(l => h('p', { class: l.warn ? 'small warn' : 'small', 'data-scim-line': l.key }, l.text)),
+      shell(w.title, failed ? [h('p', { class: 'small warn' }, `As of ${clock(at)}. ${failed}`), h('div', { class: 'actions' }, again())] : null, w.lines.map(l => h('p', { class: l.warn ? 'small warn' : 'small', 'data-scim-line': l.key }, l.text)),
         w.lines.some(l => l.key === 'domain' || l.key === 'lapsed') ? h('div', { class: 'actions' }, button(got.token ? 'Look at your domains' : 'Prove a domain', 'dom', domains, { data: 'domain' })) : null, w.lines.some(l => l.key === 'strict') ? strictRow(team, redraw) : null,
         lines.has('') ? h('p', { class: 'small warn', 'data-scim-said': '' }, lines.get('')) : null,
         todo.length ? h('section', { 'aria-labelledby': id + 'todo' }, h('h3', { id: id + 'todo' }, `To finish (${(got.counts.held || 0) + (got.counts.told || 0)})`), finishing(todo)) : null,
@@ -497,6 +518,8 @@ export function card(el, team) {
     draw(); if (stale) { stale = false; fetchNow(); }
   };
   draw(); fetchNow();
-  const offs = [live.on('scimWaiting', fetchNow), live.on('scimGone', fetchNow), team.on('change', () => { if (on && !busy) draw(); })];
+  // A read that failed is made again as the connection comes back.
+  const back = () => { if (failed) fetchNow(); }; window.addEventListener('online', back);
+  const offs = [() => window.removeEventListener('online', back), live.on('state', s => { if (s === 'socket') back(); }), live.on('scimWaiting', fetchNow), live.on('scimGone', fetchNow), team.on('change', () => { if (on && !busy) draw(); })];
   return () => { on = false; for (const f of offs) try { f(); } catch { /* gone */ } };
 }
