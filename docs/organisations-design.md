@@ -496,6 +496,9 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/team.mjs` | The `Team` object |
 | `cloudflare/org/mailbox.mjs` | The `Mailbox` object |
 | `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
+| `cloudflare/org/oidc.mjs` | Company sign-in's protocol: OpenID Connect, and nothing of Vdex's own (§12.11) |
+| `cloudflare/org/ssosetup.mjs`, `cloudflare/org/sso.mjs` | Company sign-in: its setup by an admin; start, callback and finish, and who is linked (§12.11) |
+| `cloudflare/org/rid.mjs` | A team's routing number, which the addresses given to its company's provider carry (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
 | `cloudflare/org/mail.mjs` | Sending, the shares of the day, the queue; the code and invitation emails (S1) |
@@ -3052,6 +3055,40 @@ release one (`domain-release`).
 Adding a domain and proving one for the first time need Enterprise (its 30 days included). Keeping one proven, and
 removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
 `op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
+
+**Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). Built in steps: the routes,
+the tables, the limits of a company's token and the emails are there; the routes below answer `not-ready` until their
+steps are.
+
+| Route | Who | What |
+|---|---|---|
+| `GET`/`POST /t/:t/sso` | an admin's device | The setup, never with its secret; saving, testing and turning it on or off, signed |
+| `POST /sso/start` | anyone | An address and a device that signs: where to go to sign in, or that the address uses a code |
+| `GET /sso/callback/:cfg` | the person's browser | The provider's answer. `cfg` names the setup, so an answer meant for another is refused before its code is sent anywhere. Answered with a page, never JSON |
+| `POST /sso/finish` | the device that started | It signs, and has its token. A person's first time also needs a code sent to their address |
+
+The three open routes are counted by requester apart from the others (`ssoLimit`), as a whole office signs in from one
+address on one morning; what does not check there counts as any open request too (`openLimit`). The part of an address
+after the `?` is left out of Cloudflare's logs (`redact_query_string`), since a callback's holds the code.
+
+What a team keeps: `sso` (live) and `ssoNext` (a draft) with the secret sealed, `ssoTest`, `ssoFail`, the provider's keys
+(`jwks:…`), all in `kv`; `sso_ids`, who is linked: the account's id at the provider, scrambled (`subOf`), one for an
+address and one address for it in a set of links (`linkSet`: issuer, app and connection), taken out when the person leaves;
+`ssoback`, a sign-in waiting for its device, sealed, at most 15 minutes. All of it goes at once when the team ends. The
+addresses given to a provider carry the team's routing number (`rid`, 32 random hex digits), never its id; the way back
+is a `Mailbox` object named `r:` and the number.
+
+A company's token has `via: 'sso'`, the one team it is good for (`tid`) and, if the company sent one, a session length
+(`cd`). It is held to that team twice: by the Worker before any handler (`ownRoute`: a route that names no team is closed
+to it, but for `/me` and `/join`, which then tell only of that team), and by the team's object before any operation (the
+token's own team goes along as `home`, `forTeam`). A renewal keeps all three, and ends if the address is in another team
+by then. A session is the shorter of the company's and the team's (`ssoDays`).
+
+What a company's word is not enough for: each new device is still let in by an admin, so company sign-in needs the team's
+`admit` to be `strict`, and `strict` cannot be left while it is on (`sso-strict`); and the primary admin adds a device,
+and takes the team back, with an emailed code only (`sso-link`, why `primary`), since whoever runs the company's sign-in
+is not them. A sign-in with a company tells nothing of the address outside that team: an address in another team is
+refused with nothing written (`ssoIn`).
 
 ## 13. Pages and permissions (decision 4)
 

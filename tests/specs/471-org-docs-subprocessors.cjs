@@ -35,12 +35,10 @@ const PAGE = 'org-subprocessors.html';
   const ours = h => h === 'vdex.crowmade.app' || h === 'object' || /(^|\.)cloudflare\.com$/.test(h) || h === 'cloudflare-dns.com'; // (the last: Cloudflare's own DNS resolver, for the proof of a company's domain, B6 B1)
   const covered = h => SUBPROCESSORS.some(s => s.calls && s.calls.includes('https://' + h));
   // Company sign-in (cloudflare/org/oidc.mjs) names the hosts of two providers. Microsoft's belong to the customer's own
-  // directory, which is never our sub-processor. Google's are the google-signin entry's: that entry may stay `upcoming`
-  // only while nothing on the server uses the module.
+  // directory, which is never our sub-processor. Google's are the google-signin entry's, which names the module and is in use.
   const OIDC = 'cloudflare/org/oidc.mjs', google = SUBPROCESSORS.find(s => s.id === 'google-signin');
-  const users = fs.readdirSync(path.join(ROOT, 'cloudflare/org')).filter(f => f !== 'oidc.mjs' && /['"]\.\/oidc\.mjs['"]/.test(read('cloudflare/org/' + f)));
   const signIn = (f, h) => f === OIDC && ['login.microsoftonline.com', 'sts.windows.net', 'accounts.google.com', 'oauth2.googleapis.com', 'www.googleapis.com'].includes(h);
-  ok('Google sign-in is "not in use yet" only while nothing on the server uses the company sign-in module', !google.upcoming || users.length === 0, users.join(', '));
+  ok('Google sign-in is in use, called by the company sign-in module and nothing else, and neither page says it is not in use', !google.upcoming && google.file === OIDC && !/Not in use yet/.test(rows.find(r => r.id === 'google-signin').text) && !/not in use yet/i.test(/data-p="o-google-signin"[^\n]*/.exec(read('org-privacy.html'))[0]) && !hosts.some(([f, h]) => f !== OIDC && h === 'accounts.google.com'));
   const stray = hosts.filter(([f, h]) => !ours(h) && !covered(h) && !signIn(f, h));
   ok('every outside service the code calls is on the list', hosts.length > 0 && stray.length === 0, stray.map(x => x.join(': ')).join(', '));
   ok('the page says the customer\'s own identity provider is not our sub-processor, and Frame.io is not one', /identity provider[^<]*is the customer's own choice and the customer's own service, not our sub-processor/.test(html) && /Frame\.io is not a sub-processor/.test(html));
