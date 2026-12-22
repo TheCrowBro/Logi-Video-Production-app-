@@ -290,13 +290,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'ent-ends': { sec: '§12.11', code: [has(B, /stop\(team, id, 'base-ended'/), has(B, /ent2 \? 'second-ent'/)] },
     'ent-admins': { sec: '§12.11', code: [has(P, /admins: 3/)], num: [[/up to (\d+) admins/, ENTERPRISE.admins]] },
     'ent-lapse': { sec: '§12.11', code: [has(B, /const entGraceEnd = /), has(B, /return !!v\.ent \|\| !!v\.entGrace;/), has('cloudflare/org/policy.mjs', /const paused = !ent \? 'enterprise' : !live \? 'setup' : !domains \? 'domain' : ''; out\.ssoOnly = !paused; if \(paused\) out\.paused = paused;/)], num: [[/carries on for (\d+) days/, 30]] }, // (B6 A4)
-    'ent-sso': { sec: '§12.11', code: [] },
+    'ent-sso': { sec: '§12.11', code: [has(SS, /admit !== 'strict'\) refuse\('strict-needed'\)/), has(SO, /!this\.ssoProven\(b\.domain\)\) return off;/), has('cloudflare/org/policy.mjs', /ssoGate\(x, st, mid\) \{ if \(x\.via !== 'sso' && covered\(/)] }, // (its provisioning: ent-scim)
     'ent-scim': { sec: '§12.11', code: [] },
     'dpa-subs-list': { sec: '§21.2', code: [has(SP, /id: 'google-signin'/), has(SP, /id: 'auth0', name: 'Auth0 by Okta'/)] },
     'subs-page': { sec: '§21.2', code: [has(SP, /export const SUBPROCESSORS/)] },
     'o-google-signin': { sec: '§21.2', code: [has(SP, /id: 'google-signin'/)] },
     'o-auth0': { sec: '§21.2', code: [has(SP, /id: 'auth0'/)] },
-    'sso-held': { sec: '§12.11', code: [] },
+    'sso-held': { sec: '§12.11', code: [has(DO, /provenDomains\(\) \{/), has(SO, /INSERT INTO sso_ids VALUES/)] }, // (an overview: section 3's t-sso, t-ssoids and t-ssoback have each; provisioning, a later part of Enterprise, gets its own when it is written)
     'subs-cloudflare': { sec: '§21.2', code: [has(SP, /id: 'cloudflare'/), has(WR, /"jurisdiction": "eu"/)] },
     'subs-resend': { sec: '§21.2', code: [has(SP, /id: 'resend'/), has(MA, /https:\/\/api\.resend\.com\/emails/)] },
     'subs-stripe': { sec: '§21.2', code: [has(SP, /id: 'stripe'/), has(B, /https:\/\/api\.stripe\.com\/v1\//)] },
@@ -343,8 +343,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-instructions': 'processing only on the customer\'s instructions', 'dpa-confidential': 'confidentiality of anyone who works on it',
     'dpa-breach': 'breach notice by email without undue delay: the owner sends notice-all breach (fixed words, the day found); what is known beyond them is told by hand', 'dpa-info': 'information to show compliance',
     'dpa-assist': 'help with people\'s requests (Download everything is the code part)', 'dpa-subs-change': '30 days\' notice of a new sub-processor',
-    'ent-sso': 'company sign-in and provisioning come with Enterprise\'s later parts; until they are built no route offers them', 'ent-scim': 'a removal from the provider takes effect when it arrives (Enterprise\'s provisioning, a later part)',
-    'sso-held': 'an overview: what the server keeps for company sign-in has its rows in section 3 (t-sso, t-ssoids, t-ssoback), and provisioning (a later part of Enterprise) gets its own there when it is written',
+    'ent-scim': 'a removal from the provider takes effect when it arrives (Enterprise\'s provisioning, a later part)',
     tax: 'no VAT number under Managed Payments: Stripe\'s, to confirm in writing (§24 item 3)',
     'where-place': 'the team server is on only with ORG_PLACE exactly eu (secrets.mjs ready(), placeSet): the owner sets it before teams open (docs/organisations.md, B.2); unset or anything else keeps organisations off, and Cloudflare\'s own placement of the EU objects is checked live (checklist point 8)',
     seats: 'a seat purchase that would take a team past the 200 it counts is cancelled by the server and put on the owed list; the owner refunds it by hand',
