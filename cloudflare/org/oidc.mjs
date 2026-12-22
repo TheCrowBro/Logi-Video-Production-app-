@@ -1,7 +1,8 @@
 // Vdex for Organisations, the server: company sign-in over OpenID Connect (B6, Part B). This module is the protocol and
 // nothing else: it checks a team's setup and its provider's discovery document, makes the address a person is sent to,
-// reads what comes back, exchanges the code and validates the id_token. It has no route, keeps nothing and lets nobody
-// in: who the person is to the team, the single-use list, the hand-back to the device and the token are its caller's.
+// reads what comes back, exchanges the code, validates the id_token and, where that is thin, asks userinfo for the
+// address. It has no route, keeps nothing and lets nobody in: who the person is to the team, the single-use list, the
+// hand-back to the device and the token are its caller's.
 // What it needs from outside is handed to it:
 //   isProvenDomain(domain) → bool (or a promise of one)   whether the team has proven that domain. Asked with a
 //                                                         lower-case name, and only an exact match counts
@@ -34,8 +35,8 @@ export const WHY = Object.freeze([
   'state', 'expired', 'mix-up', 'used', 'denied', 'provider-error', 'code', 'exchange',
   // the id_token
   'token', 'alg', 'kid', 'signature', 'iss', 'aud', 'azp', 'exp', 'iat', 'nonce', 'sub', 'auth-time-missing', 'auth-time-old', 'auth-time-future', 'other-company', 'guest',
-  // the address in it
-  'email', 'email-unverified', 'domain',
+  // the address in it, or in userinfo
+  'userinfo', 'email', 'email-unverified', 'domain',
 ]);
 export class SsoError extends Error { constructor(why) { super(why); this.why = why; } }
 const no = why => { throw new SsoError(why); };
@@ -53,6 +54,7 @@ const hex = bytes => [...bytes].map(b => b.toString(16).padStart(2, '0')).join('
 const GOOGLE = 'https://accounts.google.com', ENTRA = 'https://login.microsoftonline.com';
 const PERSONAL = '9188040d-6c67-4c5b-b112-36a304b66dad';          // Entra's tenant of personal Microsoft accounts: nobody's company
 const ELSEWHERE = [GOOGLE, ENTRA, 'https://sts.windows.net'];     // these have rules of their own, so never set up as "any provider"
+const ASKS_INFO = ['okta', 'oidc'];                               // these may leave the address, or its proof, out of the id_token and give it at userinfo
 // Where each endpoint may be. The named providers' are known; any other provider's are on its issuer's own origin.
 const ENDPOINTS = { google: { authorize: GOOGLE, token: 'https://oauth2.googleapis.com', jwks: 'https://www.googleapis.com' }, entra: { authorize: ENTRA, token: ENTRA, jwks: ENTRA } };
 // How the client secret is sent when the setup does not say: what each provider's own apps start with ('' : as discovery says).
@@ -124,8 +126,9 @@ async function ask(url, init, fetcher) {
   } catch { return { status: 0, body: null }; }
 }
 
-// The provider's discovery document, checked: { authorize, token, jwks, auth, iss }. It must name exactly the issuer it was
-// asked as, and endpoints where they may be; so a setup cannot send a code, or a person, to somebody else's provider.
+// The provider's discovery document, checked: { authorize, token, jwks, userinfo (or null), auth, iss }. It must name
+// exactly the issuer it was asked as, and endpoints where they may be; so a setup cannot send a code, or a person, to
+// somebody else's provider.
 export async function discover(setup, { fetcher = real } = {}) {
   const r = await ask(setup.issuer.replace(/\/$/, '') + '/.well-known/openid-configuration', { headers: { Accept: 'application/json' } }, fetcher), d = r.body;
   if (!d) no('unreachable');
@@ -133,13 +136,16 @@ export async function discover(setup, { fetcher = real } = {}) {
   const own = new URL(setup.issuer).origin, at = ENDPOINTS[setup.provider] || { authorize: own, token: own, jwks: own };
   const urls = { authorize: d.authorization_endpoint, token: d.token_endpoint, jwks: d.jwks_uri };
   for (const k of Object.keys(urls)) { const u = address(urls[k]); if (!u || u.origin !== at[k]) no('discovery-origin'); }
+  // Where Vdex may have to ask it for the address, userinfo is held to the same rule; it need not have one.
+  let userinfo = null;
+  if (ASKS_INFO.includes(setup.provider) && has(d, 'userinfo_endpoint')) { userinfo = d.userinfo_endpoint; const u = address(userinfo); if (!u || u.origin !== own) no('discovery-origin'); }
   const list = (k, dflt) => (Array.isArray(d[k]) ? d[k] : dflt);
   // Entra supports S256 and does not say so in its document; every other provider must say it.
   if (!list('response_types_supported', []).includes('code') || (setup.provider !== 'entra' && !list('code_challenge_methods_supported', []).includes('S256')) || !list('id_token_signing_alg_values_supported', ['RS256']).some(a => has(ALGS, a))) no('discovery-support');
   const ways = list('token_endpoint_auth_methods_supported', ['client_secret_basic']);
   const auth = setup.auth || AUTH[setup.provider] || (ways.includes('client_secret_basic') ? 'basic' : 'post');
   if (!ways.includes('client_secret_' + auth)) no('discovery-support');
-  return { authorize: urls.authorize, token: urls.token, jwks: urls.jwks, auth, iss: d.authorization_response_iss_parameter_supported === true };
+  return { authorize: urls.authorize, token: urls.token, jwks: urls.jwks, userinfo, auth, iss: d.authorization_response_iss_parameter_supported === true };
 }
 
 /* ------------------------------------------------------ start ------------------------------------------------------ */
@@ -148,6 +154,7 @@ const FLOW = ['id', 'cfg', 'iss', 'nonce', 'verifier', 'did', 'sign', 'dh', 'kin
 // The address to open, and nothing kept: the sign-in travels sealed in `state` (its device, setup, nonce, PKCE verifier
 // and end), under a seal that names the team's routing id, which stands before it in the clear. `maxAge`: the longest
 // ago, in seconds, the person may have signed in at their company; always given by a team with a session length.
+// Google is not told it: it does not sign a person in again when asked (see checkClaims).
 export async function startFlow(env, { rid, setup, meta, device, back, port = null, email = '', maxAge = null }) {
   if (!HEX32.test(rid) || !HEX32.test(setup.cfg) || !isObj(device) || !plain(device.did, 100) || !plain(device.sign, 200) || !plain(device.dh, 200) || !DEVICE_KINDS.includes(device.kind)) no('setup');
   if (!BACKS.includes(back) || (back === 'desktop') !== (port !== null) || (port !== null && !(Number.isSafeInteger(port) && port >= 1024 && port <= 65535)) || (maxAge !== null && !(Number.isSafeInteger(maxAge) && maxAge >= 0))) no('setup');
@@ -157,9 +164,9 @@ export async function startFlow(env, { rid, setup, meta, device, back, port = nu
   const u = new URL(meta.authorize), q = (k, v) => u.searchParams.set(k, v);
   q('response_type', 'code'); q('client_id', setup.clientId); q('redirect_uri', redirectUri(setup.cfg)); q('scope', 'openid email profile');
   q('state', state); q('nonce', nonce); q('code_challenge', b64u.enc(await sha256(utf8(verifier)))); q('code_challenge_method', 'S256');
-  if (maxAge !== null) q('max_age', String(maxAge));
+  if (maxAge !== null && setup.provider !== 'google') q('max_age', String(maxAge));
   if (email) q('login_hint', email);
-  if (setup.provider === 'google') { q('hd', setup.hd); if (maxAge !== null) q('claims', JSON.stringify({ id_token: { auth_time: { essential: true } } })); }
+  if (setup.provider === 'google') q('hd', setup.hd);
   if (setup.provider === 'auth0') { q('organization', setup.org); if (setup.connection) q('connection', setup.connection); }
   return { url: u.href, state, exp };
 }
@@ -180,7 +187,7 @@ const issForms = setup => (setup.provider === 'google' ? [GOOGLE, 'accounts.goog
 // `error`: its query (undefined where absent); `setup`: the team's setup as it is now. Everything that can be refused
 // without the provider is refused before the code is sent anywhere, and the state is used up before that too.
 // → { iss, sub, email, domain, aat, days, flow }: the pair to pin (`iss` in one spelling), the lower-case address, when
-// they last really signed in (ms), the session length their company sends (1 to 30, or null), and the state's flow, of
+// they last really signed in (ms; for Google, when this sign-in started), the session length their company sends (1 to 30, or null), and the state's flow, of
 // which `did`, `sign`, `dh` and `kind` are the only device the answer may be handed to.
 export async function finishFlow(env, { state, path, code, iss, error, setup, meta, secret, once, cache = shared, isProvenDomain, fetcher = real }) {
   const flow = await openState(env, state);
@@ -189,10 +196,11 @@ export async function finishFlow(env, { state, path, code, iss, error, setup, me
   if ((await once(flow.id, flow.exp)) !== true) no('used');
   if (error !== undefined && error !== null) no(error === 'access_denied' ? 'denied' : 'provider-error');
   if (!plain(code, 8192)) no('code');
-  const claims = await readIdToken(await exchange({ setup, meta, secret, code, verifier: flow.verifier, fetcher }), { setup, meta, cache, fetcher });
-  return { ...(await checkClaims(claims, { setup, nonce: flow.nonce, maxAge: flow.max, startedAt: flow.at, isProvenDomain })), flow };
+  const got = await exchange({ setup, meta, secret, code, verifier: flow.verifier, fetcher }), claims = await readIdToken(got.idToken, { setup, meta, cache, fetcher });
+  return { ...(await checkClaims(claims, { setup, nonce: flow.nonce, maxAge: flow.max, startedAt: flow.at, isProvenDomain, info: sub => userInfo({ meta, access: got.access, sub, fetcher }) })), flow };
 }
-// The code for the id_token, at the setup's own token endpoint, with the PKCE verifier and the client's secret.
+// The code for the id_token, at the setup's own token endpoint, with the PKCE verifier and the client's secret; and the
+// access token beside it, which is used for userinfo at most and then forgotten.
 export async function exchange({ setup, meta, secret, code, verifier, fetcher = real }) {
   if (!secretOk(secret)) no('client');
   const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri(setup.cfg), code_verifier: verifier }), headers = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
@@ -201,7 +209,18 @@ export async function exchange({ setup, meta, secret, code, verifier, fetcher = 
   const r = await ask(meta.token, { method: 'POST', headers, body: form.toString() }, fetcher);
   if (r.status === 0 || r.status >= 500) no('unreachable');
   if (!r.body || !text(r.body.id_token, 64 * 1024)) no('exchange');
-  return r.body.id_token;
+  return { idToken: r.body.id_token, access: plain(r.body.access_token, 16 * 1024) ? r.body.access_token : null };
+}
+// What userinfo says of the address of the person the id_token is about: { email, email_verified }, and nothing else of
+// it. Okta leaves email_verified out of an id_token given with an access token, as a code's always is, and OpenID
+// Connect lets any provider do so (Core §5.4). The answer is not signed: it is believed for coming over TLS from the
+// issuer's own origin, and only when it is about exactly the same `sub` (Core §5.3.2). Null when it cannot be asked.
+export async function userInfo({ meta, access, sub, fetcher = real }) {
+  if (!meta.userinfo || !access) return null;
+  const r = await ask(meta.userinfo, { headers: { Authorization: 'Bearer ' + access, Accept: 'application/json' } }, fetcher);
+  if (r.status === 0 || r.status >= 500) no('unreachable');
+  if (!r.body || r.body.sub !== sub) no('userinfo');
+  return { email: r.body.email, email_verified: r.body.email_verified };
 }
 
 /* -------------------------------------------- the provider's public keys -------------------------------------------- */
@@ -274,8 +293,9 @@ function addressOf(v) {
   return HOST.test(domain) ? { email, domain } : null;
 }
 export const sessionClaim = v => { const n = typeof v === 'string' && /^[1-9][0-9]?$/.test(v) ? Number(v) : v; return Number.isSafeInteger(n) && n >= 1 && n <= SESSION.claimMax ? n : null; }; // (a SAML attribute, and some directories' fields, come as text)
-// Every rule on the claims, each on its own refusal. `maxAge` (s): what start asked for, or null; `startedAt` (ms).
-export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProvenDomain }) {
+// Every rule on the claims, each on its own refusal. `maxAge` (s): what start asked for, or null; `startedAt` (ms);
+// `info(sub)`: asks userinfo, only once everything else is right and only if the address or its proof is missing.
+export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProvenDomain, info = async () => null }) {
   const p = setup.provider, t = now(), sec = t / 1000, skew = SSO.skewSec, num = v => typeof v === 'number' && Number.isFinite(v) && v > 0;
   if (!issForms(setup).includes(c.iss)) no('iss');
   const aud = Array.isArray(c.aud) ? c.aud : [c.aud];
@@ -285,14 +305,16 @@ export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProven
   if (!num(c.iat) || c.iat > sec + skew || (has(c, 'nbf') && !(num(c.nbf) && c.nbf <= sec + skew))) no('iat');
   if (typeof c.nonce !== 'string' || !text(nonce, 200) || !same(c.nonce, nonce)) no('nonce');
   if (!text(c.sub, 512)) no('sub');
-  // When they last really signed in at their company.
+  // When they last really signed in at their company. Google does not sign a person in again when asked, so an old
+  // auth_time there would shut them out with no way back in: for Google this sign-in's own start stands, and how long its
+  // people stay signed in to it is the company's own setting there.
   let aat = startedAt;
-  if (has(c, 'auth_time')) {
+  if (p === 'google') { /* the start */ } else if (has(c, 'auth_time')) {
     if (!num(c.auth_time)) no('auth-time-missing');
     if (c.auth_time > sec + skew) no('auth-time-future');
     if (maxAge !== null && sec - c.auth_time > maxAge + skew) no('auth-time-old');
     aat = Math.min(Math.floor(c.auth_time * 1000), t);
-  } else if (maxAge !== null && p !== 'google') no('auth-time-missing'); // Google may leave it out: then the sign-in's own start stands
+  } else if (maxAge !== null) no('auth-time-missing');
   // Whose company, and whether the address is really theirs.
   let who = null;
   if (p === 'google' && (typeof c.hd !== 'string' || c.hd.toLowerCase() !== setup.hd)) no('other-company');
@@ -304,8 +326,10 @@ export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProven
     if (has(c, 'email') && c.xms_edov === true) who = addressOf(c.email);
     else { who = addressOf(c.preferred_username); if (!who || who.email.includes('#') || (await isProvenDomain(who.domain)) !== true) no('email-unverified'); } // `email` alone is whatever the directory's admin, or the person, typed
   } else {
-    if (p !== 'auth0' && c.email_verified !== true) no('email-unverified'); // (SAML has no such word: the pinned company and the first link's code stand in for it)
-    who = addressOf(c.email);
+    let at = c; // both from one answer: a verified address in one never vouches for another in the other
+    if (ASKS_INFO.includes(p) && !(has(c, 'email') && has(c, 'email_verified'))) at = (await info(c.sub)) || c;
+    if (p !== 'auth0' && at.email_verified !== true) no('email-unverified'); // (SAML has no such word: the pinned company and the first link's code stand in for it)
+    who = addressOf(at.email);
   }
   if (!who) no('email');
   if ((await isProvenDomain(who.domain)) !== true) no('domain');
