@@ -64,13 +64,16 @@ export function domainSay(e, domain, team) {
   if (c === 'busy' && b.why !== 'ending') return 'Vdex has only just looked. Wait a few seconds, then press Check again.';
   return say(e, { team });
 }
+// The staff list from a provider (js/org/scim.js) locks out only people at a domain that is proven now; whoever is locked out
+// already stays so until an admin finishes it. Said whether or not the team has one: this card cannot tell.
+const LIST = d => ` If your team has a staff list from a provider, people at ${d} who leave your company are no longer locked out by it. Anyone locked out already stays locked out until an admin lets them back in or removes them.`;
 // How a domain stands, in one line.
 export function stateWords(r) {
   if (r.taking) return `Proven by an emailed code. Another team has proven it by a DNS record: it becomes theirs on ${date(r.taking.from)}, unless you add the DNS record below and press Check before then.`;
   if (r.stands && r.how === 'dns') return r.failing ? `Vdex can no longer find its DNS record. Put it back by ${date(r.lapse)}, or this domain stops being proven.` : 'Proven by its DNS record. Leave the record in place: Vdex looks for it every week.';
   if (r.stands) return `Proven by an emailed code until ${date(r.until)}. A DNS record does not run out.`;
   if (r.pending) return r.pending.from ? `Your DNS record is right. Another team holds this domain by an emailed code, so it becomes yours on ${date(r.pending.from)}. Leave the record in place.` : 'Your DNS record is right. Another team holds this domain by an emailed code. Vdex is telling them, and will show here when it becomes yours.';
-  if (r.lapsed) return { dns: 'No longer proven: its DNS record was missing for too long.', mail: 'No longer proven: the emailed code was good for a year, and that has ended.', moved: 'No longer yours: another team has proven it by a DNS record.', owner: 'Released from your team by Crow Made.' }[r.lapsed.why] || 'No longer proven.';
+  if (r.lapsed) return ({ dns: 'No longer proven: its DNS record was missing for too long.', mail: 'No longer proven: the emailed code was good for a year, and that has ended.', moved: 'No longer yours: another team has proven it by a DNS record.', owner: 'Released from your team by Crow Made.' }[r.lapsed.why] || 'No longer proven.') + LIST(r.domain);
   return 'Not proven yet.';
 }
 // What the server's `domainNotice` says as it happens ('' for what only has an open card read again: `policy`, `setup`). `name`: the member it is about.
@@ -146,7 +149,7 @@ export function card(el, team, { changed = () => {}, last = () => 0, adds = () =
       more.n ? h('p', { class: 'small warn', 'data-dom-adds': '' }, `Company sign-in only is on. As soon as ${d} is proven, ${its} in with your company, and can no longer use an email code.${more.me ? ' You are one of them.' : ''} Check first that they are given Vdex at your provider.`) : null,
       isDns ? h('details', null, h('summary', null, 'Show the DNS record'), dns) : may ? dns : h('p', { class: 'small' }, 'The team needs Enterprise to prove a domain.'),
       h('div', { class: 'actions' }, may ? prove('check', go => btn('Check', 'check' + i, go, { cls: isDns ? 'ghost' : 'primary', name: `Check the DNS record of ${d}`, data: 'check' }), () => run(d, d, () => check(team, d), n => (n && n.stands && n.how === 'dns' ? `${d} is proven by its DNS record.${now}` : ''))) : null,
-        sure === d ? [h('span', { class: 'small' }, last(d) ? `Remove ${d}? Company sign-in for its ${last(d) === 1 ? 'one person' : last(d) + ' people'} stops at once, and they sign in with an email code.` : `Remove ${d}? Company sign-in for its addresses stops at once.`), btn('Remove it', 'yes' + i, () => run('', d, () => remove(team, d), () => `${d} is removed.`), { cls: 'danger', data: 'remove-yes' }), btn('Keep it', 'no' + i, () => { sure = ''; draw(); }, { data: 'remove-no' })]
+        sure === d ? [h('span', { class: 'small' }, last(d) ? `Remove ${d}? Company sign-in for its ${last(d) === 1 ? 'one person' : last(d) + ' people'} stops at once, and they sign in with an email code.` : `Remove ${d}? Company sign-in for its addresses stops at once.`, LIST(d)), btn('Remove it', 'yes' + i, () => run('', d, () => remove(team, d), () => `${d} is removed.`), { cls: 'danger', data: 'remove-yes' }), btn('Keep it', 'no' + i, () => { sure = ''; draw(); }, { data: 'remove-no' })]
           : btn('Remove', 'rm' + i, () => { sure = d; draw('yes' + i); }, { name: `Remove ${d}`, data: 'remove' })),
       line(d), may && !isDns && !r.taking ? byMail : null); // (a new code would not keep a domain another team has proven by DNS)
   };

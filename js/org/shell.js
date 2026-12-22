@@ -19,7 +19,7 @@ import * as live from './live.js';
 import { CacheError, open as openCache } from './idb.js';
 import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
-import { css, maySell } from './where.js';
+import { css, maySell, STOPPED } from './where.js';
 import { bookingForm } from './form-merge.js';
 import * as lock from '../lock.js';
 import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
@@ -166,7 +166,7 @@ function paint() {
   if (!team || !sw) return;
   const on = drumFor === 'team', label = on ? name() : 'My Vdex', u = unread(), waiting = team.pending().n;
   const unseen = team.notices().filter(n => !n.seen).length;
-  const notes = [signedOut() ? `This device is signed out of ${name()}: sign in again` : '', !on && u.n ? `${name()} has ${plural(u.n, 'unread message')}` : '', waiting ? `${plural(waiting, 'change')} waiting to be sent` : '', unseen ? `${plural(unseen, 'notice')} to read on the Team page` : ''].filter(Boolean);
+  const notes = [signedOut() ? (stopped() ? `Your company has stopped your access to ${name()}` : `This device is signed out of ${name()}: sign in again`) : '', !on && u.n ? `${name()} has ${plural(u.n, 'unread message')}` : '', waiting ? `${plural(waiting, 'change')} waiting to be sent` : '', unseen ? `${plural(unseen, 'notice')} to read on the Team page` : ''].filter(Boolean);
   sw.querySelector('.org-switch-chip').textContent = [...label.trim()][0] || '?';
   sw.querySelector('.org-switch-name').textContent = label;
   sw.querySelector('.org-switch-dot').hidden = !notes.length;
@@ -549,13 +549,13 @@ function drawLine() {
   const top = document.querySelector('header.top');
   if (!team || !top) { if (lineEl) lineEl.remove(); lineEl = null; return; }
   // (signed out, the line shows in both spaces; in the person's own Vdex nothing of theirs waits for the team)
-  const out = signedOut(), text = out ? `This device is signed out of ${name()}, so nothing goes to the team or comes from it. ${shown() ? 'What you change here waits on this device until you sign in again.' : 'Your own Vdex is not affected.'}` : shown() ? closedLine() : '';
+  const out = signedOut(), text = out ? stopped() ? STOPPED(name()) + (shown() ? '' : ' Your own Vdex is not affected.') : `This device is signed out of ${name()}, so nothing goes to the team or comes from it. ${shown() ? 'What you change here waits on this device until you sign in again.' : 'Your own Vdex is not affected.'}` : shown() ? closedLine() : '';
   if (!lineEl || !lineEl.isConnected) { lineEl = h('div', { id: 'orgLine', class: 'org-line', role: 'status', hidden: true }); top.after(lineEl); }
-  const key = (out ? 'out|' : '') + text, el = lineEl;
+  const key = (out ? 'out|' : '') + text, el = lineEl, held = out && stopped();
   if (el.dataset.said === key) return;
   el.dataset.said = key;
   // (not under a press: Sign in again may be the control being pressed)
-  unpressed(() => { el.hidden = !text; el.replaceChildren(...(text ? [h('span', { class: 'org-line-text' }, text), out ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => signInAgain() }, 'Sign in again') : null] : []).filter(Boolean)); });
+  unpressed(() => { el.hidden = !text; el.replaceChildren(...(text ? [h('span', { class: 'org-line-text' }, text), out ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => (held ? stoppedSheet() : signInAgain()) }, held ? 'What now?' : 'Sign in again') : null] : []).filter(Boolean)); });
 }
 // The forms of a team that takes no changes say so at their top, in the same words: what is saved in them waits here.
 // (A sheet of the organisation's own screens, and the chat, which says it where the message is typed, are left alone.)
@@ -577,11 +577,12 @@ function lastWeek() { const t = team; billing().then(async b => { await clear();
 // What waits to be sent stays in the queue, and goes once they have. They are asked by a sheet once a visit, never
 // again by itself, so a refusal can never come round as a loop; after that the line above, the switch and Account
 // say it, each with Sign in again.
-let unsigned = false, askedOut = false;
+let unsigned = false, askedOut = false, outAs = '';   // outAs: the reason last said (api.js signedOutWhy())
 export const signedOut = () => unsigned && !!team && !goneWhy();
 function setOut(on) {
-  if (unsigned === on) return;
-  unsigned = on; paint(); dispatchEvent(new Event('org-change'));
+  const as = on ? api.signedOutWhy() : '';
+  if (unsigned === on && as === outAs) return;
+  unsigned = on; outAs = as; paint(); dispatchEvent(new Event('org-change'));
   if (on && !askedOut) { askedOut = true; askOut(); }
 }
 // Looked at once the event has settled: a sign-in ended because the member was removed is said by the out-of-team note.
@@ -590,6 +591,7 @@ async function askOut() {
   await clear(); await wait(500);
   if (!signedOut()) return;
   await css('shell');
+  if (stopped()) { stoppedSheet(); return; }
   const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
     h('p', null, byCompany() ? BY_COMPANY(n) : api.signedOutWhy() === 'session' ? `${n} asks everyone to sign in again from time to time, and it is time. Until you sign in again, nothing goes to the team or comes from it.` : `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
     // (in the person's own Vdex nothing of theirs waits for the team: only what was made in the team, if anything)
@@ -599,6 +601,24 @@ async function askOut() {
       h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); signInAgain(); } }, 'Sign in again'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now')),
     byCompany() ? null : noCode(), h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
+}
+// The person's company has stopped their access: its staff list no longer has them (B6, C). No code was missed and no sign-in
+// ran out, so none of that is said. What is on this device stays readable and what was not sent is kept: an admin may let
+// them back in, and Sign in again is the way in once one has. It asks once by itself, then from the line's What now?.
+const stopped = () => api.signedOutWhy() === 'held';
+const STAYS = n => `While it is stopped you cannot leave ${n}, or delete your sign-in, yourself: ask your admin to remove you.`;
+export async function stoppedSheet() {
+  await css('shell');
+  if (!signedOut() || !stopped()) return;
+  const n = name(), k = team.pending().n, s = sheet('Your access has been stopped', h('div', { class: 'stack' },
+    h('p', null, `Your company’s staff list says you no longer have Vdex, so ${n} is closed to this device. Nothing was deleted. You can still read what is here, but nothing goes to the team or comes from it.`),
+    k ? h('p', null, `${plural(k, 'change')} made here ${k === 1 ? 'has' : 'have'} not been sent. ${k === 1 ? 'It stays' : 'They stay'} on this device and ${k === 1 ? 'goes' : 'go'} up if you are let back in.`) : null,
+    h('p', null, 'If this is a mistake, ask your admin. Only they can let you back in. When they have, sign in again here.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); signInAgain(); } }, 'Sign in again'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now')),
+    h('p', { class: 'muted small' }, STAYS(n) + ' Your own Vdex on this device is not affected.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
 }
 // The team takes the company's sign-in only, and this device had signed in with an emailed code (B6).
 const byCompany = () => api.signedOutWhy() === 'sso';
@@ -613,7 +633,7 @@ export function signInAgain(o) { if (!team) return; const t = team; import('./fi
 // signedIn(t): this device is signed in again: what waited is sent, the team is pulled, the live connection made again.
 export function signedIn(t) {
   if (!t || team !== t) return;
-  unsigned = false; paint(); dispatchEvent(new Event('org-change'));
+  unsigned = false; outAs = ''; paint(); dispatchEvent(new Event('org-change'));
   const x = t._;
   if (x && x.leader && !x.locked && !x.gone && !x.shut) { live.close(); live.connect(t); outbox.drain(t).catch(e => console.warn('org:', e)); }
   else if (x && x.tell) x.tell({ t: 'out' });   // (the tab that leads sends what waits)
@@ -644,9 +664,10 @@ const unsent = () => { if (!team || goneWhy() === 'alert') return []; try { retu
 const waitList = items => h('ul', null, items.map(i => h('li', null, h('strong', null, capital(String(i.what))), i.kind === 'msg' ? ' (open its chat to copy it)' : null, i.text ? h('pre', { class: 'org-waiting-text', tabindex: 0 }, i.text) : null)));
 // outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
 export function outNote() {
-  if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, `This device is signed out of ${name()}.`)),
-    h('p', null, byCompany() ? BY_COMPANY(name()) : 'Until you sign in again, nothing goes to the team or comes from it. ' + (shown() ? 'What you change here waits on this device.' : 'Your own Vdex is not affected.')),
-    byCompany() ? null : noCode(),
+  const held = signedOut() && stopped();
+  if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, held ? 'Your access has been stopped.' : `This device is signed out of ${name()}.`)),
+    h('p', null, held ? STOPPED(name()) + (shown() ? ' What you change here waits on this device.' : ' Your own Vdex is not affected.') : byCompany() ? BY_COMPANY(name()) : 'Until you sign in again, nothing goes to the team or comes from it. ' + (shown() ? 'What you change here waits on this device.' : 'Your own Vdex is not affected.')),
+    held ? h('p', { class: 'muted small' }, `Once your admin has let you back in, sign in again. ${STAYS(name())}`) : byCompany() ? null : noCode(),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signInAgain() }, 'Sign in again'), h('button', { class: 'btn ghost', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
   const why = goneWhy(); if (!why || !team) return null;
   const t = team, [title, text] = OUT[why](name()), waiting = unsent();
@@ -682,7 +703,7 @@ function letGo() {
   tbCardsStop();
   if (sw) sw.remove(); sw = null;
   for (const [row] of rows) row.remove(); rows = [];
-  team = null; window.vdexTeam = null; window.logiHook = null; outSheet = null; unsigned = false; askedOut = false;
+  team = null; window.vdexTeam = null; window.logiHook = null; outSheet = null; unsigned = false; askedOut = false; outAs = '';
   follow(); drawLine();
   dispatchEvent(new Event('org-change'));          // Settings → Account draws itself again
 }
