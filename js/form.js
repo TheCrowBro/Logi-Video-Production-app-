@@ -11,10 +11,11 @@ import { canChange } from './store.js';
    then. A field hidden so still keeps and saves what it holds (Contacts: a crew rate stays on someone made a client).
  pick (rows): { label, open(add) }, a second button beside "+ Add": add(row) puts a row in (picked from a list)
  types: text tel email url number date time textarea select checks rows matrix place role
+ onOpen(values): told once, as the form opens, what it would save untouched
  validate(values): { key, message } for a box that cannot be saved as it is (the form stays open, the message on that
  box), or nothing. A select whose stored value is no longer among its options keeps it (named by `missing`).
 */
-export function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'Save', validate = null }) {
+export function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'Save', validate = null, onOpen = null }) {
   const readers = [];
   const checks = []; // each answers [box, message] for something the form cannot save as it stands, or nothing
   const saved = []; // run after a save went through
@@ -163,6 +164,7 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
   // Fields shown for some answers only (`when`): asked with the values the form holds now, at the start and at each change.
   const current = () => { const out = { ...values }; readers.forEach(r => { const [k, v] = r(); out[k] = v; }); return out; };
   const showFields = () => { if (!shownWhen.length) return; const now = current(); for (const [div, when] of shownWhen) div.hidden = !when(now); };
+  if (onOpen) onOpen(current());
   showFields(); form.addEventListener('change', showFields); form.addEventListener('input', e => { if (e.target.tagName === 'SELECT') showFields(); });
 
   const { close } = sheet(title, form, { dismissOnBackdrop: false });

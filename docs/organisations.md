@@ -689,6 +689,11 @@ they wait for it to open.
   template…** on a booking's page. The card says who made each and when; only its maker or an admin renames or deletes
   it. Like projects, templates appear once every device in the team runs a Vdex that reads them (privacy notice:
   templates).
+- **Frame.io links** (a booking's page, under Delivery; teams on Enterprise). The admins and members with Bookings paste up
+  to 10 review or share links from Frame.io and name them: **Add Frame.io links**. Everyone who sees the booking can open
+  them, also a freelancer or guest it is shared with; client links, calendar feeds and templates never carry them. Vdex
+  only keeps the address, sealed with the booking: Frame.io decides who can watch. When Enterprise ends they can still be
+  changed for 30 days, then only opened.
 - **Availability** (Team page → Availability; everyone but guests). **My days** marks your own days: unavailable, on
   hold for something, available, or time off, all day or the morning or afternoon, with a note. The note and what kind
   of day it is are read only by you and the team's admins; everyone else sees busy or free (except time off that needs

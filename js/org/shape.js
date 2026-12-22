@@ -238,3 +238,9 @@ Object.assign(KIND.dev.fields, { lock: or(nil, obj({ box: map(str(1024), LOCK.bo
 KIND.cli = kind({ ...KIND.crew.fields }, ['id']);
 KIND.cteam = kind({ id, name: line, notes: text, updatedAt: stamp }, ['id']);
 KIND.comp = kind({ id, name: line, phone: line, email: line, website: line, billingAddress: text, taxNumber: line, notes: text, updatedAt: stamp }, ['id']);
+
+// Frame.io links on a booking (B6: js/org/frameio.js, which says what such an address is): each with its id, as
+// projects' links are, so two devices' links merge row by row. Kept apart for a clean merge.
+import { FRAMEIO, ok as frameioOk } from './frameio.js';
+const frameioRows = rows({ label: or(nil, str(FRAMEIO.label)), url: frameioOk }, { max: FRAMEIO.max, ided: true });
+Object.assign(KIND.booking.fields, { frameio: or(nil, v => frameioRows(v) && v.every(r => r.url !== undefined)) });
