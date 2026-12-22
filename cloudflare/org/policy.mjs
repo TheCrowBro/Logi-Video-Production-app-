@@ -11,8 +11,8 @@
 // What follows from it here:
 //  - a token is refused at once past its last real sign-in (`aat`, or its `iat` for a token from before B6) plus the
 //    session (team.mjs device(): `unauthorised`, why `session`), so a shorter session applies at once;
-//  - the sockets of devices past the new length are closed (`bye` `closed`, why `session`) when it is shortened, and any
-//    socket past its length is closed as the next frame goes to it (team.mjs broadcast());
+//  - the sockets of devices past the new length are closed (`bye` `closed`, why `session`) as it is set, and any socket
+//    past its length is closed as the next frame goes to it (team.mjs broadcast());
 //  - while "company sign-in only" holds, a token of a person it covers that was not made by a company sign-in is refused
 //    the same way (`unauthorised`, why `sso`), and their sockets are closed (why `sso`): ssoGate(), cutOff(), below;
 //  - auth.mjs asks policyFor() at a sign-in and a renewal, so a token never runs past `aat` + the session.
@@ -83,25 +83,46 @@ export const policyOps = {
   cutOff(a, st, set, days) { return this.pastSession(a, days) ? 'session' : !!a && a.via !== 'sso' && covered(st, a.mid, a.dom, set) ? 'sso' : ''; },
   cutter() { const p = this.policy(), st = this.log(), set = this.ssoNow(p), days = this.sessionDays(p); return a => this.cutOff(a, st, set, days); },
   closeSession(ws, why = 'session') { this.frame(ws, { t: 'bye', code: 'closed', why }); try { ws.close(1000, 'closed'); } catch { /* gone */ } },
-  // GET /t/:t/policy → { policy: { session, at, by, sig } | null, session, effective }: every device of the team (each checks the
-  // signature against the log's admin devices before it shows who set it). POST, an admin's device, signed over
-  // { t, policy: { session }, at } with the purpose `policy`: { policy: { session }, at, sig, act? }. `at` is the device's
-  // clock, within TIMES.clockSkewMs of the server's (`clock`), and later than the stored one's (`replay`): a value
-  // signed before is never taken again.
+  // GET /t/:t/policy → { policy: { session, ssoOnly?, at, by, sig } | null, session, effective }: every device of the team
+  // (each checks the signature against the log's admin devices before it shows who set it). POST, an admin's device:
+  // { policy: { session, ssoOnly? }, at, sig, was?, act? }, signed over { t, policy, at } with the purpose `policy`, exactly
+  // as sent. `at` is the device's clock, within TIMES.clockSkewMs of the server's (`clock`), and later than the stored one's
+  // (`replay`): a value signed before is never taken again. `was`: the `at` of the value the admin changed, null (or 0) where
+  // none was set; if another has been set since, `conflict`. It is one value, so whoever changes the length says what becomes
+  // of the switch: a value without `ssoOnly` while it is on is an older Vdex's, which does not know of it (`proto`, why `policy`).
+  // Turning the switch on needs Enterprise (`enterprise`), and `sso-only` says what else is missing: why `setup` (none is
+  // live), `domain` (none stands), or `signin` (company sign-in has not worked on this admin's device in the last hour, so
+  // that nobody shuts the team in behind one that does not). Turning it off, and the length, need nothing but an admin.
   async op_policy(b, x) {
-    if (b.policy === undefined) { this.count(this.device(x)); return { policy: this.policy(), session: this.sessionDays(), effective: this.effective() }; }
-    const me = this.count(this.admin(x)), p = b.policy;
-    if (!isObj(p) || Object.keys(p).length !== 1 || !SESSION.days.includes(p.session) || !isInt(b.at) || typeof b.sig !== 'string' || !SIG.test(b.sig) || Object.keys(b).some(k => !['policy', 'at', 'sig', 'act'].includes(k))) refuse('bad-request');
-    if (!(await verifySig(me.sign, 'policy', { t: this.tid, policy: { session: p.session }, at: b.at }, b.sig))) refuse('forbidden');
+    if (b.policy === undefined) { this.count(this.device(x)); return this.policyPub(); }
+    const me = this.count(this.admin(x)), p = b.policy, was = b.was === null ? 0 : b.was;
+    if (!isObj(p) || Object.keys(p).some(k => k !== 'session' && k !== 'ssoOnly') || !SESSION.days.includes(p.session) || ('ssoOnly' in p && typeof p.ssoOnly !== 'boolean') || !isInt(b.at) || (was !== undefined && !isInt(was)) || typeof b.sig !== 'string' || !SIG.test(b.sig) || Object.keys(b).some(k => !['policy', 'at', 'sig', 'was', 'act'].includes(k))) refuse('bad-request');
+    const value = { session: p.session, ...('ssoOnly' in p ? { ssoOnly: p.ssoOnly } : {}) };
+    if (!(await verifySig(me.sign, 'policy', { t: this.tid, policy: value, at: b.at }, b.sig))) refuse('forbidden');
     if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
-    const was = this.policy(); if (was && isInt(was.at) && !(b.at > was.at)) refuse('replay');
-    const before = this.sessionDays();
-    this.put('policy', { session: p.session, at: b.at, by: me.did, sig: b.sig });
-    if (DID.test(me.did) && this.actTake) this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
-    // Shortened: the sockets of devices past it are closed now, as their next request is refused.
-    if (p.session < before) this.each((ws, a) => { if (this.pastSession(a, p.session)) this.closeSession(ws); });
-    return { policy: this.policy(), session: this.sessionDays(), effective: this.effective() };
+    return this.serial(async () => {
+      const worked = value.ssoOnly === true && (await this.ssoRecent(this.admin(x))); // (from here nothing waits until it is written)
+      this.admin(x); const old = this.policy(), on = !!old && old.ssoOnly === true;
+      if (was !== undefined && was !== (old && isInt(old.at) ? old.at : 0)) refuse('conflict');
+      if (old && isInt(old.at) && !(b.at > old.at)) refuse('replay');
+      if (on && value.ssoOnly === undefined) refuse('proto', { why: 'policy' });
+      if (value.ssoOnly && !on) {
+        const { paused } = this.effective(value);
+        if (paused === 'enterprise') refuse('enterprise');
+        if (paused || !worked) refuse('sso-only', { why: paused || 'signin' });
+      }
+      this.put('policy', { ...value, at: b.at, by: me.did, sig: b.sig });
+      if (DID.test(me.did) && this.actTake) this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
+      // The sockets it cuts off are closed now, as their next request is refused: past a shorter session, or of people who
+      // have to sign in with their company from here on.
+      const cut = this.cutter(); this.each((ws, a) => { const why = cut(a); if (why) this.closeSession(ws, why); });
+      return this.policyPub();
+    });
   },
+  policyPub() { return { policy: this.policy(), session: this.sessionDays(), effective: this.effective() }; },
+  // Whether the switch is signed on, in force or paused: while it is, the setup is not turned off or removed (ssosetup.mjs),
+  // or the switch would come back to life with the next setup, by surprise.
+  ssoSwitched() { const p = this.policy(); return !!p && p.ssoOnly === true; },
   // Inside the Worker only (auth.mjs, at a sign-in and a renewal): what the team's policy says for the address `ah`.
   // No route reaches it (index.mjs TEAM_OPS names none). An id that is no team, or one that ended: the defaults.
   op_policyFor(b) {

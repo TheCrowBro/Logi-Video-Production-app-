@@ -3038,7 +3038,18 @@ naming the first that is missing (`enterprise`, `setup`, `domain`); the signed v
 that no company sign-in made is refused `unauthorised`, why `sso`, at every door (`ssoGate`, after `sessionGate`): whatever
 asks `device()`, a join request, a device that waits or was just let in, a join link's package and the entry that uses it.
 A socket is held to the same two rules (`cutOff`) when it opens, when it says something and before any frame goes to it: it
-is closed, `bye` `closed`, why `session` or `sso`.
+is closed, `bye` `closed`, why `session` or `sso`; when it is turned on, or the length is shortened, those it cuts off are
+closed at once.
+
+The policy is one signed value, `{ session, ssoOnly? }`: `POST /t/:t/policy { policy, at, sig, was?, act? }`, signed over
+`{ t, policy, at }` as sent. `was` is the `at` of the value it was made from (null where none was set); if that is no longer
+the last, `conflict`. A value that leaves `ssoOnly` out while it is on comes from an older Vdex, whose admin only meant the
+length: `proto`, why `policy`. Turning it on needs Enterprise (`enterprise`), a live setup, a proven domain, and a company
+sign-in that worked on this admin's device in the last hour (`SSO.recentMin`): their test of exactly the live setup
+(`setupHash`), as whoever at the domain, or their own sign-in through its links (`linkSet`), by the server's records and not
+by when the company says they signed in; otherwise `sso-only`, why `setup`, `domain` or `signin`. Turning it off needs nothing
+but an admin's device, so the primary admin's emailed code is always enough for it. While it is signed on, in force or paused, `off` and
+`clear` of the setup are refused (`sso-only`, why `on`): the admin's device turns the switch off first.
 
 **Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
 `proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
@@ -3092,8 +3103,8 @@ goes into the signed text as its hash):
 | `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
 | `test { device, back, at, proof }` (a sign-in's own signature) | Enterprise | Where to go for a sign-in that lets nobody in |
 | `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
-| `off` | nothing | The live setup becomes the draft, still tested; links stay |
-| `discard`, `clear`, `unlink { mid }` | nothing | Drops the draft; drops everything but the routing number; drops one person's link |
+| `off` | company sign-in only is off | The live setup becomes the draft, still tested; links stay |
+| `discard`, `clear`, `unlink { mid }` | nothing; for `clear`, as `off` | Drops the draft; drops everything but the routing number; drops one person's link |
 
 The live setup and the draft stand side by side, so a new secret or another provider is tried while people go on signing
 in. "Exactly this draft" is `setupHash`: everything that decides where people go and what is taken from there, not the

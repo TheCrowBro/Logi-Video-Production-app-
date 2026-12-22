@@ -390,8 +390,8 @@ async function ssoTeam(org, { days, claim, only = false, domain = 'acme.example'
   // The policy, as an admin's device signs it.
   T.policy = async policy => { const t = Math.max(org.now(), ((T.said || {}).at || 0) + 1), v = { policy, at: t, sig: await ada.dev.sign('policy', { t: ada.tid, policy, at: t }) }; T.said = { ...policy, at: t, by: ada.did, sig: v.sig }; return v; };
   const session = days || proto.SESSION.dflt; if (days) took(await ada.api('POST', at + '/policy', await T.policy({ session })), 'no length');
-  // (The route does not take `ssoOnly` yet: the value the admin's device signed is put where the route will keep it.)
-  T.only = async (on = true) => { await T.policy({ session, ssoOnly: on }); return S.test('policy?team=' + encodeURIComponent(ada.tid), { put: T.said }); };
+  // The switch, through the route. Turning it on needs a test in the last hour: another is made where the clock has moved on.
+  T.only = async (on = true) => { const send = async () => ada.api('POST', at + '/policy', await T.policy({ session, ssoOnly: on })); let r = await send(); if (on && r.body.why === 'signin') { T.as(admin); await T.test(); r = await send(); } return r; };
   if (only) took(await T.only(), 'not only');
   T.signIn = async (p, o = {}) => { if (idp.person.email !== p.email) T.as(p.email); return S.link(p, o); };
   T.device = async (email, o) => { const p = await S.person(email, o); T.last = await T.signIn(p); return p; };

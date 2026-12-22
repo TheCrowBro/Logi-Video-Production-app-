@@ -12,7 +12,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
 (async () => {
   let org = null;
   try {
-    org = await startOrg({ root: ROOT, vars: VARS, limits: ROOMY }); let r;
+    org = await startOrg({ root: ROOT, vars: VARS, limits: { ...ROOMY, ssoAskMs: 0 } }); let r;
     const { proto, log, keys } = org.K, READS = proto.ADMINS_READS, { TABLE } = await import(path.join(ROOT, 'cloudflare/org/router.mjs'));
     const T = await ssoTeam(org, { domain: 'acme.example' }), { ada, S } = T, P = '/t/' + T.tid, sync = p => p.api('GET', P + '/sync?since=');
     const no = a => a.status === 401 && a.body.error === 'unauthorised' && a.body.why === 'sso', said = a => (a.status === 200 ? 'in' : [a.status, a.body.error, a.body.why].join(' '));
@@ -28,7 +28,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
     const admins = async (by, mid, body) => {
       await by.sync(); const e = await by.entry('admins', { mid, ...body }), next = await log.reduce(by.state, e), m = by.state.members[mid], had = proto.scopesFor(m.role, m.pages, m.chat), list = [];
       if (body.admin) for (const did of Object.keys(m.devices)) for (const s of proto.SCOPES) if (next.scopes[s] && !had.includes(s)) list.push({ s, e: next.scopes[s].e, to: did });
-      const res = await by.api('POST', P + '/log', { prev: by.state.head, entries: [e], wraps: await by.wraps(list, next) }); if (res.status === 200) await by.take([e]); return res;
+      const res = await by.api('POST', '/t/' + by.tid + '/log', { prev: by.state.head, entries: [e], wraps: await by.wraps(list, next) }); if (res.status === 200) await by.take([e]); return res;
     };
     r = await admins(ada, cal.mid, { admin: true }); if (r.status !== 200) throw new Error('no second admin ' + J(r.body));
     // Devices half-way in: one that waits for an admin, one admitted that has not looked yet, one not asked yet; and one with a join link.
@@ -53,8 +53,8 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
     await T.only(); const stored = J((await org.fetch('/_test/policy?team=' + T.tid, { method: 'POST', body: {} })).body.stored);
     r = (await ada.api('GET', P + '/policy')).body;
     ok('on: it holds, with what the admin\'s device signed beside it', J(r.effective) === J({ session: 30, ssoOnly: true }) && r.policy.ssoOnly === true, J(r));
-    open.kim.send({ t: 'mark', room: 'g', seq: 0 }); const marked = await open.kim.wait('bye'); await org.fetch('/_test/bill?team=' + T.tid, { method: 'POST', body: { frames: true } }); const billed = await open.bea.wait('bye');
-    ok('an open socket of a person it covers is closed, and told why, as soon as it says something or a word on billing goes out, which it is not sent', marked && marked.why === 'sso' && billed && billed.why === 'sso' && !open.bea.frames.some(f => f.t === 'bill') && open.dan.frames.some(f => f.t === 'bill'), J([marked, billed, open.bea.frames]));
+    const shut = [await open.kim.wait('bye'), await open.bea.wait('bye')];
+    ok('the open sockets of the people it covers are closed as it is turned on, and told why', shut.every(b => b && b.code === 'closed' && b.why === 'sso'), J(shut));
     const after = await ask(bea);
     ok('a member\'s emailed code from before it is refused at every door, and told why', J(all(after)) === J(['401 unauthorised sso']), J(after));
     // …and not only at the ones thought of above: whatever route a team has.
@@ -110,10 +110,65 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
     const setup = (await org.peek({ team: T.tid })).sso; await S.test('sso', { tid: T.tid, clear: true }); seen.push(J(await both()) === paused('setup'));
     await S.unprove(cal, 'acme.example'); await S.turnOn(cal, 'okta', { idp: T.idp }); seen.push(J(await both()) === paused('domain'));
     await S.prove(cal, 'acme.example'); seen.push(J(await both()) === on);
+    // A socket opened while it was paused, once it holds again with no word to anybody.
+    await org.hooks({ ent: false }); await fred.signIn('join'); const one = await kim.live(), two = await fred.live(), three = await dan.live(); for (const x of [one, two, three]) await x.wait('hello'); await org.hooks({ ent: true });
+    one.send({ t: 'mark', room: 'g', seq: 0 }); const marked = await one.wait('bye'); await org.fetch('/_test/bill?team=' + T.tid, { method: 'POST', body: { frames: true } }); const billed = await two.wait('bye'), told = await three.wait('bill');
+    ok('an open socket of a person it covers from then on is closed, and told why, as soon as it says something or a word on billing goes out, which it is not sent', marked && marked.why === 'sso' && billed && billed.why === 'sso' && !two.frames.some(f => f.t === 'bill') && !!told, J([marked, billed, two.frames])); for (const x of [one, two, three]) x.close();
     ok('without Enterprise, a live setup or a proven domain it is paused, says which, and emailed codes work; with it back it holds again', !!setup && seen.every(Boolean), J(seen));
     await S.prove(cal, 'new.example'); await S.unprove(cal, 'acme.example'); r = await both();
     ok('…with another domain proven in place of the first, it covers the people there and nobody at the first', J(r) === J([{ session: 30, ssoOnly: true }, 'in']), J(r));
     r = J((await org.fetch('/_test/policy?team=' + T.tid, { method: 'POST', body: {} })).body.stored);
     ok('…and what the admin signed is as it was, to the letter', r === stored, J([r, stored])); for (const s of Object.values(open)) s.close();
+
+    /* ------------------------------------------------ turning it on and off ------------------------------------------------ */
+    await turning(org, S, { admins });
   } catch (e) { ok('the spec ran to its end', false, String((e && e.stack) || e)); } finally { if (org) await org.stop(); }
 })();
+
+// What turning it on asks for, what it is one value with, and that turning it off asks for nothing.
+async function turning(org, S, { admins }) {
+  const { proto, keys } = org.K, T = await ssoTeam(org, { domain: 'turn.example' }), { ada } = T, P = '/t/' + T.tid, MIN = 60e3; let r;
+  const go = async ms => { await org.flush(); await org.skew(org.now() - Date.now() + ms); }, err = (a, code, why) => a.body.error === code && a.body.why === why;
+  const set = async (p, policy, { at = org.now(), signs = policy, ...more } = {}, t = p.tid) => p.api('POST', '/t/' + t + '/policy', { policy, at, sig: await p.dev.sign('policy', { t, policy: signs, at }), ...more }), on = { session: 30, ssoOnly: true };
+  const get = async (p = ada) => (await p.api('GET', '/t/' + p.tid + '/policy')).body, back = async U => { const v = (await U.ada.api('GET', '/t/' + U.tid + '/sso')).body.next.v, a = await U.act('on', { v }); if (a.status !== 200) throw new Error('not on again ' + J(a.body)); };
+  const cal = await T.member('cal@turn.example'); r = await admins(ada, cal.mid, { admin: true }); if (r.status !== 200) throw new Error('no second admin ' + J(r.body)); await cal.sync();
+
+  await org.hooks({ ent: false }); r = [await set(ada, on)]; await org.hooks({ ent: true });
+  await T.act('off'); r.push(await set(ada, on)); await back(T); await S.unprove(ada, T.domain); r.push(await set(ada, on)); await S.prove(ada, T.domain);
+  ok('it is not turned on without Enterprise (`enterprise`), a live setup (`sso-only`, why `setup`) or a proven domain (why `domain`)', r[0].status === 402 && r[0].body.error === 'enterprise' && err(r[1], 'sso-only', 'setup') && err(r[2], 'sso-only', 'domain') && r[1].status === 403 && (await get()).policy === null, J(r));
+  r = [await set(cal, on)]; await go(61 * MIN); r.push(await set(ada, on));
+  ok('…nor by an admin on whose device company sign-in has not worked, whoever else has tried it, or did over an hour ago (why `signin`)', r.every(a => a.status === 403 && err(a, 'sso-only', 'signin')), J(r));
+  T.as('jo@turn.example', { authTime: org.now() - 5 * 3600e3 }); T.idp.hostile = { error: 'access_denied' }; const bad = await S.back(ada, (await ada.api('POST', P + '/sso', await tryIt(ada, org))).body.url); T.idp.hostile = {}; r = [await set(ada, on)];
+  ok('…a test that did not work is none', bad.why === 'denied' && err(r[0], 'sso-only', 'signin'), J([bad.to, r]));
+  // Another setup beside the live one, tested: it says nothing of the live one.
+  await T.act('draft', { provider: 'okta' }); r = await T.act('save', { issuer: T.idp.issuer, clientId: T.idp.clientId, secret: T.idp.secret }); await T.test(); const beside = await set(ada, on); await T.act('discard');
+  ok('…nor is one of another setup than the live one', r.status === 200 && r.body.next.testedAt === undefined && err(beside, 'sso-only', 'signin'), J([r, beside]));
+  const G = await ssoTeam(org, { provider: 'google', domain: 'gone.example' }), was = (await org.peek({ team: G.tid })).sso; await S.prove(G.ada, 'gtwo.example'); await G.act('draft', { provider: 'google' }); r = await G.act('save', { hd: 'gtwo.example' }); G.idp.hd = 'gtwo.example'; G.as('ada@gtwo.example'); await G.test(); const next = (await org.peek({ team: G.tid })).ssoNext, two = await set(G.ada, on);
+  ok('…also where both have one redirect address, as Google\'s always do', r.status === 200 && next.cfg === was.cfg && next.testedAt > 0 && err(two, 'sso-only', 'signin'), J([r, next, two]));
+
+  // It works: a test signed in as somebody else at the domain, who last signed in there hours ago.
+  T.as('jo@turn.example', { authTime: org.now() - 5 * 3600e3 }); await T.test(); const kim = await T.member('kim@turn.example'), sock = await kim.live(); await sock.wait('hello');
+  r = [await set(kim, on), await set(ada, { ...on, more: 1 }), await set(ada, { session: 30, ssoOnly: 'yes' }), await set(ada, on, { was: 'x' }), await set(ada, on, { signs: { session: 30 } }), await set(ada, on, { at: org.now() - 11 * MIN }), await set(ada, on, { was: 7 })];
+  ok('only an admin turns it on, with a value that is whole and signed as it is, now, and made from the one that stands', r[0].status === 403 && r.slice(1, 4).every(a => a.status === 400) && r[4].body.error === 'forbidden' && r[5].body.error === 'clock' && r[6].status === 409 && r[6].body.error === 'conflict' && (await get()).policy === null, J(r));
+  r = await set(ada, on, { was: null }); const bye = await sock.wait('bye'), at0 = r.body.policy && r.body.policy.at;
+  ok('after a test as somebody else at the domain, who signed in there hours ago, it is turned on, and a member\'s open socket is closed at once', r.status === 200 && J(r.body.effective) === J(on) && r.body.policy.by === ada.did && bye && bye.why === 'sso', J([r, bye]));
+
+  /* ------------------------------------------------- one value ------------------------------------------------- */
+  r = [await set(ada, { session: 7 }), await set(ada, { session: 7, ssoOnly: true }, { was: at0 - 1 }), await set(ada, { session: 7, ssoOnly: true }, { at: at0 })];
+  ok('a value that leaves the switch out, as an older Vdex sends, is refused while it is on (`proto`, why `policy`); so is one made from a value that is no longer the last (`conflict`), and one as old as it (`replay`)', err(r[0], 'proto', 'policy') && r[1].body.error === 'conflict' && r[2].body.error === 'replay' && (await get()).policy.at === at0, J(r));
+  await go(2 * 3600e3); r = await set(ada, { session: 7, ssoOnly: true }, { was: at0 }); const seven = r.body.policy;
+  ok('the length is changed with the switch as it was, and needs no new test', r.status === 200 && J(r.body.effective) === J({ session: 7, ssoOnly: true }), J(r));
+  r = [await T.act('off'), await T.act('clear')]; await org.hooks({ ent: false }); r.push(await T.act('off'), await T.act('clear')); const still = await get(); await org.hooks({ ent: true });
+  ok('while it is on, also paused, the setup is neither turned off nor removed (`sso-only`, why `on`)', r.every(a => a.status === 403 && err(a, 'sso-only', 'on')) && still.effective.paused === 'enterprise' && !!(await org.peek({ team: T.tid })).sso, J(r));
+  // Two admins at one moment, each from the same value.
+  await T.signIn(cal); const t = org.now(); r = await Promise.all([set(ada, { session: 30, ssoOnly: true }, { was: seven.at, at: t }), set(cal, { session: 1, ssoOnly: true }, { was: seven.at, at: t + 1 })]); const kept = await get();
+  ok('two admins at one moment: one is taken, and the other told to look again', J(r.map(a => a.body.error || a.status).sort()) === J([200, 'conflict']) && kept.session === (r[0].status === 200 ? 30 : 1), J([r, kept]));
+
+  /* --------------------------------------------------- off --------------------------------------------------- */
+  await ada.signIn('join'); T.idp.secret = 'changed'; r = await set(ada, { session: 30, ssoOnly: false }, { act: keys.b64u.enc(await keys.boxSeal({ magic: proto.ACT.magic, n: 1, to: (await keys.newActKey()).pub, info: proto.ACT.info, aad: 'a', plain: new Uint8Array(proto.padSizes(proto.LIMITS.activitySealed)[0] - 101).fill(32) })) }); await kim.signIn('join'); const inNow = await kim.api('GET', P + '/sync?since='), log = (await ada.api('GET', P + '/activity')).body.entries[0];
+  ok('with the company\'s sign-in broken, the primary admin signs in with an emailed code and turns it off; everybody\'s emailed code works again, and it is in the activity log', r.status === 200 && r.body.policy.ssoOnly === false && J(r.body.effective) === J({ session: 30 }) && inNow.status === 200 && !!log.ct && log.by === ada.did, J([r, log, inNow.status]));
+  r = [await set(cal, on), await set(cal, { session: 30, ssoOnly: false }), await set(ada, { session: 7 }), await T.act('off')];
+  ok('an admin who signed in with the company this last hour turns it on, with no test; off again, an older Vdex sets the length as ever, and the setup is turned off', r.every(a => a.status === 200) && J(r[2].body.effective) === J({ session: 7 }) && r[3].body.live === null, J(r));
+}
+// The body of an admin's test.
+async function tryIt(p, org) { const at = org.now(); return { do: 'test', device: { did: p.did, sign: p.dev.pub.sign, dh: p.dev.pub.dh, kind: p.kind }, back: 'web', at, proof: await p.dev.sign('sso', { email: '', did: p.did, at, back: 'web', kind: p.kind, again: '' }) }; }
