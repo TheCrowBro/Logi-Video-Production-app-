@@ -9,10 +9,11 @@
 import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS, SESSION, sessionDays } from '../../js/org/proto.js';
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
 import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
-import { readJson, readText, joinLimit } from './router.mjs';
+import { readJson, readText, joinLimit, forTeam } from './router.mjs';
 import { send, codeMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
 import { cleanTag, CONTACT } from './check.mjs';
+import { ssoDays } from './policy.mjs';
 
 // The weekly licence check's bans (check.mjs, §10.13): an address, a device or a desktop computer's install tag that
 // is on the list signs in to no team, renews no sign-in, and joins or starts no team, until the owner lifts it. (The
@@ -29,7 +30,7 @@ const PURPOSES = ['start', 'join', 'recover', 'forget'];
 // each running copy of the Worker; a team that cannot be asked counts as the default (the team itself still refuses a
 // token past its session at once: team.mjs device()).
 const policies = new Map();
-async function sessionFor(env, tid) {
+export async function sessionFor(env, tid) {
   if (!tid) return SESSION.dflt;
   const t = now(), c = policies.get(tid);
   if (c && t - c.at >= 0 && t - c.at < limit('policyCacheMs', 60e3)) return c.days;
@@ -39,6 +40,21 @@ async function sessionFor(env, tid) {
 }
 // A token's end: its 30 days, or its last real sign-in (`aat`) plus the session, whichever comes first.
 const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + days * DAY);
+// The one place a sign-in's token is made (authVerify, and company sign-in: sso.mjs) → the Response the device keeps.
+//   ah, did, kind, it   the address (hashed), the device, its kind, and a desktop's install tag ('' for none)
+//   only                'forget' for a sign-in that may do nothing else
+//   iat, aat, days      when it is made, the last real sign-in, and the session's length: it ends at endOf()
+//   at, invitations     what the address's Mailbox says it is in ({ tid, mid, role } or null) and is invited to
+//   via, tid, cd        how they signed in; for a company sign-in (`sso`), the one team it is good for, and the session
+//                       length the company sent (or null)
+//   email               the address itself: for the admin's notices, and in a company sign-in's answer (the device did not
+//                       type it, or typed another)
+export async function issue(env, ctx, { ah, did, kind, it = '', only = null, iat, aat, at = null, via, tid, cd = null, days, email, invitations }) {
+  const exp = endOf(iat, aat, days), sso = via === 'sso';
+  // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
+  if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
+  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), jti: randomId(9) }), exp, aat, days, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
+}
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const pass = r => reply(r.body, r.status);
 const reviewer = (env, email) => !!env.LICENCES && isReview(env, email); // the store reviewers' fixed address and code, as for the licence
@@ -124,25 +140,27 @@ export async function authVerify(request, env, ctx) {
   if (r.status !== 200) refuse(r.body.error === 'tries' ? 'tries' : r.body.error === 'code' ? 'code' : 'server');
   // The desktop app names its computer's install tag (desktop/main.js), for the weekly licence check's bans.
   const it = dev.kind === 'desktop' ? cleanTag(request.headers.get('X-Vdex-Install')) : '';
-  const only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? { only: 'forget' } : null;
+  const only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? 'forget' : null;
   if (!only) await notBanned(env, { ah, did, it });
-  const iat = r.body.iat, at = r.body.in, aat = iat, days = await sessionFor(env, at && at.tid), exp = endOf(iat, aat, days); // (aat: this is a real sign-in; via: how, B6 A3)
-  // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
-  if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
-  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, ...(it ? { it } : {}), ...only, iat, exp, aat, via: reviewer(env, email) ? 'trusted' : 'code', jti: randomId(9) }), exp, aat, days, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
+  const iat = r.body.iat, at = r.body.in, aat = iat, days = await sessionFor(env, at && at.tid); // (aat: this is a real sign-in; via: how, B6 A3)
+  return issue(env, ctx, { ah, did, kind: dev.kind, it, only, iat, aat, at, via: reviewer(env, email) ? 'trusted' : 'code', days, email, invitations: r.body.invitations });
 }
 // POST /org/auth/refresh { token, at, sig }: the device signs 'vdex-org auth v1\n' + canon({ token, at }).
 export async function authRefresh(request, env) {
   const b = await readJson(request), v = typeof b.token === 'string' ? await readToken(env, b.token) : null;
-  if (!v) refuse('unauthorised');
+  if (!v || v.only) refuse('unauthorised'); // (`only`: a sign-in for one action. It is not renewed: the new token would be a whole one, B6)
+  const sso = v.via === 'sso'; if (sso !== (typeof v.tid === 'string')) refuse('unauthorised'); // (a company's sign-in names its team, and no other does)
   await notBanned(env, v);
   const r = await mailbox(env, v.ah, 'refresh', { did: v.did, iat: v.iat, token: b.token, at: b.at, sig: b.sig });
   if (r.status !== 200) refuse(r.body.error === 'removed' ? 'removed' : 'unauthorised');
   // The last real sign-in is copied from the old token and never moved (one from before B6 has none: its `iat` stands
-  // for it), and so are how it was made (`via`) and the company's tenant (`tid`, Part B). Past its session, no renewal.
-  const aat = Number.isSafeInteger(v.aat) ? v.aat : v.iat, days = await sessionFor(env, r.body.in && r.body.in.tid), exp = endOf(r.body.iat, aat, days);
+  // for it), and so are how it was made (`via`), the one team a company's sign-in is good for (`tid`) and the length its company
+  // sent (`cd`). Past its session, no renewal. A company's sign-in is held to its own team's length, and is over once the
+  // address is in another team.
+  if (sso && r.body.in && r.body.in.tid !== v.tid) refuse('unauthorised');
+  const aat = Number.isSafeInteger(v.aat) ? v.aat : v.iat, own = await sessionFor(env, sso ? v.tid : r.body.in && r.body.in.tid), days = sso ? ssoDays(v.cd, own) : own, exp = endOf(r.body.iat, aat, days);
   if (!Number.isSafeInteger(aat) || !(exp > now())) refuse('unauthorised', { why: 'session' });
-  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, aat, ...(typeof v.via === 'string' ? { via: v.via } : {}), ...(typeof v.tid === 'string' ? { tid: v.tid } : {}), jti: randomId(9) }), exp, aat, days });
+  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, aat, ...(typeof v.via === 'string' ? { via: v.via } : {}), ...(sso ? { tid: v.tid, ...(v.cd !== undefined ? { cd: v.cd } : {}) } : {}), jti: randomId(9) }), exp, aat, days });
 }
 // The link in an invitation email. GET shows one button and changes nothing; POST is the button.
 export async function noInvites(request, env) {
@@ -159,10 +177,12 @@ export async function noInvites(request, env) {
 // A token made before its address's floor (Delete my organisation sign-in, a removal) is void: the routes that start
 // something for the address ask its mailbox first, as GET /org/me does.
 async function live(env, auth) { const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat }); if (r.status !== 200) refuse('unauthorised'); }
-// GET /org/me → { ah, in?, invitations, trial }.
+// GET /org/me → { ah, in?, invitations, trial }. A company's sign-in is told of its own team alone, and nothing of a
+// trial (B6): the company is told of no other team through it.
 export async function me(request, env, ctx, auth) {
   const r = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
   if (r.status !== 200) refuse('unauthorised');
+  if (auth.tid !== undefined) { const own = r.body.in && r.body.in.tid === auth.tid ? r.body.in : null; return reply({ ah: auth.ah, ...(own ? { in: { tid: own.tid, mid: own.mid, role: own.role } } : {}), invitations: r.body.invitations.filter(i => i.tid === auth.tid) }); }
   const mark = r.body.th ? await trialbox(env, r.body.th, 'trial-peek', {}) : null, at = r.body.in;
   return reply({ ah: auth.ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations, trial: mark && mark.body.trial === 'used' ? 'used' : 'free' });
 }
@@ -206,30 +226,33 @@ export async function teamsStart(request, env, ctx, auth, who) {
   if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   if (!isObj(b.genesis)) refuse('bad-request');
   let tid; try { tid = 't_' + (await hashOf(b.genesis)).slice(0, 22); } catch { refuse('bad-request'); }
-  return pass(await team(env, tid, 'start', { x: { ...auth, tid, tags: await trialTags(env, who) }, b }));
+  return pass(await team(env, tid, 'start', { x: forTeam(auth, tid, { tags: await trialTags(env, who) }), b }));
 }
-// POST /org/join { tid, mid, req, email? } → { state }. GET /org/join[?tid=] → { state, log?, wraps? }.
+// POST /org/join { tid, mid, req, email? } → { state }. GET /org/join[?tid=] → { state, log?, wraps? }. A company's
+// sign-in asks for its own team alone (`forbidden` for another named; none but its own is looked at, B6).
 export async function join(request, env, ctx, auth, who) {
   const url = new URL(request.url);
   if (request.method === 'POST') {
     const b = await readJson(request);
     if (typeof b.tid !== 'string' || !/^t_[A-Za-z0-9_-]{22}$/.test(b.tid)) refuse('bad-request');
+    if (auth.tid !== undefined && b.tid !== auth.tid) refuse('forbidden');
     joinLimit(who, false);
     await live(env, auth);
     await notBanned(env, auth);
-    const r = await team(env, b.tid, 'join', { x: { ...auth, tid: b.tid }, b });
+    const r = await team(env, b.tid, 'join', { x: forTeam(auth, b.tid), b });
     if (r.status === 200 && r.body.fresh) joinLimit(who, true); // a repeat is no new request
     if (r.status === 200) delete r.body.fresh;
     return pass(r);
   }
   const from = Number(url.searchParams.get('from')) || 0; let tids = [url.searchParams.get('tid')].filter(t => t && /^t_[A-Za-z0-9_-]{22}$/.test(t));
+  if (auth.tid !== undefined && tids.some(t => t !== auth.tid)) refuse('forbidden');
   if (!tids.length) {
     const box = await mailbox(env, auth.ah, 'peek', { iat: auth.iat });
     if (box.status !== 200) refuse('unauthorised');
-    tids = [...(box.body.in ? [box.body.in.tid] : []), ...box.body.invitations.map(i => i.tid)].slice(0, 6);
+    tids = [...(box.body.in ? [box.body.in.tid] : []), ...box.body.invitations.map(i => i.tid)].filter(t => auth.tid === undefined || t === auth.tid).slice(0, 6);
   }
   // (a team that knows this device but refuses it, its session length run out or its Vdex too old to read the log: that
   // answer, so the device is told why; B6)
-  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: { ...auth, tid }, b: { from } }); if (r.status === 200 || (r.body && (r.body.error === 'unauthorised' || r.body.error === 'proto' || r.body.error === 'expired'))) return pass(r); }
+  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: forTeam(auth, tid), b: { from } }); if (r.status === 200 || (r.body && (r.body.error === 'unauthorised' || r.body.error === 'proto' || r.body.error === 'expired'))) return pass(r); }
   return no('not-invited');
 }

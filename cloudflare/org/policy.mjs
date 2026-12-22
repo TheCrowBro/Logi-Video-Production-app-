@@ -15,7 +15,7 @@
 //  - auth.mjs asks policyFor() at a sign-in and a renewal, so a token never runs past `aat` + the session.
 // These are methods of the Team object (team.mjs adds them to its prototype), kept here so the team's own file changes
 // little.
-import { SESSION, TIMES, sessionDays } from '../../js/org/proto.js';
+import { SESSION, TIMES, sessionDays, claimDays } from '../../js/org/proto.js';
 import { verify as verifySig } from '../../js/org/keys.js';
 import { now, DAY, refuse } from './secrets.mjs';
 import { hooks } from './index.mjs';
@@ -37,6 +37,11 @@ export function effective(p, ent) {
 export const aatOf = x => (isInt(x.aat) ? x.aat : isInt(x.iat) ? x.iat : null);
 // The end of a session that began at `aat`, for a session of `days`.
 export const sessionEnd = (aat, days) => aat + sessionDays(days) * DAY;
+
+// The session length of a company sign-in: the company's own (`cd`, from its `vdex_session_days`), when it sent one, or
+// the team's, whichever is shorter. (The team's sockets and gates, above, know the team's length alone until a sign-in's
+// `cd` goes with them: then the company's stands by itself.)
+export const ssoDays = (cd, days) => { const c = claimDays(cd); return c === null ? days : Math.min(c, days); };
 
 export const policyOps = {
   // The policy as stored: { session, at, by, sig }, or null (the defaults: SESSION.dflt days).

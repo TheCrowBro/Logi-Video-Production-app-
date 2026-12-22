@@ -10,7 +10,7 @@ const { memoryStore, direct, URN } = require(path.join(REPO, 'tests/org-mock-sci
 
 (async () => {
   const M = await import(path.join(ROOT, 'cloudflare/org/scim-proto.mjs')), { SCIM, ERR } = await import(path.join(ROOT, 'js/org/proto.js'));
-  ok('proto: SCIM is 600 requests a minute and 5,000 people a team', J(SCIM) === J({ perMin: 600, users: 5000 }) && Object.isFrozen(SCIM), J(SCIM));
+  ok('proto: SCIM is 600 requests a minute (and 120 more for people leaving), 5,000 people a team and 64 KB a request, with the providers an admin can name', J(SCIM) === J({ perMin: 600, leaveMin: 120, users: 5000, bodyBytes: 65536, list: 200, badMin: 30, quietHours: 24, providers: ['okta', 'entra', 'other'] }) && Object.isFrozen(SCIM), J(SCIM));
   const T0 = Date.UTC(2026, 11, 22, 9), DAY = 86400e3, bearer = t => 'Bearer ' + t;
 
   const check = async (record, header, rid, now) => M.tokenCheck(record, await M.readBearer(header), rid, now);

@@ -35,12 +35,15 @@ export const TABLE = {
   policy: R(['GET', 'POST'], 'team'), // (B6, A3: policy.mjs, the session length)
   handover: R(['GET', 'POST'], 'team'), // (B6: a primary admin's step-down waiting for the heir, team.mjs op_handover)
   domains: R(['GET', 'POST'], 'team'), // (B6, B1: domains.mjs, the team's email domains)
+  ssoStart: R(['POST'], 'open', { sso: 1 }), ssoCallback: R(['GET'], 'open', { sso: 1, page: 1 }), ssoFinish: R(['POST'], 'open', { sso: 1 }), // (B6, company sign-in: sso.mjs. sso: counted by ssoLimit(); page: a person's browser asks, so it is answered with a page, never JSON)
+  sso: R(['GET', 'POST'], 'team'), // (B6: ssosetup.mjs, the company sign-in's setup)
   lockword: R(['GET', 'POST'], 'team', { max: LOCK.boxes * (LOCK.wordChars + 64) + 1024 }), // (B5d: lockword.mjs, a freelancer's or guest's word on their lock)
   clinks: R(['GET', 'POST'], 'team', { max: CLINK.snapBytes + CLINK.metaSealed + 8192 }), clinkFile: R(['PUT'], 'team', { bulk: true }), client: R(['GET'], 'link'), clientFile: R(['GET', 'HEAD'], 'link'), // (B5a: clinks.mjs; client, clientFile: the client page, by the link's proof)
 };
 const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Za-z0-9_-]{1,64}', i: '\\d{1,3}', room: 'g|[bd]\\.[A-Za-z0-9_-]{22}(?:\\.d[1-9][0-9]{0,2})?' }; // General, a booking's room, a department's (B2), a booking's shoot day's (B5b: the server's scopeOfRoom refuses a department's with a day)
 PARAM.k = '[A-Za-z0-9_-]{' + FEED.key + '}'; // (a calendar feed's secret: B4c)
 PARAM.cid = '[A-Za-z0-9_-]{' + CLINK.id + '}'; // (a client link's id: B5a)
+PARAM.cfg = '[0-9a-f]{32}'; // (a company sign-in setup's own redirect address: B6, oidc.mjs newCfg)
 const COMPILED = Object.keys(ROUTES).map(name => {
   const keys = [], re = new RegExp('^' + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => { keys.push(k); return '(' + PARAM[k] + ')'; }) + '$');
   return { name, re, keys };
@@ -102,6 +105,15 @@ export function requester(request) {
   return [groups[0], groups[1], groups[2], (groups[3] || 0) >> 8].map(g => (g || 0).toString(16)).join(':') + '::/56';
 }
 
+// What a team's object is told of the one asking: the token's payload, and the team that is asked (`tid`). A company
+// sign-in's token carries a `tid` of its own, the one team it is good for (B6): it goes along as `home`, which the
+// object checks against itself (team.mjs fetch()). Every call to a team on a person's behalf is made with this, never by
+// writing `tid` over the payload's own. `auth`: null for a call nobody signed in for.
+export const forTeam = (auth, tid, more = {}) => ({ ...(auth || {}), tid, ...(auth && auth.tid !== undefined ? { home: auth.tid } : {}), ...more });
+// Whether a sign-in may ask this route at all, before any handler (B6): a company's token is good for its own team, and
+// beside that for what it is in and for joining it. Any other route is closed to it unless it names that team.
+export const ownRoute = (auth, name, params) => (auth.tid === undefined ? auth.via !== 'sso' : params.t ? params.t === auth.tid : name === 'me' || name === 'join');
+
 /* ------------------------------------------------ counts in memory ------------------------------------------------ */
 // Each map is emptied when it grows past a bound, so a flood of made-up keys cannot fill the Worker's memory.
 const bounded = (map, max = 20000) => { if (map.size > max) map.clear(); return map; };
@@ -113,6 +125,18 @@ export function openLimit(who) {
   if (r.minute !== minute) { r.minute = minute; r.m = 0; }
   if (r.n >= limit('openPerDay')) refuse('busy', { retry: untilTomorrow(t) });
   if (r.m >= limit('openPerMinute')) refuse('busy', { retry: 60e3 - (t % 60e3) });
+  r.n++; r.m++;
+}
+// Company sign-in's three open addresses (B6), counted apart: a whole office signs in from behind one internet address
+// on one morning. What does not check there (a state, a hand-back or a proof the server did not make) is counted by
+// openLimit() as well, by its handler (sso.mjs), as live() does for a socket without a good ticket.
+const ssoOpen = new Map();
+export function ssoLimit(who) {
+  const t = now(), day = dayOf(t), minute = Math.floor(t / 60e3);
+  let r = bounded(ssoOpen).get(who); if (!r || r.day !== day) { r = { day, n: 0, minute, m: 0 }; ssoOpen.set(who, r); }
+  if (r.minute !== minute) { r.minute = minute; r.m = 0; }
+  if (r.n >= limit('ssoPerDay', 3000)) refuse('busy', { retry: untilTomorrow(t) });
+  if (r.m >= limit('ssoPerMinute', 120)) refuse('busy', { retry: 60e3 - (t % 60e3) });
   r.n++; r.m++;
 }
 // A signed-in device: a bucket of 240 requests refilled 4 a second; chunks and export pages have a bucket of their
