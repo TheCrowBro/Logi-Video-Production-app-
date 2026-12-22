@@ -163,7 +163,7 @@ async function test(url, request, env) {
       if (b.seats || b.state) { const over = { ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) }; hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...over }); hooks.deviceBilling = (team, who) => ({ ...standIn.deviceBilling(team, who), ...over }); }
       if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
       if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
-      if (b.ent !== undefined) { hooks.isEnterprise = () => !!b.ent; const was = hooks.deviceBilling; hooks.deviceBilling = (team, who) => ({ ...was(team, who), ent: !!b.ent }); } // (B6: a team on Enterprise, or not)
+      if (b.ent !== undefined) { hooks.isEnterprise = () => !!b.ent || Number(b.entGrace) > Date.now(); const as = was => (team, who) => { const o = { ...was(team, who), ent: !!b.ent }; delete o.entGrace; delete o.entEnded; return { ...o, ...(b.entGrace ? { entGrace: b.entGrace } : {}), ...(b.entEnded ? { entEnded: b.entEnded } : {}) }; }; hooks.deviceBilling = as(hooks.deviceBilling); } // (B6: a team on Enterprise, or not; A4: in its grace, `entGrace`, or after it, `entEnded`)
       if (b.alarmFails) hooks.onAlarm = () => { throw new Error('an alarm that fails (a test)'); };
     }
     return json({ ok: true });
