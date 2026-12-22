@@ -10,7 +10,7 @@ import { app, mayStart, maySell, keep, css } from './where.js';
 
 const ASKED = 'vdex-org-asked';
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
-const inTeam = () => !!ls.get('logi-space');
+export const inTeam = () => !!ls.get('logi-space');
 let M = null;      // the engine's modules, once fetched
 const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js')]).then(([api, space, shell, idb, keys]) => ({ api, space, shell, idb, keys })));
 
@@ -36,6 +36,7 @@ const WORDS = {
   'read-only': 'This team is read-only. Ask your admin.',
   'not-ready': 'Teams are switched off for now. Try again later.', closed: 'Teams are switched off for now. Try again later.',
   unauthorised: 'Your sign-in has run out. Close this and start again.',
+  'sso-link': 'You are your team’s primary admin. To add a new device, use an email code.',   // (B6: at a join, the one reason there is; js/org/company-words.js has the rest)
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
   banned: 'Vdex’s weekly licence check has stopped this sign-in, after finding it shared four weeks in a row. If that is wrong, reply to support@crowmade.app: a person reads every reply and can lift it.',
 };
@@ -112,9 +113,8 @@ function signin(F, purpose) {
     if (!agree.checked) { agree.focus(); throw said('Tick the box to agree to the terms first.'); }
     let m; try { m = await load(); } catch { throw said(FIRST + ' ' + CONNECT); }
     m.api.signIn.kind = app();
-    const r = await m.api.signIn.start(to, purpose);
-    S.email = to; S.left = r.left;
-    code(F);
+    if (purpose === 'join' && await byCompany(F, to)) return;
+    await sendCode(F, to);
   });
   onEnter(email, send);
   F.step(purpose === 'start' ? 'Start a team' : 'Join a team',
@@ -125,6 +125,21 @@ function signin(F, purpose) {
     h('label', { class: 'check org-agree' }, agree, h('span', null, 'I agree to the ', h('a', { href: 'org-terms.html', target: '_blank', rel: 'noopener' }, 'Vdex for Organisations terms'), ' and have read its ', h('a', { href: 'org-privacy.html', target: '_blank', rel: 'noopener' }, 'privacy notice'), '.')),
     h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
 }
+// An emailed code to `to`, and the screen that takes it.
+async function sendCode(F, to) {
+  const m = await load(); m.api.signIn.kind = app();
+  const S = F.S, r = await m.api.signIn.start(to, S.purpose);
+  S.email = to; S.left = r.left;
+  code(F);
+}
+// The same press asks first whether that address signs in with its company (B6): then js/org/company.js goes on → true.
+// Anything but a yes, or a connection that is down, goes on to the emailed code.
+async function byCompany(F, to) {
+  const m = await load(); let r = null, c = null;
+  try { r = await m.api.signIn.company.start(to); if (r) c = await import('./company.js'); } catch (e) { if (e && e.code === 'offline') throw e; }
+  if (c) { F.S.email = to; c.step(F, r); }
+  return !!c;
+}
 function code(F) {
   const S = F.S, box = h('input', { id: 'org-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, spellcheck: false });
   const go = act(F, 'Continue', async () => {
@@ -132,10 +147,7 @@ function code(F) {
     if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
     const m = await load();
     S.session = await m.api.signIn.verify(S.email, typed, S.purpose);
-    // During the beta the licence's status answer says nothing: a device that has signed in keeps the switch itself.
-    if (S.mode === 'beta') keep('beta', S.apps);
-    try { (await import('./boot.js')).told(); } catch { /* Account shows at the next start */ }
-    if (S.purpose === 'start') await afterStart(F); else await afterJoin(F);
+    await signedIn(F);
   });
   const again = act(F, 'Send a new code', async () => { const m = await load(); const r = await m.api.signIn.start(S.email, S.purpose); S.left = r.left; code(F); F.say(r.left > 0 ? 'A new code is on its way.' : NO_CODES); }, 'btn ghost');
   onEnter(box, go);
@@ -145,6 +157,15 @@ function code(F) {
     S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
     field('org-code', 'The 6-digit code', box),
     h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address')));
+}
+
+// S.session is this device's sign-in now: on to the team.
+async function signedIn(F) {
+  const S = F.S;
+  // During the beta the licence's status answer says nothing: a device that has signed in keeps the switch itself.
+  if (S.mode === 'beta') keep('beta', S.apps);
+  try { (await import('./boot.js')).told(); } catch { /* Account shows at the next start */ }
+  if (S.purpose === 'start') await afterStart(F); else await afterJoin(F);
 }
 
 /* ------------------------------------------------ starting a team ------------------------------------------------ */
@@ -272,6 +293,7 @@ async function afterJoin(F) {
   const list = s.invitations || [];
   if (!list.length) return F.step('No invitation found', h('p', null, WORDS['not-invited']), h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Use another address'), closeBtn(F)));
   const until = i => (i.exp ? ` It runs until ${new Date(i.exp).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.` : '');
+  if (S.company && list.length === 1) return joinNow(F, list[0]);          // (the company step said what it is for)
   if (list.length === 1) return F.step('You are invited', h('p', null, 'You are invited to a team on Vdex.' + until(list[0])), h('div', { class: 'actions' }, act(F, 'Join', () => joinNow(F, list[0])), closeBtn(F, 'Not now')));
   // Several teams invited this address. An invitation names no one (the server knows no names), so they are told apart by their dates.
   let pick = list[0];
@@ -301,6 +323,7 @@ async function joinNow(F, target) {
   } else if (r === 'strict') {
     F.step('Waiting for your admin',
       h('p', { role: 'status' }, 'Waiting for your admin. They let each new device in themselves. You can close this: you will be let in when they do.'),
+      S.company ? h('p', null, 'Your company has said who you are. Your admin still lets each new device in.') : null,
       safety ? h('p', null, 'Your admin will ask you to read them this safety code:') : null, safety ? codeEl(safety) : null,
       h('div', { class: 'actions' }, cancel, closeBtn(F)));
   } else {
@@ -355,7 +378,14 @@ function recover(F, tid) {
 export async function signInAgain(t) {
   if (!t) return undefined;
   if (flow && flow.alive && flow.S.again) return flow.closed;
-  const F = begin('Sign in again'); F.S.again = true;
+  const F = begin('Sign in again');
+  againSteps(F, t).address();
+  return F.closed;
+}
+// The steps of it, for its own screens and those of a company sign-in (js/org/company.js): { mine: the address this device
+// is in the team with, address(), send(to): a code, noLonger(s) }.
+function againSteps(F, t) {
+  Object.assign(F.S, { again: true, purpose: 'join', team: t });
   const mine = (() => { try { const m = t.member(t.me.mid); return (m && m.email) || ''; } catch { return ''; } })();
   const n = t.name || 'your team';
   const address = (text = '') => {
@@ -364,8 +394,7 @@ export async function signInAgain(t) {
       const to = email.value.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
       const m = await load(); m.api.signIn.kind = app();
-      const r = await m.api.signIn.start(to, 'join');
-      F.S.email = to; F.S.left = r.left; code();
+      if (!(await byCompany(F, to))) await sendTo(to);
     });
     onEnter(email, send);
     F.step('Sign in again',
@@ -375,6 +404,7 @@ export async function signInAgain(t) {
       h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
     if (text) F.say(text);
   };
+  const sendTo = async to => { const m = await load(); m.api.signIn.kind = app(); const r = await m.api.signIn.start(to, 'join'); F.S.email = to; F.S.left = r.left; code(); };
   const code = () => {
     const box = h('input', { id: 'org-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, spellcheck: false });
     const go = act(F, 'Continue', async () => {
@@ -419,9 +449,10 @@ export async function signInAgain(t) {
       h('p', { class: 'muted small' }, 'Your own Vdex is not touched.'),
       h('div', { class: 'actions' }, removeBtn(), closeBtn(F, 'Not now')));
   };
-  address();
-  return F.closed;
+  return { mine, address, send: sendTo, noLonger };
 }
+// What js/org/company.js draws its screens with.
+export const kit = { begin, act, said, field, onEnter, closeBtn, load, sendCode, signin, signedIn, againSteps };
 
 // newKey(team, F?): a new recovery key for a team whose key has just been used. Shown, typed back, then sent.
 export async function newKey(t, F) {
@@ -449,6 +480,7 @@ export async function ask() {
 // open(at, { mode, apps }) → Promise, settled when the screens are closed. `at`: 'start', 'join', 'choose' (Start or
 // Join, as Account offers), or a join link's fragment. `mode` and `apps`: the server's switches as just heard.
 export async function open(at, { mode = '', apps = '' } = {}) {
+  if (/^sso\./.test(at)) { if (flow) flow.close(); return (await import('./company.js')).back(at.slice(4), { mode, apps }); }   // a company sign-in coming back (B6), in a team or not
   if (flow) return flow.closed;
   if (inTeam()) { toast('This device is already in a team. Leave it first (Settings → Account).'); return undefined; }
   await css('shell');
@@ -460,7 +492,7 @@ export async function open(at, { mode = '', apps = '' } = {}) {
   }
   ls.set(ASKED, '1');
   const F = begin(at === 'start' ? 'Start a team' : 'Join a team');
-  Object.assign(F.S, { mode, apps, link });
+  Object.assign(F.S, { mode, apps, link, linkAt: link ? at : '' });
   if (at === 'choose') choose(F, apps);
   else if (at === 'start' && !mayStart(apps)) F.step('Start a team', h('p', null, WORDS.apps), h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Join a team'), closeBtn(F)));
   else signin(F, at === 'start' ? 'start' : 'join');
@@ -471,9 +503,11 @@ export async function open(at, { mode = '', apps = '' } = {}) {
 // A join the server refuses at the next start for a reason that waiting will not change: the request is taken back
 // and the person told, once (offline, busy, seats and the like keep it waiting).
 const NOT_IN = ['not-invited', 'expired', 'not-found', 'other-team', 'in-team', 'devices', 'terms', 'ended'];
-export async function carryOn() {
+// `at`: what a link brought at this start. With none, a company sign-in that was left half-way is taken up (B6).
+export async function carryOn(at = '') {
   if (inTeam()) return;
   const m = await load();
+  if (!at && await m.idb.exists() && await (await m.idb.open()).get('meta', 'ssoGoing')) import('./company.js').then(c => c.unfinished()).catch(e => console.warn('org:', e));
   // (not waited for: a start that cannot reach the server yet must not keep a join that was waiting from going on)
   const started = await m.space.start.pending();
   if (started && await m.api.session()) finishStart(m, null, { atStart: true });

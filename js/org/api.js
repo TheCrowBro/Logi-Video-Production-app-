@@ -82,11 +82,11 @@ try {
 } catch { chan = null; }
 const tabs = t => { try { if (chan) chan.postMessage({ t }); } catch { /* the channel is closed */ } };
 // This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
-let me;
+let me, spare = null;   // (spare: keys made to ask whether an address signs in with its company, kept only once it does)
 async function device(make) {
   if (me) return me;
   let d = await meta('device');
-  if (!d) { if (!make) return null; const fresh = await newDevice(); d = { did: fresh.did, pub: fresh.pub, jwk: fresh.jwk }; await meta('device', d); }
+  if (!d) { if (!make) return null; const fresh = spare || (await newDevice()); d = { did: fresh.did, pub: fresh.pub, jwk: fresh.jwk }; await meta('device', d); spare = null; }
   return (me = await openDevice(d.jwk, d.pub));
 }
 const kindOf = () => signIn.kind || (typeof window !== 'undefined' && window.vdexDesktop ? 'desktop' : typeof window !== 'undefined' && window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'ios' ? 'ios' : 'web');
@@ -120,8 +120,8 @@ async function fresh() {
 }
 
 /* ------------------------------------------------ one request ------------------------------------------------ */
-const POSTS = ['authStart', 'authVerify', 'authRefresh', 'authForget', 'teamsCheck', 'teams', 'push', 'wraps', 'wrapRefuse', 'joinRefuse', 'invitePrepare', 'inviteResend', 'msg', 'read', 'files', 'fileDone', 'number', 'ticket', 'buyTicket', 'archive', 'end', 'noInvites', 'webhook', 'admin'];
-const OPEN = ['status', 'price', 'authStart', 'authVerify', 'authRefresh', 'buy', 'noInvites'];
+const POSTS = ['ssoStart', 'ssoFinish', 'authStart', 'authVerify', 'authRefresh', 'authForget', 'teamsCheck', 'teams', 'push', 'wraps', 'wrapRefuse', 'joinRefuse', 'invitePrepare', 'inviteResend', 'msg', 'read', 'files', 'fileDone', 'number', 'ticket', 'buyTicket', 'archive', 'end', 'noInvites', 'webhook', 'admin'];
+const OPEN = ['ssoStart', 'ssoFinish', 'status', 'price', 'authStart', 'authVerify', 'authRefresh', 'buy', 'noInvites'];
 const methodOf = (name, o) => o.method || (name === 'chunk' ? (o.bytes ? 'PUT' : 'GET') : POSTS.includes(name) || o.body !== undefined ? 'POST' : 'GET');
 const codeOf = status => (status === 401 ? 'unauthorised' : status === 404 ? 'not-found' : status === 413 ? 'too-large' : status === 429 ? 'busy' : status === 503 ? 'not-ready' : 'server');
 async function send(name, o, s) {
@@ -200,16 +200,49 @@ export async function status({ fresh: again = false } = {}) {
 // signIn.verify(email, code, purpose, me?) → the session, with `role` and the address's `invitations`. `me`: a Device to
 // sign in as; without one, this device's own keys are used, and made at its first sign-in.
 // signIn.kind: which app this is ('web' | 'play' | 'ios' | 'desktop'), set by the shell before the first sign-in.
+// signIn.company: signing in with the person's company (B6, docs/organisations-design.md §12.11), on the web and Android:
+// .start(email, { again, ms }) → { url, host } to open, or null: that address's domain has no company sign-in (or this app
+//   cannot do it yet). `again`: 'fresh' (sign in there anew) | 'other' (choose another account). No answer in `ms`: `timeout`.
+//   A device that has no keys yet keeps none for asking.
+// .finish(h, { send, code }) → the hand-back, by the device that started it: { again: true } (signed in there too long ago),
+//   { link: 'code' | 'sent', email } (a first time: a code is needed, or has been mailed), or { email, tid, mid, role,
+//   invitations, keep() }: nothing is signed in here until keep() → as verify gives it.
+const keepSession = async (r, email, did) => {
+  kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days } : {}) }; gen++; outWhy = '';
+  await meta('session', kept); tabs('signed-in');
+  return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
+};
+const BACK = { web: 'web', play: 'android' };
+const company = {
+  async start(email, { again = '', ms = 5000 } = {}) {
+    const kind = kindOf(), back = BACK[kind]; if (!back) return null;
+    let dev = await device(false); if (!dev) { spare = spare || (await newDevice()); dev = await openDevice(spare.jwk, spare.pub); }
+    const at = Date.now(), proof = await dev.sign('sso', { email, did: dev.did, at, back, kind, again });
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms); let r;
+    try { r = await request('ssoStart', { body: { email, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind }, back, terms: ORG_TERMS_VERSION, ...(again ? { again } : {}), at, proof }, signal: stop.signal }); }
+    catch (e) { throw stop.signal.aborted ? new ApiError('timeout') : e; } finally { clearTimeout(timer); }
+    let to = null; try { to = r.sso === true ? new URL(r.url) : null; } catch { /* no address: as none */ }
+    if (!to || to.protocol !== 'https:') return null;
+    await device(true);
+    return { url: to.href, host: to.host };
+  },
+  async finish(h, { send = false, code = '' } = {}) {
+    const dev = await device(false); if (!dev) throw new ApiError('forbidden', { status: 403 });
+    const at = Date.now(), proof = await dev.sign('ssoFinish', { h, did: dev.did, at });
+    const r = await request('ssoFinish', { body: { h, did: dev.did, at, proof, ...(send ? { send: true } : {}), ...(code ? { code: String(code) } : {}) } });
+    if (r.again === true) return { again: true };
+    if (r.link) return { link: r.link, email: r.email };
+    return { email: r.email, tid: r.in ? r.in.tid : null, mid: r.in ? r.in.mid : null, role: r.in ? r.in.role : null, invitations: r.invitations || [], keep: () => keepSession(r, r.email, dev.did) };
+  },
+};
 export const signIn = {
-  kind: '',
+  kind: '', company,
   async start(email, purpose) { const r = await request('authStart', { body: { email, purpose, terms: ORG_TERMS_VERSION } }); return { left: r.left }; },
   async verify(email, code, purpose, as) {
     const dev = as && typeof as.sign === 'function' ? as : await device(true), at = Date.now();
     const proof = await dev.sign('auth', { email, purpose, did: dev.did, at });
     const r = await request('authVerify', { body: { email, code: String(code), purpose, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind: kindOf() }, at, proof } });
-    kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did: dev.did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days } : {}) }; gen++; outWhy = '';
-    await meta('session', kept); tabs('signed-in');
-    return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
+    return keepSession(r, email, dev.did);
   },
 };
 
