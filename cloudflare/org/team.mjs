@@ -31,6 +31,7 @@ import { freelancerMay, fownForget, fownGive, FOWN_MAX } from './fown.mjs'; // w
 import { feedOps, feedForget } from './feeds.mjs'; // a person's own calendar feed (B4c, idea 17)
 import { clinkOps, clinkForget, clinkDepart } from './clinks.mjs'; // client share links (B5a, idea 18)
 import { LOCK_READS, LOCK_FEEDS_READS, lockOf, lockRule, lockAt, lockFeedsStop } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
+import { ADMINS_READS } from '../../js/org/proto.js'; // up to three admins (B6, A2)
 import { lockwordOps, lockwordForget } from './lockword.mjs'; // a freelancer's or guest's word on their lock (B5d)
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -48,6 +49,8 @@ const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)
 // with a freelancer or guest is found through it, reading only those rows (op_room `unkeyed`).
 const MSGS_UNKEYED = 'CREATE INDEX IF NOT EXISTS msgs_unkeyed ON msgs (room, seq) WHERE (f & 2) = 0';
 // While a team is read-only, only these operations are taken (§7.5 step 3).
+// The log's refusals the server sends as codes of their own (B6: words a device shows, members.js).
+const LOG_OWN = ['devices', 'admins-max', 'primary-only', 'handover'];
 const READONLY_OPS = ['drop', 'remove', 'leave', 'uninvite', 'lapse', 'rotate', 'recovery', 'end'];
 // The membership changes an admin's device is never refused for the team's day of requests (count()); and the admin's
 // `end`, whose subscriptions S2 has cancelled at Stripe before the log takes it (op_end), so it must not then be refused.
@@ -102,7 +105,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -176,6 +179,7 @@ export class Team {
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
     if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
     if (!x.ticketed) this.lockGate(x.reads); // a Vdex from before the team's device lock rule is kept out of its data (B5d, §15.21)
+    if (!x.ticketed) { this.readsAre(x.did, x.reads); this.adminsGate(x.reads); } // what its Vdex reads, kept; and a Vdex from before admins kept out once the team has had one (B6)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
     return { did: x.did, mid, role: m.role, admin: m.role === 'admin', scopes: scopesFor(m.role, m.pages, m.chat).filter(sc => st.scopes[sc]), sign: m.devices[x.did].sign, st, kind: this.kindOf(x) };
   }
@@ -285,6 +289,7 @@ export class Team {
     try {
       const me = this.device({ did: x.did, kind: x.kind, geo: x.geo, ticketed: true }), t = now();
       this.lockGate(x.rd); // (a ticket given to a Vdex from before the device lock rule: B5d)
+      this.readsAre(me.did, x.rd); this.adminsGate(x.rd); // (…and from before admins: B6)
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
@@ -374,7 +379,7 @@ export class Team {
     this.state.storage.transactionSync(() => {
       this.sql.exec('INSERT INTO log VALUES (0, ?, ?)', st.head, text);
       for (const w of wraps) this.sql.exec('INSERT OR REPLACE INTO wraps VALUES (?, ?, ?, ?, ?, ?, ?, 1)', w.s, w.e, w.to, w.by, w.ct, w.sig, t);
-      this.sql.exec('INSERT INTO devs VALUES (?, ?, ?, ?, ?, NULL)', x.did, st.admin, String(x.kind || 'web'), day, t);
+      this.sql.exec('INSERT INTO devs (did, mid, kind, seen, since, out) VALUES (?, ?, ?, ?, ?, NULL)', x.did, st.admin, String(x.kind || 'web'), day, t);
       this.put('tid', x.tid); this.put('made', { at: t, place: placeOf(this.env), trial, why }); this.put('bundle', b.bundle); this.put('state', st);
       this.put('counter', 1); this.put('usage', { text: text.length, files: 0 }); if (admin) this.put('admin', admin);
     });
@@ -502,13 +507,13 @@ export class Team {
     const byAdmin0 = !!me && me.admin;
     if (st0.n + entries.length > LIMITS.logEntries + (byAdmin0 ? LIMITS.logAdminExtra : 0)) refuse('busy');
     const d = this.daily(), tx = [], after = [], claims = [], invites = [], expect = [];
-    let st = st0, added = 0, bundle = null, ok = false, rots = 0;
+    let st = st0, added = 0, bundle = null, ok = false, rots = 0, adminsSeen = false;
     try {
       for (const entry of entries) {
         // 3. The time rule of §7.1: not more than 10 minutes ahead of this clock, unless exactly one past the entry before.
         if (isInt(entry.at) && entry.at > t + limit('clockSkewMs', 10 * MIN) && entry.at !== st.at + 1) refuse('bad-entry', { why: 'time' });
         // 2. The same reduce() every device runs.
-        let next; try { next = await reduce(st, entry); } catch (e) { if (e instanceof OrgLogError) refuse(e.code === 'devices' ? 'devices' : 'bad-entry', e.code === 'devices' ? {} : { why: e.code }); throw e; }
+        let next; try { next = await reduce(st, entry); } catch (e) { if (e instanceof OrgLogError) refuse(LOG_OWN.includes(e.code) ? e.code : 'bad-entry', LOG_OWN.includes(e.code) ? {} : { why: e.code }); throw e; }
         this.pending = st;
         const op = entry.op, body = entry.body, n = entry.n, signer = entry.by === 'recovery' ? st.admin : memberOf(st, entry.by) || body.mid, byAdmin = roleOf(st, entry.by) === 'admin';
         const perDay = mid => (d.m[mid] = d.m[mid] || { n: 0, admits: 0 });
@@ -553,7 +558,7 @@ export class Team {
           const kind = row ? row.kind : String(x.kind || 'web'), gone = via === 'recovery' ? Object.keys(m.devices) : [];
           tx.push(() => {
             this.sql.exec('DELETE FROM joins WHERE did = ?', dev.did);
-            this.sql.exec('INSERT OR REPLACE INTO devs VALUES (?, ?, ?, ?, ?, NULL)', dev.did, body.mid, kind, dayOf(t), t);
+            this.sql.exec('INSERT OR REPLACE INTO devs (did, mid, kind, seen, since, out) VALUES (?, ?, ?, ?, ?, NULL)', dev.did, body.mid, kind, dayOf(t), t);
             if (m.state === 'invited') this.closeInvitation(body.mid, true);
             for (const did of gone) this.dropDevice(did, n);
           });
@@ -595,6 +600,20 @@ export class Team {
           // The new key comes wrapped for every holder of the scope after the entry (§6.4): each of their devices, the
           // recovery key and every open join link. A key that was given to nobody is not taken.
           for (const to of holders(next, body.s)) expect.push({ s: body.s, e: body.e, to, key: true });
+        } else if (op === 'admins') {
+          // B6, A2: up to three admins. A promotion needs Enterprise; a team's first `admins` entry needs every device on a
+          // Vdex that reads it. The promoted admin's devices are given every scope key they lacked, at its current epoch;
+          // a demoted admin's lost scopes go from their devices, as a change of pages takes them. A step-down is taken only
+          // in one batch with the heir's new recovery key (checked once the batch is through: `handover`).
+          const m = st.members[body.mid], nm = next.members[body.mid], had = scopesFor(m.role, m.pages, m.chat), has = scopesFor(nm.role, nm.pages, nm.chat);
+          if (body.admin && !hooks.isEnterprise(this.face())) refuse('enterprise');
+          if (!this.adminsAt() && !adminsSeen) { const low = this.notReady(st); if (low.length) refuse('proto', { why: 'admins', min: ADMINS_READS, devices: low.slice(0, 50) }); adminsSeen = true; }
+          for (const did of Object.keys(m.devices)) for (const sc of has) if (next.scopes[sc] && !had.includes(sc)) expect.push({ s: sc, e: next.scopes[sc].e, to: did, key: true });
+          const lost = had.filter(sc => !has.includes(sc)), dids = Object.keys(m.devices);
+          tx.push(() => { for (const sc of lost) for (const did of dids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', sc, did); this.put('adminsAt', this.adminsAt() || t); this.aAt = undefined; });
+          if (body.mid === st.admin) tx.push(() => { this.put('admin', null); this.put('handover', null); }); // the former primary's sealed address goes: the heir's is kept at their next sign-in (auth.mjs)
+          after.push(() => mailbox(this.env, m.ah, 'role', { tid: this.tid, role: nm.role })); // the Mailbox's role follows the log
+          after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again as what it is now
         } else if (op === 'recovery') {
           // A new recovery key comes with its bundle and with a wrap of every scope at every epoch (§6.6).
           const raw = typeof b.bundle === 'string' ? bytesOf(b.bundle) : null;
@@ -606,6 +625,7 @@ export class Team {
         added += JSON.stringify(entry).length;
         st = next;
       }
+      if (st.handover) refuse('handover'); // (B6: a step-down without the heir's new recovery key after it, in the same batch)
       // 6. The wraps, against the state after the entries. More than a batch only with a new recovery key, which needs
       // every epoch of every scope at once, or with a new key of a scope, which needs every holder at once. A wrap left
       // out because its receiver's member silenced this sender counts as given: another holder supplies that need.
@@ -750,9 +770,10 @@ export class Team {
       if (!m || m.ah !== x.ah || (m.state !== 'invited' && m.state !== 'member')) refuse('not-invited');
       if (!isObj(req) || req.t !== this.tid || req.mid !== mid || req.did !== x.did || !(await checkJoin(req))) refuse('bad-request');
       if (!ORG_TERMS_ACCEPTED.includes(req.terms)) refuse('terms');
+      this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log)
       if (memberOf(st, x.did) === mid) return { state: 'admitted', fresh: false };
       if (Object.prototype.hasOwnProperty.call(st.seen, x.did) || (this.kv('blocked') || []).includes(x.did)) refuse('not-invited'); // a device id is never let in twice
-      const strict = st.admit === 'strict' || mid === st.admin;
+      const strict = st.admit === 'strict' || m.role === 'admin'; // (an admin's new device: B6, any admin)
       if (this.one('SELECT 1 AS x FROM joins WHERE did = ?', x.did)) return { state: strict ? 'strict' : 'waiting', fresh: false };
       if (m.state === 'invited' && t > m.exp) refuse('expired');
       if (Object.keys(m.devices).length >= LIMITS.devicesPerMember) refuse('devices');
@@ -779,13 +800,13 @@ export class Team {
     if (mid) { const page = this.entries(Math.max(0, Number(b.from) || 0)); return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps }; }
     const row = this.one('SELECT mid FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
     if (!row) refuse('not-invited');
-    return { state: st.admit === 'strict' || row.mid === st.admin ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
+    return { state: st.admit === 'strict' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
   }
   wrapsFor(did, after) {
     const rows = this.all('SELECT s, e, did, by, ct, sig FROM wraps WHERE did = ? AND c > ? ORDER BY c, s, e', did, after);
     return { wraps: rows.map(w => ({ s: w.s, e: w.e, to: w.did, by: w.by, ct: w.ct, sig: w.sig })), w: this.counter() };
   }
-  joinsFor(me) { return this.all('SELECT mid, req FROM joins ORDER BY at').filter(r => me.admin || (me.st.admit === 'auto' && r.mid !== me.st.admin)).map(r => ({ mid: r.mid, req: JSON.parse(r.req) })); }
+  joinsFor(me) { return this.all('SELECT mid, req FROM joins ORDER BY at').filter(r => me.admin || (me.st.admit === 'auto' && (me.st.members[r.mid] || {}).role !== 'admin')).map(r => ({ mid: r.mid, req: JSON.parse(r.req) })); }
   op_joins(b, x) { const me = this.count(this.device(x)); return { joins: this.joinsFor(me) }; }
   // Strict mode's Refuse: the request goes, and that device id is not taken again.
   op_joinRefuse(b, x) {
@@ -794,6 +815,26 @@ export class Team {
     this.sql.exec('DELETE FROM joins WHERE did = ?', b.did);
     this.put('blocked', [...(this.kv('blocked') || []), b.did].slice(-500)); this.changed();
     return { ok: true };
+  }
+  // GET, POST /t/:t/handover (B6, A2): the primary admin's step-down, signed by their device and left here for 7 days
+  // for the heir (FRAMES.handover tells the heir's devices), who sends it with their new recovery key in one batch.
+  // GET: any admin; `stale` once the log has moved past it (the primary's device signs it again). POST { entry }: the
+  // primary's device; { entry: null } takes it back.
+  op_handover(b, x) {
+    return this.serial(async () => {
+      const me = this.count(this.admin(x)), st = me.st, t = now(), h = this.kv('handover');
+      if (b.entry === undefined) return { handover: h && h.exp > t && st.members[h.heir] && st.members[h.heir].role === 'admin' ? { entry: h.entry, heir: h.heir, at: h.at, exp: h.exp, stale: h.entry.prev !== st.head } : null };
+      if (me.mid !== st.admin) refuse('primary-only');
+      this.notEnding();
+      if (b.entry === null) { this.put('handover', null); this.changed(); return { ok: true }; }
+      const e = b.entry;
+      if (!isObj(e) || e.op !== 'admins' || !isObj(e.body) || e.body.mid !== st.admin || e.by !== x.did || e.prev !== st.head) refuse('bad-request');
+      try { await reduce(st, e); } catch (err) { if (err instanceof OrgLogError) refuse(LOG_OWN.includes(err.code) ? err.code : 'bad-entry', LOG_OWN.includes(err.code) ? {} : { why: err.code }); throw err; }
+      if (!this.adminsAt()) { const low = this.notReady(st); if (low.length) refuse('proto', { why: 'admins', min: ADMINS_READS, devices: low.slice(0, 50) }); }
+      const exp = t + 7 * DAY; this.put('handover', { entry: e, heir: e.body.heir, at: t, exp }); this.changed();
+      this.broadcast({ t: FRAMES.handover, mid: e.body.heir }, a => a.mid === e.body.heir);
+      return { ok: true, exp };
+    });
   }
   // GET /t/:t/recovery: the bundle, its wraps and the log, for a sign-in with the admin's address; 5 a day for a team.
   op_recovery(b, x, p) {
@@ -904,6 +945,22 @@ export class Team {
   lockNow() { return this.lk === undefined ? (this.lk = this.kv('lock') || null) : this.lk; }
   lockMin() { const r = this.lockNow(); return !r ? 0 : lockFeedsStop(r) ? LOCK_FEEDS_READS : LOCK_READS; }
   lockGate(reads) { const min = this.lockMin(); if (min && !(isInt(reads) && reads >= min)) refuse('proto', { why: 'lock', min }); }
+  // Up to three admins (B6, A2). Each device's level (X-Org-Reads, or a socket ticket's `rd`) is kept in devs.rd. A team's
+  // first `admins` entry waits until every device of the team says it reads ADMINS_READS (notReady(): the devices that do
+  // not, a device with none among them); from then on (kv `adminsAt`) every request is held to it.
+  readsAre(did, rd) {
+    if (!isInt(rd)) return; const seen = this.rds || (this.rds = new Map());
+    if (seen.get(did) === rd) return; seen.set(did, rd);
+    if (!this.indexed) this.indexes();
+    this.sql.exec('UPDATE devs SET rd = ? WHERE did = ? AND (rd IS NULL OR rd != ?)', rd, String(did), rd);
+  }
+  adminsAt() { return this.aAt !== undefined ? this.aAt : (this.aAt = this.kv('adminsAt')); }
+  adminsGate(reads) { if (this.adminsAt() && !(isInt(reads) && reads >= ADMINS_READS)) refuse('proto', { why: 'admins', min: ADMINS_READS }); }
+  notReady(st) {
+    if (!this.indexed) this.indexes();
+    const dids = Object.values(st.members).flatMap(m => (m.state === 'member' ? Object.keys(m.devices) : [])), rd = new Map(this.all('SELECT did, rd FROM devs').map(r => [r.did, r.rd]));
+    return dids.filter(d => !(isInt(rd.get(d)) && rd.get(d) >= ADMINS_READS)).sort();
+  }
   // The approvals floor (§15.15): the level a push must declare while the team needs approvals; 0, no row, without.
   floor() { return this.fl === undefined ? (this.fl = this.kv('floor') || 0) : this.fl; }
   // POST /t/:t/push (§8.5): compare-and-swap, each item answered by itself. The server stores the newest version only.
@@ -1201,6 +1258,7 @@ export class Team {
     await this.serial(async () => {
       this.notEnding();
       const me = this.admin(x), st = me.st;
+      if (me.mid !== st.admin) refuse('primary-only'); // (B6: ending the team is the primary admin's)
       if (!isObj(b.entry) || b.entry.op !== 'end') refuse('bad-request');
       const ah = st.members[me.mid].ah; // the code is the admin's own, from the admin's own mailbox (device() holds x.ah to it)
       const code = await mailbox(this.env, ah, 'code', { ah, iat: x.iat, code: String(b.code || ''), purpose: 'forget', did: x.did });

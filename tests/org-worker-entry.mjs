@@ -12,7 +12,7 @@
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
 //   POST /_test/cpu    { entries, wraps }: reduce() over the entries and checkWrap() over the wraps, timed inside workerd
-//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, alarmFails, reset }: stands in for S2 through the same `hooks`
+//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, ent, alarmFails, reset }: stands in for S2 through the same `hooks`
 //                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
 //                      billing exists
 //   GET  /_test/bucket ?prefix=: the keys in the file bucket; POST ?key=: an object put there by hand
@@ -98,7 +98,7 @@ export class Team extends RealTeam {
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
       return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, writes: this.mem ? this.mem.w || 0 : 0, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
-        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
+        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });
     }
@@ -153,6 +153,7 @@ async function test(url, request, env) {
       if (b.seats || b.state) { const over = { ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) }; hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...over }); hooks.deviceBilling = (team, who) => ({ ...standIn.deviceBilling(team, who), ...over }); }
       if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
       if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
+      if (b.ent !== undefined) { hooks.isEnterprise = () => !!b.ent; const was = hooks.deviceBilling; hooks.deviceBilling = (team, who) => ({ ...was(team, who), ent: !!b.ent }); } // (B6: a team on Enterprise, or not)
       if (b.alarmFails) hooks.onAlarm = () => { throw new Error('an alarm that fails (a test)'); };
     }
     return json({ ok: true });

@@ -74,6 +74,7 @@ export const ROUTES = freeze({
   end: '/t/:t/end',                     // POST  admin: delete the team
   feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
+  handover: '/t/:t/handover',           // GET   admins: the primary admin's signed step-down waiting for the heir (B6); POST primary admin: { entry } | { entry: null }
   lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
@@ -329,6 +330,7 @@ export const LOG_OPS = freeze({
   recovery: 'recovery',   // admin: a new recovery key, with wraps of every scope and epoch for it
   terms: 'terms',         // admin: agreed to a newer version of the organisation terms
   end: 'end',             // admin: the team is deleted
+  admins: 'admins',       // admin (B6, Enterprise): a member made an admin, or an admin a member; the primary admin's step-down names the heir
 });
 export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
@@ -371,6 +373,7 @@ export const FRAMES = freeze({
   read: 'read',     // { room, seq }   another of this member's devices read up to here
   join: 'join',     // { req }         a device asks to be let in
   bill: 'bill',     // { billing }
+  handover: 'handover', // { mid }     the primary admin stepped down and asks this member to take over (B6)
   bye: 'bye',       // { code }        closed for a reason of ERR (removed, ended, closed, replaced…)
   // device → server
   mark: 'mark',     // { room, seq }
@@ -523,7 +526,7 @@ export const ERR = freeze({
 export const REFUSED = freeze(['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'replay', 'chain', 'hole', 'ahead', 'epoch', 'size', 'merge']);
 // What a KeyError and an OrgLogError carry (§25.1, §25.3).
 export const KEY_ERRORS = freeze(['format', 'sig', 'open', 'kc']);
-export const LOG_ERRORS = freeze(['chain', 'time', 'sig', 'signer', 'admin', 'member', 'pages', 'devices', 'known-device', 'expired', 'via', 'req', 'proof', 'not-due', 'epoch', 'recovering', 'ended', 'format', 'bad-wrap']);
+export const LOG_ERRORS = freeze(['chain', 'time', 'sig', 'signer', 'admin', 'member', 'pages', 'devices', 'known-device', 'expired', 'via', 'req', 'proof', 'not-due', 'epoch', 'recovering', 'ended', 'format', 'bad-wrap', 'admins-max', 'primary-only', 'handover']);
 // A wrap a device will not take, as it reports it (POST …/wraps/refuse).
 export const WRAP_REFUSALS = freeze(['sig', 'kc', 'open', 'writer']);
 
@@ -629,6 +632,10 @@ export const LOCK_READS = 8;
 // While the rule also stops calendar links (`feeds: 'stop'`) the server holds every request to LOCK_FEEDS_READS instead:
 // a Vdex from before the choice would write team:main's rule without it, and so start the feeds again unseen (B5d review).
 export const LOCK_FEEDS_READS = 9;
+// B6, up to three admins on Enterprise: a log that holds an `admins` entry, which a Vdex from before it cannot reduce.
+// Before a team's first one every device of the team must have said it reads ADMINS_READS (the server keeps each
+// device's level, from the X-Org-Reads header every request of this build carries); after it, every request is held to it.
+export const ADMINS_READS = 10;
 export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', feeds: ['keep', 'stop'], feedsDefault: 'keep', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60, wordChars: 1024, wordsDay: 24 });
 // (wordChars, wordsDay: a freelancer's or guest's word on their lock, kept by the server (cloudflare/org/lockword.mjs): the
 // longest sealed box, and how many words a person may give in a day, all their devices together.)

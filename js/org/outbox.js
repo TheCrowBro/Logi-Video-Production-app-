@@ -153,6 +153,8 @@ async function fail(x, rid, why) {
 export function log(team, op, body, extra = {}) { const x = wire(team); return x.run(() => doLog(x, () => ({ op, body, extra }))).then(r => r && r.entry); }
 // build(state) → { op, body, extra } | null (nothing to do any more), asked again each time the head has moved.
 // extra.still(): asked once the entry is signed, just before it is sent; false sends nothing (→ null).
+// `first` (B6): an entry another device signed at this head (the primary admin's step-down), sent before this one in one
+// batch; when the head has moved past it, ApiError 'conflict' (why 'handover'): it is to be signed again.
 // Nothing is signed for a team this device is out of (the history alert, removed, or the team deleted): the screens
 // offer nothing that would, and the engine refuses it too (§7.6, §11.7), with the reason the device has.
 const outError = x => new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });
@@ -161,12 +163,15 @@ async function doLog(x, build) {
     if (x.gone) throw outError(x);
     const st = x.state, plan = await build(st);
     if (!plan) return null;
-    const entry = await append(st, x.me, plan.op, plan.body, Date.now());
-    const next = await reduce(st, entry), extra = plan.extra || {};
+    const first = plan.first || null;
+    if (first && first.prev !== st.head) throw new ApiError('conflict', { status: 409, body: { error: 'conflict', why: 'handover' } });
+    const st1 = first ? await reduce(st, first) : st;
+    const entry = await append(st1, x.me, plan.op, plan.body, Date.now());
+    const next = await reduce(st1, entry), extra = plan.extra || {};
     const wraps = typeof extra.wraps === 'function' ? await extra.wraps(next) : extra.wraps;
     if (extra.still && !(await extra.still())) return null;      // (asked last thing before it is sent: still wanted?)
     let res;
-    try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}), ...(extra.own && extra.own.length ? { own: extra.own } : {}) } }); } catch (e) {
+    try { res = await x.req('log', { body: { prev: st.head, entries: first ? [first, entry] : [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}), ...(extra.own && extra.own.length ? { own: extra.own } : {}) } }); } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'head') throw e;
       const was = x.head.n;                                        // another device got there first: its entries, verified, then again
       await x.sync.takeLog(e.body && e.body.log, e.body && e.body.head);
@@ -174,6 +179,7 @@ async function doLog(x, build) {
       if (x.head.n === was) throw e;
       continue;
     }
+    if (first) await x.sync.applyOwn(first, st1);
     await x.sync.applyOwn(entry, next);
     return { entry, res };
   }

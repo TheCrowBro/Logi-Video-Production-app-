@@ -67,7 +67,7 @@ async function cases(arg) {
     return w;
   }
 
-  t('proto.js loads here as it is, frozen, with the log\'s operations and error codes', proto.PROTO_V === 1 && proto.LOG_V === 1 && Object.isFrozen(proto.LIMITS) && Object.isFrozen(proto.LOG_OPS) && Object.keys(proto.LOG_OPS).length === 14 && proto.LOG_ERRORS.includes('known-device') && typeof proto.pagesOk === 'function');
+  t('proto.js loads here as it is, frozen, with the log\'s operations and error codes', proto.PROTO_V === 1 && proto.LOG_V === 1 && Object.isFrozen(proto.LIMITS) && Object.isFrozen(proto.LOG_OPS) && Object.keys(proto.LOG_OPS).length === 15 && proto.LOG_ERRORS.includes('known-device') && typeof proto.pagesOk === 'function');
   // a whole log made by another engine (`only`: that and nothing else)
   let theirs = '';
   if (arg.life) {

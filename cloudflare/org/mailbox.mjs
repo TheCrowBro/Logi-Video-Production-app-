@@ -162,6 +162,13 @@ export class Mailbox {
     this.save(m);
     return reply({ ok: true, th: m.th || '' });
   }
+  // The address's role in its team follows the log (B6: an admin made, unmade, or the primary stepping down): the
+  // Worker gives the primary admin's address to the team at each sign-in while this says `admin` (auth.mjs).
+  op_role(b) {
+    const m = this.load(); if (!m || !m.in || m.in.tid !== b.tid || !['admin', 'member'].includes(b.role)) return reply({ ok: true });
+    if (m.in.role !== b.role) { m.in.role = b.role; this.save(m); }
+    return reply({ ok: true });
+  }
   // The team let this address go (it left, was removed, or the team ended). Removed: its tokens are void.
   op_release(b, t) {
     const m = this.load(); if (!m || !m.in || m.in.tid !== b.tid) return reply({ ok: true });

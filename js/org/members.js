@@ -283,6 +283,7 @@ export function noticeWords(team, n) {
       : `A new device joined as ${name}.${code} If you did not expect this, tell your admin.`;
     case 'gave-keys': return team.can('admin') ? `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, compare its safety code with them, and remove it if it is not theirs: that changes the keys and shuts it out.`
       : `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
+    case 'handover': return `${name} asks you to take over as the team’s primary admin. Accepting makes you a new recovery key, which only you will hold.`;   // (B6)
     case 'join': return `${name} asks to add a device. Compare the code${n.safety ? ' ' + n.safety : ''} with them, then Let in or Refuse.`;
     case 'deleted-over': return 'Something you deleted had been changed by someone else. It stays deleted.';
     case 'lost-key': return `A new key for ${scopeLabel(n.s)} never reached this device. Vdex is making another.`;
@@ -342,6 +343,7 @@ export function noticesCard(team, redraw, extra = []) {
   const row = n => {
     const btns = [];
     if (!acts) { if (n.kind !== 'join') btns.push(seenBtn(n)); }   // (out of the team: nothing that signs)
+    else if (n.kind === 'handover' && admin) btns.push(adminsBtn('Accept', A => A.acceptSheet(team, redraw)), seenBtn(n));   // (B6)
     else if (n.kind === 'join' && admin && n.req) btns.push(h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse'));
     else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && (admin || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
@@ -401,6 +403,9 @@ function notSavedRow(team, i, redraw, acts = true) {
 const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') + (ROLE_WORD[m.role] ? ' as ' + ROLE_WORD[m.role].toLowerCase() : '') : ROLE_WORD[m.role] ? ROLE_WORD[m.role] + (m.until ? ' until ' + dateOf(m.until) : '') : 'Member');
 const ROLE_WORD = { freelancer: 'Freelancer', guest: 'Guest' }; // (B2: js/org/roles-ui.js)
 const roles = () => import('./roles-ui.js');
+// Up to three admins (B6, A2: js/org/admins-ui.js, loaded when a button needs it). Make admin only while the team is on Enterprise.
+const enterpriseOn = team => !!(team.billing && team.billing.ent === true);
+const adminsBtn = (label, fn) => h('button', { class: 'btn ghost', type: 'button', onclick: () => import('./admins-ui.js').then(fn).catch(() => toast('This could not be opened. Check the connection and try again.')) }, label);
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
@@ -436,10 +441,18 @@ export function memberSheet(team, mid, redraw = () => {}) {
         if (m.link !== true) acts.push(act(F, 'Send again', async () => { await resend(team, F, m, () => { redraw(); draw(); }); }, 'btn ghost', { team, email: m.email }));
         acts.push(act(F, 'Cancel the invitation', async () => { await team.admin.uninvite(m.mid); toast(`The invitation to ${title} was cancelled.`); redraw(); F.close(); }, 'btn danger', { team }));
       } else acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
+      if (m.state !== 'invited' && m.role === 'member' && enterpriseOn(team)) acts.push(adminsBtn('Make admin', A => A.makeSheet(team, m.mid, () => { redraw(); draw(); })));   // (B6: up to three admins)
       if (m.state !== 'invited') acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => import('./offboard.js').then(O => O.handOverSheet(team, m.mid, F, redraw)).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Remove and hand over')); // (B2, idea 10)
     }
+    // (B6) An admin other than the primary: made a member again, or taken out, by any admin; the primary steps down.
+    const primary = team.primary ? team.primary() : '';
+    if (admin && m.role === 'admin' && m.state === 'member' && m.mid !== primary) {
+      acts.push(adminsBtn('Stop being admin', A => A.unmakeSheet(team, m.mid, () => { redraw(); draw(); })));
+      if (!mine) acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
+    }
+    if (admin && mine && m.mid === primary && team.admins && team.admins().length >= 2) acts.push(adminsBtn('Step down (choose who takes over)', A => A.stepDownSheet(team, () => { redraw(); draw(); })));
     F.step(title,
-      h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : '')].filter(Boolean).join(' · ')),
+      h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.role === 'admin' && primary ? (m.mid === primary ? 'Primary admin' : 'Admin') : ''].filter(Boolean).join(' · ')),
       h('h3', null, 'Pages'), h('p', null, m.role === 'admin' ? 'Every page: the admin has them all.' : m.role === 'freelancer' ? 'No pages: only the bookings shared with them' + (m.chat ? ', and the team’s chat.' : '.') : pageList(m.pages) + (m.role === 'guest' ? ', and the bookings shared with them. Read-only.' : '')),
       m.state === 'invited' ? (m.link === true ? h('p', { class: 'muted small' }, 'They join with the link you made. It works once.') : h('p', { class: 'muted small' }, 'They are added the next time someone in the team has Vdex open, after they sign in.')) : [
         h('h3', null, 'Devices'),
@@ -643,7 +656,7 @@ const REQUEST_GONE = ['not-found', 'forbidden', 'not-invited', 'member', 'expire
 export function letIn(team, n, after = () => {}) {
   if (refusedOut(team)) return null;
   css('people');
-  const name = who(team, n.mid, 'Someone'), adminDev = n.mid === team.state.admin;
+  const name = who(team, n.mid, 'Someone'), adminDev = n.mid === team.me.mid; // (this admin's own new device: B6, a team may have more than one admin)
   const F = flow('Let this device in?', { keeps: true });
   const answer = async fn => {
     try { await fn(); return true; } catch (e) {
@@ -726,7 +739,7 @@ export async function recoverySheet(team) {
     h('p', null, 'A new recovery key replaces the one you have. The old one stops working once you have typed the new one back here.'),
     h('div', { class: 'actions' }, act(F, 'Make a new key', async () => { const d = await team.admin.newRecovery.draft(); showKey(team, F, d.secret); }, 'btn primary', { team }), closeBtn(F, 'Cancel')));
 }
-function showKey(team, F, secret) {
+function showKey(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null) {
   const groups = secret.split(' ');
   const print = () => { document.body.classList.add('org-print'); const done = () => { document.body.classList.remove('org-print'); removeEventListener('afterprint', done); }; addEventListener('afterprint', done); try { window.print(); } catch { done(); } setTimeout(done, 60e3); };
   F.step('Your new recovery key',
@@ -735,13 +748,14 @@ function showKey(team, F, secret) {
     h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => copy(secret, 'Recovery key') }, 'Copy'), h('button', { class: 'btn ghost', type: 'button', onclick: print }, 'Print')),
     h('p', { class: 'warn' }, 'Write it down. Vdex cannot show it again. Without it, losing your devices loses the team’s admin rights for good.'),
     h('p', { class: 'muted small org-noprint' }, 'Nothing has been sent yet: if you close this now, your old key still works.'),
-    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(team, F, secret) }, 'I have written it down')));
+    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(team, F, secret, confirm, done) }, 'I have written it down')));
 }
-function typeBack(team, F, secret) {
+function typeBack(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null) {
   const box = h('input', { id: 'org-new-key-back', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxLength: 80 });
   const go = act(F, 'Check it', async () => {
-    const r = await team.admin.newRecovery.confirm(box.value);
+    const r = await confirm(box.value);
     if (!r.ok) { box.focus(); throw said(`Group ${r.group} of 8 is not right. Check it against what you wrote down.`); }
+    if (done) return done();
     F.step('Your new recovery key is set', h('p', { role: 'status' }, 'Your new recovery key is set. The old one no longer works: you can throw it away.'), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
     announce('Your new recovery key is set.');
   }, 'btn primary', { team });
@@ -749,7 +763,7 @@ function typeBack(team, F, secret) {
   F.step('Type the new key back',
     h('p', null, 'This checks that what you wrote down is right. Any spacing, and capitals or small letters, will do.'),
     field('org-new-key-back', 'Your new recovery key', box),
-    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret) }, 'Show the key again')));
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret, confirm, done) }, 'Show the key again')));
 }
 // (for js/org/roles-ui.js, B2)
-export { ticks, field, closeBtn, keysSaid };
+export { ticks, field, closeBtn, keysSaid, showKey };

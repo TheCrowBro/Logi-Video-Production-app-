@@ -288,7 +288,7 @@ async function takeJoins(x, list) {
     if (!m || (m.state !== 'invited' && m.state !== 'member') || req.t !== x.tid || !(await checkJoin(req))) continue;
     x.joinsSeen.add(req.did);
     const code = await safetyCode(x.tid, req.did);
-    if (st.admit !== 'auto' || req.mid === st.admin) { if (roleOf(st, x.me.did) === 'admin') { x.waiting.set(req.did, req); notice(x, { id: 'join:' + req.did, kind: 'join', mid: req.mid, did: req.did, req, safety: code }); } continue; }
+    if (st.admit !== 'auto' || m.role === 'admin') { if (roleOf(st, x.me.did) === 'admin') { x.waiting.set(req.did, req); notice(x, { id: 'join:' + req.did, kind: 'join', mid: req.mid, did: req.did, req, safety: code }); } continue; }
     try {
       const done = await x.out.log(s => (has(s.seen, req.did) || !has(s.members, req.mid) || s.admit !== 'auto' ? null : { op: 'admit', body: { mid: req.mid, device: { did: req.did, sign: req.sign, dh: req.dh }, via: 'auto', req }, extra: { wraps: next => keysFor(x, next, req.did) } }));
       if (done) { x.safety.set(req.did, code); notice(x, { id: 'gave:' + req.did, kind: 'gave-keys', mid: req.mid, did: req.did, safety: code }); }

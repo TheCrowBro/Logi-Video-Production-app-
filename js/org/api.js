@@ -8,7 +8,7 @@
 // the team and member it is in, and the person's own address, which the server is given again when a team is started
 // or joined so that it can send the one new-device email) and `meta.device` (this device's two private keys).
 import { ROUTES, route, TIMES, ORG_TERMS_VERSION } from './proto.js';
-import { LOCK_FEEDS_READS } from './proto.js';   // (what this build reads, said with every request: the device lock rule keeps a Vdex from before it out, B5d)
+import { ADMINS_READS } from './proto.js';   // (what this build reads, said with every request: the device lock rule keeps a Vdex from before it out, B5d; and a team with more than one admin, B6)
 import { newDevice, openDevice } from './keys.js';
 import { open, exists } from './idb.js';
 
@@ -105,7 +105,7 @@ async function send(name, o, s) {
   const method = methodOf(name, o), headers = {};
   if (s) headers.Authorization = 'Bearer ' + s.token;
   if (o.head !== undefined && o.head !== null) headers['X-Org-Head'] = String(o.head); // this device's own verified log head (§7.6)
-  headers['X-Org-Reads'] = String(LOCK_FEEDS_READS); // what this build reads (B5d: a later build says its own level, never less)
+  headers['X-Org-Reads'] = String(ADMINS_READS); // what this build reads (B5d, B6: a later build says its own level, never less)
   let body;
   if (o.bytes) { body = o.bytes; headers['Content-Type'] = 'application/octet-stream'; }
   else if (o.body !== undefined) {
