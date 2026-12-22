@@ -228,6 +228,8 @@ export async function join(request, env, ctx, auth, who) {
     if (box.status !== 200) refuse('unauthorised');
     tids = [...(box.body.in ? [box.body.in.tid] : []), ...box.body.invitations.map(i => i.tid)].slice(0, 6);
   }
-  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: { ...auth, tid }, b: { from } }); if (r.status === 200) return pass(r); }
+  // (a team that knows this device but refuses it, its session length run out or its Vdex too old to read the log: that
+  // answer, so the device is told why; B6)
+  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: { ...auth, tid }, b: { from } }); if (r.status === 200 || (r.body && (r.body.error === 'unauthorised' || r.body.error === 'proto' || r.body.error === 'expired'))) return pass(r); }
   return no('not-invited');
 }

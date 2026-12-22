@@ -239,12 +239,16 @@ export class Team {
   billingFor(me) { return hooks.deviceBilling(this.face(), { admin: !!me.admin, store: me.kind === 'play' || me.kind === 'ios' }); }
   // A `bill` frame to every socket, each with its own device's view of billing (made once for each kind of view).
   billFrames() {
-    const made = new Map();
+    const made = new Map(), late = [], over = [], days = this.sessionDays();
     this.each((ws, a) => {
+      if (this.pastEnd(a)) { late.push(ws); return; } // (as broadcast(): a guest past their end, B2, and a sign-in past the session length, B6 A3, are sent nothing and closed)
+      if (this.pastSession(a, days)) { over.push(ws); return; }
       const me = { admin: !!a.admin, kind: a.kind || this.kindOf(a) }, key = (me.admin ? 'a:' : 'm:') + me.kind;
       if (!made.has(key)) made.set(key, { t: FRAMES.bill, billing: this.billingFor(me) });
       this.frame(ws, made.get(key));
     });
+    for (const ws of late) this.closeLate(ws);
+    for (const ws of over) this.closeSession(ws);
   }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
@@ -322,6 +326,7 @@ export class Team {
     if (!isObj(f) || f.t !== FRAMES.mark || typeof f.room !== 'string' || !scopeOfRoom(f.room) || !isInt(f.seq) || f.seq < 0 || !a) { try { ws.close(1008, 'bad-frame'); } catch { /* gone */ } return; }
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
     if (this.pastEnd(a)) { this.closeLate(ws); return; } // a guest whose end has passed (B2)
+    if (this.pastSession(a)) { this.closeSession(ws); return; } // a sign-in past the team's session length (B6, A3)
     if (!this.indexed) this.indexes();
     try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });
@@ -799,8 +804,19 @@ export class Team {
   op_joinState(b, x) {
     if (!this.exists()) refuse('not-invited');
     const st = this.log(); if (!st || st.ended) refuse('not-invited');
+    this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log, whether it waits or is in)
     const mid = memberOf(st, x.did);
-    if (mid) { const page = this.entries(Math.max(0, Number(b.from) || 0)); return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps }; }
+    // Admitted: the log and its wraps only past the checks a team route makes (device(): its own address, a guest's end,
+    // the team's session length, the device lock rule; what it reads, above), so a sign-in the team has cut off fetches
+    // nothing here either. (Its level is noted at its first request to the team, as before: devs.rd.)
+    if (mid) {
+      const m = st.members[mid];
+      if (m.ah !== x.ah) refuse('unauthorised');
+      if (m.until && m.until <= now()) refuse('expired', { why: 'guest' });
+      this.sessionGate(x); this.lockGate(x.reads);
+      const page = this.entries(Math.max(0, Number(b.from) || 0));
+      return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps };
+    }
     const row = this.one('SELECT mid FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
     if (!row) refuse('not-invited');
     return { state: st.admit === 'strict' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
@@ -842,6 +858,7 @@ export class Team {
   // GET /t/:t/recovery: the bundle, its wraps and the log, for a sign-in with the admin's address; 5 a day for a team.
   op_recovery(b, x, p) {
     const st = this.alive(); if (st.ended || st.members[st.admin].ah !== x.ah) refuse('forbidden');
+    this.adminsGate(x.reads); this.sessionGate(x); // (B6: a Vdex that could not read the log, or a sign-in past the team's session length)
     const from = Math.max(0, Number(p.from) || 0), d = this.daily();
     if (!from) { if (d.rec >= LIMITS.recoveryTriesDay) refuse('busy', { retry: untilTomorrow() }); d.rec++; this.put('daily', d); }
     const page = this.entries(from);
@@ -851,6 +868,7 @@ export class Team {
   op_pack(b, x, p) {
     const st = this.alive(), m = st.ended ? null : st.members[p.mid];
     if (!m || m.ah !== x.ah) refuse('forbidden');
+    this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log)
     if (m.state !== 'invited' || !m.link || m.link.used) refuse('not-found');
     if (now() > m.exp) refuse('expired');
     const pack = this.kv('pack:' + p.mid); if (!pack) refuse('not-found');

@@ -770,7 +770,7 @@ async function begin(t) {
   await mark(true);
   x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
     live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
-    live.on('handover', f => { if (f.mid === x.mid()) x.sync.notice({ id: 'handover:' + x.state.n, kind: 'handover', mid: x.state.admin }); }),   // (B6: the primary admin asks this member to take over)
+    live.on('handover', f => { if (f.mid === x.mid()) handoverCheck(t, true); }),   // (B6: the primary admin asks this member to take over: the notice, as handoverCheck makes it)
     live.on('hello', f => { if (f.billing) x.run(() => x.sync.billing(f.billing)).catch(oops); }),
     live.on('bill', f => { if (f.billing) x.run(() => x.sync.billing(f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),
     api.on('online', () => { if (x.leader && !x.gone && !x.locked && !x.shut) outbox.drain(t).catch(oops); }));
@@ -778,6 +778,7 @@ async function begin(t) {
   x.offs.push(onLock, () => clearInterval(x.shutTimer));   // (the light ask of a team closed by the device lock rule: B5d review)
   x.offs.push(t.on('sync', () => reads(t)));   // this device says what it reads, once the team is in (Make smaller, §9.6.1)
   x.offs.push(t.on('sync', () => shared(t)));  // bookings shared with freelancers and guests (B2, §13.7)
+  x.offs.push(t.on('sync', () => handoverCheck(t)));   // a step-down waiting for this admin, or to be signed again (B6, A2)
   const unload = e => { if (x.out && x.out.busy()) { e.preventDefault(); e.returnValue = ''; } };   // a change is still on its way into the cache
   addEventListener('beforeunload', unload); x.offs.push(() => removeEventListener('beforeunload', unload));
   x.locked = lock.isLocked();
@@ -871,6 +872,22 @@ function shared(t) {
   x.shareBusy = true;
   (sharesJs || (sharesJs = import('./shares.js'))).then(S => x.run(async () => { if (x.role() === 'admin') await S.reconcile(x); else if (await S.pull(x)) x.emit('change', { shared: true }); }))
     .catch(oops).finally(() => { x.shareBusy = false; });
+}
+// A step-down waiting on the server (B6, A2), looked for by an admin's device as the team opens, whenever the log moves
+// and at least hourly, not only by the live `handover` frame (which reaches only a heir whose socket is open then): the
+// heir's device raises the notice with Accept, and the primary's device signs again a step-down the log has moved past
+// (t.admin.handover() does), so the heir's Accept is never left with one it cannot send. Only where the team has two or
+// more admins; `force`: the frame, now.
+function handoverCheck(t, force = false) {
+  const x = t._, st = x.state;
+  if (!x.leader || x.gone || x.stopped || x.shut || x.locked || x.hoBusy || !st || x.role() !== 'admin' || Object.values(st.members).filter(m => m.role === 'admin').length < 2) return;
+  if (!force && x.hoN === st.n && Date.now() - (x.hoAt || 0) < 3600e3) return;
+  x.hoN = st.n; x.hoAt = Date.now(); x.hoBusy = true;
+  t.admin.handover().then(got => {
+    if (!got || got.heir !== x.mid() || x.stopped) return;
+    if (x.notices.some(n => n.kind === 'handover' && !n.seen && n.mid === x.state.admin)) return;   // (one notice for a primary's step-down, however often it is signed again)
+    x.sync.notice({ id: 'handover:' + got.exp, kind: 'handover', mid: x.state.admin });
+  }, () => {}).finally(() => { x.hoBusy = false; });
 }
 function reads(t) {
   const x = t._, rid = 'dev:' + x.me.did, body = effOf(x, rid);

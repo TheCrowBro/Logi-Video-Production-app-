@@ -8,7 +8,7 @@
 // the team and member it is in, and the person's own address, which the server is given again when a team is started
 // or joined so that it can send the one new-device email) and `meta.device` (this device's two private keys).
 import { ROUTES, route, TIMES, ORG_TERMS_VERSION } from './proto.js';
-import { ADMINS_READS } from './proto.js';   // (what this build reads, said with every request: the device lock rule keeps a Vdex from before it out, B5d; and a team with more than one admin, B6)
+import { ADMINS_READS, SESSION } from './proto.js';   // (what this build reads, said with every request: the device lock rule keeps a Vdex from before it out, B5d; and a team with more than one admin, B6)
 import { newDevice, openDevice } from './keys.js';
 import { open, exists } from './idb.js';
 
@@ -56,6 +56,14 @@ export const sessionEnd = s => (s && Number.isSafeInteger(s.aat) && Number.isSaf
 let outWhy = '';
 export const signedOutWhy = () => outWhy;
 export async function session() { return pub(await read()); }
+// The team's session length as the team holds it now (B6, A3: GET policy), kept with this sign-in, so its end, the notice
+// and the renewal window follow an admin's change at once rather than at the next renewal (the server applies it at once).
+export async function followDays(days, tid) {
+  const s = await read();
+  if (!s || !Number.isSafeInteger(s.aat) || !SESSION.days.includes(days) || s.days === days || (tid && s.tid !== tid)) return false;
+  kept = { ...s, days }; await meta('session', kept);
+  return true;
+}
 export async function signOut() {
   const had = await read(); kept = null; me = undefined; gen++;
   const f = forgetting = meta('session', null).catch(() => { /* no cache to forget it in */ }).finally(() => { if (forgetting === f) forgetting = null; });
@@ -85,15 +93,20 @@ const kindOf = () => signIn.kind || (typeof window !== 'undefined' && window.vde
 // A token is good for 30 days and is renewed in its last week, by a challenge this device signs (§10.3); with a shorter
 // session (B6, A3), in its last quarter (a day's session: its last 6 hours). Renewing never moves the session's end.
 export const renewWindow = s => Math.min(7 * TIMES.day, ((s && Number.isSafeInteger(s.days) ? s.days : 30) * TIMES.day) / 4);
-let renewing = null, lastAt = 0;
+let renewing = null, lastAt = 0, capped = 0;
+// A token that already ends at its session's end (B6, A3) gains nothing from a renewal: it is asked at most once an hour
+// then (which still learns a session the team has made longer since), not before every request of the session's last window.
+const atEnd = s => { const end = sessionEnd(s); return end !== null && s.exp >= end; };
 async function fresh() {
   const s = await read();
   if (!s || s.exp - Date.now() > renewWindow(s)) return s;
+  if (atEnd(s) && Date.now() - capped < 3600e3) return s;
   renewing = renewing || (async () => {
     try {
       const dev = await device(false); if (!dev) return;
       const at = (lastAt = Math.max(Date.now(), lastAt + 1)), r = await send('authRefresh', { body: { token: s.token, at, sig: await dev.sign('auth', { token: s.token, at }) }, quiet: true }, null);
       kept = { ...s, token: r.token, exp: r.exp, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days } : {}) }; await meta('session', kept);
+      if (atEnd(kept)) capped = Date.now();   // (renewed to the session's end: nothing more to gain for an hour)
     } catch (e) {
       // `removed`: this sign-in was ended (the member left or was removed). Anything else, a refusal included (another
       // tab may have renewed the token a moment ago): the cache is read again and the token in hand is tried as it is.

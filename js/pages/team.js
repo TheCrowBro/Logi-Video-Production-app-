@@ -264,6 +264,8 @@ function settingsCard(T, redraw) {
     try { await T.admin.rename(v); toast('The team’s name is changed.'); redraw(); } catch (e) { toast(M.say(e, { team: T })); }
   } }, 'Save the name');
   const link = (label, title) => h('button', { class: 'btn ghost', type: 'button', onclick: () => openSettings(title) }, label);
+  // (B6: a new recovery key and deleting the team are the primary admin's alone; another admin is told whose they are)
+  const primary = T.primary() === T.me.mid, pm = primary ? null : T.member(T.primary()) || {}, primaryName = primary ? '' : pm.name || pm.email || 'the primary admin';
   return h('section', { class: 'card org-card org-settings', 'aria-labelledby': 'org-settings-h' },
     h('h2', { id: 'org-settings-h' }, 'Team settings'),
     h('div', { class: 'field wide' }, h('label', { for: 'org-team-name' }, 'The team’s name'), nameBox), h('div', { class: 'actions' }, save),
@@ -278,13 +280,17 @@ function settingsCard(T, redraw) {
     h('h3', null, 'Sign-in'),
     sessionSlot(T),
     h('h3', null, 'Recovery key'),
-    h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),
+    primary ? [
+      h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key'))]
+      : h('p', { class: 'muted small', 'data-primary-only': 'recovery' }, `Only the primary admin (${primaryName}) can make a new recovery key.`),
     h('h3', null, 'Subscription'),
     B.subscriptionCard(T, redraw),
     h('h3', null, 'Delete this team'),
-    h('p', { class: 'muted small' }, storeApp() ? 'Deletes the team from Vdex’s server for everyone in it.' : 'Deletes the team from Vdex’s server for everyone in it, and cancels its subscriptions.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => B.deleteSheet(T) }, 'Delete this team')));
+    primary ? [
+      h('p', { class: 'muted small' }, storeApp() ? 'Deletes the team from Vdex’s server for everyone in it.' : 'Deletes the team from Vdex’s server for everyone in it, and cancels its subscriptions.'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => B.deleteSheet(T) }, 'Delete this team'))]
+      : h('p', { class: 'muted small', 'data-primary-only': 'end' }, `Only the primary admin (${primaryName}) can delete the team.`));
 }
 
 // The team's business details, which its quotes and invoices carry (team:profile, the admin's).

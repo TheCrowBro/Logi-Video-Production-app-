@@ -83,9 +83,11 @@ export class Team extends RealTeam {
     }
     if (p === '/_bill') {
       const b = await request.json(), face = this.face(), bill = load(face), s = bill.subs[b.sub];
+      if (!s && b.frames) { this.billFrames(); return json({ ok: true }); }
       if (!s) return json({ error: 'not-found' }, 404);
       for (const [k, v] of Object.entries(b.set || {})) { if (v === null) delete s[k]; else s[k] = v; }
       save(face, bill);
+      if (b.frames) this.billFrames(); // (`frames`: the sockets told, as a real billing change does)
       return json({ ok: true, sub: s });
     }
     if (p === '/_policy') { // B6 A4: POST { put } stores a policy as Part B's route will (one with `ssoOnly`); → what policyFor gives inside the Worker, and the stored value
