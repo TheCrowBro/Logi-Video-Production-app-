@@ -960,7 +960,7 @@ worker from before the split does nothing harmful: no organisation code runs on 
 | Recovery secret, 20 random bytes | The admin's device | The admin, on paper. Never stored (decision 18) | Opening the bundle |
 | Link key pair, link secret | The admin's device, for one invitation | In the join link's fragment | §6.7 |
 | Cache key | `lock.orgKey()` | memory, while unlocked | Sealing `logi-team` |
-| Server keys | the Worker | the Worker | From `ORG_SECRET`, which never changes: `k_addr`, `k_mail`. From `ORG_TOKEN_SECRET`, which can be changed: `k_token`, `k_ticket` (during a change, also from `ORG_TOKEN_SECRET_OLD`, for verification only). HKDF with a label each; none leaves the server |
+| Server keys | the Worker | the Worker | From `ORG_SECRET`, which never changes: `k_addr`, `k_mail`, `k_sso` (company sign-in: the seal on a sign-in's state and on a client secret). From `ORG_TOKEN_SECRET`, which can be changed: `k_token`, `k_ticket` (during a change, also from `ORG_TOKEN_SECRET_OLD`, for verification only). HKDF with a label each; none leaves the server |
 
 ### 6.3 Keys at rest and the PIN
 
