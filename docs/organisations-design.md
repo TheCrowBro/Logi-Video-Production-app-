@@ -3108,6 +3108,19 @@ out (`tickets`, kind `ssotest`), so an answer to one that another test has repla
 primary admin has an email when it is turned on or off: only the last word of those still waiting, and at most 3 a day
 (`ssoMailsTeamDay`), after which the last word goes the next day, so a team cannot use up the day's notices.
 
+**On the Team page** (`js/org/sso.js`, for admins, after Team settings): the domains' card, the provider's settings, the test,
+the people linked and "company sign-in only", one part open at a time. The page is drawn again with every change that
+arrives; this card is carried into the new page as it stands, so nothing half typed is lost. What is typed and not saved
+is kept in the team's sealed cache (`meta.ssoTyped`), but never the client secret. Choosing a provider makes a `draft` at once, for
+its redirect address. A test leaves the page like any company sign-in (`meta.ssoGoing`, purpose `test`), and its result is
+read from `GET /sso` once the admin is back. "Company sign-in only" is one signed value with the session length
+(`js/org/session-ui.js` `read()` and `set()`): the device signs the whole of it from what the server has, names the one it
+was made from (`was`), and does not sign a switch for which it could not check an admin's signature. Turning off or
+removing company sign-in turns the switch off first, as a signed change of its own; if the second step fails, the first
+stands and the card says so. Who the switch is about is worked out on the device, which knows the addresses. Changes go
+in the activity log as `policy` entries (`r` `sso` or `only`); the server's own events there are `{ k: 'sso', w }`.
+`notice()` in `js/org/domains.js` words the `domainNotice` frames, on whatever page the admin is, and is fetched only as one comes.
+
 What a team keeps: `sso` (live) and `ssoNext` (a draft) with the secret sealed, `ssoTest`, `ssoFail`, the provider's keys
 (`jwks:…`), all in `kv`; `sso_ids`, who is linked: the account's id at the provider, scrambled (`subOf`), one for an
 address and one address for it in a set of links (`linkSet`: issuer, app and connection), taken out when the person leaves;

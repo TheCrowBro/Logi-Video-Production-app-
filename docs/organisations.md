@@ -449,6 +449,20 @@ they wait for it to open.
    `cloudflare/wrangler.jsonc`), which erases every object's storage (sign-ins, trial marks, the Meter's counts), so
    nothing is kept past what the privacy notice says.
 
+**A team's company sign-in.** A team on Enterprise sets it up by itself: its admin opens **Team**, **Company sign-in**, and
+goes through the parts in order. You have nothing to do but keep Google's client set (above) if a team is to use Google
+Workspace. If an admin asks you:
+
+- The order is: prove the email domain (a DNS record, or a code emailed to a mailbox such as postmaster), choose the provider
+  and copy its settings in, **Test it**, **Turn it on**. Until it is turned on, nobody but the admin's own test is affected.
+- "Your provider refused the client ID or secret" is nearly always a secret copied wrong, or one that ran out. On Microsoft it
+  is the secret's **Value**, which is shown once. They make a new one there and type it in; what is in use stays until then.
+- **Company sign-in only** makes staff at the proven domains use it. The primary admin never has to, so they can always sign in
+  with an emailed code and turn it off. That is the way out when a company's sign-in stops working; you cannot turn it off for
+  them.
+- When Enterprise ends, company sign-in only is paused (everyone can use a code), and is on again by itself if the team
+  comes back to Enterprise.
+
 ## Things to know
 
 - **Being added to a team needs a teammate's Vdex to be open**, because only a teammate's device holds the keys. An
