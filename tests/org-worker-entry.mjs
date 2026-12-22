@@ -23,7 +23,7 @@
 //                      `ssoNext`, `ssoTest`, `ssoFail`, `jwks` (whose keys), `ssoMails`, `rid`, `ssoIds`, and `ssoback` without what is sealed
 //   GET  /_test/rid    ?rid=: the team a routing number names, as the Worker looks it up; POST /_test/sso { tid, rid: true } makes a team its own,
 //                      { tid, link: ah } links an address to a company account, { tid, back: [[h, exp], …] } leaves hand-backs waiting,
-//                      { tid, used: true }: a team that may have something at Auth0 (peek's `samlUsed`);
+//                      { tid, used: true }: a team that may have something at Auth0 (peek's `samlUsed`); peek's `samlTold`: what the sign-in told the setup of since the object woke;
 //                      { tid, clear: true } takes the live setup away, as an admin's Remove does; { tid, answer: { state, path, code, iss,
 //                      error } } takes a provider's answer to its end for a test or the live setup, and lets nobody in: → { test, why,
 //                      email }; { tid, freshen: true } reads the live setup's document again if it is a day old
@@ -45,7 +45,7 @@
 // As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
 // turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, call, team, mailbox, trialName, thOf, ahOf, domOf, trialbox, meter, signToken, readToken, linkSet } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, call, team, mailbox, trialName, thOf, ahOf, domOf, trialbox, meter, signToken, readToken, linkSet, subOf, appOf } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { newCfg, sealSecret, startFlow, finishFlow } from '../cloudflare/org/oidc.mjs';
@@ -85,6 +85,9 @@ export class Team extends RealTeam {
     const real = this.state.storage.sql, t = this.tally || (this.tally = { rows: 0, bytes: 0 });
     return this.sqlT || (this.sqlT = { exec: (q, ...a) => { const c = real.exec(q, ...a), out = [...c]; t.rows += c.rowsRead || 0; for (const r of out) for (const v of Object.values(r)) if (v instanceof ArrayBuffer) t.bytes += v.byteLength; return out; } });
   }
+  // What the sign-in told the SAML setup of (peek's `samlTold`), beside what it does with it.
+  samlSeen(rec, sub, test) { (this.samlTold || (this.samlTold = [])).push(['seen', sub, !!test]); return super.samlSeen(rec, sub, test); }
+  samlLast(rec, why) { (this.samlTold || (this.samlTold = [])).push(['last', why]); return super.samlLast(rec, why); }
   // One alarm at a time, whoever asks for it.
   alarm() { const run = () => super.alarm(); const p = (this.alarmQ || Promise.resolve()).then(run, run); this.alarmQ = p.catch(() => {}); return p; }
   async fetch(request) {
@@ -131,7 +134,7 @@ export class Team extends RealTeam {
       if (b.answer) {
         const a = b.answer, { test, rec } = await this.ssoPick(a.state); let out = null, why = '';
         try { if (!rec) why = 'off'; else out = await finishFlow(this.env, { ...a, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), once: () => true, cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d) }); } catch (e) { if (!e.why) throw e; why = e.why; }
-        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days, aat: out.aat } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
+        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days, aat: out.aat, k: await subOf(this.env, out.iss, await appOf(rec), out.sub) } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
         return json({ test, why, email: out ? out.email : null });
       }
       const rid = await this.rid(true); if (b.rid) return json({ rid });
@@ -151,7 +154,7 @@ export class Team extends RealTeam {
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
       return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, writes: this.mem ? this.mem.w || 0 : 0, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
-        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), sso: kv('sso'), ssoNext: kv('ssoNext'), samlUsed: kv('samlUsed'), ssoTest: kv('ssoTest'), ssoFail: kv('ssoFail'), jwks: rows(this, "SELECT k FROM kv WHERE k LIKE 'jwks:%'").map(r => r.k), ssoMails: kv('ssoMails'), rid: kv('rid'), ssoIds: t.includes('sso_ids') ? rows(this, 'SELECT * FROM sso_ids') : [], ssoback: t.includes('ssoback') ? rows(this, 'SELECT h, exp, stage, tries, sends, done FROM ssoback') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
+        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), sso: kv('sso'), ssoNext: kv('ssoNext'), samlUsed: kv('samlUsed'), samlTold: this.samlTold || [], ssoTest: kv('ssoTest'), ssoFail: kv('ssoFail'), jwks: rows(this, "SELECT k FROM kv WHERE k LIKE 'jwks:%'").map(r => r.k), ssoMails: kv('ssoMails'), rid: kv('rid'), ssoIds: t.includes('sso_ids') ? rows(this, 'SELECT * FROM sso_ids') : [], ssoback: t.includes('ssoback') ? rows(this, 'SELECT h, exp, stage, tries, sends, done FROM ssoback') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT * FROM joins').map(({ did, mid, kind, via }) => ({ did, mid, kind, ...(via ? { via } : {}) })) : [] });
     }

@@ -154,6 +154,8 @@ const I = k => '#org-sso-' + k;
       await d.page.evaluate(x => O.api.signIn.company.finish(x, { send: true }), h); const code = await until(() => { const m = org.mail.filter(x => x.to === email && x.at >= after && /^Your Vdex code: \d{6}$/.test(x.subject)).at(-1); return m && m.subject.slice(-6); });
       return d.page.evaluate(async ([x, c]) => { const f = await O.api.signIn.company.finish(x, { code: c }); await f.keep(); return f.email; }, [h, code]);
     };
+    r = await bea.page.evaluate(async () => { const real = window.fetch, out = []; for (const to of ['login.acme.example', 'login.acme.example:8443', undefined, 7, 'https://x.example/', 'a b.example', '<b>x</b>.example', 'x'.repeat(300) + '.example']) { window.fetch = async () => new Response(JSON.stringify({ sso: true, url: 'https://way.example/a', host: 'way.example', to }), { headers: { 'Content-Type': 'application/json' } }); try { out.push(await O.api.signIn.company.start('bea@acme.example')); } finally { window.fetch = real; } } return out; });
+    ok('where the person will sign in, when the address that opens is only on the way there, is taken only if it is a plain name', JSON.stringify(r.map(x => x.to || '')) === JSON.stringify(['login.acme.example', 'login.acme.example:8443', '', '', '', '', '', '']) && r.every(x => x.host === 'way.example'), r);
     ok('(Bea signs in with the company)', (await link(bea, 'bea@' + DOM)) === 'bea@' + DOM);
     await reload(ada); s = await is(ada, v => /1 of 3/.test((v.heads || []).join()));
     await ada.page.click(I('s-people')); r = await ada.page.evaluate(() => document.querySelector('details[data-sso=people]').innerText);

@@ -16,6 +16,10 @@
 // And in `tickets`, kind `ssotest`: every test started lately, by the hash of its state, so that its answer is known for a
 // test's also once another test, or another setup, has taken its place.
 //
+// A SAML draft is tested twice, by the same person: ssoTest keeps `first`: { v, ah, k } of the first good one (whose address
+// and whose account there, both scrambled), and only a second with the same account counts as tested. A provider that gives
+// a new identifier every time passes once, and would then stop everybody at their second sign-in.
+//
 // Two slots, so that a new secret or another provider is tried while people go on signing in with the live setup. What
 // waits on the provider is done outside the team's queue, and its result is written inside it after everything has been
 // checked again. Making, saving, testing and turning on need Enterprise; signing in, turning off, removing and unlinking
@@ -27,13 +31,13 @@
 //   ssoSecret(rec)            the client secret of a setup, opened
 //   ssoAges(rec)              → { maxAge, oldest } in seconds, for startFlow()
 //   ssoPick(state)            the setup an answer is for: { test, slot, rec }; `rec` null: it is there no longer
-//   ssoTested(state, result)  a test's answer: { email, days, aat } or { why } → '' or why it does not count
+//   ssoTested(state, result)  a test's answer: { email, days, aat, k (subOf; SAML's) } or { why } → '' or why it does not count
 //   ssoBroken(rec, why), ssoWorks(rec)   the live setup's provider refused Vdex or could not be reached; and answered well
 //   ssoRecent(me, x, days)    whether it worked on this admin's device in the last hour, and still does (policy.mjs asks)
 //   ssoKeys()                 the `cache` of finishFlow()       ssoFreshen()  its addresses read again once a day
 import { SESSION, FRAMES, SSO, TIMES } from '../../js/org/proto.js';
 import { b64u, canon, sha256, utf8, verify as verifySig } from '../../js/org/keys.js';
-import { now, DAY, conf, limit, untilTomorrow, refuse, linkSet, sealText, openText } from './secrets.mjs';
+import { now, DAY, conf, limit, untilTomorrow, refuse, ahOf, linkSet, sealText, openText } from './secrets.mjs';
 import { cleanSetup, discover, newCfg, redirectUri, sealSecret, openSecret, secretOk, startFlow, jwksKey, SsoError } from './oidc.mjs';
 import { auth0 } from './auth0.mjs';
 import { hooks } from './index.mjs';
@@ -73,6 +77,8 @@ export const promptOf = (provider, again) => (again === 'fresh' ? (provider === 
 // app's own address on that computer, by its `port`; or the iPhone app's own kind of address. The last two only for a
 // device of that kind, which is part of what it signs.
 export const backOk = ({ back, port }, kind) => (back === 'desktop' ? kind === 'desktop' && isInt(port) && port >= 1024 && port <= 65535 : port === undefined && (back === 'web' || back === 'android' || (back === 'ios' && kind === 'ios')));
+// The company's own address behind Auth0, for a person to be told where they are going (SAML), or null.
+export const goesTo = rec => (rec.saml ? new URL(rec.saml.signIn).host : null);
 const same = (a, b) => !!a && !!b && a.provider === b.provider && a.issuer === b.issuer && a.clientId === b.clientId;
 // What each `do` carries beside at, sig and act; and what a saved setup may say, by its provider.
 const DO = { draft: ['provider'], save: ['issuer', 'clientId', 'secret', 'tenant', 'hd', 'auth', 'secretEnds', 'saml'], renew: ['saml'], back: [], on: ['v'], off: [], discard: [], clear: [], unlink: ['mid'] };
@@ -89,7 +95,7 @@ export const ssoSetupOps = {
   // `next.v` says which setup the draft is; `on` brings it back, so what is turned on is what the admin saw and nothing else.
   // POST { do, …, at, sig, act? } (above), signed by the admin's device with the purpose `policy` over
   //      { t, sso: { do, …, secret: its hash, saml: { …, cert: its hash } }, at }; { do: 'test', device, back, port?, at, proof, email?, again?, live? } is not:
-  //      its `proof` is a sign-in's (sso.mjs), and it answers { url, host }. Every other answers as GET does.
+  //      its `proof` is a sign-in's (sso.mjs), and it answers { url, host, to? } as start does. Every other answers as GET does.
   // Refusals: `enterprise`, `strict-needed`, `domain-proof` (none stands), `not-ready` (Vdex has no client at that
   // provider), `conflict` (changed meanwhile: also a draft that is not the one `on` names), `sso-only` with why `on` (off
   // and clear, while company sign-in only is signed on), and `bad-request` with `why`: one of oidc.mjs WHY, `secret` (it
@@ -218,10 +224,11 @@ export const ssoSetupOps = {
     if (!rec || !rec.meta) refuse('not-found');
     if (!usable(this.env, rec)) refuse('not-ready');
     let flow; try { flow = await startFlow(this.env, { rid: await this.rid(true), setup: rec, meta: rec.meta, device: d, back: b.back, port: b.port, email, prompt: promptOf(rec.provider, again), ...(await this.ssoAges(rec)) }); } catch (e) { if (e instanceof SsoError) refuse('bad-request', { why: e.why }); throw e; }
-    this.put('ssoTest', { s: await hash(flow.state), slot, v: await setupHash(rec), mid: me.mid, did: me.did, exp: flow.exp });
+    const v = await setupHash(rec), was = this.kv('ssoTest'), first = was && was.v === v ? was.first : null; // (the first of SAML's two)
+    this.put('ssoTest', { s: await hash(flow.state), slot, v, mid: me.mid, did: me.did, exp: flow.exp, ...(first ? { first } : {}) });
     this.sql.exec("DELETE FROM tickets WHERE kind = 'ssotest' AND exp <= ?", now()); this.sql.exec("INSERT OR REPLACE INTO tickets VALUES (?, 'ssotest', ?, 0)", 'ssotest:' + (await hash(flow.state)), flow.exp);
     if (slot === 'sso') this.state.waitUntil(this.ssoFreshen());
-    return { url: flow.url, host: new URL(flow.url).host };
+    const to = goesTo(rec); return { url: flow.url, host: new URL(flow.url).host, ...(to ? { to } : {}) };
   },
   async sso_on(b, me) {
     const n = this.kv('ssoNext'), t = now(); this.ssoEnt(); if (!n || !n.meta) refuse('not-found');
@@ -303,15 +310,18 @@ export const ssoSetupOps = {
   },
   // A test writes this and nothing else: no session, no link, nothing in any Mailbox. It counts only for what was tested,
   // and only if a sign-in with that answer would be taken (sso.mjs op_ssoFinish): one from longer ago than a session is not.
-  async ssoTested(state, { email = '', days = null, aat = 0, why = '' } = {}) {
-    const s = await hash(String(state)), sealed = !why && email ? await sealText(this.env, email) : '';
+  async ssoTested(state, { email = '', days = null, aat = 0, k = '', why = '' } = {}) {
+    const s = await hash(String(state)), ah = email ? await ahOf(this.env, email) : '', sealed = !why && email ? await sealText(this.env, email) : '';
     return this.serial(async () => {
       const st = this.log(), t = st && !st.ended && !this.kv('going') ? this.kv('ssoTest') : null; if (!t || t.s !== s) return 'off';
       if (t.at) return t.why || ''; // (its answer is in: the same one brought again changes nothing)
-      const at = now(), rec = this.kv(t.slot), fits = !!rec && (await setupHash(rec)) === t.v, old = sessionEnd(aat, ssoDays(days, this.sessionDays())) <= at, bad = why || (!fits ? 'off' : old ? 'auth-time-old' : '');
-      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp']), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}), aat }) });
-      if (!bad) this.put(t.slot, { ...rec, testedAt: at, testedBy: t.did, used: 1 });
-      if (!bad && t.slot === 'sso') this.put('ssoFail', null); // (it works again)
+      const at = now(), rec = this.kv(t.slot), fits = !!rec && (await setupHash(rec)) === t.v, old = sessionEnd(aat, ssoDays(days, this.sessionDays())) <= at;
+      const two = fits && rec.provider === 'auth0' && t.slot === 'ssoNext', first = two && t.first && t.first.ah === ah ? t.first : null; // (SAML's draft: one good test is half of it)
+      const bad = why || (!fits ? 'off' : old ? 'auth-time-old' : first && first.k !== k ? 'saml-name' : ''), good = !bad || bad === 'saml-name';
+      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp', 'first']), ...(two && good ? { first: { v: t.v, ah, k } } : {}), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}), aat }) });
+      if (bad === 'saml-name') this.put(t.slot, { ...rec, testedAt: undefined, testedBy: undefined }); // (whatever it showed before)
+      if (!bad && (!two || first)) this.put(t.slot, { ...rec, testedAt: at, testedBy: t.did, used: 1 });
+      if (!bad && t.slot === 'sso') { this.put('ssoFail', null); this.ssoFine(); } // (it works again)
       return bad;
     });
   },
@@ -333,6 +343,12 @@ export const ssoSetupOps = {
     });
   },
   async ssoWorks(rec) { if (!this.kv('ssoFail')) return; const v = await setupHash(rec), live = this.ssoLive(); if (live && (await setupHash(live)) === v) this.put('ssoFail', null); },
+  // In the queue, once somebody has got in through the live SAML setup as it is now: its certificate is tried, so "company
+  // sign-in only" holds again (everybody's open Vdex is looked at anew), and the last failure is over.
+  ssoFine() {
+    const live = this.kv('sso'); if (!live || !(live.fresh || live.last)) return;
+    this.put('sso', { ...live, fresh: undefined, last: undefined }); if (live.fresh) this.ssoTell('policy', '');
+  },
   // Whether company sign-in, as the live setup has it, worked on this admin's device in the last hour: their test of exactly
   // that setup, or the company sign-in that this request's own token (`x`) is from. By the server's clock and records, not
   // by when the company says they signed in there, which may be hours ago; and it need not be their own address that was

@@ -34,6 +34,7 @@ const SENDS_DAY = 5;      // …and one person in a day
 const teamDay = env => Math.max(1, Math.floor(shareOf(env, 'code') / 2)); // …and one team: half of the day's emailed codes, which every team shares
 const FINISHES = 3;       // times one hand-back signs its device in (an answer can be lost on a phone)
 const START_MS = 300;     // no answer of start is quicker
+const TOLD = ['saml-certificate', 'saml-audience', 'saml-started', 'email', 'denied']; // what the admins' card says of the last SAML sign-in that failed: what they can put right
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isInt = v => Number.isSafeInteger(v);
 const DID = /^d_[A-Za-z0-9_-]{22}$/, SIG = /^[A-Za-z0-9_-]{86}$/;
@@ -45,11 +46,12 @@ const pause = ms => new Promise(done => setTimeout(done, Math.max(0, ms)));
 // The three open routes. `who`: the requester (router.mjs), whom ssoLimit() has counted already. Whatever does not check
 // (a proof, a state, a hand-back this server did not make) is counted by openLimit(who) too.
 
-// POST /org/sso/start { email, device: { did, sign, dh, kind }, back, port?, terms, again?, at, proof } → { sso: true, url, host },
+// POST /org/sso/start { email, device: { did, sign, dh, kind }, back, port?, terms, again?, at, proof } → { sso: true, url, host, to? },
 // or { sso: false }: that address signs in with an emailed code. `proof` is the device's signature over 'vdex-org sso v1\n'
 // + canon({ email, did, at, back, kind, again: again || '' }), with the email as sent. It says that a domain uses company
 // sign-in, and never anything about the address; whatever fails, the answer is the emailed code's. `back`: web, android,
-// ios, or desktop with the `port` the desktop app listens on (ssosetup.mjs backOk()).
+// ios, or desktop with the `port` the desktop app listens on (ssosetup.mjs backOk()). `to`: the company's own address, where
+// `host` is only on the way to it (SAML, through Auth0), so that the person can be told where they will sign in.
 export async function ssoStart(request, env, ctx, who) {
   const began = Date.now(), b = await readJson(request), email = cleanEmail(b.email), dev = b.device, again = b.again === undefined ? '' : b.again;
   if (!email || typeof b.email !== 'string' || !isObj(dev) || !DEVICE_KINDS.includes(dev.kind) || !ssoSetup.backOk(b, dev.kind) || !['', 'fresh', 'other'].includes(again) || !isInt(b.at)) refuse('bad-request');
@@ -57,19 +59,19 @@ export async function ssoStart(request, env, ctx, who) {
   if (!did || did !== dev.did || !(await verifySig(dev.sign, 'sso', { email: b.email, did, at: b.at, back: b.back, kind: dev.kind, again }, b.proof))) { openLimit(who); refuse('bad-request'); }
   if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
   if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
-  let url = null;
+  let url = null, to = null;
   try {
     const held = await holderOf(env, mailDomain(email)), r = held ? await team(env, held.tid, 'ssoStart', { x: forTeam(null, held.tid), b: { domain: mailDomain(email) } }) : null;
     if (r && r.status === 200 && r.body.sso === true) {
       const { rid, setup, meta, maxAge, oldest } = r.body;
-      url = (await startFlow(env, { rid, setup, meta, device: { did, sign: dev.sign, dh: dev.dh, kind: dev.kind }, back: b.back, port: b.port, email, maxAge, oldest, prompt: ssoSetup.promptOf(setup.provider, again) })).url;
+      url = (await startFlow(env, { rid, setup, meta, device: { did, sign: dev.sign, dh: dev.dh, kind: dev.kind }, back: b.back, port: b.port, email, maxAge, oldest, prompt: ssoSetup.promptOf(setup.provider, again) })).url; to = r.body.to;
     }
   } catch { /* an object, or a setup, that cannot be asked: the emailed code */ }
   await pause(limit('ssoStartMs', START_MS) - (Date.now() - began));
-  return reply(url ? { sso: true, url, host: new URL(url).host } : { sso: false });
+  return reply(url ? { sso: true, url, host: new URL(url).host, ...(to ? { to } : {}) } : { sso: false });
 }
 
-// GET /org/sso/callback/:cfg?state=&code=&iss=&error=: the provider's answer, in the person's browser. A state this
+// GET /org/sso/callback/:cfg?state=&code=&iss=&error=&error_description=: the provider's answer, in the person's browser. A state this
 // server did not make, or that ran out, or was meant for another setup's address, is answered with the plain page before
 // any object is asked. Every other answer goes to Vdex, as one word: a hand-back's ticket, `x.<why>`, or `t` for an admin's
 // test. Where to is what the device asked for when it started, sealed in the state; nothing in the request chooses it, and
@@ -90,7 +92,8 @@ export async function ssoCallback(request, env, ctx, params, who) {
   let flow; try { flow = await openState(env, state); } catch (e) { if (!(e instanceof SsoError)) throw e; }
   if (!flow || flow.cfg !== params.cfg) { openLimit(who); return ssoPage(400); }
   const tid = await teamOfRid(env, flow.rid); if (!tid) return goBack(flow, state, 'x.off'); // (the team ended meanwhile)
-  const r = await team(env, tid, 'ssoBack', { x: forTeam(null, tid), b: { state, path: params.cfg, code: get('code'), iss: get('iss'), error: get('error') === undefined ? undefined : get('error').slice(0, 100) } });
+  const cut = (k, n) => { const v = get(k); return v === undefined ? v : v.slice(0, n); };
+  const r = await team(env, tid, 'ssoBack', { x: forTeam(null, tid), b: { state, path: params.cfg, code: get('code'), iss: get('iss'), error: cut('error', 100), detail: cut('error_description', 500) } });
   if (r.status !== 200) return goBack(flow, state, 'x.unknown');
   if (r.body.why) return goBack(flow, state, 'x.' + r.body.why);
   if (r.body.test) return goBack(flow, state, 't');
@@ -104,7 +107,7 @@ export async function ssoCallback(request, env, ctx, params, who) {
 //   { link: 'code', email }    the first time: send `{ send: true }` for a code to that address ({ link: 'sent', email }),
 //                              then `{ code }`. Nothing is mailed until then, so a wrong account is seen first
 // Refusals: expired, forbidden (another device: nothing is spent), clock, not-invited, banned, other-team, code, tries,
-// mail-cap, sso-relink, sso-link (why: off, primary). not-invited, other-team and sso-relink carry `email` too: the
+// mail-cap, sso-relink, sso-link (why: off, changed, primary). not-invited, other-team and sso-relink carry `email` too: the
 // company may have signed in another account than the person thinks, and the admin has to know which address to invite.
 export async function ssoFinish(request, env, ctx, who) {
   const b = await readJson(request), code = b.code === undefined ? undefined : String(b.code).replace(/\D/g, '');
@@ -126,37 +129,46 @@ export const ssoOps = {
   // The team's log while it is a team that people sign in to, or null.
   ssoTeam() { if (!this.exists() || !this.log() || this.log().ended || this.kv('going')) return null; return this.alive(); },
 
-  // { domain } → { sso: true, rid, setup, meta, maxAge, oldest }, or { sso: false }. (How lately a person is asked to have
+  // { domain } → { sso: true, rid, setup, meta, maxAge, oldest, to? }, or { sso: false }. (How lately a person is asked to have
   // signed in is one for the whole team: one person's own would tell a stranger that they are linked.)
   async op_ssoStart(b) {
     const off = { sso: false }; if (!this.ssoTeam()) return off;
     const rec = this.ssoLive(), rid = this.kv('rid'); if (!rec || !rid || !this.ssoReach(rec).includes(b.domain)) return off;
-    const { secret, meta, ...setup } = rec, ages = await this.ssoAges(rec); void secret;
+    const { secret, meta, saml, was, last, ...setup } = rec, ages = await this.ssoAges(rec), to = ssoSetup.goesTo(rec); void [secret, saml, was, last]; // (nothing Vdex need not know to send somebody there)
     this.state.waitUntil(this.ssoFreshen().catch(() => {}));
-    return { sso: true, rid, setup, meta, ...ages };
+    return { sso: true, rid, setup, meta, ...ages, ...(to ? { to } : {}) };
   },
 
-  // The provider's answer: { state, path, code, iss, error } → { i } a hand-back's number, { test: true }, or { why }.
+  // The provider's answer: { state, path, code, iss, error, detail } → { i } a hand-back's number, { test: true }, or { why }.
   // The provider is asked outside the team's queue; what came of it is kept only if the setup is still the same.
+  // For SAML the provider is Auth0, which is Vdex's to look after and no company's: that it does not answer, or does not take
+  // Vdex's own secret, is never told to a team's admins as if it were theirs to put right; the second the owner is told.
   async op_ssoBack(b) {
     if (!this.ssoTeam()) return { why: 'off' };
-    const { test, rec } = await this.ssoPick(b.state); let person = null, why = '';
+    const { test, rec } = await this.ssoPick(b.state), saml = !!rec && rec.provider === 'auth0'; let person = null, why = '', forgot = null;
     try {
       if (!rec) why = 'off';
       else person = await finishFlow(this.env, {
-        state: b.state, path: b.path, code: b.code, iss: b.iss, error: b.error, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d),
+        state: b.state, path: b.path, code: b.code, iss: b.iss, error: b.error, detail: b.detail, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d),
         once: async (id, exp) => { const k = 'sso:' + (await hashText(id)); if (this.one('SELECT id FROM tickets WHERE id = ?', k)) return false; this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', k, 'sso', exp); return true; },
+        since: saml && !test ? rec.saml.since : null,
+        // What Auth0 noted of them is to go, let in or not; never of anybody who came through another connection than this one.
+        seen: sub => { if (saml && sub.startsWith('samlp|' + rec.connection + '|')) forgot = this.samlSeen(rec, sub, test).catch(() => {}); },
       });
     } catch (e) { if (!(e instanceof SsoError)) throw e; why = e.why; }
+    if (forgot) this.state.waitUntil(forgot);
+    if (saml && why === 'client-refused') this.state.waitUntil(meter(this.env, 'auth0-tell', { kind: 'client' }).catch(() => {}));
     // An admin's test: what came of it is noted, and nobody is signed in, linked or handed anything. (The same answer
     // brought twice is not noted: the first may still be on its way.)
     if (test && why === 'used') return { why };
-    if (test) { const bad = await this.ssoTested(b.state, person ? { email: person.email, days: person.days, aat: person.aat } : { why }); return why || bad ? { why: why || bad } : { test: true }; }
-    if (!person) { if (rec) await this.ssoBroken(rec, why); return { why }; }
+    if (test && forgot) await forgot; // (so that the second test is of somebody Auth0 has never seen)
+    if (test) { const bad = await this.ssoTested(b.state, person ? { email: person.email, days: person.days, aat: person.aat, ...(saml ? { k: await subOf(this.env, person.iss, await appOf(rec), person.sub) } : {}) } : { why }); return why || bad ? { why: why || bad } : { test: true }; }
+    if (!person) { if (saml) { if (TOLD.includes(why)) await this.samlLast(rec, why).catch(() => {}); } else if (rec) await this.ssoBroken(rec, why); return { why }; }
     await this.ssoWorks(rec);
     const { flow } = person, i = randomId(16), h = await hashText(i), was = await ssoSetup.setupHash(rec), t = now();
-    const data = await this.ssoSeal({ iss: person.iss, sub: person.sub, email: person.email, aat: person.aat, days: person.days, did: flow.did, sign: flow.sign, kind: flow.kind, ls: await linkSet(rec) });
-    const live = this.ssoLive(); if (!live || (await ssoSetup.setupHash(live)) !== was || !this.ssoTeam()) return { why: 'off' };
+    const data = await this.ssoSeal({ iss: person.iss, sub: person.sub, email: person.email, aat: person.aat, days: person.days, did: flow.did, sign: flow.sign, kind: flow.kind, ls: await linkSet(rec), ...(saml ? { con: rec.connection } : {}) });
+    const live = this.ssoLive(), stands = !!live && (await ssoSetup.setupHash(live)) === was; if (!stands || !this.ssoTeam()) return { why: saml && !!live && live.connection === rec.connection && this.ssoTeam() ? 'changed' : 'off' };
+    if (saml && (live.fresh || live.last)) await this.serial(async () => { const l = this.ssoLive(); if (l && this.ssoTeam() && (await ssoSetup.setupHash(l)) === was) this.ssoFine(); });
     this.sql.exec('INSERT INTO ssoback VALUES (?, ?, ?, 0, 0, 0, ?)', h, t + SSO.handbackSec * 1e3, 'new', data);
     await this.wake(Date.now() + SSO.handbackSec * 1e3 + 1e3);
     return { i };
@@ -171,7 +183,8 @@ export const ssoOps = {
   // (`rec`: the setup `ls` was worked out from, a moment ago.)
   ssoFor(d, ah, rec, ls) {
     const st = this.ssoTeam(), t = now(), live = this.ssoLive();
-    if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || (live.saml || {}).key !== (rec.saml || {}).key || ls !== d.ls || !this.ssoProven(mailDomain(d.email))) refuse('sso-link', { why: 'off' });
+    // (`changed`: the same SAML setup, but who may sign for the company is not what it was when they came back from it)
+    if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || (live.saml || {}).key !== (rec.saml || {}).key || ls !== d.ls || !this.ssoProven(mailDomain(d.email))) refuse('sso-link', { why: st && live && d.con && live.connection === d.con && this.ssoProven(mailDomain(d.email)) ? 'changed' : 'off' });
     const mid = Object.keys(st.members).find(k => { const m = st.members[k]; return m.ah === ah && !(m.until && m.until <= t) && (m.state === 'member' || (m.state === 'invited' && t <= m.exp)); });
     if (!mid) refuse('not-invited', { email: d.email });
     // C: held goes here (a person the company's staff list has locked out), before anything is mailed.
