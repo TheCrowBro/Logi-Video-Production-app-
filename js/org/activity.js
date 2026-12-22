@@ -164,6 +164,12 @@ async function logRows(x) {
       else if (now.role === 'freelancer' || (had === undefined ? !!b.role : had.role !== now.role || had.chat !== now.chat || had.until !== now.until)) Object.assign(r, { what: 'changed the role of', title: m, detail: ['role: ' + roleWords(b, true) + (now.role === 'freelancer' && !now.chat && had && had.chat ? ' (no team chat)' : ''), now.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') });
       else Object.assign(r, { what: 'changed the pages of', title: m, detail: [pagesWords(b), b.until ? 'guest until ' + dayOf(b.until) : ''].filter(Boolean).join('; ') });
     }
+    else if (e.op === 'admins') { // (B6: up to three admins)
+      roles.set(b.mid, grantOf({ role: b.admin ? 'admin' : 'member' }));
+      if (b.admin) Object.assign(r, { what: 'made an admin:', title: m });
+      else if (b.heir) Object.assign(r, { what: 'stepped down as primary admin, handing over to', title: nameOf(x, b.heir), detail: pagesWords(b) });
+      else Object.assign(r, { what: 'made a member again:', title: m, detail: pagesWords(b) });
+    }
     else if (e.op === 'settings') Object.assign(r, { what: 'changed how new devices are let in', detail: b.admit === 'strict' ? 'the admin approves each' : 'automatically', group: 'settings' });
     else if (e.op === 'recovery') Object.assign(r, { what: 'made a new recovery key', group: 'settings' });
     else if (e.op === 'terms') Object.assign(r, { what: 'agreed to the organisation terms', detail: String(b.v || ''), group: 'settings' });

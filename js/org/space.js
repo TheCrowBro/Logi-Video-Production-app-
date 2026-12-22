@@ -29,7 +29,7 @@ import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOR
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { PLAN_READS, VALUE_READS, BUDGET_READS, TB_READS, TB, ADMINS_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
-import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
+import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf, admins as adminsOf } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
@@ -319,6 +319,9 @@ function makeTeam(x) {
       async set(kind, n) { return (await x.req('number', { body: { kind, set: n } })).n; },
     },
     archiveDue: () => (admin() ? x.due.map(clone) : []),
+    // The team's admins (B6): the primary admin first, then the others. primary(): the primary admin's member id.
+    admins: () => { const st = x.state, p = st.admin; return adminsOf(st).sort((a, b) => (a === p ? -1 : b === p ? 1 : 0)); },
+    primary: () => x.state.admin,
     archived: () => [...x.arch.values()].map(clone),
     // The team's archive rule (idea 23): { auto, months }, from team:main as this device last assembled it.
     archiveRule: () => ({ ...(x.rule || archiveRule(null)) }),
@@ -430,6 +433,51 @@ function makeTeam(x) {
           return { ok: true };
         },
       }),
+      // Up to three admins (B6, A2: Enterprise). makeAdmin: a member made an admin, with every key their devices lacked
+      // (the newest of each first; any older ones the server leaves out are given as needs). unmakeAdmin: an admin other
+      // than the primary made a member, with the pages given (their lost scopes fall due).
+      async makeAdmin(mid) {
+        await logOp(s => {
+          const m = s.members[mid]; if (!m || m.state !== 'member' || m.role !== 'member') return null;
+          const had = scopesFor(m.role, m.pages, m.chat), dids = Object.keys(m.devices);
+          return { op: 'admins', body: { mid, admin: true }, extra: { wraps: next => { const list = []; for (const sc of SCOPES) if (next.scopes[sc] && !had.includes(sc)) for (const e of Object.keys((x.ring[sc] || { keys: {} }).keys).map(Number).sort((a, b) => b - a)) for (const did of dids) list.push({ s: sc, e, to: did }); list.sort((a, b) => (b.e === next.scopes[b.s].e) - (a.e === next.scopes[a.s].e)); return x.sync.wrapsFor(next, list.slice(0, 500)); } } };
+        });
+        return true;
+      },
+      unmakeAdmin: (mid, pages) => logOp(s => { const m = s.members[mid]; return !m || m.role !== 'admin' || mid === s.admin ? null : { op: 'admins', body: { mid, admin: false, pages: cleanPages(pages) } }; }).then(() => true),
+      // The primary's step-down (B6): signed here at the current head and left on the server for the heir (7 days), who
+      // accepts it with new recovery words (acceptHandover). `pages`: this member's pages once they are a member.
+      async stepDown(heir, pages) {
+        return x.run(async () => {
+          const st = x.state; if (st.admin !== x.mid()) throw new ApiError('primary-only', { status: 403 });
+          const entry = await append(st, x.me, 'admins', { mid: x.mid(), admin: false, pages: cleanPages(pages), heir }, Date.now()); await reduce(st, entry);
+          x.stepping = { heir, pages: cleanPages(pages) };
+          return (await x.req('handover', { body: { entry } })).exp;
+        });
+      },
+      async cancelStepDown() { await x.req('handover', { body: { entry: null } }); x.stepping = null; return true; },
+      // The step-down waiting on the server → { heir, exp, stale } or null. The primary's device signs it again where the
+      // log has moved past it.
+      async handover() {
+        const got = (await x.req('handover', { quiet: true })).handover; if (!got) return null;
+        if (got.stale && x.state.admin === x.mid() && x.state.members[got.heir]) { const b = got.entry.body; await t.admin.stepDown(b.heir, b.pages); return t.admin.handover(); }
+        return { heir: got.heir, exp: got.exp, stale: !!got.stale, entry: got.entry };
+      },
+      // The heir's Accept: new recovery words (draft, shown), typed back (confirm), then the step-down and the new key in one batch.
+      acceptHandover: {
+        async draft() { x.heirRec = await newRecovery(); return { secret: x.heirRec.secret }; },
+        async confirm(typed) {
+          const r = x.heirRec; if (!r) throw new Error('no new recovery key was made');
+          const got = typedBack(r.secret, typed); if (!got.ok) return got;
+          const slot = (await x.req('handover', { quiet: true })).handover;
+          if (!slot || slot.heir !== x.mid()) throw new ApiError('not-found', { status: 404 });
+          if (slot.stale) throw new ApiError('conflict', { status: 409, body: { error: 'conflict', why: 'handover' } });
+          await logOp(() => ({ first: slot.entry, op: 'recovery', body: { sign: r.pub.sign, dh: r.pub.dh, kc: r.kc },
+            extra: { bundle: r.bundle, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: blindAt(x.ring[s], e), to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
+          x.heirRec = null; outbox.drain(t).catch(oops);      // every scope is due now: the new keys follow at once
+          return { ok: true };
+        },
+      },
       // Delete this team: the `end` entry, with a fresh code asked for with the purpose `forget`.
       async end(code) {
         await x.run(async () => { if (x.gone) throw new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 }); const entry = await append(x.state, x.me, 'end', {}, Date.now()), next = await reduce(x.state, entry); await x.req('end', { body: { entry, code: String(code) } }); await x.sync.applyOwn(entry, next); });
@@ -452,6 +500,7 @@ function makeTeam(x) {
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
   through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label', 'lockReport']);
   through(t.admin, 'admin.', ['deviceLock']);   // (B5d)
+  through(t.admin, 'admin.', ['makeAdmin', 'unmakeAdmin', 'stepDown', 'cancelStepDown', 'handover']); through(t.admin.acceptHandover, 'admin.acceptHandover.', ['draft', 'confirm']);   // (B6)
   t.lockCheck = () => shutCheck(t); t.lockAsk = now => lockAsk(t, now === true);   // (closed on this device by the device lock rule: B5d review)
   return t;
 }
@@ -721,6 +770,7 @@ async function begin(t) {
   await mark(true);
   x.offs.push(live.on('msg', f => x.run(() => x.sync.frame(f)).catch(oops)), live.on('read', f => x.run(() => x.sync.frame(f)).catch(oops)),
     live.on('join', f => x.run(() => x.sync.joins([{ mid: f.mid, req: f.req }])).catch(oops)),
+    live.on('handover', f => { if (f.mid === x.mid()) x.sync.notice({ id: 'handover:' + x.state.n, kind: 'handover', mid: x.state.admin }); }),   // (B6: the primary admin asks this member to take over)
     live.on('hello', f => { if (f.billing) x.run(() => x.sync.billing(f.billing)).catch(oops); }),
     live.on('bill', f => { if (f.billing) x.run(() => x.sync.billing(f.billing, { frame: true })).then(() => outbox.drain(t)).catch(oops); }),
     api.on('online', () => { if (x.leader && !x.gone && !x.locked && !x.shut) outbox.drain(t).catch(oops); }));
