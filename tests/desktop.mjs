@@ -279,8 +279,51 @@ await app3.close(); squat.close();
 }
 const ssoOk = Object.values(sso).every(Boolean);
 console.log((ssoOk ? 'PASS' : 'FAIL') + ' a company sign-in opens in the web browser and comes back once, to the page that asked; the window goes nowhere —', JSON.stringify({ sso, refused }));
+
+// ---- The same, whole, with the organisation Worker itself (tests/org-harness.cjs) ----
+// A person joins a team that takes its company's sign-in only: from the address step in the app's window, out to the web
+// browser, back by the address the server sends the browser to, and on to the team. Only the company's own page is a
+// stand-in (tests/org-mock-idp.cjs). The app has a profile of its own, so that no team stays in this computer's.
+const whole = {}, story = {};
+{
+const need = createRequire(import.meta.url), { startOrg, ssoTeam } = need('./org-harness.cjs'), fs = await import('node:fs'), os = await import('node:os');
+const home = fs.mkdtempSync(resolve(os.tmpdir(), 'vdex-desktop-')), server = await startOrg({ root: repo, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '3000' }, limits: { authStartMs: 0, ssoStartMs: 0, domainCheckMs: 0, policyCacheMs: 0 } });
+let app4 = null, person = null;
+try {
+  const T = await ssoTeam(server, { only: true }), email = 'dee@' + T.domain; await server.hooks({ ent: true, seats: 20 });
+  const asked = await T.ada.invite(email, ['bookings']); if (asked.res.status !== 200) throw new Error('not invited ' + JSON.stringify(asked.res));
+  app4 = await electron.launch({ args: ['desktop/main.js', '--no-sandbox'], cwd: repo, env: { ...process.env, NODE_OPTIONS: '', XDG_CONFIG_HOME: home, VDEX_TEST_NO_BROWSER: '1', VDEX_ORG: '1', VDEX_LICENCE_SITE: server.url }, timeout: 60000 });
+  const w = await app4.firstWindow({ timeout: 60000 }), errors = []; w.on('pageerror', e => errors.push(e.message)); await w.waitForLoadState('domcontentloaded');
+  await w.evaluate(t => { localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD);
+  await w.reload(); await w.waitForSelector('#rolodex .drum-btn', { timeout: 30000 }); whole.ownProfile = (await app4.evaluate(({ app }) => app.getPath('userData'))).startsWith(home);
+  person = await chromium.launch(); const tab = await person.newPage();
+  const sheet = () => w.evaluate(() => { const all = document.querySelectorAll('.sheet'), s = all[all.length - 1]; return s ? { title: s.getAttribute('aria-label'), text: s.querySelector('.sheet-body').innerText } : { title: '', text: '' }; }).catch(() => ({ title: '', text: '' }));
+  const is = async (title, ms = 15000) => { const end = Date.now() + ms; for (;;) { const s = await sheet(); if (s.title === title) return s; if (Date.now() > end) throw new Error(`not at “${title}” but at ${JSON.stringify(s)}`); await new Promise(r => setTimeout(r, 80)); } };
+  const tap = label => w.locator('.sheet').last().locator('.sheet-body button', { hasText: label }).first().click(), out = () => app4.evaluate(() => global.__vdexLastExternal || '');
+  const COMPANY = 'Sign in with your company', WAITS = 'Finish in your web browser', CODE = 'Check your email, just this once', port = new URL(w.url()).port;
+  await w.evaluate(() => { window.__here = 1; import('./js/org/first-use.js').then(m => m.open('join')); });
+  await is('Join a team'); await w.fill('#org-email', email); await w.check('#org-agree'); await tap('Continue'); await is(COMPANY); T.as(email);
+  // Refused at the company first: the browser is sent back with the reason, by the same road.
+  T.idp.hostile = { error: 'access_denied' }; await tap(COMPANY); await is(WAITS); const one = await out(), no = await T.S.back(T.ada, one); T.idp.hostile = {};
+  await tab.goto(no.to); story.no = [no.to, await tab.title(), await is('Your sign-in did not finish')];
+  whole.refused = no.why === 'denied' && no.to.startsWith(`http://127.0.0.1:${port}/?sso=x.denied&n=`) && story.no[1] === 'Almost done' && /it was cancelled, or your company has not given you Vdex/.test(story.no[2].text);
+  // Then let through. The answer to the first trip, brought again, is not this one's.
+  await tap('Try again'); await is(WAITS); const two = await out(), yes = await T.S.back(T.ada, two);
+  await tab.goto(no.to); const stale = await tab.title(); await tab.goto(yes.to); story.yes = [yes.to, stale, await tab.title(), await is(CODE)];
+  whole.comesBack = two !== one && !!yes.h && yes.to === `http://127.0.0.1:${port}/?sso=${yes.h}&n=${cryptoN.createHash('sha256').update(new URL(two).searchParams.get('state')).digest('base64url').slice(0, 22)}` && stale === 'This sign-in has expired' && story.yes[2] === 'Almost done' && story.yes[3].text.includes(email);
+  await tab.reload(); whole.once = (await tab.title()) === 'This sign-in has expired';
+  const after = Date.now(); await tap('Send the code'); await w.waitForSelector('#org-code'); await w.fill('#org-code', (await T.S.code(email, after)) || ''); await tap('Continue'); await is('Waiting for your admin');
+  const { joins } = (await T.ada.api('GET', `/t/${T.tid}/joins`)).body; await T.ada.sync(); const let_ = await T.ada.admit(joins.find(j => j.mid === asked.mid).req, 'admin');
+  const team = await w.waitForFunction(() => window.vdexTeam && window.vdexTeam.team && { tid: window.vdexTeam.team.tid, mid: window.vdexTeam.team.me.mid }, null, { timeout: 30000 }).then(h => h.jsonValue());
+  const token = await w.evaluate(async () => (await (await (await import('./js/org/idb.js')).open()).get('meta', 'session')).token), claims = await T.S.payload(token); story.team = [let_.status, team, { ...claims, ah: '' }];
+  whole.inTheTeam = team.tid === T.tid && team.mid === asked.mid && claims.via === 'sso' && claims.kind === 'desktop' && claims.tid === T.tid;
+  whole.windowStays = (await w.evaluate(() => window.__here)) === 1 && errors.length === 0; story.errors = errors;
+} catch (e) { whole.finished = false; story.crash = String((e && e.stack) || e); } finally { if (person) await person.close().catch(() => {}); if (app4) await app4.close().catch(() => {}); await server.stop(); fs.rmSync(home, { recursive: true, force: true }); }
+}
+const wholeOk = Object.values(whole).every(Boolean);
+console.log((wholeOk ? 'PASS' : 'FAIL') + ' against the organisation Worker itself: from the app\'s window to the company and back by the address the server gives, into the team —', JSON.stringify({ whole, ...(wholeOk ? {} : { story }) }));
 const orgOk = Object.values(org).every(Boolean);
 console.log((orgOk ? 'PASS' : 'FAIL') + ' switched on, the desktop app passes its own page\'s /org/ requests and live connection to the organisation\'s server, and nothing else from anywhere —', JSON.stringify({ org, own, pushed, live, sockets, foreign, policy2 }));
-const ok = orgOffOk && orgOk && ssoOk && licenceOk && signinOk && priceOk && deletionOk && browserOk && oddOk && childOk && /^http:\/\/localhost:4783\d\/$/.test(info.url) && info.bridge && info.state === 'dev' && info.serviceWorkers === 0 && bad.length === 0;
+const ok = orgOffOk && orgOk && ssoOk && wholeOk && licenceOk && signinOk && priceOk && deletionOk && browserOk && oddOk && childOk && /^http:\/\/localhost:4783\d\/$/.test(info.url) && info.bridge && info.state === 'dev' && info.serviceWorkers === 0 && bad.length === 0;
 console.log((ok ? 'PASS' : 'FAIL') + ' desktop app launches, serves locally, exposes the update bridge, keeps no service worker, no errors —', JSON.stringify(info), bad.join(' | '));
 process.exit(ok ? 0 : 1);

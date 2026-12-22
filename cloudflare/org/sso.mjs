@@ -76,11 +76,14 @@ export async function ssoStart(request, env, ctx, who) {
 // what the provider wrote is not repeated:
 //   web, android   https://vdex.crowmade.app/index.html#team=sso.<word>
 //   desktop        http://127.0.0.1:<port>/?sso=<word>&n=<n>, in the person's web browser: the app itself listens there.
-//                  `n`, the first 22 characters of the state's hash, says which sign-in it is for: the app knows the state
-//                  from the address it opened, and a page that guesses at the port does not
-//   ios            vdex://signin?sso=<word>, which ends the phone's sign-in window
+//   ios            vdex://signin?sso=<word>&n=<n>, which ends the phone's sign-in window
+// `n`, the first 22 characters of the state's hash, says which sign-in it is for: the app knows the state from the address it
+// opened, and takes no other answer. A page that guesses at the port, or an answer to an earlier trip, does not have it.
 // A ticket read on the way is worth nothing without the key of the device that started.
-const whereTo = async (flow, state, what) => (flow.back === 'desktop' ? `http://127.0.0.1:${flow.port}/?sso=${what}&n=${(await hashText(state)).slice(0, 22)}` : flow.back === 'ios' ? 'vdex://signin?sso=' + what : SITE + '/index.html#team=sso.' + what);
+const whereTo = async (flow, state, what) => {
+  if (flow.back !== 'desktop' && flow.back !== 'ios') return SITE + '/index.html#team=sso.' + what;
+  return (flow.back === 'ios' ? 'vdex://signin' : `http://127.0.0.1:${flow.port}/`) + `?sso=${what}&n=${(await hashText(state)).slice(0, 22)}`;
+};
 const goBack = async (...a) => new Response(null, { status: 303, headers: { Location: await whereTo(...a), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } });
 export async function ssoCallback(request, env, ctx, params, who) {
   const q = new URL(request.url).searchParams, get = k => (q.has(k) ? q.get(k) : undefined), state = get('state');
@@ -127,7 +130,7 @@ export const ssoOps = {
   // signed in is one for the whole team: one person's own would tell a stranger that they are linked.)
   async op_ssoStart(b) {
     const off = { sso: false }; if (!this.ssoTeam()) return off;
-    const rec = this.ssoLive(), rid = this.kv('rid'); if (!rec || !rid || !this.ssoProven(b.domain)) return off;
+    const rec = this.ssoLive(), rid = this.kv('rid'); if (!rec || !rid || !this.ssoReach(rec).includes(b.domain)) return off;
     const { secret, meta, ...setup } = rec, ages = await this.ssoAges(rec); void secret;
     this.state.waitUntil(this.ssoFreshen().catch(() => {}));
     return { sso: true, rid, setup, meta, ...ages };

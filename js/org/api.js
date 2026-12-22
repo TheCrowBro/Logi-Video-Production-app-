@@ -215,7 +215,7 @@ export async function status({ fresh: again = false } = {}) {
 const keepSession = async (r, email, did) => {
   kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days, ...(r.own === true ? { own: true } : {}) } : {}) }; gen++; outWhy = '';
   await meta('session', kept); tabs('signed-in');
-  return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
+  return { ...pub(kept), ...(r.only ? { only: r.only } : {}), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
 };
 const company = {
   way() {

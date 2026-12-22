@@ -17,9 +17,10 @@ export const daysWords = d => (d === 1 ? 'every day' : `every ${d} days`);
 
 // What an admin signed: the stored value without its `at`, `by` and `sig`: { session, ssoOnly? }.
 const signedValue = p => { const v = {}; for (const k of Object.keys(p)) if (!['at', 'by', 'sig'].includes(k)) v[k] = p[k]; return v; };
-// The policy as the server gave it, checked: { session, by, at, checked, ssoOnly?, paused?, unsure? }. `by`: the member
+// The policy as the server gave it, checked: { session, by, at, checked, both?, ssoOnly?, paused?, unsure? }. `by`: the member
 // whose admin device signed it (as the log has the device now), or '' for the defaults. A value whose signature does not check, or whose signer
 // is no admin's device, is not shown as anyone's (`checked: false`); the server applies it all the same, so it is said.
+// `both`: it says something of "company sign-in only" too, so whoever signed it last may have changed that and not the length.
 // `ssoOnly`: "company sign-in only" as an admin signed it; `paused`: what the server misses for it to hold (`enterprise`,
 // `setup` or `domain`: the signed value is never rewritten, so both are shown). `unsure`: the server says it is on, and
 // no admin's signature that checks does. js/org/sso.js shows all three.
@@ -29,7 +30,7 @@ export async function checked(x, got) {
   const st = x.state, mid = Object.keys(st.members).find(m => st.members[m].devices && st.members[m].devices[p.by]), m = mid ? st.members[mid] : null;
   const ok = !!m && m.role === 'admin' && typeof p.sig === 'string' && (await verify(m.devices[p.by].sign, 'policy', { t: x.tid, policy: signedValue(p), at: p.at }, p.sig).catch(() => false));
   const e = isObj(got.effective) ? got.effective : {}, only = p.ssoOnly !== true ? {} : { ...(ok ? { ssoOnly: true } : { unsure: true }), ...(PAUSED.includes(e.paused) ? { paused: e.paused } : {}) };
-  return { session, by: ok ? mid : '', at: ok ? p.at : 0, checked: ok && p.session === session, ...only };
+  return { session, by: ok ? mid : '', at: ok ? p.at : 0, checked: ok && p.session === session, ...('ssoOnly' in p ? { both: true } : {}), ...only };
 }
 const PAUSED = ['enterprise', 'setup', 'domain'];
 const fetchIt = team => team._.req('policy', { quiet: true });
@@ -63,7 +64,7 @@ export function card(el, team) {
       h('div', { role: 'radiogroup', 'aria-label': 'Sign in again' }, SESSION.days.map(d => h('label', { class: 'check' },
         h('input', { type: 'radio', name: 'org-session', value: String(d), checked: d === now, disabled: busy || !got, 'data-session': String(d), onchange: () => choose(d) }),
         h('span', null, d === 1 ? 'Every day' : `Every ${d} days`)))),
-      got ? h('p', { class: 'muted small', 'data-session-said': '' }, got.by ? `Set by ${who(got.by)}.` : got.checked ? `The default: ${daysWords(SESSION.dflt)}.` : 'Vdex could not check who set this. Choose again to set it yourself.') : h('p', { class: 'muted small' }, 'Fetching…'),
+      got ? h('p', { class: 'muted small', 'data-session-said': '' }, got.by ? (got.both ? `The sign-in settings were last changed by ${who(got.by)}.` : `Set by ${who(got.by)}.`) : got.checked ? `The default: ${daysWords(SESSION.dflt)}.` : 'Vdex could not check who set this. Choose again to set it yourself.') : h('p', { class: 'muted small' }, 'Fetching…'),
       company().on && company().days ? h('p', { class: 'small', 'data-session-own': '' }, `Your company’s sign-in says ${daysWords(company().days)}, so that is used for people who sign in through it.`) : null));
   };
   const choose = async d => {

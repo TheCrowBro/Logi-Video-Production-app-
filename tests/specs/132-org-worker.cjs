@@ -70,7 +70,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     // The day's email shares, a trial team's three codes a day and an address's four are spec 139's; here they are set
     // out of the way, because this one run signs in more devices than a day allows.
     const ROOMY = { authStartMs: 0, codesPerTrialTeamDay: 1000, codesPerAddressDay: 100, codesPerAddressHour: 100 };
-    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', REVIEW_EMAIL: 'reviewer@store.example', REVIEW_CODE: '424242' }, limits: ROOMY });
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', REVIEW_EMAIL: 'reviewer@store.example', REVIEW_CODE: '424242' }, limits: { ...ROOMY, codesPerRequesterDay: 5 } }); // (5: what it is with the day's own 30 emails; it grows with them)
     const { keys, log, envelope, proto } = org.K, T = proto.ORG_TERMS_VERSION;
     const post = (p, body, extra = {}) => org.fetch('/org' + p, { method: 'POST', body, ...extra });
     const note = p => { if (p && p.token) secrets.add(p.token); return p; };

@@ -92,6 +92,14 @@ const DAY = 86400e3, HOUR = 3600e3, MIN = 60e3, KiB = 1024, MiB = 1024 * KiB;
       const meter = await org.peek({ meter: 1 });
       ok('…and what was counted is a tag of the requester and the day, never an address', meter.req.length >= 9 && meter.req.every(r => /^[A-Za-z0-9_-]{16}$/.test(r.tag)) && !/10\.50|example/.test(JSON.stringify(meter)), J(meter.req.slice(0, 2)));
     }
+    {
+      // A whole office is one requester: where the owner has raised the day's email, so is what it may ask for, up to 30.
+      const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000' }, limits: { authStartMs: 0, openPerMinute: 5000 } }), T = org.K.proto.ORG_TERMS_VERSION, out = [];
+      const ask = (i, purpose, ip) => org.fetch('/org/auth/start', { method: 'POST', ip, body: { email: `w${i}@office${i}.example`, purpose, terms: T } });
+      for (let i = 0; i < 31; i++) out.push(await ask(i, 'join', '10.57.0.1')); const starts = []; for (let i = 40; i < 44; i++) starts.push(await ask(i, 'start', '10.57.0.2'));
+      ok('with more email in the day an office behind one internet address may ask for 30 codes; the next is `busy`, why `codes`; codes to start a team are still 3', out.slice(0, 30).every(r => r.status === 200) && out[30].status === 429 && out[30].body.error === 'busy' && out[30].body.why === 'codes' && out[30].body.retry > 0 && J(starts.map(r => r.status)) === J([200, 200, 200, 429]), J([out.map(r => r.status), out[30].body, starts.map(r => r.status)]));
+      await org.stop();
+    }
 
     {
       // Teams that have not paid cannot use up the day's codes for everyone (final review): trial teams made to be

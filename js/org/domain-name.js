@@ -13,8 +13,6 @@ export function cleanDomain(text) {
   if (host.length > 237 || labels.length < 2 || !labels.every(l => LABEL.test(l)) || /^\d+$/.test(labels[labels.length - 1])) return '';
   return host;
 }
-// The part of an address after its last @, as a domain ('' when it is none).
-export const domainOf = email => { const e = String(email || ''), at = e.lastIndexOf('@'); return at > 0 ? cleanDomain(e.slice(at + 1)) : ''; };
 // The DNS record that proves a domain: its name and its exact text.
 export const recordName = domain => '_vdex-challenge.' + domain;
 export const recordText = tok => 'vdex-org=' + tok;

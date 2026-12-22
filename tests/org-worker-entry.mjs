@@ -48,6 +48,7 @@ import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { newCfg, sealSecret, startFlow, finishFlow } from '../cloudflare/org/oidc.mjs';
 import { teamOfRid } from '../cloudflare/org/rid.mjs';
+import { mailDomain } from '../cloudflare/org/policy.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
 testing.anyPlace = true; // the local runtime places no object in a jurisdiction: ORG_PLACE=auto is allowed here, and only here
@@ -111,9 +112,9 @@ export class Team extends RealTeam {
       if (b.stand) { this.put('domains', { [b.stand]: { tok: 'test', at: 0, how: 'dns', proven: 1, next: Date.now() + testing.skew + 3650 * 86400e3 } }); this.put('sso', { provider: 'okta', issuer: 'https://idp.' + b.stand, clientId: 'test', cfg: 'f'.repeat(32), at: 0 }); }
       return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
     }
-    if (p === '/_domains') { // B6 B1: what company sign-in will ask inside the Worker (domains.mjs), which no route names
+    if (p === '/_domains') { // B6 B1: what company sign-in asks inside the Worker of each (cleaned) address, which no route names
       const b = await request.json().catch(() => ({}));
-      return json({ proven: this.provenDomains(), forEmail: (b.emails || []).map(e => this.provenFor(e)) });
+      return json({ proven: this.provenDomains(), forEmail: (b.emails || []).map(e => this.ssoProven(mailDomain(e))) });
     }
     if (p === '/_sso') { // B6 B2: a live company sign-in put in place, or (`rid`) the team's routing number made
       const b = await request.json();

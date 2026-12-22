@@ -20,6 +20,7 @@ const WORDS = {
   offline: 'Vdex could not reach its server. ' + CONNECT, timeout: 'Vdex’s server took too long to answer. ' + CONNECT,
   busy: 'Vdex is busy just now. Wait a minute and try again.', 'busy-day': 'That is as often as this can be done in one day. Try again tomorrow.',
   'mail-cap': 'Vdex has sent all the emails it can for today. Try again tomorrow.',
+  codes: 'This internet connection has asked for all the codes it can in one day. Try again on another connection, such as mobile data, or tomorrow.',
   beta: 'Teams are not open to everyone yet, and this address is not on the list.',
   apps: 'A team can’t be started in this app. Start it in Vdex on a computer, then join it here.',
   terms: 'This Vdex is out of date for teams. Close it, open it again so it updates, and try once more.',
@@ -43,8 +44,9 @@ const WORDS = {
 };
 // companyOnly(e): the team takes the company's sign-in alone, and this was an emailed code (at the code, or a request made with it).
 const companyOnly = e => !!e && e.name === 'ApiError' && (e.code === 'sso-only' || (e.code === 'unauthorised' && !!e.body && e.body.why === 'sso'));
+const codesOut = e => e.code === 'busy' && !!e.body && e.body.why === 'codes';   // (everyone behind one internet address together)
 // Why something failed, in words with a next step; never a code name alone.
-export const why = e => (e && e.name === 'ApiError' && WORDS[companyOnly(e) ? 'sso-only' : e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
+export const why = e => (e && e.name === 'ApiError' && WORDS[companyOnly(e) ? 'sso-only' : codesOut(e) ? 'codes' : e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
 const NO_CODES = 'That was the last code for today. A code can take a few minutes: check your spam folder. You can ask again tomorrow.';
 const FIRST = 'Vdex needs a connection the first time you set up a team.';
 
@@ -357,21 +359,26 @@ function waitIn(m, F) {
 // A device that waits, and whose own sign-in the server has ended (its length ran out, or the team takes the company's
 // sign-in only since: B6): nobody can let it in until the person signs in again, so they are told, on the screen that waits,
 // or once a visit by one of its own. The request is kept, and goes on with the new sign-in.
-const KEPT = 'Your request to join is kept.', RAN_OUT = 'Your sign-in ran out while you waited. Sign in again. ' + KEPT;
+const KEPT = 'Your request to join is kept.', BY_COMPANY = 'The team you asked to join now uses your company’s sign-in. Sign in with your company, so that you can be let in.', RAN_OUT = 'Your sign-in ran out while you waited. Sign in again. ' + KEPT;
 let asked = false;
 async function waitsOut(m, F) {
   const still = async () => !inTeam() && !(await m.api.session()) && !!(await m.space.join.pending());
   if (!(await still())) return;
   dispatchEvent(new Event('org-change'));
   const company = m.api.signedOutWhy() === 'sso', email = F ? F.S.email : '';
-  if (F && F.alive) { F.S.purpose = 'join'; if (company) (await import('./company.js')).only(F); else signin(F, 'join', RAN_OUT); return; }
+  if (F && F.alive) {
+    F.S.purpose = 'join'; if (!company || !email) { signin(F, 'join', company ? BY_COMPANY + ' ' + KEPT : RAN_OUT); return; }
+    F.step('Sign in again', h('p', { role: 'alert' }, BY_COMPANY), h('p', { class: 'muted small' }, KEPT),
+      h('div', { class: 'actions' }, act(F, 'Sign in with your company', async () => (await import('./company.js')).leave(F)), closeBtn(F, 'Not now')));
+    return;
+  }
   if (asked) return; asked = true;
   await css('shell');
   while (!window.logiGo || !document.getElementById('app') || document.getElementById('app').inert) await new Promise(r => setTimeout(r, 250));   // (nothing else over the app)
   if (!(await still())) return;
   const G = begin('Sign in again'); G.S.email = email;
   G.step('Sign in again',
-    h('p', null, company ? 'The team you asked to join now uses your company’s sign-in. Sign in with your company, so that you can be let in.' : 'This device is waiting to be let in to a team, and its sign-in has run out. Sign in again, so that you can be let in.'),
+    h('p', null, company ? BY_COMPANY : 'This device is waiting to be let in to a team, and its sign-in has run out. Sign in again, so that you can be let in.'),
     h('p', { class: 'muted small' }, KEPT),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(G, 'join') }, 'Sign in again'), closeBtn(G, 'Not now')));
 }

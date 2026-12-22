@@ -46,31 +46,33 @@ const openAgain = d => d.page.evaluate(async () => { (await import('./js/org/she
     ok('…and signs in again with an emailed code, though its company could', r && r.mid === mid && !asked.some(p => p.startsWith('/org/sso')), [r && r.mid, asked.filter(p => /sso/.test(p))]);
 
     /* ---- company sign-in only ---- */
-    await ada.page.evaluate(async t => { const v = { session: 30, ssoOnly: true }, when = Date.now(), x = O.team._; window.__p = { ...v, at: when, by: x.me.did, sig: await x.me.sign('policy', { t, policy: v, at: when }) }; }, srv.tid);
-    const only = on => (async () => org.fetch('/_test/policy?team=' + encodeURIComponent(srv.tid), { method: 'POST', body: { put: on ? await ada.page.evaluate(() => window.__p) : null } }))();
-    r = await only(true); ok('(the team takes the company’s sign-in only)', r.status === 200 && r.body.stored && r.body.stored.ssoOnly === true, r);
+    r = await srv.only(true); ok('(the team takes the company’s sign-in only)', r.ssoOnly === true && !r.paused, r);
     const waits = await push('b2', 'Second, kept'); await until(async () => !(await session(bo)), 15000); s = await is(bo, '', 3000);
     const line = await until(() => bo.page.evaluate(() => { const l = document.getElementById('orgLine'); return !!l && !l.hidden && l.innerText; }));   // (it asked by itself once already in this visit: now its line does)
     r = await bo.page.evaluate(() => ({ there: !!window.vdexTeam.team, n: window.vdexTeam.team.pending().n, ids: O.store.db.bookings.map(b => b.id) }));
     ok('the older device is signed out, and says so; its copy and the change that waits are kept', waits >= 1 && (await session(bo)) === null && /signed out/i.test(line || '') && /Sign in again/.test(line) && r.there && r.n >= 1 && r.ids.includes('b2'), [waits, line, s, r]);
     ok('…the primary admin, who keeps emailed codes, is not', (await session(ada)) !== null && (await at(ada)).includes('b1'));
-    // The server refuses the code itself where the address signs in with its company: answered for here, and held to it by spec 435.
-    const verify = u => u.pathname === '/org/auth/verify', no = q => q.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"sso-only"}' }); await bo.ctx.route(verify, no);
-    if (s.title === 'Sign in again') await tap(bo, 'Sign in again'); else await openAgain(bo);
-    await bo.page.waitForSelector('#org-email'); await tap(bo, 'Email me a code'); await bo.page.waitForSelector('#org-code'); await bo.page.fill('#org-code', '123456'); await tap(bo, 'Continue'); s = await until(async () => { const v = await look(bo); return v.said && v; }) || await look(bo);
-    ok('…an emailed code is refused there in words, never a code name, and nothing is lost', s.said.length > 10 && !/sso|undefined|\{/.test(s.said) && (await bo.page.evaluate(() => window.vdexTeam.team.pending().n)) >= 1, s);
-    await bo.ctx.unroute(verify, no);
+    // A code that was mailed before the switch was turned on, and is typed after it: the server refuses the code itself.
+    await srv.only(false); after = Date.now(); if (s.title === 'Sign in again') await tap(bo, 'Sign in again'); else await openAgain(bo);
+    await bo.page.waitForSelector('#org-email'); await tap(bo, 'Email me a code'); await bo.page.waitForSelector('#org-code'); const early = await org.codeFor('bo@acme.example', { after }); await srv.only(true);
+    const refused = []; bo.page.on('response', async q => { if (new URL(q.url()).pathname === '/org/auth/verify') refused.push([q.status(), await q.text().catch(() => '')]); });
+    const typeIt = async code => { await bo.page.fill('#org-code', code); await tap(bo, 'Continue'); return (await until(async () => { const v = await look(bo); return v.said && v; })) || look(bo); }, left = () => bo.page.evaluate(() => window.vdexTeam.team.pending().n);
+    s = await typeIt(early || '000000'); await until(() => refused.length);
+    ok('…an emailed code is refused there in words, never a code name, and nothing is lost', !!early && refused[0][0] === 403 && /"sso-only"/.test(refused[0][1]) && s.said.length > 10 && !/sso|undefined|\{/.test(s.said) && (await left()) >= 1, [refused, s]);
+    await bo.page.keyboard.press('Escape'); await is(bo, ''); after = Date.now(); await openAgain(bo); await bo.page.waitForSelector('#org-email'); await tap(bo, 'Email me a code'); await bo.page.waitForSelector('#org-code');
+    const told = await until(() => org.mail.find(m => m.to === 'bo@acme.example' && m.at >= after), 5000); s = await typeIt('123456');
+    ok('…asked for once more, the email has no code and says to sign in with the company and to update Vdex; whatever is typed is a wrong code', !!told && /with your company/.test(told.subject) && !/\b\d{6}\b/.test(told.subject + told.text) && /update/i.test(told.text) && s.said.length > 10 && !/sso|undefined|\{/.test(s.said) && (await left()) >= 1, [told && told.subject, told && told.text, s]);
 
     /* ---- an older admin and the team's session length ---- */
-    const policy = u => /^\/org\/t\/[^/]+\/policy$/.test(u.pathname), stub = q => (q.request().method() === 'POST' ? q.fulfill({ status: 426, contentType: 'application/json', body: '{"error":"proto"}' }) : q.fallback());
-    await only(false); const cy = await B.device(aged, '6'); const joins = B.joinTeam(org, ada, cy, 'cy@acme.example', ['bookings']);
+    // (at an address no proven domain holds, so an emailed code still signs this one in: the server is what refuses)
+    const cy = await B.device(aged, '6'), joins = B.joinTeam(org, ada, cy, 'cy@other.example', ['bookings']);
     await until(() => ada.page.evaluate(async () => { try { await O.sync.pull(O.team, { why: 'test' }); } catch { /* again */ } const w = [...O.team._.waiting.values()]; for (const q of w) await O.team.admin.admit(q); return w.length; })); const cmid = await joins;
     await ada.page.evaluate(async m => { await O.team.admin.makeAdmin(m); await O.settle(); }, cmid);
     await cy.page.evaluate(async () => { await O.sync.pull(O.team, { why: 'test' }); });
-    await cy.ctx.route(policy, stub);
+    const no = []; cy.page.on('response', async q => { if (q.request().method() === 'POST' && /\/policy$/.test(new URL(q.url()).pathname)) no.push([q.status(), await q.text().catch(() => '')]); });
     r = await cy.page.evaluate(async () => { const el = document.createElement('div'); el.id = 'len'; document.body.append(el); (await import('./js/org/session-ui.js')).card(el, O.team); const end = Date.now() + 8000; while (!el.querySelector('input:not([disabled])') && Date.now() < end) await new Promise(res => setTimeout(res, 100)); const i = el.querySelector('[data-session="7"]'); i.click(); await new Promise(res => setTimeout(res, 1500)); return { toast: [...document.querySelectorAll('.toast')].map(t => t.textContent).join('|'), now: (el.querySelector('input:checked') || { dataset: {} }).dataset.session }; }).catch(e => String(e));
-    ok('an older admin’s device that changes the session length is refused, says it could not be saved, and shows the length as it was', /could not be saved/.test(r.toast || '') && r.now === '30', r);
-    await cy.ctx.unroute(policy, stub); await only(true);
+    ok('an older admin’s device that changes the session length is refused, says it could not be saved, and shows the length as it was', /could not be saved/.test(r.toast || '') && r.now === '30' && no.length === 1 && no[0][0] === 426 && /"proto".*"policy"/.test(no[0][1]), [r, no]);
+    r = await ada.page.evaluate(async () => (await import('./js/org/session-ui.js')).read(O.team)); ok('…and company sign-in only stands as it was', r.ssoOnly === true && r.session === 30 && !r.paused && r.checked, r);
 
     /* ---- the same device, updated ---- */
     await bo.page.goto('about:blank'); await bo.ctx.unroute(isOld, old); await srv.browser(bo); Object.assign(idp.person, { sub: 'bo', email: 'bo@acme.example', authTime: Date.now() - 60e3, claims: {} });

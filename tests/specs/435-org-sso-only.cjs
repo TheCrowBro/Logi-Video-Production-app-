@@ -123,6 +123,7 @@ const J = v => String(JSON.stringify(v)).slice(0, 1200), DAY = 86400e3;
     /* ------------------------------------------------ turning it on and off ------------------------------------------------ */
     await turning(org, S, { admins });
     await aged(org, S);
+    await oneDomain(org, S);
     await codes(org, S);
   } catch (e) { ok('the spec ran to its end', false, String((e && e.stack) || e)); } finally { if (org) await org.stop(); }
 })();
@@ -198,6 +199,20 @@ async function aged(org, S) {
   await set(await off(30)); const month = await test(); r = [await on(1), await on(30)];
   ok('…and one that worked in a team of 30 days does not turn it on together with a length of one day, only with one it is within', J(month) === J([true, undefined, undefined]) && refused(r[0]) && r[1].status === 200, J([month, r]));
   T.idp.hostile = {};
+}
+// Google signs in the accounts of the one domain its setup names, so where the team has proven another as well, that one is
+// not covered: company sign-in could never let its people in.
+async function oneDomain(org, S) {
+  const said = a => (a.status === 200 ? 'in' : [a.status, a.body.error, a.body.why].join(' '));
+  for (let i = S.idps.length - 1; i >= 0; i--) if (S.idps[i].provider === 'google') S.idps.splice(i, 1); // (another team's stand-in for Google answers at the same address)
+  const { proto } = org.K, T = await ssoTeam(org, { provider: 'google', domain: 'gone.brand.example' }), { ada } = T, P = '/t/' + T.tid; let r;
+  await S.prove(ada, 'gtwo.brand.example'); const amy = await T.member('amy@gone.brand.example'), bo = await T.member('bo@gtwo.brand.example');
+  const inside = async p => said(await p.api('GET', P + '/sync?since=')), policy = async () => (await ada.api('GET', P + '/policy')).body.effective, on = await T.only();
+  const start = await S.start(bo), from = org.mail.length; await org.fetch('/org/auth/start', { method: 'POST', ip: bo.ip, body: { email: bo.email, purpose: 'join', terms: proto.ORG_TERMS_VERSION } }); let code = null; for (let i = 0; i < 100 && !code; i++) { code = org.mail.slice(from).find(m => m.to === bo.email); if (!code) await new Promise(done => setTimeout(done, 30)); }
+  r = [on.status, await policy(), await inside(amy), await inside(bo), start.body.sso, (await S.start(amy)).body.sso, code && code.subject];
+  ok('with Google it covers the people at the domain the setup names, and not those at another the team has proven: they keep emailed codes, and are not sent to a sign-in that refuses them', J(r.slice(0, 6)) === J([200, { session: 30, ssoOnly: true }, '401 unauthorised sso', 'in', false, true]) && /^\d{6} is your Vdex code$/.test(r[6] || ''), J(r));
+  await S.unprove(ada, 'gone.brand.example'); r = [await policy(), await inside(amy), await inside(bo)];
+  ok('…and without that one domain it is paused, whatever else is proven', J(r) === J([{ session: 30, ssoOnly: false, paused: 'domain' }, 'in', 'in']), J(r));
 }
 // Emailed codes while it is on: what is sent, to whom, what a code is worth, and what is told to nobody.
 async function codes(org, S) {

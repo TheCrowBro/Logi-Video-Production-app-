@@ -73,7 +73,7 @@ export function stateWords(r) {
   if (r.lapsed) return { dns: 'No longer proven: its DNS record was missing for too long.', mail: 'No longer proven: the emailed code was good for a year, and that has ended.', moved: 'No longer yours: another team has proven it by a DNS record.', owner: 'Released from your team by Crow Made.' }[r.lapsed.why] || 'No longer proven.';
   return 'Not proven yet.';
 }
-// What the server's `domainNotice` says as it happens ('' for what only redraws the list). `name`: the member it is about.
+// What the server's `domainNotice` says as it happens ('' for what only has an open card read again: `policy`, `setup`). `name`: the member it is about.
 export const noticeWords = (what, domain, name = '') => ({
   taking: `Another team has proven ${domain} by a DNS record. See Company sign-in on the Team page.`, failing: `The DNS record for ${domain} is missing. See Company sign-in on the Team page.`,
   lapsed: `${domain} is no longer proven for your team.`, yours: `${domain} is your team’s now.`,
@@ -106,10 +106,17 @@ export function card(el, team, { changed = () => {}, last = () => 0, adds = () =
   const btn = (label, k, fn, o = {}) => h('button', { type: 'button', id: pre + k, class: 'btn ' + (o.cls || 'ghost') + ' small', disabled: busy, 'data-dom': o.data || k, ...(o.name ? { 'aria-label': o.name } : {}), onclick: fn }, label);
   // One thing at a time: `fn` answers the new list; what it says goes under `key` (a domain, or '' for the form).
   const run = async (key, domain, fn, ok) => {
-    if (busy) return; busy = true; sure = ''; said.delete(key); draw();
+    if (busy) return; const had = el.contains(document.activeElement) ? document.activeElement.id.slice(pre.length) : ''; busy = true; sure = ''; said.delete(key); said.delete(''); draw();
     try { got = await fn(); changed(got); const t = ok && ok(got.list.find(r => r.domain === domain)); if (t) { said.set(key, { text: t }); announce(t); } }
-    catch (e) { const t = domainSay(e, domain, team); said.set(key, { text: t, bad: true }); announce(t); busy = false; draw(); fetchNow(); return; } // (a check that failed is written down too)
-    busy = false; draw();
+    catch (e) { const t = domainSay(e, domain, team); said.set(key, { text: t, bad: true }); announce(t); busy = false; draw(); back(had, domain); fetchNow(); return; } // (a check that failed is written down too)
+    busy = false; draw(); back(had, domain);
+  };
+  // The focus, which every control loses while it is out of reach: to the one that had it, or, if that is gone, to the
+  // domain's Check, or to the box that adds one. Not if the person has gone on elsewhere meanwhile.
+  const back = (had, domain) => {
+    const now = document.activeElement; if (!on || !had || (now && now !== document.body && now.isConnected)) return;
+    const i = got ? got.list.findIndex(r => r.domain === domain) : -1;
+    for (const k of [had, i < 0 ? '' : 'check' + i, i < 0 ? '' : 'rm' + i, 'new']) { const b = k && document.getElementById(pre + k); if (b && !b.disabled) { b.focus(); return; } }
   };
   const line = key => { const s = said.get(key); return h('p', { class: 'small' + (s && s.bad ? ' warn' : ''), 'data-dom-said': '' }, s ? s.text : ''); };
   const input = (k, label, attrs, hint) => { const id = pre + k; return h('div', { class: 'field' }, h('label', { for: id }, label), h('input', { id, value: typed.get(k) || '', disabled: busy, autocomplete: 'off', oninput: e => typed.set(k, e.target.value), ...(hint ? { 'aria-describedby': id + '-hint' } : {}), ...attrs }), hint ? h('span', { class: 'muted small', id: id + '-hint' }, hint) : null); };
@@ -168,7 +175,7 @@ export function card(el, team, { changed = () => {}, last = () => 0, adds = () =
   const fetchNow = () => { if (team.can('admin')) read(team).then(g => { if (!on || busy) return; got = g; failed = ''; draw(); changed(g); }, e => { if (!on || got) return; failed = e && e.code === 'offline' ? 'The domains could not be fetched. Check the connection.' : domainSay(e, '', team); draw(); }); };
   draw(); fetchNow();
   const ent = () => String((team.billing || {}).ent); let was = ent();
-  const offs = [live.on('domainNotice', f => { const s = said.get(f.domain); if (!busy && s && !s.bad) said.delete(f.domain); fetchNow(); }), team.on('change', () => { if (on && !team.can('admin')) draw(); }),
+  const offs = [live.on('domainNotice', f => { const s = f.domain && said.get(f.domain); if (!busy && s && !s.bad) said.delete(f.domain); fetchNow(); }), team.on('change', () => { if (on && !team.can('admin')) draw(); }),
     team.on('billing', () => { if (ent() !== was) { was = ent(); fetchNow(); } })];   // (Enterprise has ended, or is back: what may be done here)
   return () => { on = false; for (const f of offs) try { f(); } catch { /* gone */ } };
 }

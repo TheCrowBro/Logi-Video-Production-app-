@@ -53,7 +53,7 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   r = [await bea.api('GET', P), await act('draft', { provider: 'okta' }, { as: bea }), await trying(bea), await other.api('GET', P), await org.fetch('/org' + P)];
   ok('the setup is an admin\'s alone: a member, another team\'s admin and nobody at all are refused, to read it, change it or test it', r.slice(0, 4).every(a => a.status === 403) && r[4].status === 401, J(r));
   r = await ada.api('GET', P);
-  ok('an admin reads it: nothing yet, new devices not let in one by one, no domain, no Google', r.status === 200 && J(r.body) === J({ ent: true, strict: false, domains: [], google: false, live: null, next: null, test: null, fail: null, links: [] }), J(r.body));
+  ok('an admin reads it: nothing yet, new devices not let in one by one, no domain, no Google', r.status === 200 && J(r.body) === J({ ent: true, strict: false, domains: [], google: false, live: null, next: null, test: null, fail: null, links: [], recent: false }), J(r.body));
   await org.hooks({ ent: false }); r = [await act('draft', { provider: 'okta' }), await act('save', {}), await act('on'), await trying()];
   ok('without Enterprise nothing is drafted, saved, tested or turned on (402)', r.every(a => err(a, 'enterprise')), J(r)); await org.hooks({ ent: true });
   const okta = idp({ provider: 'okta' }); secrets.push(okta.secret);

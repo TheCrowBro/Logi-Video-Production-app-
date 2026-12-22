@@ -2167,7 +2167,7 @@ All numbers are in `proto.js` (`LIMITS`, `QUOTA`, `EMAILS`).
 
 | Who | Limit | Refusal |
 |---|---|---|
-| A requester with no sign-in | 30 requests a minute, 300 a day; 5 code emails a day; 3 start codes a day; 3 join requests an hour, 6 a day; while `ORG_PLAN` is `free`, 1 free trial in 30 days | `busy` with `retry` |
+| A requester with no sign-in | 30 requests a minute, 300 a day; 5 code emails a day, or up to 30 (`codesPerOfficeDay`) where `ORG_EMAILS_PER_DAY` is raised: half of the day's share for codes, as a whole office may share one address; 3 start codes a day; 3 join requests an hour, 6 a day; while `ORG_PLAN` is `free`, 1 free trial in 30 days | `busy` with `retry` (why `codes` for the codes) |
 | An address | 5 codes an hour, 4 a day; 5 tries a code; 5 open invitations | (silent), `tries` |
 | A device | A bucket of 240 requests, refilled 4 a second. Chunk and export requests have a bucket of their own, 60 a minute, so a big upload cannot starve the rest | `busy` with `retry`; the device waits and retries, up to 30 s |
 | A live-chat socket | One a device (`socketsPerDevice`). 60 frames at once, then one a second (`socketFramesBurst`, `socketFramesPerSecond`): every frame wakes the team's object and is billed. A frame that is not a valid read mark closes it at once; a read mark counts against the team's day as a request does, so a socket's billed frames are the day's requests plus at most one bucket | closed `1008 bad-frame` at a frame that is not a mark; `1008 busy` past the frames; `1008 busy-day` past the day |
@@ -3033,11 +3033,12 @@ paused: Enterprise ended"; the session length is every team's and does not chang
 
 **Company sign-in only** (`policy.mjs`; `ssoOnly` in the team's signed policy). While it is on, staff at the team's proven
 domains are let in by a company sign-in alone. Covered (`covered()`): members and admins whose address is at a domain that
-stands now, but not the primary admin, who must be able to put a broken setup right with an emailed code; never a
+stands now and that the live setup signs in (`ssoReach()`: with Google only the setup's `hd`, as Google accounts of any other
+domain are refused, so staff there keep codes), but not the primary admin, who must be able to put a broken setup right with an emailed code; never a
 freelancer or a guest. The address's domain is compared as it is written (`mailDomain`), as company sign-in itself does, so
 an address with an international domain in its own letters, which no company sign-in could let in, keeps codes; a token
 too old to say its domain (`dom`) counts as covered. It is worked out at every request and kept nowhere, so another role, a step-down or a lost domain holds from the next one. It holds only while the team is on
-Enterprise, a setup is live and a domain stands: `effective` then says `ssoOnly: true`, and otherwise `false` with `paused`
+Enterprise, a setup is live and a domain it signs in stands: `effective` then says `ssoOnly: true`, and otherwise `false` with `paused`
 naming the first that is missing (`enterprise`, `setup`, `domain`); the signed value stays as it is. A covered person's token
 that no company sign-in made is refused `unauthorised`, why `sso`, at every door (`ssoGate`, after `sessionGate`): whatever
 asks `device()`, a join request, a device that waits or was just let in, a join link's package and the entry that uses it.
@@ -3109,8 +3110,8 @@ anyone else. A team that removes a domain, or ends, lets go of its lock (the end
 release one (`domain-release`).
 
 Adding a domain and proving one for the first time need Enterprise (its 30 days included). Keeping one proven, and
-removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
-`op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
+removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`
+says what a team has proven now, and `holderOf(env, domain)` which team to ask.
 
 **Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). One team's
 first-link codes take at most half of the day's share for codes, so no team can use up what every team depends on.
@@ -3125,9 +3126,9 @@ first-link codes take at most half of the day's share for codes, so no team can 
 A sign-in, or an admin's test, comes back where the device that started it asked (`back`, `backOk()`), which travels sealed
 in the state: `https://vdex.crowmade.app/index.html#team=sso.<word>` for the web and Android;
 `http://127.0.0.1:<port>/?sso=<word>&n=<n>` for the desktop app, which opens the sign-in in the person's own web browser and
-listens on that port (1024 or over, sent with `start`); `vdex://signin?sso=<word>` for the iPhone app, whose sign-in window it
-ends. The word is the hand-back's ticket, `x.<why>`, or `t` for a test. `n` is the first 22 characters of the SHA-256 (base64url)
-of the state, which the desktop app has from the address it opened: an answer without the right one is not for it.
+listens on that port (1024 or over, sent with `start`); `vdex://signin?sso=<word>&n=<n>` for the iPhone app, whose sign-in
+window it ends. The word is the hand-back's ticket, `x.<why>`, or `t` for a test. `n` is the first 22 characters of the SHA-256 (base64url)
+of the state, which both apps have from the address they opened: an answer without the right one is not for it.
 
 The three open routes are counted by requester apart from the others (`ssoLimit`), as a whole office signs in from one
 address on one morning; what does not check there counts as any open request too (`openLimit`). The part of an address
@@ -3140,7 +3141,7 @@ goes into the signed text as its hash):
 |---|---|---|
 | `draft { provider }` | Enterprise | Starts a draft, whose redirect address the admin gives the provider |
 | `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
-| `test { device, back, at, proof }` (a sign-in's own signature) | Enterprise | Where to go for a sign-in that lets nobody in |
+| `test { device, back, port?, at, proof, email?, again?, live? }` (a sign-in's own signature, over `email`, `did`, `at`, `back`, `kind` and `again`) | Enterprise | Where to go for a sign-in that lets nobody in. `port`: the desktop app's, with `back: 'desktop'`. `again`: `fresh` for a sign-in made now, `other` for another account. It tries the draft, if one is saved; `live: true` tries the settings in use all the same, as the switch's own **Test it** does |
 | `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
 | `off` | company sign-in only is off | The live setup becomes the draft, still tested, unless it had stopped working; links stay |
 | `discard`, `clear`, `unlink { mid }` | nothing; for `clear`, as `off` | Drops the draft; drops everything but the routing number; drops one person's link |
@@ -3176,6 +3177,9 @@ turning on a setup while the switch waits for one. In the desktop app a test wai
 usable, and can be opened again or cancelled. Who the switch is about is worked out on the device, which knows the addresses. Changes go
 in the activity log as `policy` entries (`r` `sso` or `only`); the server's own events there are `{ k: 'sso', w }`.
 `notice()` in `js/org/domains.js` words the `domainNotice` frames, on whatever page the admin is, and is fetched only as one comes.
+When an admin changes the setup or the policy, the other admins' devices get one with `what: 'setup'` or `'policy'`, which
+says nothing: an open card reads the settings again. `recent` in `GET /sso` says whether the server would take the switch
+from this device now, and the card offers it only then.
 
 What a team keeps: `sso` (live) and `ssoNext` (a draft) with the secret sealed, `ssoTest`, `ssoFail`, the provider's keys
 (`jwks:…`), all in `kv`; `sso_ids`, who is linked: the account's id at the provider, scrambled (`subOf`), one for an

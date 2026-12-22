@@ -401,7 +401,7 @@ While `ORG_TOKEN_SECRET_OLD` is set, anyone who holds the old value can still si
 and someone may be using it, use the second way.
 
 *Signing every device out at once* (it has leaked): change `ORG_TOKEN_SECRET` and leave `ORG_TOKEN_SECRET_OLD` unset.
-Each person signs in again with an emailed code. Codes are capped (per internet address, per address, and
+Each person signs in again with an emailed code. Codes are capped (per internet address: 5 a day, and up to 30 as `ORG_EMAILS_PER_DAY` is raised; per address; and
 `ORG_EMAILS_PER_DAY` for the whole service), so a large team behind one office connection could need days. Before
 changing it, raise `ORG_EMAILS_PER_DAY` (and Resend's plan if needed) for the days after, and tell the admins.
 
@@ -457,7 +457,8 @@ Workspace. If an admin asks you:
   and copy its settings in, **Test it**, **Turn it on**. Until it is turned on, nobody but the admin's own test is affected.
 - "Your provider refused the client ID or secret" is nearly always a secret copied wrong, or one that ran out. On Microsoft it
   is the secret's **Value**, which is shown once. They make a new one there and type it in; what is in use stays until then.
-- **Company sign-in only** makes staff at the proven domains use it. The primary admin never has to, so they can always sign in
+- **Company sign-in only** makes staff at the proven domains use it. (With Google that is the one domain chosen there, as
+  Google's accounts at any other are refused: staff at the others keep emailed codes.) The primary admin never has to, so they can always sign in
   with an emailed code and turn it off. That is the way out when a company's sign-in stops working; you cannot turn it off for
   them.
 - While it is on, proving another domain takes in the staff at that domain at once: those signed in with an emailed code are
