@@ -495,6 +495,7 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/auth.mjs` | Codes, tokens, tickets |
 | `cloudflare/org/team.mjs` | The `Team` object |
 | `cloudflare/org/mailbox.mjs` | The `Mailbox` object |
+| `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
 | `cloudflare/org/mail.mjs` | Sending, the shares of the day, the queue; the code and invitation emails (S1) |
@@ -3022,6 +3023,33 @@ admins stay (the server cannot sign a demotion), take a seat as they always do, 
 down to one. A server-held policy that needs Enterprise is never rewritten: policy.mjs works out what applies beside the
 signed value (`effective`), so "company sign-in only" is paused (email codes work again) and the app shows it as "On,
 paused: Enterprise ended"; the session length is every team's and does not change.
+
+**Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
+`proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
+a domain (`GET`/`POST /t/:t/domains`, signed `SIGN.policy` over `{ t, domains: { do, domain }, at }`), at most 10 a team,
+and proves it one of two ways:
+
+- by DNS: a TXT record `_vdex-challenge.<domain>` = `vdex-org=<32 random bytes>`, made for that team and domain, looked
+  up over HTTPS at Cloudflare's resolver and compared exactly. It is looked up again every 7 days; missing, the admin is
+  told, it is looked up daily, and after 14 days the proof lapses. A resolver that does not answer is no failure;
+- by a 6-digit code mailed to admin, administrator, hostmaster, postmaster, webmaster or it at the domain: 15 minutes, 5
+  tries, 3 codes a day to a domain and 10 a day from a team, out of the notices' share of the day's email. Good for a
+  year; the admin is told 30, 7 and 1 days before its end.
+
+A domain is written in lowercase ASCII (`xn--` for others). Public mail services (`PUBLIC_MAIL`), a small list of shared
+endings and crowmade.app are refused. A domain stands for itself alone, never for the names under it.
+
+One team has a domain. Its lock is a `Mailbox` object named `d:` and the domain's scrambled form (`domOf`, under
+`k_addr`), so there is no new kind of object and no migration; it is taken only once a proof is good. A second team is
+answered `domain-held` with the kind of proof, never whose. A DNS proof takes a domain from a team that holds it by a
+code only: that team's admins are told at once (`FRAMES.domainNotice`, an email, the list), and 7 days later the lock
+moves, unless they have proven it by DNS by then. The team that loses it is told, and stops counting it, before the lock
+moves, so it is never two teams' at once. A team that removes a domain, or ends, lets go of its lock (the end waits
+until it has); the owner's page can release one (`domain-release`).
+
+Adding a domain and proving one for the first time need Enterprise (its 30 days included). Keeping one proven, and
+removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
+`op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
 
 ## 13. Pages and permissions (decision 4)
 
