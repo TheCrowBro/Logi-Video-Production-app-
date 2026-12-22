@@ -8,7 +8,7 @@
 //   idp = await S.turnOn(ada, 'okta')          its company sign-in, live (put in place by the test seam). { idp }: one made before
 //   bea = await S.member(ada, 'bea@acme.example')                        somebody in the team, let in by hand
 //   S.start(p, { again, email, back, … })      → the answer of /org/sso/start (at, terms, proof, device: put over the body's)
-//   S.back(p, url)                             opens it as a browser would, up to Vdex → { status, h?, why?, test?, n? (the desktop's), to (Location), page, sent (the callback's address) }
+//   S.back(p, url)                             opens it as a browser would, up to Vdex → { status, h?, why?, test?, n? (the desktop's and the iPhone's), to (Location), page, sent (the callback's address) }
 //   S.finish(p, h, { send, code, at, proof })  → the answer of /org/sso/finish; p keeps the token
 //   S.trip(p, o)                               start, back and finish; with S.link(p, o) also the first link's code → the last answer (h in p.h)
 //   S.code(email, after)                       the newest first-link code sent there, or null
