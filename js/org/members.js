@@ -79,6 +79,8 @@ const SERVER_WORDS = {
   'admins-max': () => `A team can have ${ENTERPRISE.admins} admins at most. Make one of them a member first.`,
   'primary-only': () => 'Only the team’s primary admin can do that.',
   handover: () => 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
+  'domain-held': () => 'Another team has already proven that domain.', // (B6: js/org/domains.js says more)
+  'domain-proof': () => 'That domain is not proven. See Domains on the Team page.',
   'feeds-off': () => 'The team’s admin has turned calendar links off for the whole team.',
   'links-full': () => 'There are as many live client links as there may be. Revoke one first.', // (B5a)
   clock: () => 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',
@@ -341,11 +343,11 @@ export function noticesCard(team, redraw, extra = []) {
   const admin = team.can('admin'), me = team.me, acts = !out(team);
   const seenBtn = n => h('button', { class: 'btn ghost small', type: 'button', onclick: () => { team.seen(n.id); redraw(); } }, 'Done');
   const row = n => {
-    const btns = [];
+    const btns = [];   // (a device of the primary admin's is removed by the primary admin alone, B6: no Remove it for another admin)
     if (!acts) { if (n.kind !== 'join') btns.push(seenBtn(n)); }   // (out of the team: nothing that signs)
     else if (n.kind === 'handover' && admin) btns.push(adminsBtn('Accept', A => A.acceptSheet(team, redraw)), seenBtn(n));   // (B6)
     else if (n.kind === 'join' && admin && n.req) btns.push(h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse'));
-    else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && (admin || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
+    else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && ((admin && (n.mid !== team.primary() || me.mid === team.primary())) || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
     else if (n.kind === 'mail-failed' && n.what === 'invite' && admin && n.mid && (team.member(n.mid) || {}).state === 'invited') btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: () => memberSheet(team, n.mid, redraw) }, 'Open the invitation'), seenBtn(n));
     else if (n.kind !== 'join') btns.push(seenBtn(n));

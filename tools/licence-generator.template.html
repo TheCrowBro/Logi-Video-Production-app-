@@ -100,6 +100,9 @@
   <button id="teamowed" class="ghost">Money to give back</button>
   <div class="row"><div><label for="teamsub">A subscription on the list (sub_…)</label><input id="teamsub" type="text" autocomplete="off" spellcheck="false" placeholder="sub_…"></div>
   <div><button id="teamowedone" class="ghost" title="Takes this subscription off the list. It changes nothing in Stripe">Taken care of</button></div></div>
+  <p class="muted">A company proves its email domain so its people can use company sign-in, and one team has a domain at a time. If a team holds a domain that is not its company's, release it here: that team stops having it at once and its admin is told by email. The right team can then prove it.</p>
+  <div class="row"><div><label for="teamdomain">An email domain</label><input id="teamdomain" type="text" autocomplete="off" spellcheck="false" placeholder="example.com"></div>
+  <div><button id="teamdomainfree" class="ghost">Release the domain</button></div></div>
   <p class="muted">To email every team's admin (docs/organisations.md, "Telling every admin"): only the server knows their addresses, so each team emails its own admin, in fixed words. <b>The service will close</b>: give its last day, at least 60 days ahead; the email says the team works until then, how to keep a copy, and that the unused part of a year paid for is refunded. <b>A security breach</b>: give the day it was found; the email says what the server can and cannot read of a team. Each admin gets each notice once, however often you press. Raise ORG_EMAILS_PER_DAY first: what finds no room today goes tomorrow.</p>
   <div class="row"><div><label for="teamnoticekind">Notice</label><select id="teamnoticekind"><option value="service-notice">The service will close</option><option value="breach">A security breach</option></select></div>
   <div><label for="teamnoticedate">Last day, or the day it was found</label><input id="teamnoticedate" type="date"></div>
@@ -265,6 +268,17 @@ const SITE = 'https://vdex.crowmade.app';
       say({ look: 'Looked up.', 'trial-days': `${many(days, 'day', 'days')} added to the trial.`, 'allow-start': 'This address can start one more team with a free trial.', totals: 'Totals fetched.', owed: 'The list is fetched.', 'owed-done': `${sub} is off the list. Nothing was changed in Stripe.` }[op]);
     } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
   }
+  $('teamdomainfree').onclick = async () => {
+    try {
+      const domain = $('teamdomain').value.trim().toLowerCase().replace(/^@/, '');
+      if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(domain)) throw new Error('Type the domain alone, such as example.com');
+      if (!confirm(`Release ${domain} from the team that has it?`)) return;
+      const note = await Codes.signNote('org-admin', key.privateKey, key.kid, { op: 'domain-release', domain, at: Date.now() });
+      const r = await fetch(SITE + '/org/admin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(note) }), b = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(r.status === 401 ? 'The server did not accept the request. Is this the key built into Vdex, and is this computer\'s clock right to within 10 minutes?' : r.status === 400 ? 'No team can have that domain.' : r.status === 429 ? 'That team is busy. Try again in a minute.' : 'The server answered ' + r.status);
+      $('teamout').textContent = b.held ? `${domain} is released. The team that had it is told by email.` : `No team had ${domain}.`; say('Done.');
+    } catch (e) { say(e.message === 'Failed to fetch' ? 'Could not reach vdex.crowmade.app, or teams are switched off there.' : e.message, true); }
+  };
   // The wind-down: every team marked to end, in batches, each request signed as the others are.
   async function windDown() {
     try {

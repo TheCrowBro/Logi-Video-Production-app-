@@ -1,7 +1,7 @@
 {
   "name": "vdex-buyers",
   "productName": "Vdex Buyers",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "The Vdex publisher's buyer book, for their own computer only",
   "author": "TheCrowBro",

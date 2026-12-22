@@ -13,11 +13,13 @@
 //                while its token could still be good)
 //   th           the hash of the address's trial name, so a team's start can find the trial mark
 // A second kind of Mailbox, named by the trial name's hash, holds only the trial mark { at, tid }; and one named
-// `fingerprint` holds only ORG_SECRET's fingerprint { print } (secrets.mjs sameSecret()).
+// `fingerprint` holds only ORG_SECRET's fingerprint { print } (secrets.mjs sameSecret()). A third kind, named by a
+// company domain's hash, holds only which team has proven that domain { dom } (B6: domainlock.mjs).
 // Nothing is stored for an address nobody did anything with: reads never write.
 import { LIMITS } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, verify as verifySig } from '../../js/org/keys.js';
 import { now, dayOf, DAY, limit, reply, no, same, randomId } from './secrets.mjs';
+import { domainLockOps, domHeld, domBusy } from './domainlock.mjs';
 
 const MIN = 60e3;
 const codeHash = async (salt, ah, code) => b64u.enc(await sha256(utf8(salt + '|' + ah + '|' + code)));
@@ -223,8 +225,9 @@ export class Mailbox {
   async tidyLater(t) { if ((await this.state.storage.getAlarm()) === null) await this.state.storage.setAlarm(Date.now() + 2 * DAY); }
   async alarm() {
     const m = this.load(), t = now(); if (!m) return;
-    const busy = (m.code && t < m.code.exp + DAY) || (Array.isArray(m.sent) && m.sent.some(x => t - x < DAY)) || (m.floor && t - m.floor < (LIMITS.tokenDays + 1) * DAY);
-    if (!this.holds(m, t) && !m.trial && !busy) { this.m = undefined; await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
-    if (busy || (!m.in && !m.trial && (this.live(m, t) || this.open(m, t).length))) await this.state.storage.setAlarm(Date.now() + 2 * DAY);
+    const busy = (m.code && t < m.code.exp + DAY) || (Array.isArray(m.sent) && m.sent.some(x => t - x < DAY)) || (m.floor && t - m.floor < (LIMITS.tokenDays + 1) * DAY) || domBusy(m, t);
+    if (!this.holds(m, t) && !m.trial && !domHeld(m) && !busy) { this.m = undefined; await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
+    if (busy || (m.dom && m.dom.next) || (!m.in && !m.trial && (this.live(m, t) || this.open(m, t).length))) await this.state.storage.setAlarm(Date.now() + 2 * DAY);
   }
 }
+Object.assign(Mailbox.prototype, domainLockOps); // (B6, B1: one team a company domain)

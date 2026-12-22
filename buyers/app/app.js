@@ -11,6 +11,8 @@
     for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) e.append(c instanceof Node ? c : document.createTextNode(String(c)));
     return e;
   };
+  // replaceChildren() writes a null or false as the text "null" / "false": parts that are left out go through here.
+  const fill = (el, ...kids) => el.replaceChildren(...kids.flat().filter(c => c !== null && c !== undefined && c !== false));
   const say = (t, bad = false) => { $('status').textContent = t; $('status').className = bad ? 'bad' : ''; };
   const IDLE = 30 * 60e3;
   const KEYS = () => (state && state.keys) || VDEX_KEYS; // the keys built into Vdex (a test's own only when the main process is in a test)
@@ -196,7 +198,8 @@
           say(`Deleted: ${n} record${n === 1 ? '' : 's'} removed from the book and from ${copies} backup cop${copies === 1 ? 'y' : 'ies'}; ${server}. Their order stays in Stripe. Delete any CSV exports you made before today.`, !a.ok);
           return '';
         }), 'danger')); })());
-    box.replaceChildren(h('h2', {}, r.name || r.email || r.description || 'Record'), dl,
+    // Left-out parts (no code; no price to name, which was the stray "null" under the note) go through fill().
+    fill(box, h('h2', {}, r.name || r.email || r.description || 'Record'), dl,
       r.code ? h('textarea', { class: 'code', rows: 4, readOnly: true, value: r.code, 'aria-label': 'Licence code' }) : null,
       actions, label, note, edits, forget,
       h('h2', {}, 'History'), h('ul', { class: 'history' }, ...[...(r.history || [])].reverse().map(x => h('li', {}, `${new Date(x.at).toLocaleString()}: ${x.what}`)),
@@ -253,7 +256,12 @@
       if (andEmail) { try { put('Emailed ✓ ' + (await emailCode(r))); } catch (e) { put('Not emailed: ' + e.message); } }
       await changed();
       for (const id of ['m-name', 'm-email', 'm-expires', 'm-note']) $(id).value = '';
-      say('Licence made for ' + (lic.name || lic.email || lic.ref) + '.');
+      // Back to the whole list, with the new licence chosen and shown; what was done goes in the status bar.
+      $('q').value = ''; $('f-source').value = ''; selected = r.id;
+      show('book');
+      const row = document.querySelector('#rows tr.sel'); if (row) row.scrollIntoView({ block: 'nearest' });
+      say(`Licence made for ${lic.name || lic.email || lic.ref}: ${steps.join(' · ')}`);
+      out.textContent = '';
     } catch (e) { put(e.message); say(e.message, true); }
   }
   $('m-go').onclick = () => make(true);
@@ -271,7 +279,7 @@
       await changed({ force: true }); // with a copy of the book from just before the import
       const skipped = [...p.report.skipped, ...m.skipped];
       $('r-title').textContent = `${p.name}: ${f.name}`;
-      $('r-lines').replaceChildren(
+      fill($('r-lines'),
         h('li', {}, `${p.report.read} read: ${m.added} new, ${m.updated} changed, ${m.same} already in the book, ${skipped.length} skipped.`),
         p.report.note ? h('li', {}, p.report.note) : null,
         ...skipped.slice(0, 50).map(s => h('li', { class: 'muted' }, `Line ${s.line || '?'} skipped: ${s.why}`)),

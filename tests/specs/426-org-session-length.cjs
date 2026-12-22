@@ -82,6 +82,8 @@ const DAY = 86400e3;
     ok('…and a renewal is refused too (unauthorised, why session)', r.status === 401 && r.body.why === 'session', J(r));
     r = await bea.api('POST', T + '/live-ticket');
     ok('…and no socket ticket is given', r.status === 401 && r.body.why === 'session', J(r));
+    r = await bea.api('GET', '/join?tid=' + ada.tid);
+    ok('…and GET /org/join, which hands a device that is in the log and its wraps, refuses it too (unauthorised, why session)', r.status === 401 && r.body.error === 'unauthorised' && r.body.why === 'session' && !r.body.wraps, J(r));
     await bea.signIn('join');
     pl = await payload(bea.token);
     ok('a new real sign-in: aat is now, and the token ends 7 days on', pl.aat === pl.iat && Math.abs(pl.aat - org.now()) < 60e3 && pl.exp === pl.aat + 7 * DAY, J(pl));
@@ -127,6 +129,26 @@ const DAY = 86400e3;
     const at2 = org.now() + 1; r = await org.fetch('/org/auth/refresh', { method: 'POST', ip: bea.ip, body: { token: oldTok, at: at2, sig: await bea.dev.sign('auth', { token: oldTok, at: at2 }) } });
     const renewed = r.status === 200 ? await payload(r.body.token) : null;
     ok('with 30 days again, its renewal takes its iat as aat: the new token carries aat = that iat and ends 30 days from it', r.status === 200 && renewed.aat === oldP.iat && renewed.exp === oldP.iat + 30 * DAY, J([r.body, renewed]));
+
+    // A socket past its session in a quiet team: closed at its next frame, whatever the frame is, and sent no billing.
+    await ada.signIn('join');
+    r = await ada.api('POST', P, await signed(ada, 7));
+    await bea.signIn('join'); await ada.signIn('join');
+    const qBea = await bea.live(), qAda = await ada.live();
+    await org.skew(18 * DAY + 3600e3);
+    const b0 = qAda.frames.length;
+    qBea.send({ t: 'mark', room: 'g', seq: 1 });
+    const fMark = await qBea.wait('bye', 3000);
+    ok('a mark frame from a socket past its session closes it (bye closed, why session): no read mark is taken', !!fMark && fMark.code === 'closed' && fMark.why === 'session', J([fMark, qBea.frames]));
+    await org.fetch('/_test/bill?team=' + ada.tid, { method: 'POST', body: { frames: true } });
+    const fBill = await qAda.wait('bye', 3000, b0);
+    ok('a billing change sends no `bill` frame to a socket past its session: it is closed instead (why session)', !!fBill && fBill.why === 'session' && !qAda.frames.slice(b0).some(f => f.t === 'bill'), J(qAda.frames.slice(b0)));
+    qBea.close(); qAda.close();
+    await ada.signIn('join'); await org.skew(20 * DAY + 3600e3);
+    r = await ada.api('POST', P, await signed(ada, 1));
+    ok('(the primary admin, two days after her sign-in, sets a day)', r.status === 200 && r.body.session === 1, J(r));
+    r = await org.fetch('/org' + T + '/recovery', { token: ada.token, ip: ada.ip, headers: { 'X-Org-Reads': String(READS) } });
+    ok('the recovery bundle is not given to the primary admin\'s sign-in past the session either (why session)', r.status === 401 && r.body.why === 'session' && !r.body.bundle, J(r));
 
     // The team's own answer for a sign-in (inside the Worker only).
     const policyFor = await org.fetch('/org' + T + '/policyFor', { token: ada.token, ip: ada.ip });

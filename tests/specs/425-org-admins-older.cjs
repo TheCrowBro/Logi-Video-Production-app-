@@ -64,6 +64,25 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
     ok('an older build\'s join request is refused `proto` too (it could not read the log it would be given)', r.status === 426 && r.body.why === 'admins', J(r));
     late.reads = READS; r = await late.join(ada.tid, inv.mid);
     ok('…and taken from a current build', r.status === 200, J(r));
+    // Every road that hands out the log holds to it too: a join request's answer (waiting, and let in), a join link's
+    // package and the recovery bundle.
+    late.reads = proto.LOCK_FEEDS_READS; r = await late.api('GET', '/join?tid=' + ada.tid);
+    ok('an older build that filed its request before: polling it (GET /org/join) is refused `proto`, why admins', r.status === 426 && r.body.why === 'admins', J(r));
+    late.reads = READS; r = await late.api('GET', '/join?tid=' + ada.tid);
+    ok('…a current build is told it waits', r.status === 200 && r.body.state === 'waiting', J(r));
+    old.reads = proto.LOCK_FEEDS_READS; r = await old.api('GET', '/join?tid=' + ada.tid);
+    ok('a device already let in, on an older build, gets no log from GET /org/join either (`proto`)', r.status === 426 && r.body.why === 'admins' && !r.body.log, J(r));
+    old.reads = READS; r = await old.api('GET', '/join?tid=' + ada.tid);
+    ok('…and on a current build, the log as before', r.status === 200 && r.body.state === 'admitted' && Array.isArray(r.body.log), J(r && r.body && r.body.state));
+    const linked = await person('linked.older@example.com', proto.LOCK_FEEDS_READS), linv = await ada.invite('linked.older@example.com', ['bookings'], { link: true }); await linked.signIn('join');
+    r = await linked.api('GET', T + '/pack/' + linv.mid);
+    ok('a join link\'s package (GET pack) is refused to an older build (`proto`)', r.status === 426 && r.body.why === 'admins' && !r.body.log, J(r));
+    linked.reads = READS; r = await linked.api('GET', T + '/pack/' + linv.mid);
+    ok('…and given to a current build', r.status === 200 && !!r.body.pack, J(r && r.body && Object.keys(r.body)));
+    ada.reads = proto.LOCK_FEEDS_READS; r = await ada.api('GET', T + '/recovery');
+    ok('the recovery bundle (GET recovery) is refused to an older build (`proto`)', r.status === 426 && r.body.why === 'admins' && !r.body.bundle, J(r));
+    ada.reads = READS; r = await ada.api('GET', T + '/recovery');
+    ok('…and given to a current build', r.status === 200 && !!r.body.bundle, J(r && r.body && Object.keys(r.body)));
 
     // A team that never promotes is unchanged for older builds.
     await org.trialClear('zed.older@example.com'); const zed = await person('zed.older@example.com'); await zed.signIn('start'); r = await zed.startTeam(); if (r.status !== 201) throw new Error('no second team ' + J(r));

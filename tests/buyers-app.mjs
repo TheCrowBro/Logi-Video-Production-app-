@@ -67,16 +67,22 @@ try {
 
   // A gift licence, made and emailed by the server; a name that is markup stays text.
   const evil = '<img src=x onerror="window.__pwned=1">Ann';
+  await win.fill('#q', 'nobody'); await win.selectOption('#f-source', 'stripe'); // reset after a make
   await win.click('#b-make');
+  const backs = async s => win.locator(`#${s} button.close:visible`).allTextContents();
+  ok('the Make screen has a clear way back to the list, at the top and at the bottom', JSON.stringify(await backs('make')) === JSON.stringify(['← Back to the list', '← Back to the list']) && (await win.locator('#make .back-top button.close').isVisible()), JSON.stringify(await backs('make')));
+  // A make that fails stays on the Make screen with the reason.
+  await win.fill('#m-email', 'not-an-email'); await win.click('#m-only');
+  await win.waitForFunction(() => /does not look right/.test(document.getElementById('m-out').textContent), null, { timeout: 15000 });
+  ok('a make that fails stays on the Make screen and says why', !(await win.isHidden('#make')) && (await win.isHidden('#book')) && /does not look right/.test(await win.textContent('#status')));
   await win.fill('#m-name', evil); await win.fill('#m-email', 'ann@example.com');
   await win.check('input[name=m-kind][value=gift]');
   await win.click('#m-go');
-  await win.waitForFunction(() => /Emailed ✓/.test(document.getElementById('m-out').textContent), null, { timeout: 30000 });
-  const out = await win.textContent('#m-out');
-  ok('Make and email: made, linked for website sign-in, emailed from the licence address', /Made ✓/.test(out) && /Linked for website sign-in ✓/.test(out) && /Emailed ✓ Emailed to ann@example.com from licences@vdex\.crowmade\.app/.test(out) && calls.includes('link') && calls.includes('mail'), out);
-  await win.click('#make button.close');
+  await win.waitForFunction(() => /Licence made for/.test(document.getElementById('status').textContent), null, { timeout: 30000 });
+  const out = await win.textContent('#status');
+  ok('Make and email: made, linked for website sign-in, emailed from the licence address (said in the status bar)', /Made ✓/.test(out) && /Linked for website sign-in ✓/.test(out) && /Emailed ✓ Emailed to ann@example.com from licences@vdex\.crowmade\.app/.test(out) && calls.includes('link') && calls.includes('mail'), out);
+  ok('after a make the app goes back to the whole list: search cleared, Show back to Everyone, the new licence chosen and shown', (await win.isHidden('#make')) && !(await win.isHidden('#book')) && (await win.inputValue('#q')) === '' && (await win.inputValue('#f-source')) === '' && (await win.locator('#rows tr.sel').count()) === 1 && /Gift licence/.test(await win.textContent('#detail')), `${await win.inputValue('#q')}|${await win.inputValue('#f-source')}`);
   ok('a name with markup is shown as text and never runs', (await win.locator('#rows img').count()) === 0 && (await win.textContent('#rows')).includes('<img src=x') && !(await win.evaluate(() => window.__pwned)));
-  await win.click('#rows tr');
   ok('…nor in the record\'s page', (await win.locator('#detail img').count()) === 0 && (await win.textContent('#detail h2')).startsWith('<img'));
   mailOn = false;
   await win.click('#detail button:has-text("Email the code")');
@@ -92,8 +98,10 @@ try {
   await win.click('#b-import');
   await win.waitForSelector('#report:not([hidden])', { timeout: 15000 });
   const rep = await win.textContent('#r-lines');
-  ok('Import a file: the Stripe export is read and the report says what was new and skipped', /9 read: 8 new, 0 changed, 0 already in the book, 1 skipped/.test(rep) && /not a sale/.test(rep) && !(await win.isHidden('#r-match')), rep.slice(0, 160));
-  await win.click('#report button.close');
+  ok('Import a file: the Stripe export is read and the report says what was new and skipped', /9 read: 8 new, 0 changed, 0 already in the book, 1 skipped/.test(rep) && /not a sale/.test(rep) && !(await win.isHidden('#r-match')) && !/null/.test(rep), rep.slice(0, 160));
+  ok('the import report has a clear way back to the list, at the top and at the bottom', (await backs('report')).filter(t => t === '← Back to the list').length === 2);
+  await win.click('#report .back-top button.close');
+  ok('…and the top one goes back to the list', !(await win.isHidden('#book')) && (await win.isHidden('#report')));
   const count = async q => { await win.fill('#q', q); return win.locator('#rows tr').count(); };
   const code = await win.inputValue('#detail textarea.code');
   ok('search by email, ref and a piece of a code finds the one person', (await count('jane@example')) === 1 && (await count('ch_3Bob')) === 1 && (await count(code.split('-').slice(4, 6).join('-'))) === 1, code.slice(0, 20));
@@ -106,7 +114,8 @@ try {
   await win.waitForFunction(() => /Saved/.test(document.getElementById('e-out').textContent), null, { timeout: 15000 });
   const csvName = readdirSync(dir).find(f => /^export-vdex-buyers-\d{4}-\d{2}-\d{2}\.csv$/.test(f)), csv = readFileSync(join(dir, csvName), 'utf8');
   ok('the spreadsheet export has every record, a byte-order mark, and formulas kept as text', csv.startsWith('\uFEFF') && csv.includes(`"'=HYPERLINK(""http://evil.example"",""click"")"`) && csv.split('\r\n').length >= 10);
-  await win.click('#export button.close');
+  ok('the export page has a clear way back to the list, at the top and at the bottom', (await backs('export')).filter(t => t === '← Back to the list').length === 2);
+  await win.click('#export .back-top button.close');
 
   // Nothing outside the app.
   const before = bad.length; // the refusals below are expected; nothing before them is
@@ -189,6 +198,23 @@ try {
   app = await launch(); win = await app.firstWindow({ timeout: 60000 }); watch(win);
   await win.waitForSelector('#unlock:not([hidden])', { timeout: 30000 });
   ok('the next start remembers the folder and asks only for the passphrase', /book/.test(await win.textContent('#u-where')));
+
+  // A free licence from the generator's ledger.csv, with a note: its page shows no stray "null" (no price to name and,
+  // before, replaceChildren() wrote that missing part as the text "null").
+  await win.fill('#u-pass', PASS); await win.click('#u-open');
+  await win.waitForSelector('#book:not([hidden])', { timeout: 30000 });
+  const owner = await codes.openKeyFile(keyFile, PASS);
+  const fields = { name: 'Grace Hopper', email: 'grace@example.com', comp: true, expires: '', seats: 3, issued: '2026-11-02' };
+  const gcode = await codes.signCode(owner.privateKey, owner.kid, fields), gref = (await codes.verifyCode(gcode, { keys: KEYS })).licence.ref;
+  writeFileSync(join(dir, 'ledger.csv'), `issued,ref,type,name,email,expires,seats,note,code\r\n2026-11-02,${gref},free,Grace Hopper,grace@example.com,,3,The inventor,${gcode}\r\n`);
+  writeFileSync(join(dir, 'next-import.txt'), join(dir, 'ledger.csv'));
+  await win.click('#b-import');
+  await win.waitForSelector('#report:not([hidden])', { timeout: 15000 });
+  ok('a ledger.csv with a free licence and a note is imported (and its report has no stray "null" either)', /1 read: 1 new/.test(await win.textContent('#r-lines')) && !/null/.test(await win.textContent('#r-lines')), await win.textContent('#r-lines'));
+  await win.click('#report button.close >> nth=-1');
+  await win.fill('#q', 'grace@example'); await win.click('#rows tr');
+  const panel = await win.evaluate(() => { const d = document.getElementById('detail'); return { text: d.innerText, nodes: [...d.childNodes].filter(n => n.nodeType === 3).map(n => n.textContent), note: d.querySelector('textarea[aria-label=Note]').value }; });
+  ok('its page shows the note and no stray "null" anywhere', panel.note === 'The inventor' && /Free licence/.test(panel.text) && !/null/i.test(panel.text) && panel.nodes.every(t => !t.trim()), JSON.stringify(panel.nodes) + ' ' + (panel.text.match(/.{0,40}null.{0,40}/i) || [''])[0]);
   await app.close();
 } catch (e) {
   failed++; console.log('FAIL test crashed — ' + (e && e.stack || e));

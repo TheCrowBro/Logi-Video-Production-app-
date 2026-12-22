@@ -54,3 +54,12 @@
 /* A long name in a sheet's title wraps instead of pushing its buttons off a small screen. */
 .sheet:has(.org-people) .sheet-head { gap: 8px; }
 .sheet:has(.org-people) .sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }
+/* The team's email domains (js/org/domains.js, B6). */
+.org-domains, .org-dom { overflow-wrap: anywhere; }
+.org-dom { display: grid; gap: 8px; }
+.org-dom h4, .org-dom p, .org-domains p { margin: 0; }
+.org-dom [data-dom-said]:empty, .org-domains [data-dom-said]:empty { display: none; }
+.org-dom-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.org-dom-value .muted { flex: 1 0 100%; }
+.org-dom-text { flex: 1 1 12rem; min-width: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; user-select: all; -webkit-user-select: all; }
+.org-dom summary { min-height: var(--hit); display: list-item; align-content: center; cursor: pointer; }

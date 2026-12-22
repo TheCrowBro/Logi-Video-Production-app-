@@ -20,6 +20,7 @@ import { CacheError } from './idb.js';
 import { guestsEnding } from './log.js';
 import { STORAGE, TEAM_TABS, TAB_PAGE, TIMES, ROOM_GENERAL, roomOfBooking } from './proto.js';
 import { css, maySell } from './where.js';
+import { bookingForm } from './form-merge.js';
 import * as lock from '../lock.js';
 import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
 export { css };
@@ -339,12 +340,14 @@ function hook(what, ...a) {
       root.append(h('div', { class: 'org-booking' }, line, proj, tpl, clk, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       unitOn(root.querySelector('.org-booking'), b);   // (each shoot day's chat: B5b)
       clashOn(root, b);
+      if (team.can('bookings')) import('./frameio-ui.js').then(M => { if (team === T0) (root.querySelector('.bk-group-delivery') || root.querySelector('.org-booking')).append(M.section(T0, b)); }, () => {});   // (its Frame.io links: B6)
       if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
       if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {
       // (the Equipment page, after each draw: who has what, labels and scan, B3a: js/org/gear-ops.js)
       const [root] = a; if (root) import('./gear-ops.js').then(m => m.decorate(root), e => console.warn('org:', e));
     } else if (what === 'booking-save') { unitSave(a[0]); return planSave(...a); }   // (its shoot days lined up first: B5b)   // the booking editor's Save (B3, idea 14; B4b: availability first): → true while a sheet asks first
+    else if (what === 'booking-form') return bookingForm(team, ...a);   // the booking editor's answer goes on top of the booking as it is by then (js/org/form-merge.js)
     else if (what === 'gear-log') { upkeep(m => m.logSheet(team, a[0])); return true; }   // the equipment's log (B3, idea 15: js/org/upkeep.js)
     else if (what === 'gear-card' || what === 'gear-page' || what === 'gear-line') {      // …its card, the page's notice, a booking's gear list
       const el = h(what === 'gear-line' ? 'span' : 'div', { class: 'org-upkeep-slot' }), T = team;

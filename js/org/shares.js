@@ -34,7 +34,7 @@ export const ROLES_SHARED = ['freelancer', 'guest'];
 // stakeholders' or hired people's contact details, not its checks or board.
 // Never the booking's client link (clientId, clientLinkedAs) or its stakeholder rows: a freelancer or guest sees no client
 // contact, and their device holds no client data, only the client's name as the booking has it (Contacts 1.8.0).
-export const SHARE_FIELDS = ['id', 'title', 'client', 'type', 'status', 'date', 'endDate', 'start', 'end', 'editDays', 'address', 'breakMinutes', 'breakNote', 'notes', 'shots', 'deliverables', 'callSheet'];
+export const SHARE_FIELDS = ['id', 'title', 'client', 'type', 'status', 'date', 'endDate', 'start', 'end', 'editDays', 'address', 'breakMinutes', 'breakNote', 'notes', 'shots', 'deliverables', 'callSheet', 'frameio']; // (frameio: its Frame.io links, B6)
 
 // What one booking becomes for them: its own fields, the crew on it by name and role with their call times, the venue's
 // name and address, the gear by name, and the team's name.
@@ -311,6 +311,9 @@ export async function pull(x) {
       // (a share put by an admin's device on an older Vdex says nothing of days: the days this device had stay, as the
       // server keeps their rows, B5b; a newer Vdex always says, [] for none)
       if (content && !Object.prototype.hasOwnProperty.call(content, 'days') && had && had.content && Array.isArray(had.content.days)) content.days = had.content.days;
+      // (nor of Frame.io links, B6: the ones held stay. A newer Vdex says a list once the booking has had one, [] when it
+      // was emptied, so a share that says nothing is of a booking that never had links, or an older Vdex's)
+      if (content && !Object.prototype.hasOwnProperty.call(content, 'frameio') && had && had.content && Array.isArray(had.content.frameio)) content.frameio = had.content.frameio;
       if (content) { x.shared.set(it.id, { at: it.at, content }); moved = true; }
     }
     x.sharedC = r.c;

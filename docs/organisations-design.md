@@ -495,6 +495,7 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/auth.mjs` | Codes, tokens, tickets |
 | `cloudflare/org/team.mjs` | The `Team` object |
 | `cloudflare/org/mailbox.mjs` | The `Mailbox` object |
+| `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
 | `cloudflare/org/mail.mjs` | Sending, the shares of the day, the queue; the code and invitation emails (S1) |
@@ -959,7 +960,7 @@ worker from before the split does nothing harmful: no organisation code runs on 
 | Recovery secret, 20 random bytes | The admin's device | The admin, on paper. Never stored (decision 18) | Opening the bundle |
 | Link key pair, link secret | The admin's device, for one invitation | In the join link's fragment | §6.7 |
 | Cache key | `lock.orgKey()` | memory, while unlocked | Sealing `logi-team` |
-| Server keys | the Worker | the Worker | From `ORG_SECRET`, which never changes: `k_addr`, `k_mail`. From `ORG_TOKEN_SECRET`, which can be changed: `k_token`, `k_ticket` (during a change, also from `ORG_TOKEN_SECRET_OLD`, for verification only). HKDF with a label each; none leaves the server |
+| Server keys | the Worker | the Worker | From `ORG_SECRET`, which never changes: `k_addr`, `k_mail`, `k_sso` (company sign-in: the seal on a sign-in's state and on a client secret). From `ORG_TOKEN_SECRET`, which can be changed: `k_token`, `k_ticket` (during a change, also from `ORG_TOKEN_SECRET_OLD`, for verification only). HKDF with a label each; none leaves the server |
 
 ### 6.3 Keys at rest and the PIN
 
@@ -3023,6 +3024,35 @@ down to one. A server-held policy that needs Enterprise is never rewritten: poli
 signed value (`effective`), so "company sign-in only" is paused (email codes work again) and the app shows it as "On,
 paused: Enterprise ended"; the session length is every team's and does not change.
 
+**Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
+`proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
+a domain (`GET`/`POST /t/:t/domains`, signed `SIGN.policy` over `{ t, domains: { do, domain }, at }`), at most 10 a team,
+and proves it one of two ways:
+
+- by DNS: a TXT record `_vdex-challenge.<domain>` = `vdex-org=<32 random bytes>`, made for that team and domain, looked
+  up over HTTPS at Cloudflare's resolver and compared exactly. It is looked up again every 7 days; missing, the admin is
+  told, it is looked up daily, and after 14 days the proof lapses. A resolver that does not answer is no failure;
+- by a 6-digit code mailed to admin, administrator, hostmaster, postmaster, webmaster or it at the domain: 15 minutes, 5
+  tries, 3 codes a day to a domain and 10 a day from a team, out of the notices' share of the day's email. Good for a
+  year; the admin is told 30, 7 and 1 days before its end.
+
+A domain is written in lowercase ASCII (`xn--` for others). Public mail services (`PUBLIC_MAIL`), a small list of shared
+endings and crowmade.app are refused. A domain stands for itself alone, never for the names under it.
+
+One team has a domain. Its lock is a `Mailbox` object named `d:` and the domain's scrambled form (`domOf`, under
+`k_addr`), so there is no new kind of object and no migration; it is taken only once a proof is good. A second team is
+answered `domain-held` with the kind of proof, never whose. A DNS proof takes a domain from a team that holds it by a
+code only: that team's admins are told at once (`FRAMES.domainNotice`, an email, the list), and 7 days later the lock
+moves, unless they have proven it by DNS by then. The team that loses it is told, and stops counting it, before the lock
+moves, so it is never two teams' at once. If the holder lets go during those 7 days, the waiting team
+is told and looks its record up again at once; until it has the domain, or leaves its place, no emailed code proves it for
+anyone else. A team that removes a domain, or ends, lets go of its lock (the end waits until it has); the owner's page can
+release one (`domain-release`).
+
+Adding a domain and proving one for the first time need Enterprise (its 30 days included). Keeping one proven, and
+removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
+`op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
+
 ## 13. Pages and permissions (decision 4)
 
 ### 13.1 What the admin sets
@@ -4645,6 +4675,40 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   grew by about 400 bytes (the two hooks; spec 133's lock.js budget says so); the shell's part is in `shell.js`, the rest
   loads with `import()`. Cost: §16.3, "What B5d adds".
 
+### 15.22 B6: Frame.io links on a booking (Enterprise)
+
+A booking keeps links to its reviews on Frame.io (specs 460 to 462). They are only links to tap: neither the app nor the
+server fetches one (no preview, no icon), and Vdex sends Frame.io nothing.
+
+- **The data.** `frameio` on the booking: at most 10 rows of `{ id, label, url }` (`js/org/frameio.js` `FRAMEIO`: a label
+  of 80 characters, an address of 2,000). It is in the booking's core record under the Bookings key, never in its money
+  part, so the server cannot see it. Rows have ids, so two devices' changes merge row by row (§8.6). Two lists that
+  together pass ten make a record the shape refuses: that edit goes to Not saved on the device that made it.
+- **What counts as an address** (`ok()`, one check for the record's shape, the sheet and every place that draws a link):
+  `https:` only, the host `f.io`, `frame.io` or a name under `frame.io` as the browser reads it, no user name, password or
+  port, no space or backslash. It is kept as given; the sheet only takes spaces off its ends and puts `https://` before an
+  address with no scheme.
+- **On screen** (`js/org/frameio-ui.js` + `frameio.css`, fetched by `import()`): in the Delivery part of the booking's
+  page, each an `<a>` with `target="_blank"` and `rel="noopener noreferrer"`, by its label or "Frame.io review". Whoever may
+  change the booking (the admins, members with Bookings, while the team takes changes) gets **Add / Change Frame.io links**
+  while the team is on Enterprise, its 30 days' grace included (§12.11). After it the links open and cannot be changed, and
+  the page says why; on a team without Enterprise a booking with none shows nothing. The app alone holds this, since the
+  server cannot see the field: a changed copy of the app could write links all the same, into the team's own data.
+- **Where they go.** Into a freelancer's or guest's share of the booking (`SHARE_FIELDS`, §13.7; on their Shared with you
+  card, checked again before they are drawn). Not into calendar feeds, client links, Share with crew or templates, each of
+  which picks its fields by name.
+- **A form or a sheet open meanwhile.** The booking's own form is filled once, as it opens, and writes every field, those it
+  does not show too. In a team its Save therefore puts what was changed in it on top of the booking as it is then
+  (`js/org/form-merge.js`, §8.6), so links, deliverables or anything else changed elsewhere meanwhile stand. The links'
+  sheet does the same with its rows. Where both sides changed the same box or link, the one saved here stands and the
+  other is noted under Changes that met.
+- **Older Vdex.** An older build lets the field through and keeps it, also when it saves the booking from its own form
+  while it is offline and the links change elsewhere (spec 462), and shows nothing. No `*_READS` level rises. Two limits
+  while such a build is in use. Its form, open online as a change of the links arrives, saves the links as they were when
+  the form opened (as it does every field the form does not show). And an admin's device on it puts shares without the
+  links: a freelancer's or guest's device keeps the ones it holds, but one that starts anew shows none until an updated
+  admin's device next starts and puts the share again.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -6008,6 +6072,8 @@ signIn.verify(email, code, purpose, me?: Device) → { ...session, role, invitat
 session() → { token, exp, ah, mid, tid, aat?, days? } | null   signOut()   // aat, days: the last real sign-in and the team's session length (B6)
 sessionEnd(session) → ms | null                       renewWindow(session) → ms   // B6: when Vdex asks to sign in again; how long before a token's end it is renewed
 signedOutWhy() → '' | 'session'                       // B6: why the server last ended this device's sign-in, if it said
+followDays(days, tid?) → boolean                      // B6: the team's session length as GET policy says it now, kept with
+                                                      // this sign-in (its end, notice and renewal window follow it at once)
 held(name, fn) → { done: Promise, cancel() }          // §11.6: kept in meta.held; retried on `online`, a timer, next start
 held.names() → [ name ]                               // what is held, so whoever asked can give fn again at a start
 online() → boolean                                    on('online' | 'offline' | 'signed-out', fn) → off()

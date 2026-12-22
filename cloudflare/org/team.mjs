@@ -34,6 +34,7 @@ import { LOCK_READS, LOCK_FEEDS_READS, lockOf, lockRule, lockAt, lockFeedsStop }
 import { ADMINS_READS } from '../../js/org/proto.js'; // up to three admins (B6, A2)
 import { lockwordOps, lockwordForget } from './lockword.mjs'; // a freelancer's or guest's word on their lock (B5d)
 import { policyOps, aatOf } from './policy.mjs'; // the team's server-held policy: the session length (B6, A3)
+import { domainOps, DOMAIN_MAILS, domainNoticeMail } from './domains.mjs'; // the company domains the team proved (B6, B1)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -239,12 +240,16 @@ export class Team {
   billingFor(me) { return hooks.deviceBilling(this.face(), { admin: !!me.admin, store: me.kind === 'play' || me.kind === 'ios' }); }
   // A `bill` frame to every socket, each with its own device's view of billing (made once for each kind of view).
   billFrames() {
-    const made = new Map();
+    const made = new Map(), late = [], over = [], days = this.sessionDays();
     this.each((ws, a) => {
+      if (this.pastEnd(a)) { late.push(ws); return; } // (as broadcast(): a guest past their end, B2, and a sign-in past the session length, B6 A3, are sent nothing and closed)
+      if (this.pastSession(a, days)) { over.push(ws); return; }
       const me = { admin: !!a.admin, kind: a.kind || this.kindOf(a) }, key = (me.admin ? 'a:' : 'm:') + me.kind;
       if (!made.has(key)) made.set(key, { t: FRAMES.bill, billing: this.billingFor(me) });
       this.frame(ws, made.get(key));
     });
+    for (const ws of late) this.closeLate(ws);
+    for (const ws of over) this.closeSession(ws);
   }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
@@ -322,6 +327,7 @@ export class Team {
     if (!isObj(f) || f.t !== FRAMES.mark || typeof f.room !== 'string' || !scopeOfRoom(f.room) || !isInt(f.seq) || f.seq < 0 || !a) { try { ws.close(1008, 'bad-frame'); } catch { /* gone */ } return; }
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
     if (this.pastEnd(a)) { this.closeLate(ws); return; } // a guest whose end has passed (B2)
+    if (this.pastSession(a)) { this.closeSession(ws); return; } // a sign-in past the team's session length (B6, A3)
     if (!this.indexed) this.indexes();
     try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });
@@ -744,6 +750,7 @@ export class Team {
       else if (r.kind === 'device') mail = deviceMail(data);
       else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
       else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
+      else if (DOMAIN_MAILS.includes(r.kind)) mail = domainNoticeMail(r.kind, data); // (B6, B1)
       else if (hooks.mail) mail = await hooks.mail(this.face(), r.kind, data);
       // An invitation's place in the day's emails was taken when it was queued. A notice takes its own now, from the
       // notices' share: with none left today, the new-device notice is dropped and any other waits for tomorrow.
@@ -799,8 +806,19 @@ export class Team {
   op_joinState(b, x) {
     if (!this.exists()) refuse('not-invited');
     const st = this.log(); if (!st || st.ended) refuse('not-invited');
+    this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log, whether it waits or is in)
     const mid = memberOf(st, x.did);
-    if (mid) { const page = this.entries(Math.max(0, Number(b.from) || 0)); return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps }; }
+    // Admitted: the log and its wraps only past the checks a team route makes (device(): its own address, a guest's end,
+    // the team's session length, the device lock rule; what it reads, above), so a sign-in the team has cut off fetches
+    // nothing here either. (Its level is noted at its first request to the team, as before: devs.rd.)
+    if (mid) {
+      const m = st.members[mid];
+      if (m.ah !== x.ah) refuse('unauthorised');
+      if (m.until && m.until <= now()) refuse('expired', { why: 'guest' });
+      this.sessionGate(x); this.lockGate(x.reads);
+      const page = this.entries(Math.max(0, Number(b.from) || 0));
+      return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps };
+    }
     const row = this.one('SELECT mid FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
     if (!row) refuse('not-invited');
     return { state: st.admit === 'strict' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
@@ -842,6 +860,7 @@ export class Team {
   // GET /t/:t/recovery: the bundle, its wraps and the log, for a sign-in with the admin's address; 5 a day for a team.
   op_recovery(b, x, p) {
     const st = this.alive(); if (st.ended || st.members[st.admin].ah !== x.ah) refuse('forbidden');
+    this.adminsGate(x.reads); this.sessionGate(x); // (B6: a Vdex that could not read the log, or a sign-in past the team's session length)
     const from = Math.max(0, Number(p.from) || 0), d = this.daily();
     if (!from) { if (d.rec >= LIMITS.recoveryTriesDay) refuse('busy', { retry: untilTomorrow() }); d.rec++; this.put('daily', d); }
     const page = this.entries(from);
@@ -851,6 +870,7 @@ export class Team {
   op_pack(b, x, p) {
     const st = this.alive(), m = st.ended ? null : st.members[p.mid];
     if (!m || m.ah !== x.ah) refuse('forbidden');
+    this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log)
     if (m.state !== 'invited' || !m.link || m.link.used) refuse('not-found');
     if (now() > m.exp) refuse('expired');
     const pack = this.kv('pack:' + p.mid); if (!pack) refuse('not-found');
@@ -1308,6 +1328,7 @@ export class Team {
     clinkForget(this); // every client link (B5a: clinks.mjs; their files went with the prefix)
     lockwordForget(this); // every freelancer's and guest's word on their lock (B5d: lockword.mjs)
     this.unitForget(); // its shoot days' shares (B5b: unit.mjs)
+    if (!(await this.domainForget())) { await this.wake(Date.now() + 1e3); return false; } // its domains, let go for another team (B6, B1: domains.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
@@ -1439,6 +1460,7 @@ export class Team {
     due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
     due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
     due(await Promise.resolve().then(() => this.actTick(t)).catch(() => t + HOUR)); // the activity log's keeping (activity.mjs, B2 idea 9)
+    due(await this.domainTick(t, stopped).catch(() => t + HOUR)); // the team's domains looked at again (domains.mjs, B6 B1)
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
     else { due(await hooks.onAlarm(this.face(), t, { paused })); if (unsoldAt) this.put('unsoldAt', null); }
@@ -1460,3 +1482,4 @@ Object.assign(Team.prototype, feedOps); // (B4c: feeds.mjs)
 Object.assign(Team.prototype, clinkOps); // (B5a: clinks.mjs)
 Object.assign(Team.prototype, lockwordOps); // (B5d: lockword.mjs)
 Object.assign(Team.prototype, policyOps); // (B6, A3: policy.mjs, the session length)
+Object.assign(Team.prototype, domainOps); // (B6, B1: domains.mjs, the team's email domains)

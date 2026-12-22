@@ -66,11 +66,15 @@ export const bookings = {
   },
 };
 
-function editBooking(b, go, vals = b) {
+function editBooking(b, go, vals = b, notes = []) {
   const isNew = !b.id;
+  // (a team's booking can change elsewhere while its form is open: js/org/form-merge.js puts the answer on top of it as it is then)
+  const f = isNew ? null : window.logiHook?.('booking-form', b, vals, notes);
+  if (f) ({ was: b, vals } = f);
   const o = {
     title: isNew ? 'New booking' : 'Edit booking',
     values: vals,
+    onOpen: f?.open,
     fields: [
       { key: 'title', label: 'Project', required: true, placeholder: 'e.g. Brand film for…' },
       { key: 'client', label: 'Client' },
@@ -97,7 +101,8 @@ function editBooking(b, go, vals = b) {
     validate: v => (v.endDate && v.date && v.endDate < v.date ? { key: 'endDate', message: 'The end date is before the start date' } : null),
     // (a team's shell may ask first: B3, idea 14)
     onSave: function save(v, ok, apply) {
-      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1, apply), () => editBooking(b, go, v))) return;
+      if (f) b = f.take(v);
+      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1, apply), () => editBooking(b, go, v, f?.notes))) return;
       apply?.();
       const item = { ...v, id: v.id || uid() };
       if (item.breakMinutes === '' || item.breakMinutes == null) delete item.breakMinutes;
@@ -121,6 +126,7 @@ function editBooking(b, go, vals = b) {
       if (spaceShown()) for (const k of ['crew', 'gear', 'kits']) for (const id of (b[k] || []).filter(x => !byId(k, x))) if (!(item[k] || []).includes(id)) { item[k] = [...(item[k] || []), id]; if (k === 'gear' && b.gearQty && b.gearQty[id]) item.gearQty = { ...item.gearQty, [id]: b.gearQty[id] }; }
       item.gearQty = Object.fromEntries(Object.entries(item.gearQty || {}).filter(([id]) => (item.gear || []).includes(id)));
       upsert('bookings', item);
+      f?.saved();
       if (isNew) { const t = templateById(item.type); if (t) { const n = applyTemplateExtras(item.id, t); if (n) toast(`Template applied: ${n} item${n === 1 ? '' : 's'} added`); } }
       go({ view: 'booking', id: item.id, day: item.date });
     },
