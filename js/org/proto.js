@@ -77,6 +77,10 @@ export const ROUTES = freeze({
   handover: '/t/:t/handover',           // GET   admins: the primary admin's signed step-down waiting for the heir (B6); POST primary admin: { entry } | { entry: null }
   policy: '/t/:t/policy',               // GET   the team's server-held policy, as an admin's device signed it (B6: the session length); POST admin, signed: sets it
   domains: '/t/:t/domains',             // admins, Enterprise: GET the team's email domains and how each is proven; POST { do: 'add' | 'remove', domain, at, sig } signed, { do: 'check' | 'mail' | 'code', domain … } (B6: company sign-in)
+  ssoStart: '/sso/start',               // POST  public: { email, device, back, terms, again?, at, proof } → { sso: true, url, host } | { sso: false } (B6, company sign-in: sso.mjs)
+  ssoCallback: '/sso/callback/:cfg',    // GET   where the company's provider sends the person back; `cfg` names the setup → a page of Vdex, or a plain page
+  ssoFinish: '/sso/finish',             // POST  public: { h, did, at, proof, send?, code? }: the hand-back, by the device that started it → as authVerify
+  sso: '/t/:t/sso',                     // admins: GET the company sign-in's setup (never its secret); POST { do, …, at, sig }: changes it (ssosetup.mjs)
   lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
@@ -356,7 +360,7 @@ export const sendDefaults = main => {
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n', lockword: 'vdex-org lockword v1\n', policy: 'vdex-org policy v1\n' }); // (lockword: a freelancer's or guest's word on their lock, signed inside its sealed box, B5d; appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n', lockword: 'vdex-org lockword v1\n', policy: 'vdex-org policy v1\n', sso: 'vdex-org sso v1\n', ssoFinish: 'vdex-org sso-finish v1\n', scimLift: 'vdex-org scim-lift v1\n' }); // (sso, ssoFinish: a device starting a company sign-in, and taking its hand-back, B6; scimLift: an admin letting back in someone the staff list locked out, B6; lockword: a freelancer's or guest's word on their lock, signed inside its sealed box, B5d; appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -373,10 +377,12 @@ export const FRAMES = freeze({
   sync: 'sync',     // { c }           something changed: pull
   msg: 'msg',       // { room, seq, id, ver, mid, e, f, at, ct }
   read: 'read',     // { room, seq }   another of this member's devices read up to here
-  join: 'join',     // { req }         a device asks to be let in
+  join: 'join',     // { req, strict? } a device asks to be let in (strict: only an admin may, whatever `admit` says)
   bill: 'bill',     // { billing }
   handover: 'handover', // { mid }     the primary admin stepped down and asks this member to take over (B6)
-  domainNotice: 'domainNotice', // { domain, what }  to admins: something about a domain the team proved (B6: lapsing, or another team's proof)
+  domainNotice: 'domainNotice', // { domain, what }  to admins: something about a domain the team proved (B6: lapsing, or another team's proof; `sso-failing`, `sso-relink`: its company sign-in)
+  scimWaiting: 'scimWaiting', // {}   to admins: the staff list from the company's provider changed: read it again (B6, Part C)
+  scimGone: 'scimGone', // { mid }     to admins: the company's provider says this member has left (B6, Part C)
   bye: 'bye',       // { code }        closed for a reason of ERR (removed, ended, closed, replaced…)
   // device → server
   mark: 'mark',     // { room, seq }
@@ -523,6 +529,11 @@ export const ERR = freeze({
   handover: 409, // B6: a step-down is waiting for the new primary admin's recovery words: nothing else is taken until then
   'domain-held': 409, // B6: another team has proven that domain (`how`: its proof's kind, never which team)
   'domain-proof': 409, // B6: that domain cannot be proven, or is not yet (`why`)
+  'strict-needed': 409, // B6: company sign-in and the staff list need each new device approved by an admin (the team's `admit` is `auto`)
+  'sso-strict': 409, // B6: …and while either is on, `admit` cannot go back to `auto`
+  'sso-relink': 409, // B6: another company account is linked to that address, or that account to another address: an admin unlinks it first
+  'sso-link': 409, // B6: this company sign-in cannot be used for that (`why`: off, primary)
+  'sso-only': 403, // B6: that address signs in with its company here (with `why`: company sign-in only cannot be turned on, or its setup turned off)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
@@ -589,7 +600,10 @@ export const ENTERPRISE = freeze({ kind: 'ent', price: 200, every: 'month', admi
 export const isEnt = kind => kind === ENTERPRISE.kind;
 // B6, Part C: a company's identity provider (Okta, Entra) keeping the team's list of people (SCIM 2.0,
 // cloudflare/org/scim-proto.mjs), on Enterprise: its requests a minute, counted by the team, and the people it may list.
-export const SCIM = freeze({ perMin: 600, users: 5000 });
+// `leaveMin`: how many more changes a minute are taken past `perMin` (a removal is never late for the list's sake);
+// `bodyBytes`: the longest request; `list`: a page of the staff list; `badMin`: wrong tokens a minute from one requester;
+// `quietHours`: how long without a word before the admins are told; `providers`: what an admin may say it is.
+export const SCIM = freeze({ perMin: 600, leaveMin: 120, users: 5000, bodyBytes: 64 * 1024, list: 200, badMin: 30, quietHours: 24, providers: ['okta', 'entra', 'other'] });
 // The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
 export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);
 
@@ -653,10 +667,16 @@ export const ADMINS_READS = 10;
 // `claim`, `claimMax`: the company's own session length in its sign-in (Part B).
 export const SESSION = freeze({ days: [1, 7, 30], dflt: 30, claim: 'vdex_session_days', claimMax: 30 });
 // B6, Part B, company sign-in (OpenID Connect; cloudflare/org/oidc.mjs): the kinds of provider a team may set up; how long
-// a sign-in may take from start to the provider's answer (minutes), the one-time hand-back to the device lasts (seconds),
-// and a first link's email code is good for (minutes); and how far a provider's clock may be from the server's (seconds).
-export const SSO = freeze({ providers: ['okta', 'entra', 'google', 'oidc', 'auth0'], flowMin: 10, handbackSec: 60, skewSec: 300, linkMin: 15 });
+// a sign-in may take from start to the provider's answer (minutes), the hand-back to the device that started it lasts
+// (seconds: the person types their PIN first), and a first link's email code is good for (minutes); how far a provider's
+// clock may be from the server's (seconds); how long a device remembers a sign-in on its way (`goingMin`); and how lately
+// an admin must have signed in with the company, or tested its setup, to allow company sign-in only (`recentMin`, minutes).
+export const SSO = freeze({ providers: ['okta', 'entra', 'google', 'oidc', 'auth0'], flowMin: 10, handbackSec: 300, skewSec: 300, linkMin: 15, goingMin: 15, recentMin: 60 });
 export const sessionDays = v => (SESSION.days.includes(v) ? v : SESSION.dflt);
+// The session length a company sent with a sign-in (whole days, 1 to SESSION.claimMax), or null; and how long before a
+// session of `d` days ends the person is told.
+export const claimDays = v => (Number.isSafeInteger(v) && v >= 1 && v <= SESSION.claimMax ? v : null);
+export const noticeMs = d => (d === 1 ? 2 : 24) * HOUR;
 // A company's email domains (B6: company sign-in). A team on Enterprise proves each by a DNS record or by a code mailed to
 // one of `mailBoxes` at it; one team has a domain. A DNS proof is looked at again every `recheckDays` and lapses after
 // `lapseDays` without it; a mailed one is good for `mailYears`. A DNS proof takes a domain from a team that holds it by a

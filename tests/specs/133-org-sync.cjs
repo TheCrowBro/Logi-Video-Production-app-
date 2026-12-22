@@ -1418,6 +1418,16 @@ async function waysGroup(browser, org) {
   const a2After = await a2.page.evaluate(async ([did, head]) => { await O.wait(async () => { await O.pullNow(); return O.team.head().n >= head; }, 10000); const n = O.team.notices().find(x => x.kind === 'join' && x.did === did); const kept = (await O.team._.db.get('meta', 'notices')).find(x => x.id === 'join:' + did); return { seen: n && n.seen, kept: kept && kept.seen, waits: O.team._.waiting.has(did) }; }, [a2Had.did, r.head]);
   ok('a join request let in by another admin device is marked seen here once the log shows it (in the cache too), and no longer waits here (X3a, 5)', a2Had.got && a2Had.waits && a2After.seen === true && a2After.kept === true && a2After.waits === false, [a2Had, a2After]);
   await b3.ctx.close();
+  // A request made with a company sign-in is an admin's to answer, though the team lets devices in by itself (B6): the
+  // server marks it, and the admin's open Vdex shows it in place of letting it in. (A device of the same address, driven from here.)
+  {
+    const co = await org.person('bea.i@example.com'); await co.signIn('join');
+    const was = (await org.fetch('/_test/token', { method: 'POST', body: { token: co.token } })).body.payload; co.token = (await org.fetch('/_test/token', { method: 'POST', body: { payload: { ...was, via: 'sso', tid, jti: 'company' } } })).body.token;
+    const asked = await co.join(tid, s3.mid);
+    const saw = await a.page.evaluate(async did => { const it = x => x.kind === 'join' && x.did === did && !x.seen; await O.wait(async () => { await O.pullNow(); return O.team.notices().some(it); }, 8000); return { admit: O.team.state.admit, shown: O.team.notices().some(it), waits: O.team._.waiting.has(did), let: !!O.team.state.seen[did] }; }, co.did);
+    ok('a request made with a company sign-in is shown to the admin and let in by no device, in a team that lets devices in by itself', asked.status === 200 && asked.body.state === 'strict' && saw.admit === 'auto' && saw.shown && saw.waits && !saw.let, [asked, saw]);
+    await a.page.evaluate(async did => { await O.team.admin.refuse(did); }, co.did);
+  }
 
   // --- an invitation that runs out: any member's device signs lapse, and a link's keys are changed (SEC-07) ---
   r = await a.page.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'eve.i@example.com', pages: ['gear'], link: true }); await O.settle(); return { mid: inv.mid, e: O.team.state.scopes.gear.e }; });

@@ -15,11 +15,13 @@
 // A second kind of Mailbox, named by the trial name's hash, holds only the trial mark { at, tid }; and one named
 // `fingerprint` holds only ORG_SECRET's fingerprint { print } (secrets.mjs sameSecret()). A third kind, named by a
 // company domain's hash, holds only which team has proven that domain { dom } (B6: domainlock.mjs).
+// A fourth, named by a team's routing number, holds only which team that is { route } (B6: rid.mjs).
 // Nothing is stored for an address nobody did anything with: reads never write.
 import { LIMITS } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, verify as verifySig } from '../../js/org/keys.js';
 import { now, dayOf, DAY, limit, reply, no, same, randomId } from './secrets.mjs';
 import { domainLockOps, domHeld, domBusy } from './domainlock.mjs';
+import { ridBoxOps } from './rid.mjs';
 
 const MIN = 60e3;
 const codeHash = async (salt, ah, code) => b64u.enc(await sha256(utf8(salt + '|' + ah + '|' + code)));
@@ -117,12 +119,27 @@ export class Mailbox {
     m = m || {};
     if (b.th) m.th = b.th;
     if (b.purpose === 'join') delete m.noInvites;
+    this.session(m, b, t); m.invitations = this.open(m, t);
+    this.save(m);
+    return reply({ ok: true, iat: Math.max(t, (m.floor || 0)), in: m.in || null, invitations: m.invitations });
+  }
+  // A device is signed in: its public signing key, so that it can renew its token. The newest 20 are kept.
+  session(m, b, t) {
     const sess = m.sess || {}; sess[b.did] = { sign: b.sign, kind: b.kind, at: t, last: 0 };
     for (const d of Object.keys(sess)) if (t - sess[d].at > LIMITS.tokenDays * DAY) delete sess[d];
     for (const d of Object.keys(sess).sort((x, y) => sess[x].at - sess[y].at).slice(0, -20)) delete sess[d];
-    m.sess = sess; m.invitations = this.open(m, t);
-    this.save(m);
-    return reply({ ok: true, iat: Math.max(t, (m.floor || 0)), in: m.in || null, invitations: m.invitations });
+    m.sess = sess;
+  }
+  // A sign-in with the person's company (B6: sso.mjs), which the team `tid` has checked: { did, sign, kind, tid }. It is
+  // less than a code typed: it says nothing about the address outside that team. So an address in another team is refused
+  // with nothing written; only this team's invitations are answered; and the code, "Don't invite this address again" and
+  // the trial name stay as they are.
+  async op_ssoIn(b, t) {
+    if (typeof b.tid !== 'string' || !b.tid || typeof b.did !== 'string' || typeof b.sign !== 'string') return no('bad-request');
+    const m = this.load() || {}; if (m.in && m.in.tid !== b.tid) return no('other-team');
+    this.session(m, b, t); this.save(m);
+    await this.tidyLater(t);
+    return reply({ ok: true, iat: Math.max(t, (m.floor || 0)), in: m.in || null, invitations: this.open(m, t).filter(i => i.tid === b.tid) });
   }
   // A code typed for something other than signing in (deleting a team).
   async op_code(b, t) {
@@ -226,8 +243,9 @@ export class Mailbox {
   async alarm() {
     const m = this.load(), t = now(); if (!m) return;
     const busy = (m.code && t < m.code.exp + DAY) || (Array.isArray(m.sent) && m.sent.some(x => t - x < DAY)) || (m.floor && t - m.floor < (LIMITS.tokenDays + 1) * DAY) || domBusy(m, t);
-    if (!this.holds(m, t) && !m.trial && !domHeld(m) && !busy) { this.m = undefined; await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
+    if (!this.holds(m, t) && !m.trial && !m.route && !domHeld(m) && !busy) { this.m = undefined; await this.state.storage.deleteAlarm(); await this.state.storage.deleteAll(); return; }
     if (busy || (m.dom && m.dom.next) || (!m.in && !m.trial && (this.live(m, t) || this.open(m, t).length))) await this.state.storage.setAlarm(Date.now() + 2 * DAY);
   }
 }
 Object.assign(Mailbox.prototype, domainLockOps); // (B6, B1: one team a company domain)
+Object.assign(Mailbox.prototype, ridBoxOps); // (B6: a team's routing number)

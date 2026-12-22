@@ -32,7 +32,7 @@ export const WHY = Object.freeze([
   // the provider did not answer, or not with what it should
   'unreachable',
   // what came back to the redirect address
-  'state', 'expired', 'mix-up', 'used', 'denied', 'provider-error', 'code', 'exchange',
+  'state', 'expired', 'mix-up', 'used', 'denied', 'provider-error', 'code', 'exchange', 'client-refused',
   // the id_token
   'token', 'alg', 'kid', 'signature', 'iss', 'aud', 'azp', 'exp', 'iat', 'nonce', 'sub', 'auth-time-missing', 'auth-time-old', 'auth-time-future', 'other-company', 'guest',
   // the address in it, or in userinfo
@@ -114,15 +114,16 @@ const BODY_MAX = 512 * 1024;
 const real = (url, init) => fetch(url, init);
 // One request: a redirect is not followed (it would leave the address that was checked), the answer is read up to
 // BODY_MAX, and it must all be here within `ssoMs`.
-async function ask(url, init, fetcher) {
+// `refusals`: the body of a 400 is read as well (an OAuth error's `error`).
+async function ask(url, init, fetcher, { refusals = false } = {}) {
   try {
     const res = await fetcher(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(limit('ssoMs', 5000)) });
-    if (res.status !== 200) { try { await res.body?.cancel(); } catch { /* gone */ } return { status: res.status, body: null, headers: res.headers }; }
+    if (res.status !== 200 && !(refusals && res.status === 400)) { try { await res.body?.cancel(); } catch { /* gone */ } return { status: res.status, body: null, headers: res.headers }; }
     const parts = []; let size = 0; const reader = res.body.getReader();
     for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > BODY_MAX) { await reader.cancel().catch(() => {}); return { status: 0, body: null }; } parts.push(value); }
     const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
     let body = null; try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(all)); } catch { /* not JSON */ }
-    return { status: 200, body: isObj(body) ? body : null, headers: res.headers };
+    return { status: res.status, body: isObj(body) ? body : null, headers: res.headers };
   } catch { return { status: 0, body: null }; }
 }
 
@@ -149,23 +150,28 @@ export async function discover(setup, { fetcher = real } = {}) {
 }
 
 /* ------------------------------------------------------ start ------------------------------------------------------ */
+const PROMPTS = ['login', 'select_account'];
 export const BACKS = Object.freeze(['web', 'android', 'desktop', 'ios']);
 const FLOW = ['id', 'cfg', 'iss', 'nonce', 'verifier', 'did', 'sign', 'dh', 'kind', 'back', 'port', 'max', 'at', 'exp'];
 // The address to open, and nothing kept: the sign-in travels sealed in `state` (its device, setup, nonce, PKCE verifier
 // and end), under a seal that names the team's routing id, which stands before it in the clear. `maxAge`: the longest
 // ago, in seconds, the person may have signed in at their company; always given by a team with a session length.
-// Google is not told it: it does not sign a person in again when asked (see checkClaims).
-export async function startFlow(env, { rid, setup, meta, device, back, port = null, email = '', maxAge = null }) {
+// Google is not told it: it does not sign a person in again when asked (see checkClaims). `oldest`: the longest ago the
+// answer may say they did, when that is more than what is asked for (some providers do not heed the question); as
+// `maxAge` when left out. `prompt`: 'login' (sign in again, whatever their session there says) or 'select_account' (the
+// provider's list of accounts; the address typed is then not sent, which Microsoft does not take beside it).
+export async function startFlow(env, { rid, setup, meta, device, back, port = null, email = '', maxAge = null, oldest = null, prompt = '' }) {
   if (!HEX32.test(rid) || !HEX32.test(setup.cfg) || !isObj(device) || !plain(device.did, 100) || !plain(device.sign, 200) || !plain(device.dh, 200) || !DEVICE_KINDS.includes(device.kind)) no('setup');
-  if (!BACKS.includes(back) || (back === 'desktop') !== (port !== null) || (port !== null && !(Number.isSafeInteger(port) && port >= 1024 && port <= 65535)) || (maxAge !== null && !(Number.isSafeInteger(maxAge) && maxAge >= 0))) no('setup');
+  if (!BACKS.includes(back) || (back === 'desktop') !== (port !== null) || (port !== null && !(Number.isSafeInteger(port) && port >= 1024 && port <= 65535)) || [maxAge, oldest].some(v => v !== null && !(Number.isSafeInteger(v) && v >= 0))) no('setup');
   const at = now(), exp = at + SSO.flowMin * 60e3, nonce = b64u.enc(random(32)), verifier = b64u.enc(random(32)), id = b64u.enc(random(16));
-  const flow = { id, cfg: setup.cfg, iss: setup.issuer, nonce, verifier, did: device.did, sign: device.sign, dh: device.dh, kind: device.kind, back, port, max: maxAge, at, exp };
+  const flow = { id, cfg: setup.cfg, iss: setup.issuer, nonce, verifier, did: device.did, sign: device.sign, dh: device.dh, kind: device.kind, back, port, max: oldest === null ? maxAge : oldest, at, exp };
   const state = rid + '.' + (await sealSso(env, 'state|' + rid, JSON.stringify(flow)));
   const u = new URL(meta.authorize), q = (k, v) => u.searchParams.set(k, v);
   q('response_type', 'code'); q('client_id', setup.clientId); q('redirect_uri', redirectUri(setup.cfg)); q('scope', 'openid email profile');
   q('state', state); q('nonce', nonce); q('code_challenge', b64u.enc(await sha256(utf8(verifier)))); q('code_challenge_method', 'S256');
   if (maxAge !== null && setup.provider !== 'google') q('max_age', String(maxAge));
-  if (email) q('login_hint', email);
+  if (PROMPTS.includes(prompt)) q('prompt', prompt);
+  if (email && prompt !== 'select_account') q('login_hint', email);
   if (setup.provider === 'google') q('hd', setup.hd);
   if (setup.provider === 'auth0') { q('organization', setup.org); if (setup.connection) q('connection', setup.connection); }
   return { url: u.href, state, exp };
@@ -206,9 +212,12 @@ export async function exchange({ setup, meta, secret, code, verifier, fetcher = 
   const form = new URLSearchParams({ grant_type: 'authorization_code', code, redirect_uri: redirectUri(setup.cfg), code_verifier: verifier }), headers = { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' };
   if (meta.auth === 'basic') { const enc = v => new URLSearchParams({ v }).toString().slice(2); headers.Authorization = 'Basic ' + btoa(enc(setup.clientId) + ':' + enc(secret)); } // (RFC 6749 §2.3.1: each form-encoded first)
   else { form.set('client_id', setup.clientId); form.set('client_secret', secret); }
-  const r = await ask(meta.token, { method: 'POST', headers, body: form.toString() }, fetcher);
+  const r = await ask(meta.token, { method: 'POST', headers, body: form.toString() }, fetcher, { refusals: true });
   if (r.status === 0 || r.status >= 500) no('unreachable');
-  if (!r.body || !text(r.body.id_token, 64 * 1024)) no('exchange');
+  // The provider does not take Vdex's own secret (it ran out, or was changed): said apart, as an admin can put it right.
+  // Everything else about a code is `exchange`, so a stranger's made-up one never says this (RFC 6749 §5.2).
+  if (r.status === 401 || (r.status === 400 && r.body && r.body.error === 'invalid_client')) no('client-refused');
+  if (r.status !== 200 || !r.body || !text(r.body.id_token, 64 * 1024)) no('exchange');
   return { idToken: r.body.id_token, access: plain(r.body.access_token, 16 * 1024) ? r.body.access_token : null };
 }
 // What userinfo says of the address of the person the id_token is about: { email, email_verified }, and nothing else of
@@ -293,7 +302,7 @@ function addressOf(v) {
   return HOST.test(domain) ? { email, domain } : null;
 }
 export const sessionClaim = v => { const n = typeof v === 'string' && /^[1-9][0-9]?$/.test(v) ? Number(v) : v; return Number.isSafeInteger(n) && n >= 1 && n <= SESSION.claimMax ? n : null; }; // (a SAML attribute, and some directories' fields, come as text)
-// Every rule on the claims, each on its own refusal. `maxAge` (s): what start asked for, or null; `startedAt` (ms);
+// Every rule on the claims, each on its own refusal. `maxAge` (s): the oldest sign-in start allowed, or null; `startedAt` (ms);
 // `info(sub)`: asks userinfo, only once everything else is right and only if the address or its proof is missing.
 export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProvenDomain, info = async () => null }) {
   const p = setup.provider, t = now(), sec = t / 1000, skew = SSO.skewSec, num = v => typeof v === 'number' && Number.isFinite(v) && v > 0;
