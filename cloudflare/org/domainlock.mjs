@@ -76,5 +76,5 @@ export const domainLockOps = {
 
 export const domBox = async (env, domain, op, body = {}) => call(env, 'MAILBOX', 'd:' + (await domOf(env, domain)), op, body);
 // For the Worker (company sign-in): the team that holds a domain, and by which proof; null when none does. The team
-// itself then says whether the proof stands (domains.mjs op_domainFor).
+// itself then says whether the proof stands (sso.mjs op_ssoStart).
 export async function holderOf(env, domain) { const r = await domBox(env, domain, 'domainGet'); return r.status === 200 && r.body.tid ? { tid: r.body.tid, how: r.body.how } : null; }

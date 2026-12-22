@@ -71,7 +71,8 @@ const SAYS = { okta: ['issuer', 'clientId', 'auth'], oidc: ['issuer', 'clientId'
 const no = why => refuse('bad-request', { why });
 
 export const ssoSetupOps = {
-  // GET  /t/:t/sso, an admin's device → { ent, strict, domains, google, live, next, test, fail, links }, never a secret.
+  // GET  /t/:t/sso, an admin's device → { ent, strict, domains, google, live, next, test, fail, links, recent }, never a secret.
+  // `recent`: company sign-in has worked on this device in the last hour, which "company sign-in only" asks for (ssoRecent()).
   // `next.v` says which setup the draft is; `on` brings it back, so what is turned on is what the admin saw and nothing else.
   // POST { do, …, at, sig, act? } (above), signed by the admin's device with the purpose `policy` over
   //      { t, sso: { do, …, secret: its hash }, at }; { do: 'test', device, back, port?, at, proof, email?, again?, live? } is not:
@@ -81,7 +82,7 @@ export const ssoSetupOps = {
   // and clear, while company sign-in only is signed on), and `bad-request` with `why`: one of oidc.mjs WHY, `secret` (it
   // must be typed), `provider`, `test` (not tested, or too long ago, or changed since).
   async op_sso(b, x) {
-    const me = this.count(this.admin(x)); if (b.do === undefined) return this.ssoPub();
+    const me = this.count(this.admin(x)); if (b.do === undefined) return this.ssoPub(me, x);
     this.notEnding();
     if (b.do === 'test') return this.serial(() => this.ssoTry(b, this.admin(x)));
     if (typeof b.do !== 'string' || !own(DO, b.do) || Object.keys(b).some(k => !['do', 'at', 'sig', 'act', ...DO[b.do]].includes(k)) || DO[b.do].some(k => b[k] !== undefined && typeof b[k] !== (k === 'secretEnds' ? 'number' : 'string'))) refuse('bad-request');
@@ -92,7 +93,8 @@ export const ssoSetupOps = {
       await this['sso_' + b.do](b, still);
       if (this.actTake) this.actTake(b.act, null, still.did);
     });
-    return this.ssoPub();
+    this.ssoTell('setup', me.did);
+    return this.ssoPub(me, x);
   },
   // The device's word: its own, for this team and now.
   async ssoSigned(b, me) {
@@ -117,6 +119,11 @@ export const ssoSetupOps = {
   },
   ssoProven(domain) { return this.provenDomains().some(d => d.domain === domain); },
   ssoNames() { return this.provenDomains().map(d => d.domain); },
+  // The proven domains that a setup can sign people in at: all of them, but for Google only the one it names, as an account
+  // of any other is refused (oidc.mjs `other-company`). Its people sign in with the company, and the others with a code.
+  ssoReach(rec = this.ssoLive()) { return this.ssoNames().filter(d => !rec || rec.provider !== 'google' || d === rec.hd); },
+  // The other admins' open Vdex: the policy or the setup is not what their card shows. It says nothing, and only reads again.
+  ssoTell(what, did) { this.broadcast({ t: FRAMES.domainNotice, domain: '', what }, a => a.admin && a.did !== did); },
   ssoDrop(slot) { this.put(slot, null); const t = this.kv('ssoTest'); if (t && t.slot === slot) this.put('ssoTest', null); },
 
   /* --------------------------------------------- what an admin does --------------------------------------------- */
@@ -200,7 +207,7 @@ export const ssoSetupOps = {
     this.put('sso', { ...n, at: b.at, by: me.did, sig: b.sig }); this.put('ssoNext', null); this.put('ssoFail', null);
     if (test) { if (test.slot === 'ssoNext') this.put('ssoTest', { ...test, slot: 'sso' }); else this.put('ssoTest', null); }
     this.sql.exec('DELETE FROM sso_ids WHERE ls != ?', ls); this.sql.exec("DELETE FROM kv WHERE k LIKE 'jwks:%' AND k != ?", keys); // (another provider's, or another app's: everybody links again)
-    await this.ssoMailed('sso-on', { provider: n.provider, domains: this.ssoNames() });
+    await this.ssoMailed('sso-on', { provider: n.provider, domains: this.ssoReach(n) });
   },
   // Off, and ready to be turned on again: it takes the draft's place, still tested; but one that had stopped working is to
   // be tested first, or off and on again would make it look sound.
@@ -209,7 +216,7 @@ export const ssoSetupOps = {
     const { testedAt, testedBy, ...rest } = live, failed = !!this.kv('ssoFail');
     this.ssoDrop('ssoNext'); this.put('ssoNext', { ...rest, ...(failed ? {} : { testedAt, testedBy }), at: b.at, by: me.did, sig: b.sig }); this.put('sso', null); this.put('ssoFail', null);
     const test = this.kv('ssoTest'); if (test) this.put('ssoTest', failed ? null : { ...test, slot: 'ssoNext' });
-    await this.ssoMailed('sso-off', { provider: live.provider, domains: this.ssoNames() });
+    await this.ssoMailed('sso-off', { provider: live.provider, domains: this.ssoReach(live) });
   },
   // Not while "company sign-in only" is signed on (policy.mjs): the admin's device turns that off first.
   ssoStays() { if (this.ssoSwitched()) refuse('sso-only', { why: 'on' }); },
@@ -218,7 +225,7 @@ export const ssoSetupOps = {
   async sso_clear() {
     this.ssoStays(); const live = this.kv('sso'), mails = this.kv('ssoMails'); this.ssoForget(); this.put('ssoMails', mails); // (the day's count of codes stands)
     this.sql.exec('DELETE FROM sso_ids'); this.sql.exec('DELETE FROM ssoback');
-    if (live) await this.ssoMailed('sso-off', { provider: live.provider, domains: this.ssoNames() });
+    if (live) await this.ssoMailed('sso-off', { provider: live.provider, domains: this.ssoReach(live) });
   },
   // The primary admin has the last word of these two by email: one still waiting is replaced, and past the day's few the
   // last one waits for tomorrow, so that turning it on and off over and over takes no other notice's place in the day.
@@ -230,13 +237,13 @@ export const ssoSetupOps = {
   sso_unlink(b, me) { const m = own(me.st.members, b.mid || '') ? me.st.members[b.mid] : null; if (!m) refuse('not-found'); this.ssoUnlink(m.ah); },
 
   // What an admin's device sees.
-  async ssoPub() {
+  async ssoPub(me, x) {
     const st = this.log(), t = this.kv('ssoTest'), f = this.kv('ssoFail'), mids = new Map(Object.keys(st.members).filter(m => st.members[m].state !== 'gone').map(m => [st.members[m].ah, m]));
     const seen = r => (r ? { ...pick(r, ['provider', 'issuer', 'clientId', 'tenant', 'hd', 'auth', 'secretEnds', 'testedAt', 'testedBy', 'at', 'by', 'sig']), redirect: redirectUri(r.cfg), secret: !!r.secret, saved: !!r.meta } : null);
     const links = this.all('SELECT ah, MIN(at) AS at, MAX(seen) AS seen, days FROM sso_ids GROUP BY ah').filter(r => mids.has(r.ah)).map(r => ({ mid: mids.get(r.ah), at: r.at, seen: r.seen, days: r.days }));
     const test = t ? { live: t.slot === 'sso', by: t.did, exp: t.exp, ...pick(t, ['at', 'days', 'why']), ...(t.email ? { email: await openText(this.env, t.email) } : {}) } : null;
     const next = this.kv('ssoNext'), v = next && next.meta ? await setupHash(next) : '';
-    return { ent: !!hooks.isEnterprise(this.face()), strict: st.admit === 'strict', domains: this.ssoNames(), google: !!vdexClient(this.env, 'google'), live: seen(this.kv('sso')), next: next ? { ...seen(next), ...(v ? { v } : {}) } : null, test, fail: f ? { at: f.at, why: f.why } : null, links };
+    return { ent: !!hooks.isEnterprise(this.face()), strict: st.admit === 'strict', domains: this.ssoNames(), google: !!vdexClient(this.env, 'google'), live: seen(this.kv('sso')), next: next ? { ...seen(next), ...(v ? { v } : {}) } : null, test, fail: f ? { at: f.at, why: f.why } : null, links, recent: await this.ssoRecent(me, x, this.sessionDays()) };
   },
 
   /* ----------------------------------------------- for the sign-in ----------------------------------------------- */
@@ -286,7 +293,7 @@ export const ssoSetupOps = {
     const v = await setupHash(rec);
     await this.serial(async () => {
       const live = this.ssoLive(); if (!live || this.kv('going') || (await setupHash(live)) !== v) return;
-      const f = this.kv('ssoFail'), d = this.daily(), names = this.ssoNames();
+      const f = this.kv('ssoFail'), d = this.daily(), names = this.ssoReach(live);
       this.put('ssoFail', { at: f ? f.at : now(), why });
       if (d.ssoFail) return;
       d.ssoFail = true; this.put('daily', d);

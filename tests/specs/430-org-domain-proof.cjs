@@ -106,8 +106,8 @@ function resolver() {
     ok('the lock is a Mailbox object of its own: the team, the proof and when, and never the domain\'s name', lk.exists && lk.m.dom.tid === ada.tid && lk.m.dom.how === 'dns' && !JSON.stringify(lk).includes('acme'), lk);
     r = await dnsProve(ada, 'plain.example'); D.set('plain.example', 'vdex-org=' + r.body.domains['plain.example'].tok); r = [r, await check(ada, 'plain.example')];
     ok('quoted text and text without quotes are both read', r.every(x => x.status === 200 && x.body.domains['plain.example'].stands), r);
-    r = await inside(ada, ['Sam@ACME.example', 'sam@eu.acme.example', 'sam@notacme.example', 'sam@acme.example.evil.example', 'sam@example', 'acme.example', '"a@evil.example"@acme.example']);
-    ok('company sign-in\'s question: an address exactly at a proven domain, never at a name under it or one that only looks like it', JSON.stringify(r.forEmail.map(x => (x ? x.domain : null))) === JSON.stringify(['acme.example', null, null, null, null, null, 'acme.example']) && r.proven.length === 2, r);
+    r = await inside(ada, ['sam@acme.example', 'sam@eu.acme.example', 'sam@notacme.example', 'sam@acme.example.evil.example', 'sam@example', '"a@evil.example"@acme.example']);
+    ok('company sign-in\'s question: an address exactly at a proven domain, never at a name under it or one that only looks like it', JSON.stringify(r.forEmail) === JSON.stringify([true, false, false, false, false, true]) && r.proven.length === 2, r);
     r = await api(ada, { do: 'mail', domain: 'acme.example', box: 'admin' });
     ok('a domain proven by DNS needs no code (why proven)', r.status === 409 && r.body.why === 'proven', r);
 

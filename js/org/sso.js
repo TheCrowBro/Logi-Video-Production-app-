@@ -140,15 +140,19 @@ export function whom(team, domains) {
 const called = m => (m && (m.name || m.email)) || 'a member';
 
 /* ------------------------------------------------ the notices ------------------------------------------------ */
-const last = new WeakMap(); // team → { got, doms } as last read
+const last = new WeakMap(); // team → { got, pol, doms } as last read
 let want = '', mounted = null;
 // show(part): the card is on the page already, or draws itself as the Team page opens and goes there then.
 export function show(part) { want = part; if (mounted) mounted(); else if (window.logiGo) window.logiGo('team'); }
+// The 30 days after Enterprise has ended: until when, or 0. And what follows for the switch and for a setup that fails.
+const graceOf = team => { const b = team.billing || {}; return b.ent !== true && Number(b.entGrace) > Date.now() ? Number(b.entGrace) : 0; };
+const THEN = 'everyone can sign in with an email code again.', REPAIR = 'Its settings can be changed again only with Enterprise. Everyone can sign in with an email code.';
 export function rows(team) {
-  const { got, doms } = last.get(team) || {}, out = [], now = Date.now(); if (!got || !team.can('admin')) return out;
+  const { got, doms, pol } = last.get(team) || {}, out = [], now = Date.now(); if (!got || !team.can('admin')) return out;
   const row = (kind, text, part) => out.push(h('li', { class: 'org-notice', 'data-kind': kind }, h('p', null, text), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'aria-label': 'Open Company sign-in', onclick: () => show(part) }, 'Open'))));
-  if (got.live && got.fail) row('sso-fail', `Company sign-in stopped working at ${clock(got.fail.at)} on ${day(got.fail.at)}: ` + (got.fail.why === 'client-refused' ? 'your provider no longer accepts Vdex’s client secret. Make a new secret there and type it in Company sign-in.' : 'your provider did not answer. Vdex goes on trying as people sign in. If it does not come back, check the address in Company sign-in.'), 'provider');
-  const ends = got.live && got.live.secretEnds; if (ends && ends - now < SOON) row('sso-secret', `The client secret for company sign-in ${ends > now ? 'runs' : 'ran'} out on ${day(ends)}. Make a new one at ${nameOf(got.live.provider)} and type it in Company sign-in.`, 'provider');
+  if (got.live && got.fail) row('sso-fail', `Company sign-in stopped working at ${clock(got.fail.at)} on ${day(got.fail.at)}` + (!got.ent ? `. ${REPAIR}` : ': ' + (got.fail.why === 'client-refused' ? 'your provider no longer accepts Vdex’s client secret. Make a new secret there and type it in Company sign-in.' : 'your provider did not answer. Vdex goes on trying as people sign in. If it does not come back, check the address in Company sign-in.')), 'provider');
+  const grace = graceOf(team); if (grace && pol && (pol.ssoOnly || pol.unsure) && !pol.paused) row('sso-grace', `Enterprise has ended, so Company sign-in only is paused after ${dateOf(grace)}: ${THEN}`, 'try');
+  const ends = got.live && got.live.secretEnds; if (ends && ends - now < SOON) row('sso-secret', `The client secret for company sign-in ${ends > now ? 'runs' : 'ran'} out on ${day(ends)}. ${got.ent ? `Make a new one at ${nameOf(got.live.provider)} and type it in Company sign-in.` : 'The settings can be changed again only with Enterprise.'}`, 'provider');
   for (const r of doms || []) {
     const d = r.domain;
     if (r.taking) row('dom-taking', `Another team has proven ${d} by a DNS record. It becomes theirs on ${day(r.taking.from)} unless you add the DNS record first.`, 'domains');
@@ -181,14 +185,18 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const base = () => got.next || got.live, isOn = () => !!pol && !!(pol.ssoOnly || pol.unsure);
   const saved = r => !!r && r.saved, target = () => (saved(got.next) ? got.next : got.live), chosen = () => typed.p || (base() || {}).provider || '';
   const val = k => { if (typed[k] !== undefined) return typed[k]; const b = base(); if (!b || b.provider !== chosen()) return ''; return k === 'ends' ? (b.secretEnds ? new Date(b.secretEnds).toISOString().slice(0, 10) : '') : b[k] || ''; };
-  const domWords = () => list(got.domains), may = () => got.ent, strict = () => team.state.admit === 'strict';
-  const lately = () => { const t = got.test, l = got.links.find(r => r.mid === team.me.mid), since = Date.now() - SSO.recentMin * MIN; return !!got.live && ((!!t && t.live && t.by === me && !t.why && t.at >= since) || (!!l && l.seen >= since)); };
+  // The proven domains a setup signs people in at: for Google only the one it names (cloudflare/org/ssosetup.mjs ssoReach()).
+  const google = r => !!r && r.provider === 'google', reach = (r = got.live || target()) => (google(r) ? got.domains.filter(d => d === r.hd) : got.domains);
+  // The one it lacks, where others are proven: a Google setup's own.
+  const lacks = () => (google(got.live) && got.domains.length && !reach().length ? got.live.hd : '');
+  const domWords = (r = got.live || target()) => list(reach(r)), may = () => got.ent, strict = () => team.state.admit === 'strict';
+  const lately = () => { const t = got.test, l = got.links.find(r => r.mid === team.me.mid), since = Date.now() - SSO.recentMin * MIN; return !!got.live && got.recent === true && ((!!t && t.live && t.by === me && !t.why && t.at >= since) || (!!l && l.seen >= since)); };
   const tested = () => saved(got.next) && got.next.testedAt > Date.now() - DAY;
   const ofLive = () => target() === got.live, result = () => { const t = got.test; return t && target() && t.live === ofLive() ? t : null; };
   // What the settings are, for "has another admin changed them since this was drawn?"
   const mark = () => [got.live, saved(got.next) ? got.next : null].map(r => (r ? r.at + ' ' + r.by : '')).join('|') + '|' + isOn();
   // The first part that is not done.
-  const stage = () => (!got.domains.length ? 'domains' : !target() || !strict() ? 'provider' : target() === got.next ? 'try' : '');
+  const stage = () => (!reach(target()).length ? 'domains' : !target() || !strict() ? 'provider' : target() === got.next ? 'try' : '');
 
   /* ---- drawing ---- */
   const btn = (label, k, fn, cls = 'ghost', o = {}) => h('button', { type: 'button', id: id(k), class: `btn ${cls}`, 'data-sso-do': k, onclick: fn, ...o }, label);
@@ -198,7 +206,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const put = (k, kids) => redrawKeeping(box[k], () => box[k].replaceChildren(...kids.flat(Infinity).filter(Boolean)));
   const retry = async () => { await load(); if (!got && failed) announce(failed); focusOn(got ? 's-' + (stage() || 'try') : 'load'); };
   // adds(domain): the people "company sign-in only" takes in as that domain is proven (js/org/domains.js says so first).
-  const adds = d => { const c = isOn() && (!pol.paused || pol.paused === 'domain') && got.live && !got.domains.includes(d) ? whom(team, [d]).covered : []; return { n: c.length, me: c.some(m => m.mid === team.me.mid) }; };
+  const adds = d => { const c = isOn() && (!pol.paused || pol.paused === 'domain') && got.live && !got.domains.includes(d) && (!google(got.live) || got.live.hd === d) ? whom(team, [d]).covered : []; return { n: c.length, me: c.some(m => m.mid === team.me.mid) }; };
   const draw = () => {
     if (!on) return;
     const why = out(); if (why) stale = true;
@@ -209,17 +217,17 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     if (state.parentNode !== root) root.replaceChildren(...inner);
     if (!root.isConnected) el.append(root);
     state.textContent = !got.live ? (saved(got.next) ? (tested() ? 'Tested, not on yet' : 'Set up, not tested yet') : 'Not set up')
-      : !got.domains.length ? 'Off: no proven domain' : got.fail ? 'On, but something needs you' : pol && pol.ssoOnly && !pol.paused ? 'On, and the only way in for staff' : `On. People at ${domWords()} can use it.`;
+      : !reach().length ? (lacks() ? `Off: ${lacks()} is not proven` : 'Off: no proven domain') : got.fail ? 'On, but something needs you' : pol && pol.ssoOnly && !pol.paused ? 'On, and the only way in for staff' : `On. People at ${domWords()} can use it.`;
     state.dataset.ssoState = !got.live ? 'off' : 'on';
-    const b = team.billing || {}, grace = b.ent !== true && Number(b.entGrace) > Date.now() ? Number(b.entGrace) : 0;
-    extra.replaceChildren(...[grace ? `Enterprise has ended. Company sign-in carries on, and its settings can be changed until ${dateOf(grace)}.` : !got.ent ? `Enterprise has ended, so these settings cannot be changed.${got.live ? ' Company sign-in still works.' : ''}` : '',
-      got.live && got.fail ? (got.fail.why === 'client-refused' ? 'Your provider no longer accepts Vdex’s client secret. Make a new secret there and type it below.' : 'Your provider did not answer. Check the address below, or try it again.') : ''].filter(Boolean).map(t => h('p', { class: 'small' }, t)));
-    if (!offDom) offDom = D.card(box.domains, team, { changed: g => { doms(g); }, last: d => (isOn() && got.live && got.domains.length === 1 && got.domains[0] === d ? whom(team, got.domains).covered.length : 0), adds });
+    const grace = graceOf(team), broken = !!(got.live && got.fail);
+    extra.replaceChildren(...[grace ? `Enterprise has ended. Company sign-in carries on, and its settings can be changed until ${dateOf(grace)}.${isOn() && !pol.paused ? ' After that, Company sign-in only is paused: ' + THEN : ''}` : !got.ent && broken ? `Enterprise has ended, and company sign-in has stopped working. ${REPAIR}` : !got.ent ? `Enterprise has ended, so these settings cannot be changed.${got.live ? ' Company sign-in still works.' : ''}` : '',
+      broken && got.ent ? (got.fail.why === 'client-refused' ? 'Your provider no longer accepts Vdex’s client secret. Make a new secret there and type it below.' : 'Your provider did not answer. Check the address below, or try it again.') : ''].filter(Boolean).map(t => h('p', { class: 'small' }, t)));
+    if (!offDom) offDom = D.card(box.domains, team, { changed: g => { doms(g); }, last: d => (isOn() && got.live && reach().join() === d ? whom(team, reach()).covered.length : 0), adds });
     const all = ((last.get(team) || {}).doms || []).length, n = got.domains.length;
     note.domains.textContent = !n ? ', prove a domain first' : all > n ? `, ${n} of ${all} proven` : `, ${domWords()} ${n === 1 ? 'is' : 'are'} proven`;
     note.provider.textContent = target() && strict() ? `, ${target().provider === 'oidc' ? '' : nameOf(target().provider) + ', '}done` : ', not done';
-    note.try.textContent = saved(got.next) ? (tested() ? ', it works' : ', not tested') : got.live ? ', on' : '';
-    const w = whom(team, got.domains), linked = w.here.filter(m => got.links.some(l => l.mid === m.mid));
+    note.try.textContent = saved(got.next) ? (tested() ? ', it works' : ', not tested') : got.live && reach().length ? ', on' : '';
+    const w = whom(team, reach()), linked = w.here.filter(m => got.links.some(l => l.mid === m.mid));
     note.people.textContent = got.live || got.links.length ? `, ${linked.length} of ${w.here.length}` : '';
     open.people.hidden = !got.live && !got.links.length;
     put('provider', provider()); put('try', trying()); put('switch', theSwitch()); put('people', people(w, linked)); put('more', more());
@@ -290,21 +298,22 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const trying = () => {
     const w = target(), t = result(), kids = [];
     if (!w) return [h('p', { class: 'small' }, 'Save your provider’s settings first.'), line('try')];
-    kids.push(h('p', { class: 'small' }, w === got.live ? 'Company sign-in is on. You can try it at any time: it signs nobody in or out.' : 'Sign in once yourself. Nobody else can use these settings until this works and you turn them on.'));
+    kids.push(h('p', { class: 'small' }, w === got.live ? (reach().length ? `Company sign-in is on.${may() ? ' You can try it at any time: it signs nobody in or out.' : ''}` : `Company sign-in is off until ${lacks() || 'a domain'} is proven.`) : 'Sign in once yourself. Nobody else can use these settings until this works and you turn them on.'));
     if (trip) return [...kids, h('p', { class: 'small', role: 'status', 'data-sso-trip': '' }, 'Vdex opened ', h('strong', null, trip.host), ' in your web browser. Sign in there, and Vdex carries on by itself.'),
       h('div', { class: 'actions' }, btn('Open the page again', 'trip-open', () => { const t0 = trip; if (Date.now() - t0.began > 8 * MIN) goTest(t0.isLive); else t0.open(); }), btn('Cancel', 'trip-stop', () => { trip.stop(); })), line('try')];
     // (the switch below tries the settings in use, also while new ones wait here: that answer is shown as theirs)
     const other = !t && got.test && got.test.live && got.live ? got.test : null, how = verdict(t), good = how === 'ok', bad = good ? '' : how;
     kids.push(answer(t, how));
     const ready = w === got.next && tested();
-    kids.push(h('div', { class: 'actions' }, ready && may() ? btn('Turn it on', 'on', turnOn, 'primary') : null, may() ? btn(good || bad ? 'Test it again' : 'Test it', 'test', () => goTest(ofLive()), ready || (ofLive() && !bad) ? 'ghost' : 'primary') : null,
-      got.live ? btn('Tell your team', 'tell', () => copy(TELL, 'Text')) : null));
+    kids.push(h('div', { class: 'actions' }, ready && may() ? btn('Turn it on', 'on', turnOn, 'primary') : null, may() ? btn(good || bad ? 'Test it again' : 'Test it', 'test', () => goTest(ofLive()), ready || (ofLive() && !bad && !got.fail) ? 'ghost' : 'primary') : null,
+      got.live && reach().length ? btn('Tell your team', 'tell', () => copy(TELL, 'Text')) : null));
     if (other && verdict(other)) kids.push(h('p', { class: 'small' }, 'The settings in use now:'), answer(other, verdict(other)));
-    if (got.live) kids.push(h('p', { class: 'muted small' }, `Tell your team copies this: “${TELL}”`));
+    if (got.live && reach().length) kids.push(h('p', { class: 'muted small' }, `Tell your team copies this: “${TELL}”`));
     return [...kids, line('try')];
   };
-  // How a test went: 'ok', why it did not, or '' while nothing is known. And that in words.
-  const verdict = t => (!t ? '' : t.at ? t.why || 'ok' : t.by === me && none ? 'none' : '');
+  // How a test went: 'ok', why it did not, or '' while nothing is known (one that worked says nothing of a setup that has
+  // stopped working since). And that in words.
+  const verdict = t => (!t || (t.live && t.at && !t.why && got.fail) ? '' : t.at ? t.why || 'ok' : t.by === me && none ? 'none' : '');
   const answer = (t, how) => (!how ? null : how === 'ok' ? h('div', { class: 'org-sso-result', 'data-sso-result': 'ok' }, h('h3', { id: id('result'), tabindex: '-1' }, 'It works.'),
     h('p', { class: 'small' }, 'Signed in', t.email ? [' as ', h('strong', null, t.email)] : '', ` at ${clock(t.at)}${Date.now() - t.at > DAY / 2 ? ' on ' + day(t.at) : ''}. ${t.email && got.domains.includes(written(t.email)) ? `${written(t.email)} is proven. ` : ''}Your company’s sign-in length: ${t.days ? P.daysWords(t.days) + '.' : 'not sent, or not a whole number from 1 to 30, so the team’s own setting is used.'}`))
     : h('div', { class: 'org-sso-result', 'data-sso-result': how }, h('h3', { id: id('result'), tabindex: '-1' }, 'It did not work, so nothing has changed.'), h('p', { class: 'small' }, how === 'domain' && t.email ? `You signed in as ${t.email}, which is not at a domain your team has proven.` : testWords(how))));
@@ -337,9 +346,9 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
       tell('try', text); toast(text); return g;
     };
     if (!got.live && !held) { run('try', go); return; }
-    const other = got.live && (got.live.issuer !== n.issuer || got.live.clientId !== n.clientId), title = got.live ? 'Use the new settings?' : 'Turn on company sign-in?', c = whom(team, got.domains).covered, F = flow(title);
-    F.step(title, got.live ? h('p', null, `The new settings are used from now on.${held ? '' : ' Nobody is signed out.'}`) : null,
-      held ? h('p', null, 'Company sign-in only applies again as soon as this is on. ', mustNow(c)) : null, other ? h('p', null, 'Everyone does the first sign-in again, with an emailed code.') : null,
+    const other = got.live && (got.live.issuer !== n.issuer || got.live.clientId !== n.clientId), title = got.live ? 'Use the new settings?' : 'Turn on company sign-in?', before = isOn() && !pol.paused ? whom(team, reach()).covered.map(m => m.mid) : [], c = isOn() ? whom(team, reach(n)).covered.filter(m => !before.includes(m.mid)) : [], F = flow(title);
+    F.step(title, got.live ? h('p', null, `The new settings are used from now on.${held || c.length ? '' : ' Nobody is signed out.'}`) : null,
+      held ? h('p', null, 'Company sign-in only applies again as soon as this is on. ', mustNow(c, n)) : c.length ? h('p', null, mustNow(c, n)) : null, other ? h('p', null, 'Everyone does the first sign-in again, with an emailed code.') : null,
       h('div', { class: 'actions' }, act(F, 'Turn it on', async () => { await sure(go); F.close(); focusOn('result'); }), closeBtn(F, 'Not now')));
   };
 
@@ -348,24 +357,24 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const theSwitch = () => {
     if (!pol || (!got.live && !isOn())) return [];
     const ison = isOn(), ready = lately(), pm = team.primary(), who = pm === team.me.mid ? 'You' : called(team.member(pm));
-    const text = pol.unsure ? 'Vdex could not check who set this. Set it again to be sure.' : !ison ? '' : pol.paused === 'domain' ? 'On, paused: no email domain is proven. Everyone can sign in with an email code.'
+    const text = pol.unsure ? 'Vdex could not check who set this. Set it again to be sure.' : !ison ? '' : pol.paused === 'domain' ? `On, paused: ${lacks() ? lacks() + ' is not proven' : 'no email domain is proven'}. Everyone can sign in with an email code.`
       : pol.paused === 'enterprise' ? 'On, paused: Enterprise ended. Everyone can sign in with an email code until the team is on Enterprise again.' : pol.paused === 'setup' ? 'On, paused: company sign-in is not set up. Everyone can sign in with an email code.' : `On. The sign-in settings were last changed by ${setBy()} on ${day(pol.at)}.`;
-    return [h('label', { class: 'check', for: id('only') }, h('input', { type: 'checkbox', id: id('only'), checked: ison, disabled: !ison && (!ready || !may() || !got.domains.length), 'aria-describedby': id('only-hint'), onchange: e => { const to = e.target.checked; e.target.checked = ison; if (to) onlySheet(); else onlyOff(); } }), h('span', null, 'Company sign-in only')),
-      h('p', { class: 'muted small', id: id('only-hint') }, `Staff at your proven domains must use company sign-in. The primary admin (${who}), freelancers, guests and people at other domains keep email codes.`),
+    return [h('label', { class: 'check', for: id('only') }, h('input', { type: 'checkbox', id: id('only'), checked: ison, disabled: !ison && (!ready || !may() || !reach().length), 'aria-describedby': id('only-hint'), onchange: e => { const to = e.target.checked; e.target.checked = ison; if (to) onlySheet(); else onlyOff(); } }), h('span', null, 'Company sign-in only')),
+      h('p', { class: 'muted small', id: id('only-hint') }, `Staff at ${google(got.live) ? got.live.hd : 'your proven domains'} must use company sign-in. The primary admin (${who}), freelancers, guests and people at other domains keep email codes.`),
       text ? h('p', { class: 'small', 'data-sso-only': pol.unsure ? 'unsure' : pol.paused || 'on' }, text) : null,
       pol.unsure ? h('div', { class: 'actions' }, btn('Set it again', 'only-again', () => pinOk('set company sign-in only').then(ok => ok && run('switch', () => only(true))))) : null,
-      !ison && may() && got.domains.length && !ready ? [h('p', { class: 'small', 'data-sso-only': 'untested' }, 'Try company sign-in first (it must have worked in the last hour).'), h('div', { class: 'actions' }, btn('Test it', 'only-test', () => goTest(true)))] : null, line('switch')];
+      !ison && may() && reach().length && !ready ? [h('p', { class: 'small', 'data-sso-only': 'untested' }, 'Try company sign-in first (it must have worked in the last hour).'), h('div', { class: 'actions' }, btn('Test it', 'only-test', () => goTest(true)))] : null, line('switch')];
   };
   // Set: from there on it stands, whatever becomes of reading the settings again. It may sign this very device out, if its
   // person is one of those who have to sign in with the company now.
   const only = async to => { pol = await P.set(team, { ssoOnly: to }); if (!to) tell('switch', 'Everyone can use an email code again.'); else told.switch = null; return read(team).catch(e => { if (to) cut(e); return got; }); };
   const cut = e => { if (e && e.code === 'unauthorised') { const t = 'Company sign-in only is on. Sign in again with your company.'; toast(t); announce(t); } };
-  const mustNow = c => [h('strong', null, plural(c.length, 'person', 'people')), ` at ${domWords()} ${c.length === 1 ? 'signs' : 'sign'} in with your company from now on. ${c.length === 1 ? 'If they signed in with an email code, they' : 'Those who signed in with an email code'} are signed out now. What they have changed on their devices is kept, and goes to the team once they are in.${c.some(m => m.mid === team.me.mid) ? ' You are one of them.' : ''}`];
+  const mustNow = (c, r) => [h('strong', null, plural(c.length, 'person', 'people')), ` at ${domWords(r)} ${c.length === 1 ? 'signs' : 'sign'} in with your company from now on. ${c.length === 1 ? 'If they signed in with an email code, they' : 'Those who signed in with an email code'} are signed out now. What they have changed on their devices is kept, and goes to the team once they are in.${c.some(m => m.mid === team.me.mid) ? ' You are one of them.' : ''}`];
   const onlyOff = async () => { if (await pinOk('turn off company sign-in only')) run('switch', () => only(false)); };
   const onlySheet = () => {
-    const w = whom(team, got.domains), c = w.covered, unused = c.filter(m => !got.links.some(l => l.mid === m.mid)), F = flow('Only company sign-in?'), p = w.primary || {};
+    const w = whom(team, reach()), at = google(got.live) ? got.live.hd : 'a proven domain', c = w.covered, unused = c.filter(m => !got.links.some(l => l.mid === m.mid)), F = flow('Only company sign-in?'), p = w.primary || {};
     const keepers = [w.primary ? `${called(p)} (primary admin)` : '', w.outside.length ? `${w.outside.length} ${w.outside.length === 1 ? 'freelancer or guest' : 'freelancers and guests'}` : '',
-      w.elsewhere.length ? (w.elsewhere.length === 1 ? `${called(w.elsewhere[0])}, whose address is not at a proven domain` : `${called(w.elsewhere[0])} and ${w.elsewhere.length - 1} more, whose addresses are not at a proven domain`) : ''].filter(Boolean).join('; ');
+      w.elsewhere.length ? (w.elsewhere.length === 1 ? `${called(w.elsewhere[0])}, whose address is not at ${at}` : `${called(w.elsewhere[0])} and ${w.elsewhere.length - 1} more, whose addresses are not at ${at}`) : ''].filter(Boolean).join('; ');
     F.step('Only company sign-in?',
       h('p', null, mustNow(c)),
       h('p', null, h('strong', null, 'These keep email codes: '), keepers + '.'),
@@ -453,7 +462,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const doms = g => { last.set(team, { ...last.get(team), doms: g.list }); const now = g.list.filter(r => r.stands).map(r => r.domain); if (got && now.join() !== got.domains.join() && !busy) { load(); return; } draw(); changed(); };
   const learnt = () => {
     const l = [...got.links].sort((a, b) => b.seen - a.seen).find(r => r.days), t = got.test, was = x.company || {}, now = { on: !!got.live, days: (got.live && t && t.live && !t.why && t.days) || (l ? l.days : 0) };
-    last.set(team, { ...last.get(team), got }); x.company = now; if (!!was.on !== now.on || (now.on && (was.days || 0) !== now.days)) settled();
+    last.set(team, { ...last.get(team), got, pol }); x.company = now; if (!!was.on !== now.on || (now.on && (was.days || 0) !== now.days)) settled();
     changed();
   };
   const load = async (inside = false) => {

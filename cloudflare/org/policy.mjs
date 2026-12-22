@@ -28,7 +28,7 @@ const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const DID = /^d_[A-Za-z0-9_-]{22}$/, SIG = /^[A-Za-z0-9_-]{86}$/;
 // What applies (B6, A4): the stored value, signed by an admin, is never rewritten; what needs Enterprise is worked out
 // beside it. "Company sign-in only" (`ssoOnly`) applies only while the team is on Enterprise (its 30 days' grace
-// included), a company sign-in is live and a domain stands: without one of them it is paused, `paused` names the first
+// included), a company sign-in is live and a domain it signs in stands: without one of them it is paused, `paused` names the first
 // that is missing, and email codes work again; when it is back, so is the switch, from the same signed value. The session
 // length is every team's, and is unchanged. `p`: the stored policy, or null.
 export function effective(p, { ent, live, domains } = {}) {
@@ -36,7 +36,7 @@ export function effective(p, { ent, live, domains } = {}) {
   if (p && p.ssoOnly === true) { const paused = !ent ? 'enterprise' : !live ? 'setup' : !domains ? 'domain' : ''; out.ssoOnly = !paused; if (paused) out.paused = paused; }
   return out;
 }
-// Whom "company sign-in only" covers: members and admins at a domain the team has proven, but not the primary admin (who
+// Whom "company sign-in only" covers: members and admins at a domain the live setup signs in (ssosetup.mjs ssoReach()), but not the primary admin (who
 // must be able to put a broken setup right with an emailed code), nor freelancers and guests. It is worked out at every
 // request and kept nowhere, so a lapse, a lost domain or another role holds from the next one. `set`: ssoNow() below;
 // `dom`: the domain of the address that signed in; a token too old to say it counts as covered.
@@ -68,9 +68,9 @@ export const policyOps = {
   // The policy as stored: { session, at, by, sig }, or null (the defaults: SESSION.dflt days).
   policy() { const p = this.kv('policy'); return isObj(p) ? p : null; },
   sessionDays(p = this.policy()) { return sessionDays(p && p.session); },
-  effective(p = this.policy()) { return p && p.ssoOnly === true ? effective(p, { ent: hooks.isEnterprise(this.face()), live: !!this.ssoLive(), domains: this.provenDomains().length > 0 }) : effective(p); }, // (A4)
+  effective(p = this.policy()) { return p && p.ssoOnly === true ? effective(p, { ent: hooks.isEnterprise(this.face()), live: !!this.ssoLive(), domains: this.ssoReach().length > 0 }) : effective(p); }, // (A4)
   // "Company sign-in only" as it holds now: the domains it covers, or null. (A team without it reads its policy and no more.)
-  ssoNow(p = this.policy()) { return this.effective(p).ssoOnly ? new Set(this.provenDomains().map(d => d.domain)) : null; },
+  ssoNow(p = this.policy()) { return this.effective(p).ssoOnly ? new Set(this.ssoReach()) : null; },
   // The length of one sign-in's session: `x` is a token's payload, a socket's ticket or its attachment, which all say how
   // it was made (`via`) and what the company sent (`cd`).
   daysOf(x, days = this.sessionDays()) { return x.via === 'sso' ? ssoDays(x.cd, days) : days; },
@@ -97,7 +97,7 @@ export const policyOps = {
   // none was set; if another has been set since, `conflict`. It is one value, so whoever changes the length says what becomes
   // of the switch: a value without `ssoOnly` while it is on is an older Vdex's, which does not know of it (`proto`, why `policy`).
   // Turning the switch on needs Enterprise (`enterprise`), and `sso-only` says what else is missing: why `setup` (none is
-  // live), `domain` (none stands), or `signin` (company sign-in has not worked on this admin's device in the last hour, or
+  // live), `domain` (none it signs in stands), or `signin` (company sign-in has not worked on this admin's device in the last hour, or
   // would not be taken with the length being set, so that nobody shuts the team in behind one that does
   // not). Turning it off, and the length, need nothing but an admin.
   async op_policy(b, x) {
@@ -123,6 +123,7 @@ export const policyOps = {
       // The sockets it cuts off are closed now, as their next request is refused: past a shorter session, or of people who
       // have to sign in with their company from here on.
       const cut = this.cutter(); this.each((ws, a) => { const why = cut(a); if (why) this.closeSession(ws, why); });
+      this.ssoTell('policy', me.did);
       return this.policyPub();
     });
   },

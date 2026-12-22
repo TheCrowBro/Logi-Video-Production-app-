@@ -130,7 +130,7 @@ export const ssoOps = {
   // signed in is one for the whole team: one person's own would tell a stranger that they are linked.)
   async op_ssoStart(b) {
     const off = { sso: false }; if (!this.ssoTeam()) return off;
-    const rec = this.ssoLive(), rid = this.kv('rid'); if (!rec || !rid || !this.ssoProven(b.domain)) return off;
+    const rec = this.ssoLive(), rid = this.kv('rid'); if (!rec || !rid || !this.ssoReach(rec).includes(b.domain)) return off;
     const { secret, meta, ...setup } = rec, ages = await this.ssoAges(rec); void secret;
     this.state.waitUntil(this.ssoFreshen().catch(() => {}));
     return { sso: true, rid, setup, meta, ...ages };

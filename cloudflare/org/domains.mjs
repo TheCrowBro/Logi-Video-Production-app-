@@ -20,7 +20,7 @@
 // written only if the domain is still there with the same token (domSet()).
 // These are methods of the Team object (team.mjs adds them to its prototype).
 import { DOMAIN, FRAMES, LIMITS, TIMES } from '../../js/org/proto.js';
-import { cleanDomain, domainOf, recordName, recordText } from '../../js/org/domain-name.js';
+import { cleanDomain, recordName, recordText } from '../../js/org/domain-name.js';
 import { b64u, sha256, utf8, verify as verifySig } from '../../js/org/keys.js';
 import { now, DAY, limit, refuse, randomId, same, meter, team as inTeam, PUBLIC_MAIL } from './secrets.mjs';
 import { domBox } from './domainlock.mjs';
@@ -117,11 +117,8 @@ export const domainOps = {
     const r = { ...all[domain], ...patch }; for (const k of Object.keys(r)) if (r[k] === undefined || r[k] === null) delete r[k];
     this.put('domains', { ...all, [domain]: r }); return r;
   },
-  // For company sign-in: the domains that stand now, and whether an address is at one (exactly: never a name under it).
+  // For company sign-in: the domains that stand now.
   provenDomains() { const t = now(), all = this.domains(); return Object.keys(all).filter(d => stands(all[d], t)).map(d => ({ domain: d, how: all[d].how })); },
-  provenFor(email) { const d = domainOf(email), r = d ? this.dom(d) : null; return stands(r, now()) ? { domain: d, how: r.how } : null; },
-  // Inside the Worker only (no route names it): does this team hold `domain` now?
-  op_domainFor(b) { const r = this.log() && !this.log().ended ? this.dom(String(b.domain || '')) : null; return { proven: stands(r, now()), how: r && r.how ? r.how : null }; },
 
   // What an admin's device sees: everything but the code's hash.
   domPub() {
