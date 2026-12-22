@@ -34,7 +34,7 @@ export const ROLES_SHARED = ['freelancer', 'guest'];
 // stakeholders' or hired people's contact details, not its checks or board.
 // Never the booking's client link (clientId, clientLinkedAs) or its stakeholder rows: a freelancer or guest sees no client
 // contact, and their device holds no client data, only the client's name as the booking has it (Contacts 1.8.0).
-export const SHARE_FIELDS = ['id', 'title', 'client', 'type', 'status', 'date', 'endDate', 'start', 'end', 'editDays', 'address', 'breakMinutes', 'breakNote', 'notes', 'shots', 'deliverables', 'callSheet'];
+export const SHARE_FIELDS = ['id', 'title', 'client', 'type', 'status', 'date', 'endDate', 'start', 'end', 'editDays', 'address', 'breakMinutes', 'breakNote', 'notes', 'shots', 'deliverables', 'callSheet', 'frameio']; // (frameio: its Frame.io links, B6)
 
 // What one booking becomes for them: its own fields, the crew on it by name and role with their call times, the venue's
 // name and address, the gear by name, and the team's name.
