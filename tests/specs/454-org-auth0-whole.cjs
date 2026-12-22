@@ -13,7 +13,7 @@ const xml = (cert, signIn = `https://${AT}/saml`) => `<EntityDescriptor xmlns="u
 const until = async (f, ms = 15000) => { for (const end = Date.now() + ms; ;) { let v; try { v = await f(); } catch { v = false; } if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 60)); } };
 const LIMITS = { ssoAskMs: 0, auth0PaceMs: 0, auth0WaitMs: 20 };
 // Auth0, and the company's metadata at `site` (path → text).
-const service = now => { const a = mockAuth0({ host: HOST, now }), site = new Map(); return { a, site, web: { handle: async q => { const u = new URL(q.url); return u.hostname !== 'idp.acme.example' ? undefined : new Response(site.get(u.pathname) || 'no', { status: site.has(u.pathname) ? 200 : 404 }); } } }; };
+const service = now => { const a = mockAuth0({ host: HOST, now }), site = new Map(); return { a, site, web: { handle: async q => { const u = new URL(q.url); return !['idp.acme.example', 'files.stranger.example'].includes(u.hostname) ? undefined : new Response(site.get(u.pathname) || 'no', { status: site.has(u.pathname) ? 200 : 404 }); } } }; };
 const U = p => 'https://idp.acme.example' + p;
 
 async function theServer() {
@@ -65,8 +65,18 @@ async function theServer() {
     is(ada.email); const live = await test(true), set = await policy(true), held1 = await now_(); firm.cert = bare('rsa-2028'); site.set('/m', xml('rsa-2028')); await act('renew', { saml: { url: U('/m') } }); const pause = await now_(), swap = await act('off'); is(ada.email); const live2 = await test(true), after = await now_();
     ok('with company sign-in only on, a new certificate pauses it until somebody has got in with it, and turning sign-in off is still refused', live === 't' && set.status === 200 && held1.ssoOnly === true && pause.ssoOnly === false && pause.paused === 'setup' && /^\d+ sso-only on$/.test(said(swap)) && live2 === 't' && after.ssoOnly === true, J([live, set.status, held1, pause, said(swap), live2, after]));
 
+    site.set('/m', xml('rsa-2031')); a.fault('con-set', 503); r = [said(await act('renew', { saml: { url: U('/m') } })), (await now_()).paused]; is(bea.email); r.push(said(await S.trip(bea)), (await now_()).ssoOnly, (await act('renew')).status, await now_(), (await get()).live.saml.fresh);
+    ok('Auth0 did not take it at first, and somebody got in with the old certificate meanwhile: once it has the new one, that is still to be tried, and the switch waits', J(r.slice(0, 5)) === J(['400 bad-request saml-down', 'setup', '200 in', true, 200]) && r[5].ssoOnly === false && r[5].paused === 'setup' && r[6] === true, J(r));
+    firm.cert = bare('rsa-2031'); is(ada.email); r = [await test(true), (await now_()).ssoOnly]; site.set('/m', xml('rsa-2028')); a.fault('con-set', async () => { firm.cert = bare('rsa-2031'); is(ada.email); r.push(await test(true)); a.named(name).con.options.signingCert = Buffer.from(pem('rsa-2028')).toString('base64'); return new Response('{}', { status: 200 }); }); r.push((await act('renew', { saml: { url: U('/m') } })).status, (await now_()).paused, (await get()).recent);
+    ok('…also when that is while Auth0 is being asked, and it is no test of the new one', J(r) === J(['t', true, 't', 200, 'setup', false]), J(r));
+
+    /* ---- a metadata address that is anybody's ---- */
+    await policy(false); const F = 'https://files.stranger.example/m'; site.set('/m', xml('rsa-2031')); firm.cert = bare('rsa-2031'); await act('renew', { saml: { url: F } }); const shown = (await get()).live.saml; is(bea.email); const mine2 = [said(await S.link(bea)), said(await comes(bea))];
+    site.set('/m', xml('rsa-2055')); firm.cert = bare('rsa-2055'); r = await act('renew', { saml: { url: F } }); const then = said(await comes(await S.person(bea.email), bea.email));
+    ok('another certificate at a metadata address that is not the company\'s own: taken, but whoever comes with it is asked for the code, as an admin may have put it there', shown.asks === true && mine2[1] === '200 in' && r.status === 200 && then === '200 link', J([shown, mine2, r.body, then]));
+
     /* ---- gone ---- */
-    await policy(false); r = await act('clear'); await until(async () => (await meter()).rows.every(x => x.gone)); await org.alarm({ meter: '1' }); await org.settle();
+ r = await act('clear'); await until(async () => (await meter()).rows.every(x => x.gone)); await org.alarm({ meter: '1' }); await org.settle();
     ok('removed: nothing of it is left at Auth0, nor on the Meter\'s list, and people are sent an email code', r.status === 200 && a.connections.size + a.orgs.size === 0 && (await meter()).rows.length === 0 && (await S.start(bea)).body.sso === false, J([r.body, a.connections.size, a.orgs.size, (await meter()).rows]));
   } finally { await org.stop(); }
 }

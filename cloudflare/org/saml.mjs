@@ -14,7 +14,7 @@
 //               together with a new `key`. `key` (16 hex): another for every change of who may sign for the company; the
 //               links belong to it (secrets.mjs linkSet). `since`: when the last change of that kind was
 //   and of the live one:
-//   fresh       true from a new certificate until somebody has got in with it. Meanwhile "company sign-in only" is paused
+//   fresh       true from a new certificate until somebody has got in after Auth0 took it. Meanwhile "company sign-in only" is paused
 //   open        true while Auth0 has not said that it has the change
 //   last        { at, why }: how the last sign-in failed, until one works or its details are changed
 //   was         { saml, until }: the details before the last change, which can be put back until then
@@ -40,6 +40,7 @@ import { now, DAY, limit, untilTomorrow, refuse, linkSet, meter, sealSso } from 
 import { newCfg, fetchDoc, SsoError } from './oidc.mjs';
 import { auth0, newName, shownFor, ensure, update, forgetUser, Auth0Error } from './auth0.mjs';
 import { metaOf, setupHash } from './ssosetup.mjs';
+import { hooks } from './index.mjs';
 
 const MIN = 60e3, HOUR = 3600e3, BACK = SAML.backDays * DAY, KEPT = SAML.draftDays * DAY;
 const no = why => refuse('bad-request', { why });
@@ -47,9 +48,20 @@ const newKey = () => [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.t
 const isSaml = r => !!r && r.provider === 'auth0';
 const DETAILS = ['signIn', 'entity', 'bind', 'cert'];
 const alike = (a, b) => DETAILS.every(k => a[k] === b[k]);
-// Read again from exactly the address it was read from before, for the same provider and sign-in page: whatever certificate
-// is there now, the company itself has published it, so who may sign for the company has not changed hands.
+// Read again from exactly the address it was read from before, for the same provider and sign-in page.
 const published = (was, d) => !!d.url && d.url === was.url && d.entity === was.entity && d.signIn === was.signIn;
+// Whether a metadata address is the company's own: where its sign-in page is, or at a domain the team has proven. Only then
+// has the company itself published whatever certificate is there now. Anywhere else it may be any one admin's.
+const theirs = (d, domains) => { const u = new URL(d.url); return u.host === hostOf(d.signIn) || domains.some(n => u.hostname === n || u.hostname.endsWith('.' + n)); };
+// What was sent leaves open is as it was: the same address read again goes on with the certificate in use while that is
+// there and none is new; and a certificate by itself, for the same sign-in page, says nothing of how the provider is asked
+// nor of its name. `v`: as it was sent.
+function filled(got, was, v) {
+  if (!was) return got;
+  if (got.url && got.url === was.url && v.pick === undefined && got.certs.some(c => c.mark === was.mark) && got.certs.every(c => (was.certs || []).some(k => k.mark === c.mark))) return { ...got, cert: was.cert, ends: was.ends, mark: was.mark };
+  if (!got.url && got.signIn === was.signIn) return { ...got, bind: v.bind === undefined ? was.bind : got.bind, entity: v.entity === undefined ? was.entity : got.entity };
+  return got;
+}
 const without = (o, ...names) => Object.fromEntries(Object.entries(o).filter(([k, v]) => !names.includes(k) && v !== undefined));
 const hostOf = v => { try { return new URL(v).host; } catch { return ''; } };
 // What an admin can put right, and only that, is said of a sign-in that failed.
@@ -73,13 +85,13 @@ export const samlOps = {
   async samlSave(b, x) {
     const a = auth0(this.env) || refuse('not-ready'), seen = this.kv('ssoNext'), name = seen.connection, cfg = await newCfg('auth0', a.clientId);
     this.ssoStill(b, x); this.ssoEnt(); this.ssoMay(); this.ssoRest();
-    const got = await this.samlRead(b.saml, a);
+    const got = filled(await this.samlRead(b.saml, a), seen.saml, b.saml);
     const mine = () => { const n = this.samlThere() ? this.kv('ssoNext') : null; return n && n.connection === name && n.at === b.at ? n : null; };
     const saml = await this.serial(async () => {
       const me = this.ssoStill(b, x), n = this.kv('ssoNext'); this.ssoEnt(); this.ssoMay();
       if (!isSaml(n) || n.connection !== name || n.at !== seen.at) refuse('conflict');
       await this.rid(true);
-      const was = n.saml, still = was && ((alike(was, got) && (!got.url || got.url === was.url)) || published(was, got)); // (one that was live before, and is saved again: its people's links go on)
+      const was = n.saml, still = was && ((alike(was, got) && (!got.url || got.url === was.url)) || this.samlTheirs(was, got)); // (one that was live before, and is saved again: its people's links go on)
       const d = still && !got.url ? was : { ...got, key: still ? was.key : newKey(), since: still && alike(was, got) ? was.since : now() };
       this.put('samlUsed', true); // (before anything is made at Auth0: the team's end asks it)
       this.ssoDrop('ssoNext');
@@ -114,7 +126,7 @@ export const samlOps = {
     if (again && !seen.open) refuse('bad-request');
     if (!again && !(b.saml.url && String(b.saml.url).trim() === seen.saml.url)) this.ssoEnt(); // (without Enterprise: only what the company itself publishes, where it always has)
     this.ssoRest();
-    const got = again ? seen.saml : await this.samlRead(b.saml, a);
+    const got = again ? seen.saml : filled(await this.samlRead(b.saml, a), seen.saml, b.saml);
     if (!again && !published(seen.saml, got)) this.ssoEnt();
     const mine = () => { const r = this.samlThere() ? this.kv('sso') : null; return r && r.connection === name && r.at === b.at ? r : null; };
     const wrote = await this.serial(async () => {
@@ -125,8 +137,9 @@ export const samlOps = {
       if (same) this.put('sso', { ...live, ...said });
       else {
         // The details before it can be put back; but never ones that nobody has got in with, in place of ones that somebody has.
+        // (While Auth0 has not said that it has them, whoever got in may have done so with the ones before.)
         const was = live.was && live.was.until > t && (live.fresh || live.open) ? live.was : { saml: old, until: t + BACK };
-        await this.samlPut({ ...without(live, 'testedAt', 'testedBy', 'last'), saml: { ...got, key: published(old, got) ? old.key : newKey(), since: t }, fresh: true, open: true, was, ...said });
+        await this.samlPut({ ...without(live, 'testedAt', 'testedBy', 'last'), saml: { ...got, key: this.samlTheirs(old, got) ? old.key : newKey(), since: t }, fresh: true, open: true, was, ...said });
         this.samlCalm();
       }
       if (this.actTake) this.actTake(b.act, null, me.did);
@@ -136,7 +149,8 @@ export const samlOps = {
     await this.samlWork(async () => {
       try {
         await this.samlGive(name, wrote.saml, mine);
-        await this.serial(() => { const r = mine(); if (r) this.put('sso', without(r, 'open')); });
+        // From here on it is tried: whoever got in, or tested, while Auth0 was asked may have done so with what it had before.
+        await this.serial(async () => { const r = mine(); if (r) await this.samlPut({ ...without(r, 'open', 'testedAt', 'testedBy'), fresh: true }); });
       } catch (e) {
         const f = this.samlFault(e); if (!mine()) refuse('conflict');
         // Auth0 will not take these, so it has what it had: that is in use again, as it was.
@@ -157,15 +171,17 @@ export const samlOps = {
     const seen = this.kv('sso'); if (!isSaml(seen)) refuse('not-found'); if (!this.ssoLive()) refuse('not-ready');
     const name = seen.connection, was = seen.was, mine = () => { const r = this.samlThere() ? this.kv('sso') : null; return r && r.connection === name && r.at === b.at ? r : null; };
     if (!was || was.until <= now()) no('saml-back');
+    let held = false;
     await this.serial(() => {
       const me = this.ssoStill(b, x), live = this.kv('sso'); if (!isSaml(live) || live.connection !== name || live.at !== seen.at) refuse('conflict');
-      this.put('sso', { ...live, at: b.at, by: me.did, sig: b.sig });
+      held = !!live.open;
+      this.put('sso', { ...live, open: true, at: b.at, by: me.did, sig: b.sig }); // (which of the two Auth0 has is not known until it answers)
       if (this.actTake) this.actTake(b.act, null, me.did);
     });
     await this.samlWork(async () => {
       try { await this.samlGive(name, was.saml, mine); } catch (e) {
-        const f = this.samlFault(e); // whether Auth0 has it is not known, unless it says no
-        if (f.extra && f.extra.why === 'saml-down') await this.serial(() => { const r = mine(); if (r) this.put('sso', { ...r, open: true }); });
+        const f = this.samlFault(e); // (it says no: it has what it had)
+        if (f.extra && f.extra.why === 'saml-refused' && !held) await this.serial(() => { const r = mine(); if (r) this.put('sso', without(r, 'open')); });
         throw f;
       }
       await this.serial(async () => {
@@ -175,15 +191,15 @@ export const samlOps = {
     });
   },
   // What GET shows of a SAML setup beside the rest: { acs, entity, step: 'details'|'open'|'made', signIn?, host?, ends?, mark?,
-  // over?, url?, certs?, fresh?, open?, last?, down?, back?: { ends, until }, keep?, tests: 0|1 }. `slot`: 'sso' | 'ssoNext'.
+  // over?, url?, asks?, certs?, fresh?, open?, last?, down?, back?: { ends, until }, keep?, tests: 0|1 }. `slot`: 'sso' | 'ssoNext'.
   // `acs`, `entity`: null without Vdex's settings for Auth0. `step`: nothing saved yet; saved, and to be saved again before it
-  // can be tested; ready to be tested. `down`: it cannot be used, which is Vdex's to put right.
+  // can be tested; ready to be tested. `asks`: `url` is not the company's own, so what is new there costs everyone a code. `down`: it cannot be used, which is Vdex's to put right.
   samlPub(rec, slot) {
     const a = auth0(this.env), s = rec.saml, t = this.kv('ssoTest'), at = now(), live = slot === 'sso', keep = live ? null : goesAt(rec);
     const fits = !!a && a.clientId === rec.clientId && a.issuer === rec.issuer;
     return {
       ...(a ? shownFor(a, rec.connection) : { acs: null, entity: null }), step: !s ? 'details' : rec.meta && (fits || live) ? 'made' : 'open',
-      ...(s ? { signIn: s.signIn, host: hostOf(s.signIn), ends: s.ends, mark: s.mark, over: s.ends <= at, ...(s.url ? { url: s.url } : {}), certs: s.certs || [] } : {}),
+      ...(s ? { signIn: s.signIn, host: hostOf(s.signIn), ends: s.ends, mark: s.mark, over: s.ends <= at, ...(s.url ? { url: s.url } : {}), ...(s.url && !theirs(s, this.ssoNames()) ? { asks: true } : {}), certs: s.certs || [] } : {}),
       ...(rec.fresh ? { fresh: true } : {}), ...(rec.open ? { open: true } : {}), ...(rec.last ? { last: rec.last } : {}), ...((live ? !fits : !a) ? { down: true } : {}),
       ...(rec.was && rec.was.until > at ? { back: { ends: rec.was.saml.ends, until: rec.was.until } } : {}), ...(keep ? { keep } : {}),
       tests: !live && !rec.testedAt && t && t.slot === slot && t.first ? 1 : 0,
@@ -203,6 +219,8 @@ export const samlOps = {
       return { signIn: m.signIn, entity: m.entity, bind: m.bind, cert: c.cert, ends: c.ends, mark: c.mark, certs: m.certs.map(kept), url: d.url };
     } catch (e) { if (e instanceof SamlError || e instanceof SsoError) no(e.why); throw e; }
   },
+  // Whether these details are the company's own word, so that whoever may sign for it has not changed hands.
+  samlTheirs(was, d) { return published(was, d) && theirs(d, this.ssoNames()); },
   samlThere() { return this.exists() && !this.kv('going'); },
   // One operation of the Meter, about this team's → its answer, or null.
   async samlAsk(op, b = {}) { const r = await meter(this.env, op, { tid: this.tid, ...b }).catch(() => null); return r && r.status === 200 ? r.body : null; },
@@ -285,7 +303,7 @@ export const samlOps = {
       if (live.was && live.was.until <= t) { await this.samlEnds(live); live = this.kv('sso'); } else if (live.was) due.push(live.was.until);
       // Its certificate runs out: the primary admin is told once at each of three times, and not of one that passed unseen.
       const { ends, mark } = live.saml, days = Math.min(...SAML.warnDays.filter(w => t >= ends - w * DAY)), told = live.warned && live.warned.mark === mark ? live.warned.days : Infinity;
-      if (ends > t && days < told) { this.put('sso', { ...live, warned: { mark, days } }); this.samlCalm(); await this.mailAdmin('saml-ends', { ends }); }
+      if (ends > t && days < told) { this.put('sso', { ...live, warned: { mark, days } }); this.samlCalm(); await this.mailAdmin('saml-ends', { ends, ...(hooks.isEnterprise(this.face()) ? {} : { lapsed: live.saml.url ? 'link' : 'none' }) }); }
       due.push(...SAML.warnDays.map(w => ends - w * DAY).filter(at => at > t));
     });
     // Once a day the Meter hears it again, in case it did not the last time.

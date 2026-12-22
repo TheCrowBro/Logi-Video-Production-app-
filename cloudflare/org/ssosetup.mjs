@@ -18,7 +18,8 @@
 //
 // A SAML draft is tested twice, by the same person: ssoTest keeps `first`: { v, ah, k } of the first good one (whose address
 // and whose account there, both scrambled), and only a second with the same account counts as tested. A provider that gives
-// a new identifier every time passes once, and would then stop everybody at their second sign-in.
+// a new identifier every time passes once, and would then stop everybody at their second sign-in. After one that differs
+// both begin again, so what has been put right there meanwhile passes with the next two.
 //
 // Two slots, so that a new secret or another provider is tried while people go on signing in with the live setup. What
 // waits on the provider is done outside the team's queue, and its result is written inside it after everything has been
@@ -324,8 +325,8 @@ export const ssoSetupOps = {
       if (t.at) return t.why || ''; // (its answer is in: the same one brought again changes nothing)
       const at = now(), rec = this.kv(t.slot), fits = !!rec && (await setupHash(rec)) === t.v, old = sessionEnd(aat, ssoDays(days, this.sessionDays())) <= at;
       const two = fits && rec.provider === 'auth0' && t.slot === 'ssoNext', first = two && t.first && t.first.ah === ah ? t.first : null; // (SAML's draft: one good test is half of it)
-      const bad = why || (!fits ? 'off' : old ? 'auth-time-old' : first && first.k !== k ? 'saml-name' : ''), good = !bad || bad === 'saml-name';
-      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp', 'first']), ...(two && good ? { first: { v: t.v, ah, k } } : {}), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}), aat }) });
+      const bad = why || (!fits ? 'off' : old ? 'auth-time-old' : first && first.k !== k ? 'saml-name' : '');
+      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp', ...(bad === 'saml-name' ? [] : ['first'])]), ...(two && !bad ? { first: { v: t.v, ah, k } } : {}), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}), aat }) });
       if (bad === 'saml-name') this.put(t.slot, { ...rec, testedAt: undefined, testedBy: undefined }); // (whatever it showed before)
       if (!bad && (!two || first)) this.put(t.slot, { ...rec, testedAt: at, testedBy: t.did, used: 1 });
       if (!bad && t.slot === 'sso') { this.put('ssoFail', null); this.ssoFine(); } // (it works again)

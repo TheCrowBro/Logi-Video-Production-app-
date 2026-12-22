@@ -3174,12 +3174,15 @@ a metadata address nor the document.
 - **A certificate is who the company is.** Whoever holds its key can sign in as anyone there. So the people linked are linked
   to the details too: `saml.key`, random and new with every other certificate, sign-in address or provider's name, is part of `linkSet`, and after
   a change everyone needs a code by email once. Only when the new certificate was read from the very address in use, with the
-  same name and sign-in address, does the key stay: the company put it there itself. An address is kept only
-  together with a new key, never when the details it shows are those in use.
+  same name and sign-in address, and that address is the company's own (where its sign-in page is, or at a proven domain), does
+  the key stay: the company put it there itself. Anywhere else an admin may have, so the card says where it is and that everyone
+  will need a code (`asks`). An address is kept only together with a new key, never when the details it shows are those in use.
+- **What is not said stays.** The link read again goes on with the certificate in use while that is there and no other is new,
+  whichever lasts longest. A certificate given alone, for the same sign-in address, keeps the provider's name and how it is asked (Redirect or POST).
 - **Order.** The Meter is asked for a place and writes the name down (`auth0-take`) before anything is made; the ids follow each step, and a
   save that broke off is taken up where it stopped. A change of the live details writes the record, with its new key, before Auth0 is asked; putting
   the old ones back asks Auth0 first. So whatever Auth0 has when an answer is lost, no link counts with a certificate it
-  was not made for. `open` says that Auth0 has not said yes; `fresh` that nobody has signed in since the change, during
+  was not made for. `open` says that Auth0 has not said yes; `fresh` that nobody has signed in since Auth0 took the change (it is set again as Auth0 says so, since whoever got in before may have done so with the old certificate), during
   which "company sign-in only" is paused. Nothing of this waits in the team's queue, so a slow Auth0 holds up no one else; the work at Auth0
   itself is done one act after another.
 - **Removal.** A team tells the Meter which names it has (`auth0-keep`), after every change and once a day; what is no longer
@@ -3187,11 +3190,11 @@ a metadata address nor the document.
 - **Signing in.** The company is asked every time (`max_age` 0), since Auth0's own session would let in someone the company has shut out.
   Only this team's organization and this setup's connection are taken (`org_id`, and `sub` beginning `samlp|<connection>|`). A sign-in begun
   before the last change is `changed`, and its code is sent nowhere. A draft is tested twice in a row by one admin with one account: a
-  provider that gives another identifier each time is `saml-name`. What is wrong at Auth0 or with Vdex's app there is never told to the
+  provider that gives another identifier each time is `saml-name`, after which both tests begin again. What is wrong at Auth0 or with Vdex's app there is never told to the
   team's admins as their fault: `client-refused` goes to the owner (`auth0-tell`).
 - **People.** Auth0 notes everyone who passes. `samlSeen` has the Meter delete them there `SAML.forgetMin` minutes after each sign-in,
   successful or not, and an admin's test at once.
-- **The certificate's end.** The primary admin has an email 30, 7 and 1 days before (`saml-ends`; one only, if several are due).
+- **The certificate's end.** The primary admin has an email 30, 7 and 1 days before (`saml-ends`; one only, if several are due), which names what can be done: without Enterprise only a saved link can be read again.
 - **Limits.** `ORG_AUTH0_MAX` connections at once for everyone, three new setups a day for one team.
 
 **On the Team page** (`js/org/sso.js`, for admins, after Team settings): the domains' card, the provider's settings, the test,

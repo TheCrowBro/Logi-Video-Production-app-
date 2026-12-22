@@ -106,9 +106,9 @@ process.exitCode = 1; // until the end is reached: a spec that stops half-way ha
     ok('…the second, as the same person with the same account, is the other half', t2 === 't' && J(s2) === J([true, true]), J([t2, s2]));
     const x1 = await test(s.firm, { ...JO, nameId: 'N2' }), s3 = await stood(), on2 = await on(), said3 = (await peek()).ssoTest.why;
     ok('a provider that gives the same person another identifier is found out, whatever was shown before, and cannot be turned on', x1 === 'saml-name' && said3 === 'saml-name' && s3[0] === false && on2 === '400 bad-request test', J([x1, said3, s3, on2]));
-    s.firm.fresh = true; r = [await test(s.firm, JO), await test(s.firm, JO)]; s.firm.fresh = false; ok('…each time anew: never tested', J(r) === J(['saml-name', 'saml-name']) && (await stood())[0] === false, J(r));
+    s.firm.fresh = true; r = [await test(s.firm, JO), await test(s.firm, JO)]; s.firm.fresh = false; ok('…each time anew: never tested', J(r) === J(['t', 'saml-name']) && (await stood())[0] === false, J(r));
     r = [await test(s.firm, JO), await test(s.firm, { nameId: 'M1', email: 'max@acme.example' }), (await stood())[0]]; s.firm.noEmail = true; r.push(await test(s.firm, { nameId: 'M1' })); s.firm.noEmail = false; r.push((await stood())[0], await test(s.firm, { nameId: 'M1', email: 'max@acme.example' }), (await stood())[0]);
-    ok('two people\'s one test each are not two of one; a test that fails between two good ones does not take the first away', J(r) === J(['saml-name', 't', false, 'email', false, 't', true]), J(r));
+    ok('two people\'s one test each are not two of one; what was put right there after a `saml-name` begins anew, and a test that fails between two good ones does not take the first away', J(r) === J(['t', 't', false, 'email', false, 't', true]), J(r));
     const n1 = (await peek()).ssoTest; r = await on(); k = await peek(); ok('…then it is turned on', r === '200' && !!k.sso && n1.first.ah !== 'max@acme.example' && !J(n1).includes('M1') && !J(n1).includes('max@'), J([r, n1]));
 
     // Another setup beside the live one: its tests are never the live one's.
