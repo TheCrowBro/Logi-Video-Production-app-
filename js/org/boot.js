@@ -56,14 +56,14 @@ async function start(at) {
   if (!on(st)) return {};
   told();                                                    // 3. told that teams are on: Settings draws Account
   // A team that was being started, or a join that was waiting, when Vdex was last closed: carried on beside the start.
-  cached().then(there => there && import('./first-use.js').then(m => m.carryOn(at))).catch(() => {});
+  const flow = cached().then(there => there && import('./first-use.js').then(m => m.carryOn(at))).catch(() => {});
   // The first-use question: once per device, on its first start, before the set-up walkthrough where js/app.js still
   // holds that back, and when the walkthrough has ended where it had begun already.
   if (!at && ls('vdex-org-asked') === null && ls('logi-tour') === null) {
     if (shell.first) return { flow: question() };
     (async () => { for (let i = 0; i < 7200 && ls('logi-tour') === null; i++) await wait(500); if (ls('logi-tour') && ls('vdex-org-asked') === null && !ls('logi-space')) question(); })();
   }
-  return {};
+  return { flow };
 }
 // 2. A team's link: `join`, `start`, or a join link. Nothing is shown or kept unless the server says teams are on.
 async function fromLink(at) {
@@ -74,7 +74,7 @@ async function fromLink(at) {
 }
 
 let once = null;
-// boot(link?) → Promise of {}, or of { flow } when a question or a link's screens were opened by this call (`flow`
+// boot(link?) → Promise of {}, or of { flow } when a question, a half-way sign-in's or a link's screens may open (`flow`
 // settles when they are closed, so the set-up walkthrough comes after them). `link`: a team's link handed over by a
 // page (Add from a link); without one, the link js/app.js took out of the address bar, if any.
 export function boot(link) {

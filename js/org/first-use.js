@@ -503,11 +503,16 @@ export async function open(at, { mode = '', apps = '' } = {}) {
 // A join the server refuses at the next start for a reason that waiting will not change: the request is taken back
 // and the person told, once (offline, busy, seats and the like keep it waiting).
 const NOT_IN = ['not-invited', 'expired', 'not-found', 'other-team', 'in-team', 'devices', 'terms', 'ended'];
-// `at`: what a link brought at this start. With none, a company sign-in that was left half-way is taken up (B6).
+// `at`: what a link brought at this start. With none, a company sign-in that was left half-way is taken up (B6): this is
+// settled once its screens are closed, and at once without one, so that the set-up walkthrough comes after them.
 export async function carryOn(at = '') {
   if (inTeam()) return;
   const m = await load();
-  if (!at && await m.idb.exists() && await (await m.idb.open()).get('meta', 'ssoGoing')) import('./company.js').then(c => c.unfinished()).catch(e => console.warn('org:', e));
+  waiting(m).catch(e => console.warn('org:', e));
+  if (at || !(await m.idb.exists()) || !(await (await m.idb.open()).get('meta', 'ssoGoing'))) return;
+  const shown = await (await import('./company.js')).unfinished(); if (shown) await shown.closed;
+}
+async function waiting(m) {
   // (not waited for: a start that cannot reach the server yet must not keep a join that was waiting from going on)
   const started = await m.space.start.pending();
   if (started && await m.api.session()) finishStart(m, null, { atStart: true });

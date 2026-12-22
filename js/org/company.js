@@ -6,22 +6,32 @@
 // The page is left for the provider's and opened again by its answer, behind the PIN like any start. What must outlast
 // that is one sealed note in the team's cache, `meta.ssoGoing`:
 //   { at, until, purpose: 'join' | 'again' | 'test', email (as typed), tid (again), linkAt (a join link's text), mode,
-//     apps, host, stage: 'away' | 'code', fresh (already sent once to sign in anew), shown (said to be unfinished, once),
+//     apps, kept (the switch of a beta was kept for this trip alone), host, stage: 'away' | 'code', fresh (already sent
+//     once to sign in anew), shown (said to be unfinished, once),
 //     h, back (the hand-back, and when it came), mail, sent (the first time's code: to where, and whether it was mailed) }
-// A hand-back with no such note here was started somewhere else: nothing of it goes to the server.
+// A hand-back with no such note here was started somewhere else: nothing of it goes to the server. What comes in the
+// address is anybody's to write, and a browser may bring an old answer again: it never ends a sign-in that is under way.
 import { h, toast } from '../util.js';
 import { SSO } from './proto.js';
 import { kit, why, inTeam } from './first-use.js';
 import { ssoSay, CODE_WORDS } from './company-words.js';
-import { css } from './where.js';
+import { css, keep, switches } from './where.js';
 
 const { begin, act, said, field, onEnter, closeBtn, load } = kit;
 const MIN = 60e3, KEY = 'ssoGoing', wait = ms => new Promise(r => setTimeout(r, ms));
 const note = {
   async get() { const { idb } = await load(); return (await idb.exists()) ? (await idb.open()).get('meta', KEY) : undefined; },
   async put(g) { await (await (await load()).idb.open()).put('meta', KEY, g); return g; },
-  async drop() { const { idb } = await load(); if (await idb.exists()) await (await idb.open()).del('meta', KEY); },
+  async drop() {
+    const { idb } = await load(); if (!(await idb.exists())) return;
+    const db = await idb.open(), g = await db.get('meta', KEY); await db.del('meta', KEY);
+    if (g && g.kept && !inTeam() && switches().mode === 'beta') try { localStorage.removeItem('vdex-org-status'); } catch { /* blocked storage */ }   // (a sign-in keeps it anew)
+  },
 };
+// The note holds something to go on from: the first time's code, or a hand-back that is still good.
+const live = g => Date.now() <= g.until && (g.stage === 'code' || (!!g.h && Date.now() - g.back < SSO.handbackSec * 1e3));
+// What may pass while a sign-in waits: the same is asked again.
+const PASSING = ['offline', 'timeout', 'busy', 'server', 'not-ready', 'closed'];
 const same = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
 const b = text => h('strong', null, text);
 const actions = (...kids) => h('div', { class: 'actions' }, kids);
@@ -30,7 +40,8 @@ const teamName = t => t.name || 'your team';
 
 /* ------------------------------------------------ the ways on ------------------------------------------------ */
 // The emailed code, always there: to the address typed.
-const codeInstead = (F, cls = ghost) => act(F, 'Email me a code instead', async () => { await note.drop(); await (F.S.again ? F.S.steps.send(F.S.email) : kit.sendCode(F, F.S.email)); }, cls);
+const codeInstead = (F, cls = ghost) => act(F, 'Email me a code instead', () => byCode(F), cls);
+const byCode = async F => { await (F.S.again ? F.S.steps.send(F.S.email) : kit.sendCode(F, F.S.email)); await note.drop(); };
 const another = (F, cls = ghost) => act(F, 'Use another account', () => leave(F, 'other'), cls);
 const address = F => h('button', { class: ghost, type: 'button', onclick: () => { note.drop().catch(() => {}); if (F.S.again) F.S.steps.address(); else kit.signin(F, 'join'); } }, 'Use another address');
 
@@ -55,8 +66,11 @@ async function leave(F, again = '') {
   if (!F.alive) return;
   if (!to) { await note.drop(); failed(F, 'off'); return; }
   if (to.host !== S.host) { step(F, to, S.host ? 'Your company’s sign-in has moved. Check the address below, then go on.' : ''); return; }
-  const at = Date.now();
-  await note.put({ at, until: at + SSO.goingMin * MIN, purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '' }), host: to.host, stage: 'away', ...(again === 'fresh' ? { fresh: true } : {}) });
+  // A Vdex that heard of teams only from a link (while they are in their beta) is told at its next start that they are on,
+  // so that this sign-in is taken up there.
+  const at = Date.now(), old = await note.get(), kept = S.mode === 'beta' && (switches().mode === 'off' || !!(old && old.kept));
+  if (!S.again) keep(S.mode, S.apps);
+  await note.put({ at, until: at + SSO.goingMin * MIN, purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, stage: 'away', ...(again === 'fresh' ? { fresh: true } : {}) });
   location.assign(to.url);
   // The button stays out of reach while the page is going. If the browser brings this very page back (its Back button),
   // it carries on from here.
@@ -81,11 +95,15 @@ async function screens(g, sw = {}) {
 // failed, or `t` after an admin's test (their setup card reads the rest).
 export async function back(what, sw) {
   const g = await note.get();
-  if (what === 't' || (g && g.purpose === 'test')) { await note.drop(); if (inTeam() && window.logiGo) window.logiGo('team'); return undefined; }
+  if (g && g.purpose === 'test') await note.drop();
+  if ((what === 't' && !(g && live(g))) || (g && g.purpose === 'test')) { if (inTeam() && window.logiGo) window.logiGo('team'); return undefined; }
   const F = g ? await screens(g, sw) : null;
   if (!F) { if (g) await note.drop(); return elsewhere(); }
   const bad = /^x\.(.*)$/s.exec(what);
-  if (Date.now() > g.until) { await note.drop(); failed(F, 'expired'); } else if (bad) { await note.drop(); failed(F, bad[1]); } else finish(F, await note.put({ ...g, h: what, back: Date.now() }));
+  if (Date.now() > g.until) { await note.drop(); failed(F, 'expired'); return F.closed; }
+  if (live(g) && (bad || what === 't' || what === g.h)) takeUp(F, g);
+  else if (bad) { await note.put({ ...g, shown: true }); failed(F, bad[1]); }   // (the note stays: a true answer to the trip still counts)
+  else { const to = { ...g, h: what, back: Date.now(), stage: 'away' }; if (!live(g)) await note.put(to); finish(F, to, g); }
   return F.closed;
 }
 async function elsewhere(F) {
@@ -96,39 +114,54 @@ async function elsewhere(F) {
     h('p', { class: 'muted small' }, 'If you did not start it, close this: nobody has been signed in.'), actions(closeBtn(F)));
   return F.closed;
 }
-// unfinished(t?) → whether something was shown. At a start with no hand-back: a first time's code is asked for again, an
-// answer that was still on its way is asked for again, and somebody who came back with nothing is told so, once.
+// On from where the note is.
+const takeUp = (F, g) => { if (g.stage !== 'code') finish(F, g); else if (g.sent) codeStep(F, g); else first(F, g); };
+// unfinished() → { closed: Promise } once something is shown, or false. At a start with no hand-back: a first time's code
+// is asked for again, an answer that was still on its way is asked for again, and somebody who came back with nothing is
+// told so, once.
 export async function unfinished() {
   const g = await note.get(), now = Date.now();
   if (!g) return false;
   if (now > g.until) { await note.drop(); return false; }
   if (g.purpose === 'test') return false;
-  const live = g.h && now - g.back < SSO.handbackSec * 1e3;
-  if (g.stage !== 'code' && !live && g.shown) return false;
+  if (!live(g) && g.shown) return false;
   while (!window.logiGo || !document.getElementById('app') || document.getElementById('app').inert) await wait(250);   // (nothing else over the app)
   const F = await screens(g);
   if (!F) { await note.drop(); return false; }
-  if (g.stage === 'code') { if (g.sent) codeStep(F, g); else first(F, g); } else if (live) finish(F, g);
+  if (live(g)) takeUp(F, g);
   else { await note.put({ ...g, shown: true }); step(F, { host: g.host }, UNFINISHED); }
-  return true;
+  return { closed: F.closed };
 }
-// The hand-back goes to the server, and again while there is no reaching it, for as long as it lives.
-async function finish(F, g) {
+// The hand-back goes to the server, and again while there is no reaching it or it is too busy, for as long as it lives.
+// `was`: the note before this hand-back came. One the server does not take changes nothing of it.
+async function finish(F, g, was = { ...g, h: '', back: 0 }) {
   const m = await load(), line = h('p', { class: 'org-wait', role: 'status' }, 'Checking with your company’s sign-in…');
-  F.step('Signing you in', line, actions(closeBtn(F)));
-  const slow = setTimeout(() => { line.textContent = 'This is taking longer than usual. Vdex is still trying.'; }, 8000);
+  const trip = F.S.trip = {}, on = () => F.alive && F.S.trip === trip, ways = actions(closeBtn(F));
+  F.step('Signing you in', line, ways);
+  const slow = setTimeout(() => {
+    line.textContent = 'This is taking longer than usual. Vdex is still trying.';
+    // (while the code is asked for, this stops; if it cannot be sent, this goes on)
+    ways.prepend(act(F, 'Email me a code instead', async () => { F.S.trip = null; try { await byCode(F); } catch (e) { finish(F, g, was); throw e; } }, ghost));
+  }, 8000);
   let r = null, bad = null;
   try {
     for (;;) {
       try { r = await m.api.signIn.company.finish(g.h); break; } catch (e) {
-        if (!F.alive) return;
-        if (!['offline', 'timeout'].includes(e && e.code)) { bad = e; break; }
-        if (Date.now() - g.back > SSO.handbackSec * 1e3) { await note.drop(); failed(F, 'expired'); return; }
-        await wait(3000);
+        if (!on()) return;
+        if (!PASSING.includes(e && e.code)) { bad = e; break; }
+        if (Date.now() - g.back > SSO.handbackSec * 1e3) { bad = { code: 'expired' }; break; }
+        await wait(Math.max(3000, Math.min(e.retry || 0, MIN)));
       }
-      if (!F.alive) return;
+      if (!on()) return;
     }
-    if (F.alive) await (bad ? refused(F, bad) : answered(F, g, r));
+    if (!on()) return;
+    if (bad && ['forbidden', 'expired'].includes(bad.code)) {
+      if (live(was)) { takeUp(F, was); return; }
+      await note.put({ ...was, shown: true });
+      if (bad.code === 'forbidden') elsewhere(F); else failed(F, 'expired');
+      return;
+    }
+    await (bad ? refused(F, bad) : answered(F, g, r));
   } catch (e) { console.warn('org:', e); await note.drop().catch(() => {}); trouble(F, e); } finally { clearTimeout(slow); }
 }
 async function answered(F, g, r) {
@@ -208,7 +241,7 @@ function codeStep(F, g) {
   onEnter(box, go);
   F.step(CONFIRM,
     h('p', null, 'Type the 6-digit code Vdex just sent to ', b(g.mail), '.'),
-    h('p', { class: 'muted small' }, 'It can take a few minutes: check your spam folder too. The code works for 15 minutes.'),
+    h('p', { class: 'muted small' }, 'It can take a few minutes: check your spam folder too. Type it within 15 minutes of signing in with your company.'),
     field('org-code', 'The 6-digit code', box, 'If you cannot read that address, ask your admin to invite one you can.'),
     actions(go, act(F, 'Send a new code', () => mailCode(F, g, 'A new code is on its way.'), ghost), codeInstead(F)));
 }
@@ -219,11 +252,13 @@ function codeStep(F, g) {
 async function refused(F, e, g = null) {
   const code = (e && e.code) || '', body = (e && e.body) || {};
   if (g && code === 'mail-cap' && body.why === 'sends') throw said(CODE_WORDS.sends);
-  if (g && ['offline', 'timeout', 'busy', 'server', 'mail-cap', 'clock', 'not-ready', 'closed'].includes(code)) throw code === 'clock' ? said(ssoSay('clock').text) : e;
+  if (g && [...PASSING, 'mail-cap', 'clock'].includes(code)) throw code === 'clock' ? said(ssoSay('clock').text) : e;
   await note.drop();
   if (code === 'forbidden') { elsewhere(F); return; }
   const reason = code === 'sso-link' ? (body.why === 'primary' ? 'primary' : 'off') : code === 'expired' && g ? 'link-expired' : code;
-  if (['expired', 'link-expired', 'off', 'primary', 'sso-relink', 'clock', 'not-invited', 'other-team'].includes(reason)) failed(F, reason, { email: typeof body.email === 'string' ? body.email : '' }); else trouble(F, e);
+  const S = F.S, email = typeof body.email === 'string' ? body.email : '', typed = (S.again && S.steps.mine) || S.email;
+  if (code === 'not-invited' && S.again && same(email, S.steps.mine)) { S.email = email; S.steps.noLonger({ tid: null, invitations: [] }); return; }   // (this device's member, removed since)
+  if (['expired', 'link-expired', 'off', 'primary', 'sso-relink', 'clock', 'not-invited', 'other-team'].includes(reason)) failed(F, reason, { email, typed: email && !same(email, typed) ? typed : '' }); else trouble(F, e);
 }
 const TITLE = 'Your sign-in did not finish';
 // Anything the rest of Vdex has words for (banned, the terms, a busy server).
@@ -231,13 +266,14 @@ function trouble(F, e) {
   F.step(TITLE, h('p', { role: 'alert' }, why(e)), actions(act(F, 'Try again', () => leave(F)), codeInstead(F), closeBtn(F)));
 }
 // reason: a word of js/org/company-words.js; any other is `unknown`, and never repeated.
-function failed(F, reason, { email = '', twice = false } = {}) {
-  const w = ssoSay(reason, { email, twice }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
+// typed: the address the person gave, where the company signed in another (`email`).
+function failed(F, reason, { email = '', typed = '', twice = false } = {}) {
+  const w = ssoSay(reason, { email, typed, twice }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
   const kids = [
     ['fresh', () => act(F, 'Sign in there again', () => leave(F, 'fresh'), on('fresh'))], ['other', () => another(F, on('other'))],
     ['again', () => act(F, 'Try again', () => leave(F, twice ? 'fresh' : ''), on('again'))],
     ['code', () => codeInstead(F, on('code'))], ['close', () => h('button', { class: on('close'), type: 'button', onclick: () => F.close() }, 'Close')],
-  ].filter(([k]) => k === w.next || k === 'code' || k === 'close' || (k === 'again' && w.next !== 'fresh')).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
+  ].filter(([k]) => k === w.next || k === 'code' || k === 'close' || (k === 'again' && w.next !== 'fresh' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again)).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
   F.step(TITLE, h('p', { role: 'alert' }, w.text),
     w.ref ? h('p', { class: 'muted small' }, `Tell your admin: ${w.ref}`) : null,
     w.copy ? actions(h('button', { class: ghost, type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(w.copy); toast('Address copied'); } catch { toast('Could not copy. Select the address and copy it yourself.'); } } }, 'Copy the address')) : null,

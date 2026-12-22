@@ -2,11 +2,11 @@
 // js/org/company.js). It imports nothing. The reasons are the server's: the `why` that comes back in the address
 // (cloudflare/org/oidc.mjs WHY, and `off`), or the code of a refused finish. Nothing the provider wrote is ever shown.
 //
-// ssoSay(why, { email, twice }) → { text, next, ref, copy } or null for a code this file has no words for:
+// ssoSay(why, { email, typed, twice }) → { text, next, ref, copy } or null for a code this file has no words for:
 //   next   the main way on: 'again' | 'fresh' (sign in there anew) | 'other' (another account) | 'code' (an emailed code) | 'close'
 //   ref    what the person can give their admin, so that a support person has something exact ('' for none)
 //   copy   an address worth copying
-// `email`: the address the company gave, where the server said it. `twice`: a sign-in made anew was too old again.
+// `email`: the address the company gave, where the server said it. `typed`: the one the person gave, where that is another. `twice`: a sign-in made anew was too old again.
 const CHECK = 'Vdex could not check your company’s sign-in. Try again. If it happens again, tell your admin.';
 const LATE = 'That sign-in took too long, so it has run out. Try again: it is usually quicker the second time.';
 const MIXED = 'The answer did not come from your company’s sign-in, so Vdex has not used it. Try again. If it happens again, tell your admin.';
@@ -36,7 +36,13 @@ export const SSO_WORDS = Object.freeze(Object.fromEntries([
   ...row('clock', 'This device’s clock is wrong. Set the date and time to automatic, then try again.', 'again', false),
   ...row('link-expired', 'That took longer than 15 minutes. Sign in with your company again.', 'again', false),
 ]));
-export function ssoSay(why, { email = '', twice = false } = {}) {
+// The company signed in another account than the person meant: which, why it cannot go on, and that they can choose.
+const OTHER = {
+  'not-invited': e => `${e} is not invited to a team on Vdex yet.`, 'other-team': e => `${e} is already in another team.`,
+  'sso-relink': e => `Vdex knows ${e} by a different company account, so it has stopped to be safe.`, primary: e => `${e} is the team’s primary admin, who adds a new device with an email code.`,
+};
+export function ssoSay(why, { email = '', typed = '', twice = false } = {}) {
+  if (email && typed && Object.prototype.hasOwnProperty.call(OTHER, why)) return { text: `Your company signed you in as ${email}, not ${typed}. ${OTHER[why](email)} Use another account to sign in as ${typed}${why === 'not-invited' ? `, or ask your admin to invite exactly ${email}` : ''}.`, next: 'other', ref: '', copy: why === 'not-invited' ? email : '' };
   if (why === 'not-invited') return { text: email ? `Your company sign-in worked, but ${email} is not invited to a team on Vdex yet. Ask your admin to invite exactly that address.` : 'Your company sign-in worked, but the address it gave is not invited to a team on Vdex yet. Ask your admin which address they invited.', next: 'close', ref: '', copy: email };
   if (why === 'other-team') return { text: `${email || 'This address'} is already in another team. Leave that team first (Settings → Account), then sign in again.`, next: 'close', ref: '', copy: '' };
   const w = Object.prototype.hasOwnProperty.call(SSO_WORDS, why) ? SSO_WORDS[why] : null;
