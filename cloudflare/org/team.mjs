@@ -752,9 +752,9 @@ export class Team {
   }
 
   /* -------------------------------------------------- the mail queue -------------------------------------------------- */
-  async mailTo(sealed, kind, data = {}) { this.sql.exec('INSERT INTO mailq VALUES (?, ?, ?, ?, 0, ?)', randomId(12), kind, sealed, now(), JSON.stringify(data)); await this.wake(Date.now() + 5e3); }
+  async mailTo(sealed, kind, data = {}, due = now()) { this.sql.exec('INSERT INTO mailq VALUES (?, ?, ?, ?, 0, ?)', randomId(12), kind, sealed, due, JSON.stringify(data)); await this.wake(Date.now() + 5e3); }
   // A notice to the admin (S2's notices go through here). False when the admin's address is not known.
-  async mailAdmin(kind, data = {}) { const sealed = this.kv('admin'); if (!sealed) return false; await this.mailTo(sealed, kind, data); return true; }
+  async mailAdmin(kind, data = {}, due = now()) { const sealed = this.kv('admin'); if (!sealed) return false; await this.mailTo(sealed, kind, data, due); return true; }
   // Each email is claimed in a transaction before it is sent, so two drains at once cannot send it twice. One that
   // fails is tried 3 times over an hour, then dropped and noted for the admin.
   async drain() {
