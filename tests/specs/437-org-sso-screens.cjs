@@ -281,6 +281,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     /* -------------------------------------------- a member who was removed -------------------------------------------- */
     as('lee@acme.example'); await pat.page.goto('about:blank'); await go(pat); await pat.page.waitForFunction(() => window.vdexTeam && window.vdexTeam.team); await signOut(pat);
     const gone1 = await pat.page.evaluate(() => window.vdexTeam.team.me.mid), away = () => pat.page.evaluate(async () => !(await (await import('./js/org/api.js')).session()));
+    await until(away, 10000);   // (signed out before the removal: a device still signed in hears of it by itself, and says so in other words)
     await ada.page.evaluate(async m => { await O.team.admin.remove(m); await O.settle(); }, gone1);
     await again(pat); await is(pat, COMPANY); await tap(pat, COMPANY); s = await until(async () => { const v = await look(pat); return /^You are no longer in/.test(v.title) && v; }, 20000) || await look(pat);
     ok('signing in again as a member who has been removed: told that, with the way to take the team off this device', /^You are no longer in/.test(s.title) && /lee@acme\.example is no longer in/.test(s.text) && s.buttons.some(x => /^Remove .* from this device$/.test(x)) && await away(), s);
