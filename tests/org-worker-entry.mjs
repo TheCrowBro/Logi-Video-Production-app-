@@ -9,11 +9,13 @@
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
 //                      can send a request while the object waits on R2 (as a slow bucket would let it);
 //                      { slow: { op, ms } }: every team's object answers the Worker's operation of that name that much later;
+//                      { slowMail: { op, ms } }: the same of every address's object;
 //                      { slowSeal: ms }: a person the staff list's provider sends waits that long between being sealed and
 //                      being written, so a spec can change something in that gap (B6: scim.mjs scimStore());
 //                      { fail: ['mailbox:role'] }: an address's object fails at the operation of that name
 //   GET  /_test/peek   ?team=<tid> | ?mailbox=<ah> | ?trial=<th> | ?domain=<name> (its lock) | ?meter=1: what an object holds, read without
 //                      creating anything; ?name=<address>: an address's trial name
+//   GET  /_test/calls  → { team, mailbox }: how often any team's object, and any address's or routing number's, was called
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
 //   POST /_test/cpu    { entries, wraps }: reduce() over the entries and checkWrap() over the wraps, timed inside workerd
 //   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, ent, alarmFails, reset }: stands in for S2 through the same `hooks`
@@ -75,8 +77,10 @@ let r2Wait = 0;
 // operation of that name, 'team:check' for every team's): answered 500, the object never reached.
 let failing = new Set();
 let slow = null; // (/_test/set slow)
+const asked = { team: 0, mailbox: 0 }; // (/_test/calls)
+let slowMail = null; // (/_test/set slowMail)
 let slowSeal = 0; // (/_test/set slowSeal)
-const SCIM_KV = ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told', 'rid'];
+const SCIM_KV = ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'scimSaid', 'held', 'told', 'rid'];
 const fails = (o, request) => { const op = new URL(request.url).pathname.slice(1); return failing.has(o + op) ? json({ error: 'server' }, 500) : null; };
 const slowBucket = b => new Proxy(b, { get(o, k) { const v = o[k]; if (k === 'list') return async (...a) => { if (r2Wait) await new Promise(r => setTimeout(r, r2Wait)); return v.apply(o, a); }; return typeof v === 'function' ? v.bind(o) : v; } });
 // The objects, each with more addresses of its own: /_alarm runs its alarm, /_due runs it if it goes off soon,
@@ -100,7 +104,7 @@ export class Team extends RealTeam {
   alarm() { const run = () => super.alarm(); const p = (this.alarmQ || Promise.resolve()).then(run, run); this.alarmQ = p.catch(() => {}); return p; }
   async fetch(request) {
     const p = new URL(request.url).pathname;
-    if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often the Worker called this object (it must not, for a socket without a ticket)
+    if (!p.startsWith('/_')) { this.calls = (this.calls || 0) + 1; asked.team++; } // how often the Worker called this object (it must not, for a socket without a ticket)
     const failed = fails('team:', request); if (failed) return failed;
     if (slow && p === '/' + slow.op) await new Promise(r => setTimeout(r, slow.ms));
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
@@ -187,7 +191,9 @@ export class Team extends RealTeam {
 export class Mailbox extends RealMailbox {
   async fetch(request) {
     const p = new URL(request.url).pathname;
+    if (!p.startsWith('/_')) asked.mailbox++;
     const failed = fails('mailbox:', request); if (failed) return failed;
+    if (slowMail && p === '/' + slowMail.op) await new Promise(r => setTimeout(r, slowMail.ms));
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true }); }
     if (p === '/_peek') { const t = tables(this), r = t.includes('kv') ? rows(this, "SELECT v FROM kv WHERE k = 'm'")[0] : null; return json({ exists: t.length > 0, m: r ? JSON.parse(r.v) : null }); }
     return super.fetch(request);
@@ -208,8 +214,9 @@ async function test(url, request, env) {
   const p = url.pathname, q = url.searchParams;
   if (p === '/_test/set') {
     const b = await request.json();
-    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); slow = null; slowSeal = 0; }
+    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); slow = null; slowMail = null; slowSeal = 0; }
     if (b.slow !== undefined) slow = b.slow;
+    if (b.slowMail !== undefined) slowMail = b.slowMail;
     if (typeof b.slowSeal === 'number') slowSeal = b.slowSeal;
     if (Array.isArray(b.fail)) failing = new Set(b.fail);
     if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
@@ -230,6 +237,7 @@ async function test(url, request, env) {
   }
   if (p === '/_test/sso') { const b = await request.json(); return stubOf(env, 'TEAM', b.tid).fetch('https://object/_sso', { method: 'POST', body: JSON.stringify(b) }); }
   if (p === '/_test/scim') { const b = await request.json(); return stubOf(env, 'TEAM', b.tid).fetch('https://object/_scim', { method: 'POST', body: JSON.stringify(b) }); }
+  if (p === '/_test/calls') return Response.json(asked);
   if (p === '/_test/ask') { const b = await request.json(), r = b.tid ? await team(env, b.tid, b.op, b.body || {}) : b.rid ? await call(env, 'MAILBOX', 'r:' + b.rid, b.op, b.body || {}) : await mailbox(env, b.ah, b.op, b.body || {}); return json(r.body, r.status); }
   if (p === '/_test/rid') return json({ tid: await teamOfRid(env, q.get('rid') || '') }); // GET ?rid=: the team a routing number names, as the Worker looks it up (B6)
   if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
