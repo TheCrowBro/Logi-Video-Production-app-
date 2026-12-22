@@ -18,10 +18,21 @@
 import { SESSION, TIMES, sessionDays } from '../../js/org/proto.js';
 import { verify as verifySig } from '../../js/org/keys.js';
 import { now, DAY, refuse } from './secrets.mjs';
+import { hooks } from './index.mjs';
 
 const isInt = v => Number.isSafeInteger(v);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const DID = /^d_[A-Za-z0-9_-]{22}$/, SIG = /^[A-Za-z0-9_-]{86}$/;
+// What applies (B6, A4): the stored value, signed by an admin, is never rewritten; what needs Enterprise is worked out
+// beside it. "Company sign-in only" (`ssoOnly`, kept by Part B's route) applies only while the team is on Enterprise
+// (its 30 days' grace included): after that it is paused, so email codes work again, and the app shows it as "On,
+// paused: Enterprise ended". The session length is every team's, and is unchanged. `p`: the stored policy, or null.
+export function effective(p, ent) {
+  const out = { session: sessionDays(p && p.session) };
+  if (p && p.ssoOnly === true) { out.ssoOnly = !!ent; if (!ent) out.paused = 'enterprise'; }
+  return out;
+}
+
 // When a sign-in was last real: a token's `aat`, or its `iat` for a token made before B6 (refresh copies `aat`).
 export const aatOf = x => (isInt(x.aat) ? x.aat : isInt(x.iat) ? x.iat : null);
 // The end of a session that began at `aat`, for a session of `days`.
@@ -31,6 +42,7 @@ export const policyOps = {
   // The policy as stored: { session, at, by, sig }, or null (the defaults: SESSION.dflt days).
   policy() { const p = this.kv('policy'); return isObj(p) ? p : null; },
   sessionDays() { const p = this.policy(); return sessionDays(p && p.session); },
+  effective() { return effective(this.policy(), hooks.isEnterprise(this.face())); }, // (A4)
   // A request's token (x: its payload) past its session: refused at once, whatever the token's own `exp` says.
   sessionGate(x) {
     const aat = aatOf(x); if (aat === null) return;
@@ -39,13 +51,13 @@ export const policyOps = {
   // A socket's attachment past its session (its ticket carried the sign-in's `aat`).
   pastSession(a, days = this.sessionDays()) { return !!a && isInt(a.aat) && now() > sessionEnd(a.aat, days); },
   closeSession(ws) { this.frame(ws, { t: 'bye', code: 'closed', why: 'session' }); try { ws.close(1000, 'closed'); } catch { /* gone */ } },
-  // GET /t/:t/policy → { policy: { session, at, by, sig } | null, session }: every device of the team (each checks the
+  // GET /t/:t/policy → { policy: { session, at, by, sig } | null, session, effective }: every device of the team (each checks the
   // signature against the log's admin devices before it shows who set it). POST, an admin's device, signed over
   // { t, policy: { session }, at } with the purpose `policy`: { policy: { session }, at, sig, act? }. `at` is the device's
   // clock, within TIMES.clockSkewMs of the server's (`clock`), and later than the stored one's (`replay`): a value
   // signed before is never taken again.
   async op_policy(b, x) {
-    if (b.policy === undefined) { this.count(this.device(x)); return { policy: this.policy(), session: this.sessionDays() }; }
+    if (b.policy === undefined) { this.count(this.device(x)); return { policy: this.policy(), session: this.sessionDays(), effective: this.effective() }; }
     const me = this.count(this.admin(x)), p = b.policy;
     if (!isObj(p) || Object.keys(p).length !== 1 || !SESSION.days.includes(p.session) || !isInt(b.at) || typeof b.sig !== 'string' || !SIG.test(b.sig) || Object.keys(b).some(k => !['policy', 'at', 'sig', 'act'].includes(k))) refuse('bad-request');
     if (!(await verifySig(me.sign, 'policy', { t: this.tid, policy: { session: p.session }, at: b.at }, b.sig))) refuse('forbidden');
@@ -56,13 +68,14 @@ export const policyOps = {
     if (DID.test(me.did) && this.actTake) this.actTake(b.act, null, me.did); // its activity entry (activity.mjs)
     // Shortened: the sockets of devices past it are closed now, as their next request is refused.
     if (p.session < before) this.each((ws, a) => { if (this.pastSession(a, p.session)) this.closeSession(ws); });
-    return { policy: this.policy(), session: this.sessionDays() };
+    return { policy: this.policy(), session: this.sessionDays(), effective: this.effective() };
   },
   // Inside the Worker only (auth.mjs, at a sign-in and a renewal): what the team's policy says for the address `ah`.
   // No route reaches it (index.mjs TEAM_OPS names none). An id that is no team, or one that ended: the defaults.
   op_policyFor(b) {
     if (!this.exists() || !this.log() || this.log().ended) return { session: SESSION.dflt };
     const st = this.log(), mid = typeof b.ah === 'string' ? Object.keys(st.members).find(m => st.members[m].ah === b.ah && st.members[m].state !== 'gone') : null;
-    return { session: this.sessionDays(), ...(mid ? { role: st.members[mid].role, primary: st.admin === mid } : {}) };
+    const e = this.effective(); // (A4: "company sign-in only" only as it applies now, paused after Enterprise's grace)
+    return { session: e.session, ...(e.ssoOnly !== undefined ? { ssoOnly: e.ssoOnly } : {}), ...(mid ? { role: st.members[mid].role, primary: st.admin === mid } : {}) };
   },
 };

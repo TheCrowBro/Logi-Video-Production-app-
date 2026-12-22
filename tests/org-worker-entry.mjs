@@ -88,6 +88,11 @@ export class Team extends RealTeam {
       save(face, bill);
       return json({ ok: true, sub: s });
     }
+    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as Part B's route will (one with `ssoOnly`); → what policyFor gives inside the Worker, and the stored value
+      const b = await request.json().catch(() => ({}));
+      if (b.put !== undefined) this.put('policy', b.put);
+      return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
+    }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
       this.indexed = false;
@@ -171,6 +176,7 @@ async function test(url, request, env) {
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
   if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old', { method: 'POST' });
+  if (p === '/_test/policy') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_policy', { method: 'POST', body: await request.text() });
   if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;
