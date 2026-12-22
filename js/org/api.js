@@ -47,7 +47,14 @@ const read = async () => {
   }
   return kept;
 };
-const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null, tid: s.tid || null } : null);
+const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null, tid: s.tid || null, ...(Number.isSafeInteger(s.aat) ? { aat: s.aat, days: s.days } : {}) } : null);
+// B6, A3: the team's session length. A sign-in lasts `days` from the last real one (`aat`), whatever is done in between;
+// sessionEnd(s) → when Vdex will ask to sign in again (null for a session kept before B6, whose token's end says it).
+export const sessionEnd = s => (s && Number.isSafeInteger(s.aat) && Number.isSafeInteger(s.days) ? s.aat + s.days * TIMES.day : null);
+// Why the server last ended this device's sign-in, if it said (`session`: the team's session length ran out); cleared
+// at the next sign-in.
+let outWhy = '';
+export const signedOutWhy = () => outWhy;
 export async function session() { return pub(await read()); }
 export async function signOut() {
   const had = await read(); kept = null; me = undefined; gen++;
@@ -75,21 +82,24 @@ async function device(make) {
   return (me = await openDevice(d.jwk, d.pub));
 }
 const kindOf = () => signIn.kind || (typeof window !== 'undefined' && window.vdexDesktop ? 'desktop' : typeof window !== 'undefined' && window.Capacitor && window.Capacitor.getPlatform && window.Capacitor.getPlatform() === 'ios' ? 'ios' : 'web');
-// A token is good for 30 days and is renewed in its last week, by a challenge this device signs (§10.3).
-const RENEW = 7 * TIMES.day;
+// A token is good for 30 days and is renewed in its last week, by a challenge this device signs (§10.3); with a shorter
+// session (B6, A3), in its last quarter (a day's session: its last 6 hours). Renewing never moves the session's end.
+export const renewWindow = s => Math.min(7 * TIMES.day, ((s && Number.isSafeInteger(s.days) ? s.days : 30) * TIMES.day) / 4);
 let renewing = null, lastAt = 0;
 async function fresh() {
   const s = await read();
-  if (!s || s.exp - Date.now() > RENEW) return s;
+  if (!s || s.exp - Date.now() > renewWindow(s)) return s;
   renewing = renewing || (async () => {
     try {
       const dev = await device(false); if (!dev) return;
       const at = (lastAt = Math.max(Date.now(), lastAt + 1)), r = await send('authRefresh', { body: { token: s.token, at, sig: await dev.sign('auth', { token: s.token, at }) }, quiet: true }, null);
-      kept = { ...s, token: r.token, exp: r.exp }; await meta('session', kept);
+      kept = { ...s, token: r.token, exp: r.exp, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days } : {}) }; await meta('session', kept);
     } catch (e) {
       // `removed`: this sign-in was ended (the member left or was removed). Anything else, a refusal included (another
       // tab may have renewed the token a moment ago): the cache is read again and the token in hand is tried as it is.
-      if (e instanceof ApiError && e.code === 'removed') await signOut(); else kept = undefined;
+      if (e instanceof ApiError && e.code === 'removed') await signOut();
+      else if (e instanceof ApiError && e.code === 'unauthorised' && e.body && e.body.why === 'session') { outWhy = 'session'; await signOut(); }   // (the team's session length ran out: sign in again, B6 A3)
+      else kept = undefined;
     }
   })().finally(() => { renewing = null; });
   await renewing;
@@ -153,6 +163,7 @@ export async function request(name, o = {}) {
       if (e.code === 'busy' && e.retry > 0 && Date.now() - began + e.retry <= TIMES.busyWaitMs) { await sleep(e.retry + 20, o.signal); continue; }
       // A token the server no longer takes: this device is signed out (its team's copy stays as it is).
       if (e.code === 'unauthorised' && !free && s) {
+        if (e.body && e.body.why === 'session') outWhy = 'session';   // (the team's session length ran out, B6 A3)
         kept = undefined; const now = await read();                    // (another tab of this browser may hold a newer token)
         if (now && now.token !== s.token && !reread) { reread = true; continue; }
         if (now && now.token === s.token) await signOut();
@@ -183,7 +194,7 @@ export const signIn = {
     const dev = as && typeof as.sign === 'function' ? as : await device(true), at = Date.now();
     const proof = await dev.sign('auth', { email, purpose, did: dev.did, at });
     const r = await request('authVerify', { body: { email, code: String(code), purpose, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind: kindOf() }, at, proof } });
-    kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did: dev.did }; gen++;
+    kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did: dev.did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days } : {}) }; gen++; outWhy = '';
     await meta('session', kept); tabs('signed-in');
     return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
   },
