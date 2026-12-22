@@ -117,6 +117,82 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     await ou.unassign(deeRow.id); await ou.reassign(deeRow.id);
     ok('…until the provider adds them anew', (await urow('dee@uno.example')).state === 'waiting');
 
+    /* ------------------------------------------- two addresses, and two members ------------------------------------------- */
+    const W = await S.team(org, D, 'wyn@way.example'), wo = M.okta(W.send); await W.setup(); await W.make();
+    const wrow = async f => (await W.people()).body.rows.find(f), wkv = async () => (await W.inside()).kv, at2 = (a, email, name) => ({ ...who(a, name), email });
+    // invited at the address they sign in with, not at their work email
+    const lee = await wo.assign(at2('lee@way.example', 'lee.long@way.example', 'Lee')), leeIn = await W.member('lee@way.example');
+    r = await wrow(x => x.id === lee.id);
+    ok('someone invited at the name their provider signs them in with is that person: a member, not waiting, and not said to have moved', r.state === 'member' && r.mid === leeIn.mid && !r.moved && r.also === 'lee@way.example', r);
+    await wo.unassign(lee.id); r = await wrow(x => x.mid === leeIn.mid);
+    ok('…and is locked out when the provider switches them off', !!((await wkv()).held || {})[leeIn.mid] && r.state === 'held' && r.id === lee.id, r);
+    await W.lift(leeIn.mid, r.hold.id); r = await W.people(); ok('…let back in, nothing of them is left to finish', r.body.counts.held === 0 && r.body.counts.told === 0, r.body);
+    const lou = await wo.assign(at2('lou@way.example', 'lou.long@way.example', 'Lou')), louIn = await W.member('lou@way.example'); await W.gone(louIn, 'remove'); r = await wrow(x => x.id === lou.id);
+    ok('…and, taken out of the team, is not asked about as someone new', r.state === 'removed' && r.how === 'remove', r);
+    const b4 = (await W.people()).body; const lyn = await W.admin.invite('lyn@way.example', ['bookings']), af = (await W.people()).body; await W.gone(lyn, 'uninvite');
+    ok('how many invitations and emails are left goes down with one', b4.mailLeft > 0 && af.openLeft === b4.openLeft - 1 && af.mailLeft === b4.mailLeft - 1, [b4.openLeft, af.openLeft, b4.mailLeft, af.mailLeft]);
+    // moved, and the invitation to the new address comes to nothing
+    for (const [n, op] of [['jon', 'uninvite'], ['joy', 'lapse']]) {
+      const p = await W.member(n + '@way.example'), x = await wo.assign(who(n + '@way.example', n)); await wo.change(x.id, { userName: n + '.reed@way.example', emails: [{ primary: true, value: n + '.reed@way.example', type: 'work' }] });
+      ok(`${n}: another address at the provider is shown as moved`, (await wrow(y => y.id === x.id)).moved === true);
+      const inv2 = await W.admin.invite(n + '.reed@way.example', ['bookings']); await W.gone(inv2, 'uninvite', op); r = (await W.inside()).rows.find(y => y.id === x.id);
+      ok(`…the new address's invitation gone (${op}): the row is still the member's`, r.mid === p.mid && r.quiet === 0, r);
+      await wo.unassign(x.id); ok('…who is locked out when the provider switches them off', !!(await wkv()).held[p.mid], await wkv());
+    }
+    // moved, and in the team twice until the hand-over is done
+    const bo = await W.member('bo@way.example'), boRow = await wo.assign(who('bo@way.example', 'Bo')); await wo.change(boRow.id, { userName: 'bo.reed@way.example', emails: [{ primary: true, value: 'bo.reed@way.example', type: 'work' }] });
+    const bo2 = await W.member('bo.reed@way.example'); await wo.unassign(boRow.id); r = await wkv();
+    ok('one person in the team at the old address and the new: both are locked out', !!r.held[bo.mid] && !!r.held[bo2.mid], r.held);
+    r = (await W.people()).body.rows.filter(x => [bo.mid, bo2.mid].includes(x.mid)); ok('…and both are listed, each with a hold of their own', r.length === 2 && r.every(x => x.state === 'held') && new Set(r.map(x => x.hold.id)).size === 2, r);
+    await wo.reassign(boRow.id); r = (await W.people()).body.rows.filter(x => [bo.mid, bo2.mid].includes(x.mid)); ok('…put back, both say so', r.length === 2 && r.every(x => x.state === 'back'), r);
+    await wo.unassign(boRow.id); await W.gone(bo, 'remove'); r = await wrow(x => x.mid === bo2.mid);
+    ok('…the old one removed, the new one is still locked out and still listed', r && r.state === 'held' && r.id === boRow.id && !(await wkv()).held[bo.mid], r);
+    // freelancers and guests
+    for (const role of ['freelancer', 'guest']) {
+      const p = await W.member(role + '@way.example', role === 'guest' ? ['bookings'] : [], { role }), x = await wo.assign(who(role + '@way.example', role)); await wo.unassign(x.id); r = await wkv();
+      ok(`a ${role} at a proven domain is told of, never locked out`, !!(r.told || {})[p.mid] && !(r.held || {})[p.mid] && (await wrow(y => y.mid === p.mid)).state === 'told', [r.told, r.held]);
+      if (role === 'guest') { await wo.reassign(x.id); ok('…and put back at the provider, there is nothing to look at', !(await wkv()).told[p.mid] && (await wrow(y => y.mid === p.mid)).state === 'member', await wkv()); }
+    }
+    // switched off just before the invitation is written
+    const kit = await wo.assign(who('kit@way.example', 'Kit')); await wo.unassign(kit.id); const kitIn = await W.admin.invite('kit@way.example', ['bookings']); r = await wrow(x => x.id === kit.id);
+    ok('invited after the provider switched them off: the admins are asked to look', r && r.state === 'told' && r.late === true && r.mid === kitIn.mid, r);
+    r = [await W.hide({ mid: kitIn.mid }), await W.hide({ mid: kitIn.mid })]; ok('…until one has dealt with it', r[0].status === 200 && !r[0].body.rows.some(x => x.mid === kitIn.mid) && r[1].status === 404, r.map(x => x.body));
+    const pam1 = await wo.assign(at2('pam1@way.example', 'pam@way.example', 'Pam')); await wo.assign({ ...at2('pam2@way.example', 'pam@way.example', 'Pam'), externalId: 'pam2' }); await wo.unassign(pam1.id); const pamIn = await W.admin.invite('pam@way.example', ['bookings']);
+    ok('…but not while another row has them on', (await wrow(x => x.mid === pamIn.mid)).state === 'invited', await wrow(x => x.mid === pamIn.mid));
+    // invitations: cancelled, run out, left out after
+    const sam = await wo.assign(who('sam@way.example', 'Sam')), samIn = await W.admin.invite('sam@way.example', ['bookings']);
+    await W.gone(samIn, 'uninvite'); r = await wrow(x => x.id === sam.id); ok('an invitation cancelled: said as that, not as someone removed from the team', r.state === 'removed' && r.how === 'uninvite' && !r.was, r);
+    const tia = await wo.assign(who('tia@way.example', 'Tia')), tiaIn = await W.admin.invite('tia@way.example', ['bookings']); await W.gone(tiaIn, 'uninvite', 'lapse'); r = await wrow(x => x.id === tia.id);
+    ok('one that ran out: they wait again', r.state === 'waiting' && !r.how, r);
+    await W.hide({ id: tia.id, on: true }); ok('…and can be left out, as anyone waiting', (await wrow(x => x.id === tia.id)).state === 'left-out');
+    // held, then gone; and what cannot be put away
+    const uli = await W.member('uli@way.example'), uliRow = await wo.assign(who('uli@way.example', 'Uli')); await wo.unassign(uliRow.id);
+    ok('someone locked out cannot be put away by their row (404)', (await W.hide({ id: uliRow.id, on: true })).status === 404 && (await wrow(x => x.mid === uli.mid)).state === 'held');
+    await W.gone(uli, 'remove'); r = await W.people(); ok('…and once removed is held no more, and listed no more', !(await wkv()).held[uli.mid] && !r.body.rows.some(x => x.id === uliRow.id), r.body.rows);
+    const val = await W.member('val@way.example'), valRow = await wo.assign(who('val@way.example', 'Val')); await wo.unassign(valRow.id); await W.lift(val.mid, (await wrow(x => x.mid === val.mid)).hold.id);
+    ok('let back in while still off at the provider: nothing more is asked', !(await wrow(x => x.mid === val.mid)));
+
+    /* ----------------------------------------------- an admin switched off ----------------------------------------------- */
+    const ben = await W.member('ben@way.example'); await W.promote(ben.mid); await ben.sync(); const benRow = await wo.assign(who('ben@way.example', 'Ben')); await new Promise(s => setTimeout(s, 200));
+    const wl = await W.admin.live(), bl = await ben.live(); await wl.opened; await bl.opened; await wl.wait('hello'); await bl.wait('hello');
+    r = [await W.hide({ mid: ben.mid }, ben), await W.hide({ id: benRow.id, on: true }, ben)]; await new Promise(s => setTimeout(s, 200)); const seen0 = bl.frames.length;
+    await wo.unassign(benRow.id); const F = org.K.proto.FRAMES; await wl.wait(F.scimGone); await new Promise(s => setTimeout(s, 300));
+    ok('the other admins\' devices hear of it; the admin it is about is sent nothing', wl.frames.some(f => f.t === F.scimGone && f.mid === ben.mid) && !bl.frames.slice(seen0).some(f => f.t === F.scimGone || f.t === F.scimWaiting), bl.frames.slice(seen0));
+    r.push(await W.hide({ mid: ben.mid }, ben), await W.hide({ id: benRow.id, on: true }, ben));
+    ok('an admin who puts away what is said of themselves is answered the same with and without it, and it stays', r.every(x => x.status === 404 && J(x.body) === J(r[0].body)) && !!(await wkv()).told[ben.mid] && (await wrow(x => x.mid === ben.mid)).state === 'told', r.map(x => x.body));
+    r = await W.hide({ mid: ben.mid }); ok('dealt with by another admin: listed and counted no more', r.status === 200 && !r.body.rows.some(x => x.mid === ben.mid) && r.body.rows.filter(x => x.state === 'told').length === r.body.counts.told && (await W.hide({ mid: ben.mid })).status === 404, r.body);
+    r = await W.demote(ben.mid); ok('…and still locked out the moment they are an admin no more', !!r.kv.held[ben.mid] && !(r.kv.told || {})[ben.mid], r.kv);
+    // two admins\' tokens
+    await W.lift(ben.mid, (await wrow(x => x.mid === ben.mid)).hold.id); await wo.reassign(benRow.id); await ben.signIn('join'); await W.promote(ben.mid); await ben.sync();
+    await go(1000); await W.make({ by: ben, revokeNow: true }); const t1 = W.token; await W.send('GET', '/Users'); await go(1000); await W.make(); const t2 = W.token;
+    ok('a token by one admin, then one by another: both work for now', (await W.send('GET', '/Users', { token: t1 })).status === 200 && (await W.send('GET', '/Users')).status === 200);
+    r = await W.demote(ben.mid); r = [(await W.send('GET', '/Users', { token: t1 })).status, (await W.send('GET', '/Users', { token: t2 })).status, r.kv.scimOff];
+    ok('the first is an admin no more: their token is off at once, the other\'s goes on, and nothing is said to be off', J(r) === J([401, 200, null]), r);
+    // at a domain not proven
+    await W.prove('oth.example'); const oz = await W.member('oz@oth.example'); await W.promote(oz.mid); const ozRow = await wo.assign(who('oz@oth.example', 'Oz')); await wo.unassign(ozRow.id); await W.hide({ mid: oz.mid });
+    const drop = await W.sign('policy', { domains: { do: 'remove', domain: 'oth.example' } }); r = await W.admin.api('POST', '/t/' + W.tid + '/domains', { do: 'remove', domain: 'oth.example', ...drop }); if (r.status !== 200) throw new Error('domain still there ' + J(r.body));
+    r = await W.demote(oz.mid); ok('an admin switched off, made a member once their domain is proven no more: not locked out, and shown again', !(r.kv.held || {})[oz.mid] && !!r.kv.told[oz.mid] && (await wrow(x => x.mid === oz.mid)).state === 'told', r.kv);
+
     /* --------------------------------------------------- the pages --------------------------------------------------- */
     await org.set({ limits: { scimList: 2 } });
     for (let i = 0; i < 5; i++) await ou.assign(who('p' + i + '@uno.example', 'P' + i));

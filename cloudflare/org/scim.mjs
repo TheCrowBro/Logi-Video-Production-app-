@@ -7,9 +7,11 @@
 // invited as one) and their address is at a domain the team has proven. An admin, a freelancer, a guest or anyone at
 // another domain is never held: they are `told`, and the admins are asked to look.
 //
-// Table scim_users, a row a person: `uk`, `xh`: their userName and externalId, scrambled; `ah`: their address's hash; `mid`:
-// the member they are, once known (tied); `dom`: the proven domain of the address they were tied by; `active`: as the
-// provider last said; `quiet` 1: left out, dealt with, or let back in; `rev`: +1 a write; `sealed`: the whole person.
+// Table scim_users, a row a person: `uk`, `xh`: their userName and externalId, scrambled; `ah`: their address's hash;
+// `uh`: their userName's, when that is an address (a company sign-in may go by it, so someone may be invited at either);
+// `mid`: the member they are, once known (tied); `dom`: the proven domain of the address they were tied by; `active`: as
+// the provider last said; `quiet` 1: dealt with, let back in, or taken out of the team; 2: left out by an admin; `rev`: +1
+// a write; `sealed`: the whole person.
 // Team kv:
 //   scim       the token's record (scim-proto.mjs; never the token), and with it: did, was, revokeNow, sig (the admin device's
 //              signed word for it), used (it has been used at all), oldAt (when the one before it was last used)
@@ -17,7 +19,8 @@
 //   scimSet    { provider }      scimMiss  { n, last }: calls refused while the team is not on Enterprise
 //   held       { [mid]: { id, at } }: locked out. It ends by an admin's signed word that names the id (`lift`), or as the
 //              log takes the person out; never by anything the provider says
-//   told       { [mid]: { at, dom } }: switched off at the provider, and not locked out
+//   told       { [mid]: { at, dom, seen? } }: switched off at the provider, and not locked out. seen: an admin, dealt with
+//              for now: shown no more, and locked out still as they stop being one
 //
 // The token is made on an admin's device, which sends its hash alone, signed (SIGN.policy over { t, scim: { do, … }, at }).
 //
@@ -89,13 +92,15 @@ export async function scimRoute(request, env, { params, url, who, mode }) {
 
 /* --------------------------------------------------- the team's part --------------------------------------------------- */
 export const SCIM_TABLES = [
-  'CREATE TABLE IF NOT EXISTS scim_users (id TEXT PRIMARY KEY, uk TEXT UNIQUE, xh TEXT, ah TEXT, mid TEXT, dom TEXT, active INTEGER, quiet INTEGER, rev INTEGER, at INTEGER, upd INTEGER, sealed TEXT)',
+  'CREATE TABLE IF NOT EXISTS scim_users (id TEXT PRIMARY KEY, uk TEXT UNIQUE, xh TEXT, ah TEXT, uh TEXT, mid TEXT, dom TEXT, active INTEGER, quiet INTEGER, rev INTEGER, at INTEGER, upd INTEGER, sealed TEXT)',
   'CREATE INDEX IF NOT EXISTS scim_at ON scim_users (at, id)', 'CREATE INDEX IF NOT EXISTS scim_xh ON scim_users (xh)',
-  'CREATE INDEX IF NOT EXISTS scim_ah ON scim_users (ah)', 'CREATE INDEX IF NOT EXISTS scim_mid ON scim_users (mid)',
+  'CREATE INDEX IF NOT EXISTS scim_ah ON scim_users (ah)', 'CREATE INDEX IF NOT EXISTS scim_uh ON scim_users (uh)', 'CREATE INDEX IF NOT EXISTS scim_mid ON scim_users (mid)',
 ];
 const KV = ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told'];
+const AT = "mid = ? OR (ah = ? AND ah != '') OR (uh = ? AND uh != '')"; // rows of a member, by their id and (twice) their address's hash
 const SEALED_MAX = 4096; // a person, as JSON
 const alive = m => !!m && m.state !== 'gone';
+const signsAs = u => addressOf({ userName: u.userName, emails: [] }); // the userName, when it is an address, or ''
 // The token's record once this member may not have made one (scim-proto.mjs), and what goes with the older token.
 function revoked(rec, mid) { const r = tokenRevoke(rec, mid); if (r && r !== rec && !r.prev) delete r.oldAt; return r; }
 // A name that is too long is cut between characters, never inside one.
@@ -131,7 +136,7 @@ export const scimOps = {
     const read = async r => { const text = r && (await openText(this.env, r.sealed)); if (r && !text) throw new Error('unreadable'); return r ? { id: r.id, u: JSON.parse(text), rev: r.rev, at: r.at, upd: r.upd } : null; };
     const made = async (u, f) => {
       const text = JSON.stringify(u); if (utf8(text).length > SEALED_MAX) throw new ScimError(413, '', 'That person has more details than Vdex can keep.');
-      return { uk: await scimOf(this.env, 'u', f.key), xh: u.externalId ? await scimOf(this.env, 'x', u.externalId) : '', ah: f.address ? await ahOf(this.env, f.address) : '', sealed: await sealText(this.env, text), active: u.active ? 1 : 0 };
+      return { uk: await scimOf(this.env, 'u', f.key), xh: u.externalId ? await scimOf(this.env, 'x', u.externalId) : '', ah: f.address ? await ahOf(this.env, f.address) : '', uh: signsAs(u) ? await ahOf(this.env, signsAs(u)) : '', sealed: await sealText(this.env, text), active: u.active ? 1 : 0 };
     };
     const step = fn => this.serial(() => {
       const after = [], t = now(); let out;
@@ -162,7 +167,7 @@ export const scimOps = {
           if (taken(n.uk)) return { no: 'exists' };
           if (this.one('SELECT COUNT(*) AS n FROM scim_users').n >= limit('scimUsers', SCIM.users)) return { no: 'full' };
           const row = { id, ...n, mid: null, dom: '', quiet: 0, rev: 1, at: t, upd: t };
-          this.scimAct(row, n.ah, f.address, f, t, after); this.scimKeep(row);
+          this.scimAct(row, [[n.ah, f.address], [n.uh, signsAs(u)]], f, t, after); this.scimKeep(row);
           return { id, u, rev: 1, at: t, upd: t };
         });
       },
@@ -173,42 +178,53 @@ export const scimOps = {
           if (old.rev !== was.rev) return { no: 'changed' };
           if (taken(n.uk, old.id)) return { no: 'exists' };
           const row = { ...old, ...n, rev: old.rev + 1, upd: t };
-          this.scimAct(row, old.ah, f.was, f, t, after); this.scimKeep(row);
+          this.scimAct(row, [[old.ah, f.was], [old.uh, signsAs(was.u)]], f, t, after); this.scimKeep(row);
           return { id: row.id, u, rev: row.rev, at: row.at, upd: t };
         });
       },
       remove: (was, f) => step((t, after) => {
         const row = byId(was.id); if (!row) return false;
         if (row.rev !== was.rev) return { no: 'changed' };
-        this.scimAct(row, row.ah, f.was, f, t, after); this.sql.exec('DELETE FROM scim_users WHERE id = ?', row.id);
+        this.scimAct(row, [[row.ah, f.was], [row.uh, signsAs(was.u)]], f, t, after); this.sql.exec('DELETE FROM scim_users WHERE id = ?', row.id);
         return true;
       }),
     };
   },
-  scimKeep(r) { this.sql.exec('INSERT OR REPLACE INTO scim_users (id, uk, xh, ah, mid, dom, active, quiet, rev, at, upd, sealed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', r.id, r.uk, r.xh, r.ah, r.mid, r.dom, r.active, r.quiet, r.rev, r.at, r.upd, r.sealed); },
-  // Whom a row is of: the member it is tied to while they are in the team; else whoever is, at the address `ah`.
-  scimWho(mid, ah, st = this.log()) {
-    if (mid && own(st.members, mid) && alive(st.members[mid])) return mid;
-    return (ah && Object.keys(st.members).find(m => st.members[m].ah === ah && alive(st.members[m]))) || null;
+  scimKeep(r) { this.sql.exec('INSERT OR REPLACE INTO scim_users (id, uk, xh, ah, uh, mid, dom, active, quiet, rev, at, upd, sealed) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', r.id, r.uk, r.xh, r.ah, r.uh, r.mid, r.dom, r.active, r.quiet, r.rev, r.at, r.upd, r.sealed); },
+  // Whom a row is of, while they are in the team: the member it is tied to, then whoever is at its address and at its
+  // userName. More than one while someone changes address: the old membership and the new one. `but`: someone going.
+  scimPeople(r, st = this.log(), but = '') {
+    const out = r.mid && own(st.members, r.mid) && alive(st.members[r.mid]) ? [r.mid] : [];
+    for (const h of [r.ah, r.uh]) if (h) for (const m of Object.keys(st.members)) if (st.members[m].ah === h && alive(st.members[m]) && !out.includes(m)) out.push(m);
+    return out.filter(m => m !== but);
   },
-  // What follows from a change, in the row's own transaction. `row`: as it will be; `ah`, `address`: the address the row
-  // had until now (a new row: the one it has). Whoever is at the address it changes to is never acted on: one request can
-  // switch a person off and change their address.
-  scimAct(row, ah, address, f, t, after) {
-    const st = this.log(), mid = this.scimWho(row.mid, ah, st), m = mid ? st.members[mid] : null;
+  // The rows that may be of a member: tied to them, or at their address. (AT: the same, for an UPDATE.)
+  scimRows(mid, ah) { return this.all('SELECT id, ah, uh, mid, active, quiet FROM scim_users WHERE ' + AT, mid, ah || '', ah || ''); },
+  // Switched off at the provider before they were invited here (or given this address): nobody could be locked out then,
+  // so the admins are asked to look, as for anyone `told`. Not once dealt with, nor while another row has them on.
+  scimLate(mid, st = this.log()) {
+    const m = own(st.members, mid) && st.members[mid]; if (!alive(m) || this.isHeld(mid) || own(this.kv('told') || {}, mid)) return false;
+    const rows = this.scimRows(mid, m.ah).filter(r => this.scimPeople(r, st).includes(mid)); return rows.some(r => !r.active && !r.quiet) && !rows.some(r => r.active);
+  },
+  // What follows from a change, in the row's own transaction. `row`: as it will be; `at`: [[hash, address]], the address
+  // and the userName the row had until now (a new row: those it has). Whoever is at an address it changes to is never
+  // acted on: one request can switch a person off and change their address. Everyone the row is of is: a hold on the old
+  // membership alone would leave the new one in.
+  scimAct(row, at, f, t, after) {
+    const st = this.log(), who = this.scimPeople({ mid: row.mid, ah: at[0][0], uh: at[1][0] }, st), tied = row.mid, dom = row.dom;
     // The domain that counts is the one of the member's own address: this one while it is theirs, else as it was noted
     // when they were tied. So a row given another address since neither locks out nor saves anyone by it.
-    const had = m && m.ah === ah ? this.scimProven(address) : m && row.mid === mid ? (row.dom && this.scimProven('x@' + row.dom)) : '';
-    if (m) { row.mid = mid; row.dom = had || (m.ah === ah ? '' : row.dom || ''); }
-    if (f.change === 'on') {
-      row.quiet = 0;
-      if (mid) this.scimTold(mid, null);
-    } else if (f.change === 'off') {
-      row.quiet = 0;
-      if (m && m.role === 'member' && had) this.scimHold(mid, t, after);
-      else if (m) { this.scimTold(mid, { at: t, dom: had }); after.push(() => this.scimGone(mid)); }
+    const theirs = mid => at.find(([h]) => h && h === st.members[mid].ah), had = mid => { const a = theirs(mid); return a ? this.scimProven(a[1]) : mid === tied && dom ? this.scimProven('x@' + dom) : ''; };
+    if (who.length) { row.mid = who[0]; row.dom = had(who[0]) || (theirs(who[0]) ? '' : dom || ''); }
+    if (f.change === 'on' || f.change === 'off') row.quiet = 0;
+    for (const mid of who) {
+      if (f.change === 'on') this.scimTold(mid, null);
+      else if (f.change === 'off') {
+        if (st.members[mid].role === 'member' && had(mid)) this.scimHold(mid, t, after);
+        else { this.scimTold(mid, { at: t, dom: had(mid) }); after.push(() => this.scimGone(mid)); }
+      }
     }
-    if (row.rev === 1 || f.change === 'on' || f.change === 'off' || f.moved) after.push(() => this.scimSay(mid));
+    if (row.rev === 1 || f.change === 'on' || f.change === 'off' || f.moved) after.push(() => this.scimSay(...who));
   },
   // The proven domain an address is at, or ''.
   scimProven(address) { const d = address ? this.provenFor(address) : null; return d ? d.domain : ''; },
@@ -228,11 +244,12 @@ export const scimOps = {
   },
   // The log takes someone out (`op`: remove, leave, uninvite, lapse), in its own transaction: nothing is left to finish.
   // An invitation that ran out leaves them waiting again; otherwise they wait only once the provider puts them back.
+  // A row that is of someone else in the team too stays theirs: they are still to be found by it.
   scimLeft(mid, ah, op) {
     const all = this.kv('held') || {}; if (own(all, mid)) { delete all[mid]; this.scimPut('held', all); }
     this.scimTold(mid, null);
-    this.sql.exec('UPDATE scim_users SET mid = ? WHERE ah = ? AND ah != ?', mid, ah, '');
-    if (op !== 'lapse') this.sql.exec('UPDATE scim_users SET quiet = 1 WHERE mid = ?', mid);
+    const st = this.log();
+    for (const r of this.scimRows(mid, ah)) if (!this.scimPeople(r, st, mid).length) this.sql.exec('UPDATE scim_users SET mid = ?, quiet = ? WHERE id = ?', mid, op === 'lapse' ? r.quiet : 1, r.id);
     this.scimMakerGone(mid); this.scimSay(mid);
   },
   // Someone is a plain member from now on (an admin made one again, a freelancer or guest given a member's role), in the
@@ -241,6 +258,7 @@ export const scimOps = {
   scimDemoted(mid, after = []) {
     this.scimMakerGone(mid);
     const told = (this.kv('told') || {})[mid]; if (told && told.dom && this.scimProven('x@' + told.dom)) this.scimHold(mid, now(), after);
+    else if (told && told.seen) this.scimTold(mid, { at: told.at, dom: told.dom }); // (still in, and an admin no more: to be looked at again)
     this.scimSay(mid); return after;
   },
   // A token is only as good as the admin who made it: they may still have it.
@@ -254,12 +272,12 @@ export const scimOps = {
   /* ---- the admins are told ---- */
   scimGone(mid) { this.broadcast({ t: FRAMES.scimGone, mid }, a => a.admin && a.mid !== mid); },
   // The list changed: read it again. A first sync is thousands of changes, so one frame stands for a second or two of
-  // them. An admin whom all of it is about is sent nothing.
-  scimSay(mid = null) {
-    if (this.scimSoon) { this.scimSoon.add(mid); return; }
-    const about = this.scimSoon = new Set([mid]);
+  // them. An admin whom all of it is about is sent nothing. `who`: whom this change is about, none for anything else.
+  scimSay(...who) {
+    const one = who.join(); if (this.scimSoon) { this.scimSoon.add(one); return; }
+    const about = this.scimSoon = new Set([one]);
     this.state.waitUntil(new Promise(r => setTimeout(r, limit('scimSayMs', 1500))).then(() => {
-      this.scimSoon = null; this.broadcast({ t: FRAMES.scimWaiting }, a => a.admin && !(about.size === 1 && about.has(a.mid)));
+      this.scimSoon = null; this.broadcast({ t: FRAMES.scimWaiting }, a => a.admin && ![...about].every(w => w.split(',').includes(a.mid)));
     }));
   },
 
@@ -270,7 +288,8 @@ export const scimOps = {
   //                                                    was shown (0: none). The same hash again: the same answer (one was lost)
   //   revoke { was, at, sig }                          both tokens are off
   //   lift   { mid, hold, at, sig }                    let back in, signed (SIGN.scimLift) over { t, mid, hold, at }
-  //   hide   { id, on } | { mid }                      left out, or put back; or: told, and dealt with
+  //   hide   { id, on } | { mid }                      left out, or put back; or: told, and dealt with. `not-found` for the
+  //                                                    asker's own, whatever stands: see scimList
   // Each answers as GET does. revoke, lift and hide go on without Enterprise, while the team is read-only and past its day.
   async op_people(b, x, p) {
     if (b.do === undefined) { const me = this.count(this.admin(x), 'read'); return this.scimList(me, p); }
@@ -326,18 +345,20 @@ export const scimOps = {
     if (all[b.mid].id !== b.hold) refuse('conflict', { why: 'hold' });
     this.state.storage.transactionSync(() => {
       delete all[b.mid]; this.scimPut('held', all);
-      this.sql.exec("UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (mid = ? OR (ah = ? AND ah != ''))", b.mid, m ? m.ah : '');
+      this.sql.exec("UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (" + AT + ')', b.mid, m ? m.ah : '', m ? m.ah : '');
     });
   },
-  people_hide(b) {
+  people_hide(b, me) {
     if (b.id !== undefined) {
       if (typeof b.id !== 'string' || !UUID.test(b.id) || typeof b.on !== 'boolean') refuse('bad-request');
-      const row = this.one('SELECT mid, ah FROM scim_users WHERE id = ?', b.id), mid = row && this.scimWho(row.mid, row.ah); if (!row || (mid && this.isHeld(mid))) refuse('not-found');
-      this.sql.exec('UPDATE scim_users SET quiet = ? WHERE id = ?', b.on ? 1 : 0, b.id); return;
+      const row = this.one('SELECT mid, ah, uh FROM scim_users WHERE id = ?', b.id); if (!row || this.scimPeople(row).some(m => m === me.mid || this.isHeld(m))) refuse('not-found');
+      this.sql.exec('UPDATE scim_users SET quiet = ? WHERE id = ?', b.on ? 2 : 0, b.id); return;
     }
     if (typeof b.mid !== 'string' || !MID.test(b.mid)) refuse('bad-request');
-    if (!own(this.kv('told') || {}, b.mid)) refuse('not-found');
-    this.scimTold(b.mid, null); this.sql.exec('UPDATE scim_users SET quiet = 1 WHERE active = 0 AND mid = ?', b.mid);
+    if (b.mid === me.mid) refuse('not-found');
+    const told = (this.kv('told') || {})[b.mid], m = this.log().members[b.mid]; if (!(told && !told.seen) && !this.scimLate(b.mid)) refuse('not-found');
+    if (told) this.scimTold(b.mid, alive(m) && m.role === 'admin' ? { ...told, seen: true } : null);
+    this.sql.exec('UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (' + AT + ')', b.mid, m ? m.ah : '', m ? m.ah : '');
   },
   // What an admin's device is shown:
   //   { provider, base, token, off, missed, ent, entUntil, strict, domains, counts, mailLeft, openLeft, floor, rows, next }
@@ -345,22 +366,25 @@ export const scimOps = {
   // before it names who made it. floor: a new token must be signed at a later time than this. counts: held (`back` among
   // them), told, waiting, left (left out, or no longer in the team), all. The asking admin's own row is neither shown nor
   // counted: nobody learns from Vdex that their own provider has let them go.
-  // rows: { id, name, address, state, at, upd, mid?, hold?, twin?, proven, plain, moved?, was?, how?, also? }, those that need
-  // something first, then the newest. `id` '' for someone held or told whose row the provider has deleted. was, how: when
-  // and how (remove, leave) they went. state: as scimState().
+  // rows: { id, name, address, state, at, upd, mid?, hold?, twin?, proven, plain, moved?, was?, how?, also?, late? }, those that
+  // need something first, then the newest. `id` '' for someone held or told whose row the provider has deleted, or whose row
+  // stands for another member too. was, how: when and how (remove, leave; uninvite: never in the team) they went. late: told
+  // of because they were switched off already when they were invited. state: as scimState().
   async scimList(me, { after, id } = {}) {
     const t = now(), st = this.log(), held = this.kv('held') || {}, told = this.kv('told') || {}, rec = this.kv('scim'), rid = this.kv('rid'), bill = this.billing(), miss = this.kv('scimMiss');
-    const raw = this.all('SELECT id, ah, mid, active, quiet, at, upd FROM scim_users'), living = new Map(), same = new Map(), of = new Map();
+    const raw = this.all('SELECT id, ah, uh, mid, active, quiet, at, upd FROM scim_users'), living = new Map(), same = new Map(), of = new Map(), on = new Set();
     for (const m of Object.keys(st.members)) if (alive(st.members[m])) living.set(st.members[m].ah, m);
     for (const r of raw) if (r.ah) same.set(r.ah, (same.get(r.ah) || 0) + 1);
-    let list = raw.map(r => {
-      const mid = r.mid && own(st.members, r.mid) && alive(st.members[r.mid]) ? r.mid : living.get(r.ah) || null;
-      return { ...r, m: mid, ...scimState(r, mid, st, held, told), twin: !!r.ah && same.get(r.ah) > 1 };
-    });
+    // (whom each is of: as scimPeople(), for all of them at once; on: those a row has as active)
+    for (const r of raw) { const tied = r.mid && own(st.members, r.mid) && alive(st.members[r.mid]) ? r.mid : null; r.who = [...new Set([tied, living.get(r.ah), living.get(r.uh)].filter(Boolean))]; if (r.active) for (const m of r.who) on.add(m); }
+    let list = raw.filter(r => !r.who.includes(me.mid)).map(r => ({ ...r, m: r.who[0] || null, ...scimState(r, r.who[0] || null, st, held, told, on), twin: !!r.ah && same.get(r.ah) > 1 }));
     // One line for each person who needs something: of two rows the one switched off, or the newer.
     for (const r of list) if (r.m && RANK[r.state] < 3) { const o = of.get(r.m); if (!o || (o.active - r.active || r.at - o.at) > 0) of.set(r.m, r); }
-    list = list.filter(r => r.m !== me.mid && !(r.m && RANK[r.state] < 3 && of.get(r.m) !== r));
-    for (const [all, state] of [[held, 'held'], [told, 'told']]) for (const mid of Object.keys(all)) if (mid !== me.mid && !of.has(mid)) list.push({ id: '', ah: '', m: mid, state, at: all[mid].at, upd: all[mid].at });
+    list = list.filter(r => !(r.m && RANK[r.state] < 3 && of.get(r.m) !== r));
+    const add = (m, state, at, late = false) => { if (m === me.mid || of.has(m)) return; const r = { id: '', ah: '', uh: '', m, state, at, upd: at, late }; of.set(m, r); list.push(r); };
+    for (const m of Object.keys(held)) add(m, on.has(m) ? 'back' : 'held', held[m].at);
+    for (const m of Object.keys(told)) if (!told[m].seen) add(m, 'told', told[m].at);
+    for (const r of raw) for (const m of r.who) if (scimState(r, m, st, held, told, on).late) add(m, 'told', r.upd, true);
     const n = (...s) => list.filter(r => s.includes(r.state)).length;
     const counts = { waiting: n('waiting'), held: n('held', 'back'), told: n('told'), left: n('left-out', 'removed'), all: raw.length };
     list = id !== undefined ? list.filter(r => r.id && r.id === id) : list.filter(r => r.state !== 'gone');
@@ -373,7 +397,7 @@ export const scimOps = {
       const address = u ? addressOf(u) : '', name = u ? nameOf(u) : '', signs = u ? userKey(u.userName).trim() : '', gone = r.state === 'removed' || (r.state === 'waiting' && r.mid) ? this.scimWent(r.mid) : null;
       rows.push({
         id: r.id, name, address, state: r.state, at: r.at, upd: r.upd, ...(r.m ? { mid: r.m } : {}), ...(own(held, r.m) ? { hold: held[r.m] } : {}), ...(r.twin ? { twin: true } : {}),
-        proven: !!this.scimProven(address), plain: /^[\x21-\x7e]+$/.test(address), ...(r.m && r.ah && st.members[r.m].ah !== r.ah ? { moved: true } : {}), ...(gone || {}),
+        proven: !!this.scimProven(address), plain: /^[\x21-\x7e]+$/.test(address), ...(r.m && r.ah && ![r.ah, r.uh].includes(st.members[r.m].ah) ? { moved: true } : {}), ...(gone && (gone.was || r.state === 'removed') ? gone : {}), ...(r.late ? { late: true } : {}),
         ...(signs !== address && /^[^\s@]+@[^\s@]+$/.test(signs) && this.scimProven(signs) ? { also: signs } : {}),
       });
     }
@@ -386,8 +410,9 @@ export const scimOps = {
       rows, next: list.length > max ? b64u.enc(utf8(JSON.stringify(key(page[page.length - 1])))) : null,
     };
   },
-  // When someone went and how, from the entry that took their devices out; null for one who never had any.
+  // When someone went and how, from the entry that took their devices out; one who never had any was only ever invited.
   scimWent(mid) {
+    if (mid && !this.one('SELECT did FROM devs WHERE mid = ? LIMIT 1', mid)) return { how: 'uninvite' };
     const r = mid && this.one('SELECT l.entry AS e FROM devs d JOIN log l ON l.n = d.out WHERE d.mid = ? ORDER BY d.out DESC LIMIT 1', mid), e = r ? JSON.parse(r.e) : null;
     return e && ['remove', 'leave', 'lapse'].includes(e.op) ? { was: e.at, how: e.op } : null;
   },
@@ -397,16 +422,17 @@ function cursor(text) {
   let c; try { c = JSON.parse(new TextDecoder().decode(b64u.dec(String(text)))); } catch { c = null; }
   return Array.isArray(c) && c.length === 3 && isInt(c[0]) && isInt(c[1]) && typeof c[2] === 'string' ? c : refuse('bad-request');
 }
-// How a row stands, worked out from the log each time and never kept. `m`: the member it is of, while they are in the team.
+// How a row stands, worked out from the log each time and never kept. `m`: a member it is of; `on`: those a row has as active.
 //   held      locked out                          back    locked out still, though the provider has put them back
-//   told      switched off, and not locked out     gone    off, and nobody's (not listed)
+//   told      switched off, and not locked out     gone    off, and nobody's, or dealt with (not listed)
+//             (`late`: before they were invited)
 //   invited, member                               waiting for an admin to invite them
 //   removed   was in the team; still at the provider       left-out  an admin does not want them asked about
-function scimState(r, m, st, held, told) {
+function scimState(r, m, st, held, told, on) {
   if (m && own(held, m)) return { state: r.active ? 'back' : 'held' };
-  if (m && own(told, m)) return { state: 'told' };
-  if (!r.active) return { state: 'gone' };
+  if (m && own(told, m) && !told[m].seen) return { state: 'told' };
+  if (!r.active) return m && !r.quiet && !own(told, m) && !on.has(m) ? { state: 'told', late: true } : { state: 'gone' };
   if (m) return { state: st.members[m].state };
   if (!r.quiet) return { state: 'waiting' };
-  return { state: r.mid && own(st.members, r.mid) ? 'removed' : 'left-out' };
+  return { state: r.quiet === 1 && r.mid && own(st.members, r.mid) ? 'removed' : 'left-out' };
 }

@@ -106,9 +106,23 @@ async function team(org, D, email, { strict = true, domain = email.split('@')[1]
       const a = await admin.api('POST', at('/domains'), await sign('add')); D.txt.set('_vdex-challenge.' + name, a.body.domains[name].record.text);
       const r = await admin.api('POST', at('/domains'), { do: 'check', domain: name }); if (r.status !== 200) throw new Error('not proven ' + JSON.stringify(r.body));
     },
+    // An invitation in another role than a member's.
+    async inviteAs(role, address, pages) {
+      const prep = await admin.api('POST', at('/invite/prepare'), { email: address, role }), mid = 'm_' + crypto.randomBytes(12).toString('base64url'), t = org.now();
+      const r = await admin.post('invite', { mid, ah: prep.body.ah, pages, exp: t + 14 * 86400e3, role, ...(role === 'guest' ? { until: t + 7 * 86400e3 } : {}) }); if (r.status !== 200) throw new Error('not invited ' + JSON.stringify([prep.body, r.body])); return { mid, ah: prep.body.ah };
+    },
+    // Someone goes as the log says it (`op`: uninvite, remove), and scim.mjs is told. `told`: what it is told, when that is
+    // another thing (lapse: the server's clock would have to move two weeks).
+    async gone(p, op, told = op) { await admin.sync(); const r = await admin.post(op, { mid: p.mid }); if (r.status !== 200) throw new Error('not gone ' + JSON.stringify(r.body)); return T.inside({ left: { mid: p.mid, ah: p.ah, op: told } }); },
+    async promote(mid) {
+      await admin.sync(); const { log } = org.K, e = await admin.entry('admins', { mid, admin: true }), next = await log.reduce(admin.state, e), m = admin.state.members[mid], had = proto.scopesFor(m.role, m.pages, m.chat), list = [];
+      for (const did of Object.keys(m.devices)) for (const s of proto.SCOPES) if (next.scopes[s] && !had.includes(s)) list.push({ s, e: next.scopes[s].e, to: did });
+      const r = await admin.api('POST', at('/log'), { prev: admin.state.head, entries: [e], wraps: await admin.wraps(list, next) }); if (r.status !== 200) throw new Error('not promoted ' + JSON.stringify(r.body)); await admin.take([e]);
+    },
+    async demote(mid) { await admin.sync(); const r = await admin.post('admins', { mid, admin: false, pages: ['bookings'] }); if (r.status !== 200) throw new Error('not demoted ' + JSON.stringify(r.body)); return T.inside({ demoted: mid }); },
     // Someone in the team: invited, and joined. { mid, ah, …person }
-    async member(address, pages = ['bookings']) {
-      const inv = await admin.invite(address, pages), p = await org.person(address); p.reads = proto.ADMINS_READS;
+    async member(address, pages = ['bookings'], { role = '' } = {}) {
+      const inv = role ? await T.inviteAs(role, address, pages) : await admin.invite(address, pages), p = await org.person(address); p.reads = proto.ADMINS_READS;
       await p.signIn('join'); await p.join(T.tid, inv.mid); await admin.sync(); await admin.admit(p.req, 'admin'); await p.joined(); await p.sync(); p.mid = p.mid || inv.mid; return p;
     },
   };
