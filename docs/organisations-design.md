@@ -3057,9 +3057,8 @@ Adding a domain and proving one for the first time need Enterprise (its 30 days 
 removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
 `op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
 
-**Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). Built in steps: the setup's
-route, the tables, the limits of a company's token and the emails are there; the three open routes answer `not-ready`
-until their steps are.
+**Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). One team's
+first-link codes take at most half of the day's share for codes, so no team can use up what every team depends on.
 
 | Route | Who | What |
 |---|---|---|

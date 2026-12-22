@@ -31,7 +31,7 @@ export function codeMail(code, purpose) {
   // A first company sign-in (B6: sso.mjs): the code links the person's company account to their place in the team, so
   // whoever gives it away gives that place away; the words say so.
   if (purpose === 'link') {
-    const what = 'Type this code in Vdex to link your company account to your place in the team.', life = `It works for ${LIMITS.codeMinutes} minutes. If you did not just sign in to Vdex with your company, do not give this code to anyone, and tell your admin.`;
+    const what = 'Type this code in Vdex to link your company account to your place in the team.', life = `Type it within ${LIMITS.codeMinutes} minutes of signing in with your company. If you did not just sign in to Vdex with your company, do not give this code to anyone, and tell your admin.`;
     return { subject: `Your Vdex code: ${code}`, text: `${code}\n\n${what} ${life}\n`, html: `<p style="font:28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;font-weight:700">${code}</p><p>${what} ${life}</p>` };
   }
   const what = WHAT[purpose] || WHAT.join, life = `It works for ${LIMITS.codeMinutes} minutes. If you did not ask for it, ignore this email: nobody can do anything without this code.`;

@@ -166,7 +166,7 @@ const DAY = 86400e3;
 
     /* --------------------------------------------------- the emails --------------------------------------------------- */
     const M = await import(path.join(ROOT, 'cloudflare/org/mail.mjs')), link = M.codeMail('123456', 'link'), usual = M.codeMail('123456', 'join');
-    ok('the first link\'s code is an email of its own, that says what the code does and never to give it away', link.subject === 'Your Vdex code: 123456' && /to link your company account to your place in the team\. It works for 15 minutes\. If you did not just sign in to Vdex with your company, do not give this code to anyone, and tell your admin\./.test(link.text) && usual.subject === '123456 is your Vdex code', J(link));
+    ok('the first link\'s code is an email of its own, that says what the code does and never to give it away', link.subject === 'Your Vdex code: 123456' && /to link your company account to your place in the team\. Type it within 15 minutes of signing in with your company\. If you did not just sign in to Vdex with your company, do not give this code to anyone, and tell your admin\./.test(link.text) && usual.subject === '123456 is your Vdex code', J(link));
     await org.stop(); org = null; await linking(o => { org = o; });
   } catch (e) { ok('the spec ran to its end', false, String((e && e.stack) || e)); } finally { if (org) await org.stop(); }
 })();

@@ -165,7 +165,7 @@ export const ssoOps = {
     // C: held goes here (a person the company's staff list has locked out), before anything is mailed.
     // The primary admin adds a device, and takes the team back, with an emailed code: whoever runs the company's
     // sign-in is not them (team.mjs op_join).
-    if (mid === st.admin && memberOf(st, d.did) !== mid) refuse('sso-link', { why: 'primary' });
+    if (mid === st.admin && memberOf(st, d.did) !== mid) refuse('sso-link', { why: 'primary', email: d.email });
     return mid;
   },
   // One account at the provider is one address's, and one address has one account, in a set of links. → the link, or null.
