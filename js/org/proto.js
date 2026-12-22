@@ -645,6 +645,10 @@ export const ADMINS_READS = 10;
 // token past it at once (`unauthorised`, why `session`), and closes a socket past it (`bye` `closed`, why `session`).
 // `claim`, `claimMax`: the company's own session length in its sign-in (Part B).
 export const SESSION = freeze({ days: [1, 7, 30], dflt: 30, claim: 'vdex_session_days', claimMax: 30 });
+// B6, Part B, company sign-in (OpenID Connect; cloudflare/org/oidc.mjs): the kinds of provider a team may set up; how long
+// a sign-in may take from start to the provider's answer (minutes), the one-time hand-back to the device lasts (seconds),
+// and a first link's email code is good for (minutes); and how far a provider's clock may be from the server's (seconds).
+export const SSO = freeze({ providers: ['okta', 'entra', 'google', 'oidc', 'auth0'], flowMin: 10, handbackSec: 60, skewSec: 300, linkMin: 15 });
 export const sessionDays = v => (SESSION.days.includes(v) ? v : SESSION.dflt);
 export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', feeds: ['keep', 'stop'], feedsDefault: 'keep', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60, wordChars: 1024, wordsDay: 24 });
 // (wordChars, wordsDay: a freelancer's or guest's word on their lock, kept by the server (cloudflare/org/lockword.mjs): the

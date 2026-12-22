@@ -2,15 +2,16 @@
 // (docs/organisations-design.md §4.4, §6.2, §10.3). A leaf module: the Worker and the three objects all import it, and
 // it imports only what devices run too (js/org/proto.js, js/org/keys.js).
 //
-//   ORG_SECRET        never changed. From it: k_addr (address hashes, trial names, requester tags) and k_mail (the seal
-//                     on an address that waits in a mail queue, and on the admin's address).
+//   ORG_SECRET        never changed. From it: k_addr (address hashes, trial names, requester tags), k_mail (the seal
+//                     on an address that waits in a mail queue, and on the admin's address) and k_sso (the seal on a
+//                     company sign-in's state and on its client secret).
 //   ORG_TOKEN_SECRET  can be changed (every device then signs in again). From it: k_token (sign-in tokens) and
 //                     k_ticket (socket tickets, purchase tickets, the "don't invite this address again" link).
 //   ORG_TOKEN_SECRET_OLD  only while ORG_TOKEN_SECRET is being changed gracefully (docs/organisations.md): the old
 //                     value. What was signed with its two keys is still taken; nothing is ever signed with them.
 //
 // Each is 32 random bytes or more, base64. Their values are written nowhere in the repository; the tests make their
-// own at run time. None of the four keys leaves this module.
+// own at run time. None of the five keys leaves this module.
 import { ERR, LIMITS, PLACES } from '../../js/org/proto.js';
 import { b64u, canon, utf8 } from '../../js/org/keys.js';
 
@@ -90,7 +91,7 @@ function keys(env) {
       // An old value that is not a key (too short, not base64) is ignored, and said once a copy of the Worker: the
       // server stays on with the new key alone (devices still on the old one sign in again).
       if (o.trim() && !old) console.error('org token secret old unusable');
-      const k = { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
+      const k = { addr: await derive(s, 'vdex-org k_addr v1', HMAC, ['sign']), mail: await derive(s, 'vdex-org k_mail v1', 'AES-GCM', ['encrypt', 'decrypt']), sso: await derive(s, 'vdex-org k_sso v1', 'AES-GCM', ['encrypt', 'decrypt']), token: await derive(t, 'vdex-org k_token v1', HMAC, ['sign']), ticket: await derive(t, 'vdex-org k_ticket v1', HMAC, ['sign']) };
       // What verification takes: the new key first, then the old one while it is set. Signing uses k.token and
       // k.ticket only.
       k.tokens = [k.token]; k.tickets = [k.ticket];
@@ -181,5 +182,15 @@ export async function sealText(env, text) {
 }
 export async function openText(env, sealed) {
   try { const b = b64u.dec(sealed); return new TextDecoder().decode(await subtle().decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, (await keys(env)).mail, b.subarray(12))); } catch { return null; }
+}
+// Company sign-in's seal (B6, Part B; oidc.mjs), under k_sso. `what` says what the text is and whose ('state|<rid>',
+// 'secret|<tid>'), and is part of the seal: a text sealed as one thing, or for one team, never opens as another.
+const ssoAad = what => utf8('vdex-org sso v1\n' + what);
+export async function sealSso(env, what, text) {
+  const nonce = crypto.getRandomValues(new Uint8Array(12)), ct = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce, additionalData: ssoAad(what) }, (await keys(env)).sso, utf8(text)));
+  const out = new Uint8Array(12 + ct.length); out.set(nonce); out.set(ct, 12); return b64u.enc(out);
+}
+export async function openSso(env, what, sealed) {
+  try { const b = b64u.dec(sealed); return new TextDecoder().decode(await subtle().decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12), additionalData: ssoAad(what) }, (await keys(env)).sso, b.subarray(12))); } catch { return null; }
 }
 export const randomId = (bytes = 16) => b64u.enc(crypto.getRandomValues(new Uint8Array(bytes)));
