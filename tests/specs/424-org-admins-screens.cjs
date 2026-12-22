@@ -99,6 +99,15 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     ok('…and another admin gets Remove it on a notice about a member\'s device, not on one about the primary admin\'s', adaRows.length >= 1 && adaRows.every(x => !/Remove it/.test(x)) && beaRows.length >= 1 && beaRows.every(x => /Remove it/.test(x)), r);
     // (the two stand-in devices write no record saying what they read: taken out again, so the team's days stay writable)
     await a.page.evaluate(async ds => { for (const d of ds) await O.team.admin.drop(d); await O.settle(); }, [cal2.did, ada2.did]);
+    // One change of key for each scope can come in between, each an entry of its own: made certain here, with an entry of
+    // Cal's device just before each time Ada's device sends hers.
+    await until(async () => { await pull(a); await pull(c); return a.page.evaluate(() => Object.values(O.team.state.scopes).every(s => !s.due)); }, 20000);
+    const isLog = u => u.pathname.startsWith('/org/') && u.pathname.endsWith('/log'); let between = 0, sends = 0;
+    const cut = async route => { if (route.request().method() === 'POST') { sends++; if (between < proto.SCOPES.length) { between++; await c.page.evaluate(v => O.team.admin.settings({ admit: v }), between % 2 ? 'auto' : 'strict'); } } await route.continue(); };
+    await a.ctx.route(isLog, cut);
+    r = await a.page.evaluate(async () => { try { await O.team.admin.settings({ admit: 'strict' }); return { ok: true, admit: O.team.state.admit }; } catch (e) { return { err: e.code || String(e) }; } });
+    await a.ctx.unroute(isLog, cut);
+    ok('an entry asked for while other devices write one for each scope, each just ahead of it, is built again each time and goes in', r.ok === true && r.admit === 'strict' && between === proto.SCOPES.length && sends === between + 1, [r, between, sends]);
     // Stop being admin.
     await pull(a);
     btns = await sheetFor(a, cmid);
