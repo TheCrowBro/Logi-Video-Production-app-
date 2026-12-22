@@ -94,7 +94,9 @@ export const ssoSetupOps = {
   // `recent`: company sign-in has worked on this device in the last hour, which "company sign-in only" asks for (ssoRecent()).
   // `next.v` says which setup the draft is; `on` brings it back, so what is turned on is what the admin saw and nothing else.
   // POST { do, …, at, sig, act? } (above), signed by the admin's device with the purpose `policy` over
-  //      { t, sso: { do, …, secret: its hash, saml: { …, cert: its hash } }, at }; { do: 'test', device, back, port?, at, proof, email?, again?, live? } is not:
+  //      { t, sso: { do, …, secret: its hash, saml: { …, cert: its hash } }, at }. `save`, `renew` and `back` of SAML's: saml.mjs; `renew` may leave
+  //      `saml` out, to give Auth0 again what it has not said it has, and answers `same: true` beside the rest when nothing was changed.
+  //      { do: 'test', device, back, port?, at, proof, email?, again?, live? } is not:
   //      its `proof` is a sign-in's (sso.mjs), and it answers { url, host, to? } as start does. Every other answers as GET does.
   // Refusals: `enterprise`, `strict-needed`, `domain-proof` (none stands), `not-ready` (Vdex has no client at that
   // provider), `conflict` (changed meanwhile: also a draft that is not the one `on` names), `sso-only` with why `on` (off
@@ -105,9 +107,10 @@ export const ssoSetupOps = {
     this.notEnding();
     if (b.do === 'test') return this.serial(() => this.ssoTry(b, this.admin(x)));
     if (typeof b.do !== 'string' || !own(DO, b.do) || Object.keys(b).some(k => !['do', 'at', 'sig', 'act', ...DO[b.do]].includes(k)) || DO[b.do].some(k => b[k] !== undefined && !typeOk(k, b[k]))) refuse('bad-request');
-    if (b.do === 'renew' ? !b.saml : b.saml && DO.save.some(k => k !== 'saml' && b[k] !== undefined)) refuse('bad-request');
+    if (b.saml && DO.save.some(k => k !== 'saml' && b[k] !== undefined)) refuse('bad-request');
     await this.ssoSigned(b, me);
-    if (b.do === 'renew') await this.samlRenew(b, x);
+    let more = {};
+    if (b.do === 'renew') more = await this.samlRenew(b, x);
     else if (b.do === 'back') await this.samlBack(b, x);
     else if (b.do === 'save') await (this.samlSaves(b) ? this.samlSave(b, x) : this.ssoSave(b, x));
     else await this.serial(async () => {
@@ -117,7 +120,7 @@ export const ssoSetupOps = {
     });
     if (['draft', 'on', 'off', 'discard', 'clear'].includes(b.do)) this.state.waitUntil(this.samlSync()); // (a setup may be gone)
     this.ssoTell('setup', me.did);
-    return this.ssoPub(me, x);
+    return { ...(await this.ssoPub(me, x)), ...more };
   },
   // Whether a save is of SAML's settings. They go into a SAML draft and nowhere else: the live setup's are changed with
   // `renew`, and no other provider's draft takes them, nor this one theirs.
@@ -125,6 +128,12 @@ export const ssoSetupOps = {
     const n = this.kv('ssoNext'), base = n || this.kv('sso'), is = !!base && base.provider === 'auth0'; if (!b.saml && !is) return false;
     this.ssoEnt(); if (!n) refuse('not-found'); if (!b.saml || !is) no('setup');
     return true;
+  },
+  // Each save asks an address an admin typed: not a stream of them. → the time now.
+  ssoRest() {
+    const every = limit('ssoAskMs', 2000), t = now();
+    if (this.ssoAsked !== undefined && t >= this.ssoAsked && t - this.ssoAsked < every) refuse('busy', { retry: every - (t - this.ssoAsked) });
+    return (this.ssoAsked = t);
   },
   // The device's word: its own, for this team and now.
   async ssoSigned(b, me) {
@@ -196,9 +205,7 @@ export const ssoSetupOps = {
       if (b.secret === undefined && !client && !from) no('secret');
       rec.secret = client ? null : from ? from.secret : await sealSecret(this.env, this.tid, b.secret);
       if (b.secretEnds !== undefined) rec.secretEnds = b.secretEnds; else if (from && from.secretEnds) rec.secretEnds = from.secretEnds;
-      const every = limit('ssoAskMs', 2000); t = now(); // each save asks an address an admin typed: not a stream of them
-      if (this.ssoAsked !== undefined && t >= this.ssoAsked && t - this.ssoAsked < every) refuse('busy', { retry: every - (t - this.ssoAsked) });
-      this.ssoAsked = t;
+      t = this.ssoRest();
       meta = await metaOf(this.env, rec);
     } catch (e) { if (e instanceof SsoError) no(e.why); throw e; }
     await this.serial(async () => {
@@ -266,7 +273,7 @@ export const ssoSetupOps = {
   // last one waits for tomorrow, so that turning it on and off over and over takes no other notice's place in the day.
   async ssoMailed(kind, data) {
     const d = this.daily(), n = d.ssoOn || 0, full = n >= limit('ssoMailsTeamDay', MAILS_DAY); if (!full) { d.ssoOn = n + 1; this.put('daily', d); }
-    this.sql.exec("DELETE FROM mailq WHERE kind IN ('sso-on', 'sso-off')");
+    this.sql.exec("DELETE FROM mailq WHERE kind IN ('sso-on', 'sso-off', 'saml-ends')"); // (the last: another certificate is in use now, or none)
     await this.mailAdmin(kind, data, full ? now() + untilTomorrow() + 60e3 : now());
   },
   sso_unlink(b, me) { const m = own(me.st.members, b.mid || '') ? me.st.members[b.mid] : null; if (!m) refuse('not-found'); this.ssoUnlink(m.ah); },

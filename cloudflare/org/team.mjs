@@ -1372,8 +1372,7 @@ export class Team {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
       if (this.kv('samlUsed')) { // what it had at Auth0: the Meter knows, and does the deleting (B6: samlmeter.mjs), so nothing here waits for Auth0
-        const r = await meter(this.env, 'auth0-keep', { tid, names: [], busy: !!this.samlBusy }).catch(() => null);
-        if (!r || r.status !== 200) { await this.wake(Date.now() + 1e3); return false; }
+        if (!(await this.samlKeep(() => []))) { await this.wake(Date.now() + 1e3); return false; }
         this.put('samlUsed', null);
       }
       this.put('released', true);

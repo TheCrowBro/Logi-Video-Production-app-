@@ -1,12 +1,14 @@
 // Vdex for Organisations, SAML's setup on the server (B6, Part D): what is made, changed and removed at Auth0
 // (cloudflare/org/auth0.mjs), and the Meter's list of it, its limit and its deleting (samlmeter.mjs). Auth0 is
 // tests/org-mock-auth0.cjs. The first part asks the module itself; the second runs the real Meter in workerd; the third a
-// team: what an admin's act carries and what is signed of it, off and on again, and what goes with the team.
+// team: what an admin's act carries and what is signed of it, off and on again, and what goes with the team. Then a whole
+// set-up through the real routes: draft, save, another certificate and the old one back (theAdmin); what happens by itself,
+// by the clock (theClock); and what only the server's own parts can show (theParts).
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO, NM = path.join(REPO, 'cloudflare/node_modules');
 const { mockAuth0, SCOPES } = require(path.join(REPO, 'tests/org-mock-auth0.cjs')), { visit } = require(path.join(REPO, 'tests/org-mock-idp.cjs'));
-const J = v => String(JSON.stringify(v)).slice(0, 1200), pem = n => fs.readFileSync(path.join(REPO, 'tests/fixtures/saml/certs', n + '.pem'), 'utf8'), bare = n => pem(n).replace(/-----[^-]+-----|\s/g, '');
+const J2 = v => String(JSON.stringify(v)), J = v => J2(v).slice(0, 1200), pem = n => fs.readFileSync(path.join(REPO, 'tests/fixtures/saml/certs', n + '.pem'), 'utf8'), bare = n => pem(n).replace(/-----[^-]+-----|\s/g, '');
 const HOST = 'vdex-test.eu.auth0.com', DAY = 86400e3, MIN = 60e3;
 
 async function modules() {
@@ -323,4 +325,203 @@ async function theTeam() {
   } finally { await org.stop(); }
 }
 
-(async () => { for (const part of [modules, theMeter, theTeam]) try { await part(); } catch (e) { ok(part.name + ' ran to its end', false, String((e && e.stack) || e)); } })();
+/* ============================================= an admin sets SAML up ============================================= */
+const xml = ({ entity = 'https://idp.acme.example/meta', signIn = 'https://login.acme.example/saml', certs = ['rsa-2028'] } = {}) => `<EntityDescriptor xmlns="urn:oasis:names:tc:SAML:2.0:metadata" entityID="${entity}"><IDPSSODescriptor protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">${certs.map(c => `<KeyDescriptor use="signing"><KeyInfo xmlns="http://www.w3.org/2000/09/xmldsig#"><X509Data><X509Certificate>${bare(c)}</X509Certificate></X509Data></KeyInfo></KeyDescriptor>`).join('')}<SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="${signIn}"/></IDPSSODescriptor></EntityDescriptor>`;
+const until = async (f, ms = 5000) => { for (const end = Date.now() + ms; ;) { const v = await f(); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 25)); } };
+// A server with a stand-in Auth0, a company whose metadata is at `site` (path → what it answers), and what an admin does.
+async function anOrg({ signin = HOST, max = '9', limits = {} } = {}) {
+  const { ssoOrg } = require(path.join(REPO, 'tests/org-sso-flow.cjs')), S = await ssoOrg({ limits: { ssoAskMs: 0, auth0PaceMs: 0, auth0WaitMs: 20, ...limits } }), { org } = S, { proto, keys } = org.K;
+  const a = mockAuth0({ host: HOST, signin, now: () => org.now() }), site = new Map(), read = [];
+  S.idps.push(a, { handle: async q => { const u = new URL(q.url); if (u.hostname !== 'idp.acme.example') return undefined; read.push(u.pathname); const v = site.get(u.pathname); return v === undefined ? new Response('no', { status: 404 }) : typeof v === 'string' ? new Response(v) : v(q); } });
+  await org.set({ vars: { ...a.vars, ORG_AUTH0_MAX: max } });
+  const sha = async t => keys.b64u.enc(await keys.sha256(keys.utf8(t))); let last = 0;
+  const act = async (p, what, more = {}) => { const at = last = Math.max(org.now(), last + 1), said = { do: what, ...more, ...(more.saml && more.saml.cert !== undefined ? { saml: { ...more.saml, cert: await sha(String(more.saml.cert)) } } : {}) }; return p.api('POST', '/t/' + p.tid + '/sso', { do: what, ...more, at, sig: await p.dev.sign('policy', { t: p.tid, sso: said, at }) }); };
+  return { S, org, a, site, read, act, get: async p => (await p.api('GET', '/t/' + p.tid + '/sso')).body, held: p => org.peek({ team: p.tid }), meter: async () => (await org.peek({ meter: '1' })).auth0, ask: (op, body) => S.test('ask', { meter: true, op, body }), sweep: () => org.alarm({ meter: '1' }),
+    err: (r, code, why) => r.status === proto.ERR[code] && r.body.error === code && r.body.why === why };
+}
+const BOX = { signIn: 'https://login.acme.example/saml', cert: pem('rsa-2028') }, NEW = { signIn: BOX.signIn, cert: pem('rsa-2031') };
+
+async function theAdmin() {
+  const o = await anOrg({ limits: { samlNewPerDay: 50 } }), { S, org, a, site, read, act, get, held, meter, ask, sweep, err } = o; let r;
+  try {
+    const ada = await S.team('ada@acme.example', { domain: 'acme.example' }), bea = await S.member(ada, 'bea@acme.example'), certAt = () => { const c = [...a.connections.values()][0]; return c && Buffer.from(c.options.signingCert, 'base64').toString().replace(/-----[^-]+-----|\s/g, ''); };
+
+    /* ---- the draft ---- */
+    r = await act(ada, 'draft', { provider: 'auth0' }); const d = r.body.next, name = (await held(ada)).ssoNext.connection;
+    ok('SAML chosen: the two addresses for the company\'s provider are there at once, and nothing was asked of Auth0', r.status === 200 && d.saml.step === 'details' && d.saml.acs === `https://${HOST}/login/callback?connection=${name}` && d.saml.entity === `urn:auth0:vdex-test:${name}` && d.saved === false && a.asked.length === 0 && (await meter()).rows.length === 0 && !('keep' in d.saml), J(r));
+    await act(ada, 'draft', { provider: 'auth0' }); ok('…and stay the same however often it is chosen', (await get(ada)).next.saml.acs === d.saml.acs);
+    r = []; for (const k of ['issuer', 'clientId', 'org', 'connection', 'con', 'cfg', 'key', 'secret']) r.push(await act(ada, 'save', { saml: BOX, [k]: 'https://evil.example/' }), await act(ada, 'save', { saml: { ...BOX, [k]: 'https://evil.example/' } }));
+    ok('anything that is the server\'s to say is refused when an admin sends it, never dropped, and nobody is asked', r.every(x => err(x, 'bad-request')) && a.asked.length === 0 && !(await held(ada)).samlUsed, J(r.map(x => x.body)));
+
+    /* ---- what cannot be read ---- */
+    site.set('/page', '<!doctype html><html><body>Sign in</body></html>'); site.set('/big', () => new Response('<a>' + 'x'.repeat(600 * 1024))); site.set('/moved', () => new Response(null, { status: 302, headers: { Location: 'https://idp.acme.example/two' } })); site.set('/hang', () => new Promise(done => setTimeout(() => done(new Response('late')), 1500)));
+    site.set('/two', xml({ certs: ['rsa-2028', 'rsa-2031'] })); site.set('/entity', '<!DOCTYPE x [<!ENTITY a "b">]>' + xml()); await org.set({ limits: { ssoMs: 400 } });
+    const U = p => 'https://idp.acme.example' + p, bads = [[{ url: U('/page') }, 'saml-page'], [{ url: U('/big') }, 'saml-large'], [{ url: U('/moved') }, 'unreachable'], [{ url: U('/hang') }, 'unreachable'], [{ url: U('/none') }, 'unreachable'], [{ url: U('/entity') }, 'saml-xml'], [{ url: U('/two'), pick: '00000000' }, 'saml-cert'], [{ url: 'https://10.0.0.1/meta' }, 'saml-url'], [{ url: 'https://idp.acme.internal/meta' }, 'saml-url'], [{ url: 'https://vdex.crowmade.app/meta' }, 'saml-ours'], [{ url: `https://${HOST}/samlp/metadata` }, 'saml-ours'], [{ url: 'http://idp.acme.example/two' }, 'saml-url'], [{ ...BOX, cert: 'x' }, 'saml-cert'], [{ ...BOX, cert: pem('rsa-1024') }, 'saml-weak'], [{ ...BOX, cert: '-----BEGIN PRIVATE KEY-----\nAAAA' }, 'saml-key'], [{ ...BOX, signIn: `https://${HOST}/x` }, 'saml-ours'], [{ url: U('/two'), signIn: BOX.signIn }, 'saml-xml']];
+    r = []; for (const [saml, why] of bads) { const x = await act(ada, 'save', { saml }); if (!err(x, 'bad-request', why)) r.push([saml.url || saml.signIn, x.body]); } await org.set({ limits: { ssoMs: null } });
+    ok('an address or a certificate that will not do is refused with its reason: a page, too much, sent on elsewhere, no answer, not on the internet, ours', r.length === 0, J(r));
+    ok('…nothing is made or kept of it, and no address in numbers or of ours was asked', a.asked.length === 0 && !(await held(ada)).ssoNext.saml && read.every(p => ['/page', '/big', '/moved', '/hang', '/none', '/entity', '/two'].includes(p)) && read.filter(p => p === '/two').length === 1, J(read));
+    { const t = await S.team('tim@other.example'); await act(t, 'draft', { provider: 'auth0' }); r = await act(t, 'save', { saml: BOX }); ok('a team with no domain proven cannot save it, and nothing is asked', err(r, 'domain-proof') && a.asked.length === 0, J(r)); }
+
+    /* ---- saved ---- */
+    r = await act(ada, 'save', { saml: { url: U('/two') } }); let n = (await held(ada)).ssoNext; const con = a.named(name).con, orgn = a.named(name).org;
+    ok('saved from a link: the server read it, took the certificate that lasts longest, and made one connection and one organization', r.status === 200 && r.body.next.saved === true && r.body.next.saml.step === 'made' && certAt() === bare('rsa-2031') && n.org === orgn.id && !!n.meta && a.connections.size === 1 && a.orgs.size === 1 && J((await meter()).rows.map(x => [x.name, x.con, x.org, x.gone])) === J([[name, con.id, orgn.id, null]]), J([r, a.steps()]));
+    const s1 = r.body.next.saml; ok('…the admin sees where people sign in, until when its certificate runs, and both to choose from', s1.host === 'login.acme.example' && new Date(s1.ends).getUTCFullYear() === 2031 && s1.over === false && s1.certs.length === 2 && s1.url === U('/two') && s1.keep === r.body.next.at + 14 * DAY && s1.tests === 0, J(s1));
+    const told = J2(a.asked.map(x => [x.path, x.body])), secret = v => [n.saml.key, a.idp.secret, a.mgmtSecret, a.mgmtId, con.id].filter(x => J2(v).includes(x));
+    ok('Auth0 is told nothing of who the customer is, and no address to read', !told.includes(ada.tid) && !told.includes('ada@') && !/"acme|idp\.acme/.test(told) && !told.includes('enabled_clients') && told.includes('"assign_membership_on_login":true'), told);
+    ok('…and the admin\'s answer has no secret, no key of its links and no id at Auth0 in it', secret(r.body).length === 0 && !J2(r.body).includes(bare('rsa-2031')), J(r.body));
+    r = await act(ada, 'save', { saml: { url: U('/two'), pick: s1.certs[1].mark } });
+    ok('…the other certificate chosen: the same connection has it', r.status === 200 && certAt() === bare('rsa-2028') && a.connections.size === 1 && a.named(name).con === con && r.body.next.saml.mark === s1.certs[1].mark, J(r.body));
+
+    /* ---- Auth0 fails, or is slow ---- */
+    const was = (await held(ada)).ssoNext; a.fault('con-set', 503); r = await act(ada, 'save', { saml: BOX }); n = (await held(ada)).ssoNext; const go = await act(ada, 'on', { v: (await get(ada)).next.v || 'x' }); let g = await get(ada);
+    ok('Auth0 fails: what was sent is kept, but it is not saved: it cannot be tested or turned on', err(r, 'bad-request', 'saml-down') && !n.meta && n.saml.signIn === BOX.signIn && n.saml.key !== was.saml.key && g.next.saml.step === 'open' && g.next.saved === false && err(go, 'not-found'), J([r, go, g.next]));
+    r = await act(ada, 'save', { saml: BOX }); ok('…and Save again carries on', r.status === 200 && r.body.next.saml.step === 'made' && a.connections.size === 1 && a.orgs.size === 1, J(r.body));
+    a.fault('con-set', 400); r = await act(ada, 'save', { saml: BOX }); ok('details Auth0 will not take are said as that', err(r, 'bad-request', 'saml-refused'), J(r)); await act(ada, 'save', { saml: BOX });
+    { let open; const held1 = new Promise(done => { open = done; }); let asked = null; a.fault('con-app', async () => { asked = true; await held1; return new Response(null, { status: 204 }); });
+      const slow = act(ada, 'save', { saml: BOX }); await until(() => asked); const t0 = Date.now(), quick = await ada.post('settings', { admit: 'strict' }), took = Date.now() - t0; let over = false; slow.then(() => { over = true; }); await new Promise(x => setTimeout(x, 20)); const waiting = !over; open(); r = await slow;
+      ok('while Auth0 is slow the rest of the team\'s work goes on', waiting && quick.status !== undefined && quick.status < 500 && took < 3000 && r.status === 200, J([waiting, quick, took, r.status])); }
+    { let open, asked = false; const gate = new Promise(done => { open = done; }); const was2 = [...a.connections.values()][0]; a.fault('con-set', async () => { asked = true; await gate; was2.options.signingCert = Buffer.from(pem('rsa-2028')).toString('base64'); return new Response('{}', { status: 503 }); }); // (it takes the first, and its answer is lost)
+      const one = act(ada, 'save', { saml: BOX }); await until(() => asked); const two = act(ada, 'save', { saml: NEW }); await until(async () => (await held(ada)).ssoNext.saml.cert === bare('rsa-2031')); await new Promise(x => setTimeout(x, 150)); open(); r = [await one, await two]; n = (await held(ada)).ssoNext;
+      ok('two saves at once: Auth0 is asked about one after the other, and ends with what the draft says', err(r[0], 'conflict') && r[1].status === 200 && certAt() === bare('rsa-2031') && n.saml.cert === bare('rsa-2031') && !!n.meta && a.connections.size === 1, J(r)); }
+    { let done = null; await act(ada, 'discard'); await until(async () => (await meter()).rows.every(x => x.gone)); await sweep(); await act(ada, 'draft', { provider: 'auth0' }); const nm = (await held(ada)).ssoNext.connection;
+      a.fault('con-app', async () => { done = await act(ada, 'discard'); return new Response(null, { status: 204 }); }); r = await act(ada, 'save', { saml: BOX }); await until(async () => (await meter()).rows.every(x => x.gone));
+      const early = (await meter()).rows; await sweep(); const left = a.connections.size; await org.skew(6 * MIN); await sweep(); await org.skew(0);
+      ok('thrown away while it was being made: Save says so, nothing of it comes back, and a few minutes later nothing is left at Auth0', done.status === 200 && err(r, 'conflict') && (await held(ada)).ssoNext === null && early.length === 1 && early[0].name === nm && left === 1 && a.connections.size + a.orgs.size === 0, J([r, early, a.connections.size, a.orgs.size])); }
+
+    { let done = null; await act(ada, 'draft', { provider: 'auth0' }); const nm = (await held(ada)).ssoNext.connection, from = a.asked.length; a.fault('con-make', async () => { done = await act(ada, 'discard'); await until(async () => ((await meter()).rows.find(x => x.name === nm) || {}).gone); return new Response(JSON.stringify({ id: 'con_abc', name: nm, strategy: 'samlp' }), { status: 201 }); });
+      r = await act(ada, 'save', { saml: BOX }); const steps = a.asked.slice(from).map(x => x.step); ok('…and nothing more is made for it', done.status === 200 && err(r, 'conflict') && steps.includes('con-make') && !steps.includes('con-app'), J([r, steps])); await org.skew(6 * MIN); await sweep(); await org.skew(0); }
+
+    /* ---- one that is live, and beside it ---- */
+    const s = await S.saml(ada, { a, more: { lived: true } }); await S.test('sso', { tid: ada.tid, used: true }); await ask('auth0-take', { tid: ada.tid, name: s.name, max: 9 }); await ask('auth0-ids', { tid: ada.tid, name: s.name, con: s.con.id, org: s.org.id });
+    const live = async () => (await held(ada)).sso, auth = () => Buffer.from(s.con.options.signingCert, 'base64').toString().replace(/-----[^-]+-----|\s/g, ''), proven = () => s.put({ saml: { ...s.setup.saml }, fresh: undefined, open: undefined, was: undefined, last: undefined, warned: undefined }), linkBea = () => S.test('sso', { tid: ada.tid, link: bea.ah }), linked = async () => (await get(ada)).links.some(l => l.mid === bea.mid);
+    // (put in place anew, as somebody has got in with it)
+    const settled = async (o2 = {}) => { a.calm(); s.con.options.signingCert = Buffer.from(pem(o2.cert || 'rsa-2028')).toString('base64'); const L = await import(path.join(ROOT, 'js/org/saml.js')), c = await L.readCert(pem(o2.cert || 'rsa-2028')); s.setup = { ...s.setup, saml: { signIn: BOX.signIn, entity: o2.entity === undefined ? null : o2.entity, bind: 'redirect', cert: c.cert, ends: c.ends, mark: c.mark, certs: [{ mark: c.mark, ends: c.ends }], key: crypto.randomBytes(8).toString('hex'), since: org.now(), ...(o2.url ? { url: o2.url } : {}) } }; await proven(); return live(); };
+    let l0 = await settled(), l1; await linkBea(); a.asked.length = 0;
+    r = await act(ada, 'renew', { saml: BOX }); ok('the certificate that is in use already: said as the same, nothing changed, nothing asked', r.status === 200 && r.body.same === true && J(await live()) === J(l0) && a.asked.length === 0, J(r.body));
+    let seenKey = null; const setOnce = async () => { seenKey = (await live()).saml.key; return new Response('{}', { status: 503 }); };
+    a.fault('con-set', setOnce); r = await act(ada, 'renew', { saml: NEW }); l1 = await live(); g = await get(ada);
+    ok('another certificate: written here with a new key before Auth0 is asked, so nobody\'s link counts with it whatever Auth0 then has', seenKey && seenKey === l1.saml.key && l1.saml.key !== l0.saml.key && l1.saml.since > l0.saml.since && !(await linked()), J([seenKey, l0.saml.key, l1.saml.key]));
+    ok('…no answer from it: said so, and the card shows it is not sure, with the old one to go back to', err(r, 'bad-request', 'saml-down') && l1.open === true && l1.fresh === true && g.live.saml.open === true && g.live.saml.fresh === true && g.live.saml.back.ends === l0.saml.ends && Math.abs(g.live.saml.back.until - org.now() - 7 * DAY) < MIN && !l1.testedAt && !l1.testedBy, J([r, g.live]));
+    r = await act(ada, 'renew'); const l2 = await live(); ok('…tried again without sending it again: Auth0 has it, and nothing else has changed', r.status === 200 && !l2.open && l2.fresh === true && auth() === bare('rsa-2031') && l2.saml.key === l1.saml.key && J(l2.was) === J(l1.was) && err(await act(ada, 'renew'), 'bad-request'), J([r.body, l2]));
+    await S.test('sso', { tid: ada.tid, link: 'someone' }); const ids = (await held(ada)).ssoIds.length;
+    r = await act(ada, 'renew', { saml: { ...NEW, signIn: 'https://login.acme.example/other' } }); const l3 = await live(); ok('another before anybody has got in with that one: the one to go back to is still the one that worked', r.status === 200 && l3.was.saml.cert === bare('rsa-2028') && l3.was.until === l1.was.until && l3.saml.signIn.endsWith('/other') && s.con.options.signInEndpoint.endsWith('/other'), J(l3)); ok('…and a link made with the one between them is gone, but not those from before', ids === 2 && (await held(ada)).ssoIds.length === 1, J([ids, (await held(ada)).ssoIds]));
+    a.asked.length = 0; r = await act(ada, 'back'); l1 = await live(); ok('the old one put back: with its own key, so everybody\'s link counts again, and no longer to be tried first', r.status === 200 && l1.saml.key === l0.saml.key && l1.saml.cert === l0.saml.cert && l1.saml.since > l3.saml.since && !l1.fresh && !l1.was && !l1.testedAt && auth() === bare('rsa-2028') && s.con.options.signInEndpoint === BOX.signIn && (await linked()), J([r.body, l1]));
+    ok('…once', err(await act(ada, 'back'), 'bad-request', 'saml-back')); await s.put({ was: { saml: l0.saml, until: org.now() - 1000 } }); ok('…and not after its seven days, before the clock has taken it away', err(await act(ada, 'back'), 'bad-request', 'saml-back') && !(await get(ada)).live.saml.back); await s.put({ was: undefined });
+    { const opt = a.asked.filter(x => x.step === 'con-set').map(x => Object.keys(x.body.options).length); ok('every change gives Auth0 all the options', opt.length === 1 && opt[0] === 12, J(opt)); }
+
+    l0 = await settled(); await linkBea(); a.fault('con-set', 400); r = await act(ada, 'renew', { saml: NEW }); l1 = await live();
+    ok('one that Auth0 will not take: what was in use is in use, tested and linked as it was', err(r, 'bad-request', 'saml-refused') && J({ ...l1, at: 0, by: 0, sig: 0 }) === J({ ...l0, at: 0, by: 0, sig: 0 }) && (await linked()), J([r, l1]));
+    await act(ada, 'renew', { saml: NEW }); a.fault('con-set', 503); r = await act(ada, 'back'); l1 = await live();
+    ok('putting it back while Auth0 does not answer: the new one stays, and the card is not sure', err(r, 'bad-request', 'saml-down') && l1.saml.cert === bare('rsa-2031') && l1.open === true && !!l1.was && !(await linked()), J([r, l1])); r = await act(ada, 'back'); ok('…and again, once it does', r.status === 200 && (await live()).saml.key === l0.saml.key, J(r));
+
+    /* ---- a certificate the company itself published ---- */
+    const url = U('/live'), ent = 'https://idp.acme.example/meta'; site.set('/live', xml({ certs: ['rsa-2031'] })); l0 = await settled({ url, entity: ent }); await linkBea(); r = await act(ada, 'renew', { saml: { url } }); l1 = await live();
+    ok('another certificate at the very address in use: the company has put it there, so its people keep their links; it is still to be tried', r.status === 200 && l1.saml.key === l0.saml.key && l1.saml.cert === bare('rsa-2031') && l1.saml.since > l0.saml.since && l1.fresh === true && (await linked()), J(l1));
+    r = await act(ada, 'back'); ok('…and put back it still has them', r.status === 200 && (await live()).saml.key === l0.saml.key && (await linked()), J(r));
+    const moved = async (o3, at = '/live') => { l0 = await settled({ url, entity: ent }); await linkBea(); site.set(at, xml(o3)); r = await act(ada, 'renew', { saml: { url: U(at) } }); l1 = await live(); return r.status === 200 && l1.saml.key !== l0.saml.key && !(await linked()); };
+    const m = [await moved({ certs: ['rsa-2031'], entity: 'https://else.example/' }), await moved({ certs: ['rsa-2031'], signIn: 'https://login.acme.example/two' }), await moved({ certs: ['rsa-2031'] }, '/other')];
+    ok('…but not when the same address names another provider or another sign-in page, nor from another address on the same host', J(m) === J([true, true, true]), J(m));
+    l0 = await settled({ url, entity: ent }); await linkBea(); site.set('/mine', xml()); r = await act(ada, 'renew', { saml: { url: U('/mine') } }); l1 = await live(); site.set('/mine', xml({ certs: ['rsa-2031'] })); const then = await act(ada, 'renew', { saml: { url: U('/mine') } }), l4 = await live();
+    ok('an address that shows the same details is not kept, so what is put there later is a stranger\'s certificate like any other', r.body.same === true && l1.saml.url === url && then.status === 200 && l4.saml.key !== l0.saml.key && !(await linked()), J([r.body.same, l1.saml, l4.saml]));
+    site.set('/live', xml({ certs: ['rsa-2028'] })); l0 = await settled({ url, entity: ent }); site.set('/live', xml({ certs: ['rsa-2028', 'rsa-2025'] })); r = await act(ada, 'renew', { saml: { url } }); ok('…and when the address in use shows another beside the one in use, the admin can choose it', r.body.same === true && r.body.live.saml.certs.length === 2 && (await live()).saml.key === l0.saml.key, J(r.body.live));
+
+    /* ---- a reminder that still waits to be sent ---- */
+    const waits = async () => { await settled(); await s.put({ saml: { ...s.setup.saml, ends: org.now() + 20 * DAY }, warned: undefined, was: undefined }); org.mailStatus = 500; await org.alarm({ team: ada.tid }); return (await held(ada)).mailq.filter(m => m.kind === 'saml-ends').length; }, left = async () => (await held(ada)).mailq.filter(m => m.kind === 'saml-ends').length;
+    r = [await waits(), (await act(ada, 'renew', { saml: NEW })).status, await left(), await waits(), (await act(ada, 'off')).status, await left()]; org.mailStatus = 200;
+    ok('…is not sent once the company has given another certificate, or its sign-in is off', J(r) === J([1, 200, 0, 1, 200, 0]), J(r));
+
+    /* ---- off, on, beside ---- */
+    l0 = await settled(); r = await act(ada, 'renew', { saml: NEW }); const off = await act(ada, 'off'), on = await act(ada, 'on', { v: off.body.next.v });
+    ok('another certificate, off, on: it is to be tested first', r.status === 200 && off.status === 200 && err(on, 'bad-request', 'test'), J([off.body.next, on]));
+    const key = (await held(ada)).ssoNext.saml.key; r = await act(ada, 'save', { saml: NEW }); ok('turned off, and saved again as it is: the links go on; with another certificate they do not', r.status === 200 && (await held(ada)).ssoNext.saml.key === key && (await act(ada, 'save', { saml: BOX })).status === 200 && (await held(ada)).ssoNext.saml.key !== key, J(r));
+    await settled(); await act(ada, 'discard'); r = await act(ada, 'draft', { provider: 'auth0' }); await act(ada, 'save', { saml: NEW }); const beside = (await held(ada)).ssoNext.connection, both = [s.name, beside].every(x => a.named(x).con); await act(ada, 'off'); await until(async () => ((await meter()).rows.find(x => x.name === beside) || { gone: 1 }).gone); await sweep();
+    ok('a second SAML setup beside the live one has a connection of its own, which goes when the live one is turned off and takes its place', both && beside !== s.name && !a.named(beside).con && !!a.named(s.name).con, J([beside, (await meter()).rows]));
+    await settled(); await act(ada, 'discard'); r = await act(ada, 'draft', { provider: 'okta' }); ok('SAML\'s details are never put into another provider\'s draft, whatever is live', err(await act(ada, 'save', { saml: NEW }), 'bad-request', 'setup') && err(await act(bea, 'renew', { saml: NEW }), 'forbidden')); await act(ada, 'discard');
+
+    /* ---- without Enterprise ---- */
+    site.set('/live', xml({ certs: ['rsa-2031'] })); l0 = await settled({ url, entity: ent }); await act(ada, 'draft', { provider: 'auth0' }); await org.hooks({ ent: false });
+    r = [await act(ada, 'save', { saml: BOX }), await act(ada, 'renew', { saml: NEW }), await act(ada, 'renew', { saml: { url: U('/two') } })]; const gone1 = r.every(x => err(x, 'enterprise')); r = await act(ada, 'renew', { saml: { url } }); const back = await act(ada, 'back'); site.set('/live', xml({ certs: ['rsa-2031'], entity: 'https://else.example/' })); const other = await act(ada, 'renew', { saml: { url } });
+    ok('Enterprise over: no setup and no certificate from an admin; what the company publishes where it always has is still taken, and the old one can be put back', gone1 && r.status === 200 && back.status === 200 && err(other, 'enterprise'), J([r.body, back.body, other]));
+    r = await act(ada, 'clear'); await until(async () => (await meter()).rows.every(x => x.gone)); await sweep(); ok('…and it can be removed, and goes at Auth0 too', r.status === 200 && r.body.live === null && !a.named(s.name).con && !a.named(s.name).org, J(r)); await org.hooks({ ent: true });
+
+    /* ---- the owner's limit, and Auth0 down at a removal ---- */
+    await org.set({ vars: { ORG_AUTH0_MAX: '1' } }); const cat = await S.team('cat@cat.example', { domain: 'cat.example' }); await act(ada, 'draft', { provider: 'auth0' }); await act(cat, 'draft', { provider: 'auth0' }); r = [await act(ada, 'save', { saml: BOX }), await act(cat, 'save', { saml: BOX })];
+    ok('no place left: said, and what was sent is kept', r[0].status === 200 && err(r[1], 'bad-request', 'saml-full') && (await get(cat)).next.saml.step === 'open' && (await get(cat)).next.saml.host === 'login.acme.example', J(r));
+    a.fault('con-drop', 503, 99); r = await act(ada, 'discard'); await until(async () => (await meter()).rows.every(x => x.gone)); await sweep(); const still = [r.body.next, a.connections.size]; a.calm(); await org.skew(2 * MIN); await sweep(); r = await act(cat, 'save', { saml: BOX }); await org.skew(0);
+    ok('…removed while Auth0 is down: gone from Vdex at once, from there when it answers, and then the place is another\'s', still[0] === null && still[1] === 1 && r.status === 200 && a.connections.size === 1, J([still, r]));
+    await org.set({ vars: { ORG_AUTH0_MAX: '9' }, limits: { samlNewPerDay: null } }); r = []; const dan = await S.team('dan@dan.example', { domain: 'dan.example' }); for (let i = 0; i < 4; i++) { await act(dan, 'draft', { provider: 'auth0' }); r.push(await act(dan, 'save', { saml: BOX })); await act(dan, 'discard'); }
+    ok('a team\'s fourth new setup in a day waits for tomorrow', r.slice(0, 3).every(x => x.status === 200) && err(r[3], 'bad-request', 'saml-day'), J(r));
+    await act(dan, 'draft', { provider: 'auth0' }); await org.set({ limits: { ssoAskMs: null }, vars: { ORG_AUTH0_CLIENT_SECRET: '' } }); r = [await act(dan, 'save', { saml: BOX }), (await get(dan)).next.saml, await act(dan, 'discard'), await act(dan, 'draft', { provider: 'auth0' })]; await org.set({ vars: a.vars });
+    ok('without Vdex\'s settings for Auth0 it is not ready, and says that this is on Vdex\'s side', err(r[0], 'not-ready') && r[1].down === true && r[1].acs === null && r[2].status === 200 && err(r[3], 'not-ready'), J(r));
+    await act(dan, 'draft', { provider: 'auth0' }); r = [await act(dan, 'save', { saml: { ...BOX, cert: 'x' } }), await act(dan, 'save', { saml: { url: U('/two') } }), await act(dan, 'save', { saml: { url: U('/two') } })]; ok('one save straight after another waits', err(r[2], 'busy') || err(r[1], 'busy'), J(r));
+    const lines = org.logs.map(l => l.message).filter(l => /^org auth0/.test(l)), text = org.logs.map(l => l.message).join('\n'); ok('no secret, token or word of Auth0\'s is in a log line', lines.length > 0 && lines.every(l => /^org auth0 [a-z]+(-[a-z]+)? \d+$/.test(l)) && ![a.idp.secret, a.mgmtSecret, a.mgmtId].some(x => text.includes(x)), J(lines.slice(0, 5)));
+  } finally { await org.stop(); }
+}
+
+/* ================================================ by the clock ================================================ */
+async function theClock() {
+  const o = await anOrg({ signin: 'signin.crowmade.app' }), { S, org, a, act, get, held, meter, ask, sweep } = o; let r;
+  try {
+    const ada = await S.team('ada@acme.example', { domain: 'acme.example' }), eve = await S.team('eve@eve.example', { domain: 'eve.example' }), flo = await S.team('flo@flo.example', { domain: 'flo.example' }), tick = p => org.alarm({ team: p.tid }), names = async () => (await meter()).rows.filter(x => !x.gone).map(x => x.name);
+    await act(ada, 'draft', { provider: 'auth0' }); r = await act(ada, 'save', { saml: BOX }); const n = (await held(ada)).ssoNext;
+    ok('at an address of Vdex\'s own: saved, its document read there, and the company sends people to that one', r.status === 200 && r.body.next.saml.step === 'made' && r.body.next.saml.acs === `https://signin.crowmade.app/login/callback?connection=${n.connection}` && n.issuer === 'https://signin.crowmade.app/', J(r));
+    await act(eve, 'draft', { provider: 'auth0' });
+    const s = await S.saml(flo, { a, at: 'login.flo.example' }), end = days => org.now() + days * DAY; await S.test('sso', { tid: flo.tid, used: true }); await ask('auth0-take', { tid: flo.tid, name: s.name, max: 9 }); await ask('auth0-ids', { tid: flo.tid, name: s.name, con: s.con.id, org: s.org.id });
+    await S.test('sso', { tid: flo.tid, link: 'someone' }); await s.put({ was: { saml: s.setup.saml, until: end(7) }, saml: { ...s.setup.saml, key: 'a-new-one', ends: end(31) } });
+
+    /* ---- what the Meter did not hear ---- */
+    const lost = 'vdex-00112233445566aa'; await ask('auth0-take', { tid: ada.tid, name: lost, max: 9 }); await tick(ada); await until(async () => !(await names()).includes(lost)); ok('what the team no longer has is given up, and what it has is not', J((await names()).sort()) === J([n.connection, s.name].sort()), J(await names()));
+    await ask('auth0-take', { tid: ada.tid, name: 'vdex-00112233445566ab', max: 9 }); await tick(ada); const same = (await names()).length; await org.skew(DAY); await tick(ada); ok('…asked once a day, so one that was missed is put right the next', same === 3 && (await names()).length === 2, J([same, await names()]));
+
+    /* ---- the certificate runs out ---- */
+    const mails = () => org.mail.filter(m => m.to === flo.email && /certificate runs out/.test(m.subject)), at = async days => { await org.skew(days * DAY); await tick(flo); await tick(flo); await org.flush(); return mails().length; };
+    r = [await at(1.5), await at(3), await at(6)]; ok('thirty days before a certificate runs out the primary admin is told, once', J(r) === J([1, 1, 1]) && /^Your company\u2019s sign-in certificate runs out on \d{1,2} [A-Z][a-z]+ \d{4}$/.test(mails()[0].subject) && /New certificate/.test(mails()[0].text), J([r, mails()]));
+    const back = (await held(flo)).sso, ids = (await held(flo)).ssoIds.length; r = await at(8); const gone = (await held(flo)).sso; ok('after seven days the certificate from before can be put back no longer', !!back.was && !gone.was && r === 1 && ids === 1 && (await held(flo)).ssoIds.length === 0, J([back.was, gone.was, ids]));
+
+    /* ---- setups that nobody turns on ---- */
+    await tick(ada); await tick(eve); const kept = !!(await held(ada)).ssoNext; await org.skew(14.1 * DAY); await tick(ada); await tick(eve); await until(async () => !(await names()).includes(n.connection)); await sweep();
+    ok('saved and never turned on: gone after fourteen days, at Auth0 too; one that was never saved is kept, as it costs nothing', kept && (await held(ada)).ssoNext === null && !a.named(n.connection).con && !!(await held(eve)).ssoNext, J([kept, (await held(ada)).ssoNext]));
+    r = [await at(23), await at(24.5), await at(30.2), await at(30.5), await at(33)]; ok('…told again seven days before, and one day before, and never after', J(r) === J([1, 2, 3, 3, 3]), J(r));
+
+    /* ---- one that has been on ---- */
+    const L = (await held(flo)).sso; ok('one that is live stays however long', !!L && L.connection === s.name && !!a.named(s.name).con);
+    r = await org.peek({ team: eve.tid }); ok('…and so does a draft with nothing saved, after thirty days', !!r.ssoNext && r.ssoNext.provider === 'auth0');
+    await org.skew(0);
+  } finally { await org.stop(); }
+}
+
+/* ========================================== the server's own parts ========================================== */
+async function theParts() {
+  const built = await require(path.join(NM, 'esbuild')).build({ stdin: { contents: "export * from './cloudflare/org/saml.mjs'; export { testing, openSso, linkSet } from './cloudflare/org/secrets.mjs'; export { ssoMail } from './cloudflare/org/mail.mjs';", resolveDir: ROOT, loader: 'js' }, bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent' });
+  const M = await import('data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].text).toString('base64')), A = await import(path.join(ROOT, 'cloudflare/org/auth0.mjs')), told = []; let gate = null, status = 200, asked = 0;
+  const env = { ORG_SECRET: crypto.randomBytes(32).toString('base64'), ORG_TOKEN_SECRET: crypto.randomBytes(32).toString('base64'), METER: { idFromName: () => 'm', get: () => ({ fetch: async (u, i) => { const op = new URL(typeof u === 'string' ? u : u.url).pathname.slice(1), text = typeof u === 'string' ? i.body : await u.text(); if (gate) await gate; told.push([op, JSON.parse(text)]); return new Response(JSON.stringify({ ok: true, gone: 0 }), { status }); } }) } };
+  const a = mockAuth0({ host: HOST }), real = globalThis.fetch; Object.assign(env, a.vars); globalThis.fetch = async (u, i) => { asked++; return a.handle(new Request(u, i)); };
+  try {
+    const name = A.newName(), rec = { provider: 'auth0', issuer: `https://${HOST}/`, clientId: a.idp.clientId, connection: name, cfg: 'c'.repeat(32), meta: {}, at: 1, saml: { signIn: 'https://x.example/', cert: 'c', key: 'k', since: 1, ends: 9e15, mark: 'm' } }, kv = { samlUsed: true, sso: rec }, events = [];
+    const T = Object.assign({ env, tid: 't_' + 'a'.repeat(22), state: { waitUntil() {} }, queue: Promise.resolve(), kv: k => (k in kv ? kv[k] : null), put: (k, v) => { kv[k] = v; events.push(k); }, exists: () => true, wake: async () => {}, daily: () => kv.daily || (kv.daily = {}), ssoLive: () => kv.sso, serial(f) { const run = this.queue.then(f); this.queue = run.catch(() => {}); return run; }, ssoSwitched: () => false, ssoTell() {}, sql: { exec: () => [] } }, M.samlOps);
+    let open; gate = new Promise(done => { open = done; }); const first = T.samlTurn(() => gate), sync = T.samlSync(), late = A.newName(); await new Promise(x => setTimeout(x, 20)); kv.ssoNext = { ...rec, connection: late }; open(); gate = null; await first; await sync;
+    ok('a draft made while the Meter is about to be told what the team has is on that list: its addresses are the customer\'s already', J(told.map(x => [x[0], x[1].names])) === J([['auth0-keep', [name, late]]]) && told[0][1].busy === false, J(told));
+    status = 500; const heard = await T.samlSync(); status = 200; ok('…and a list that the Meter did not take is told again', heard === false && kv.daily.samlSync === false);
+    /* ---- after a sign-in ---- */
+    told.length = 0; const sub = `samlp|${name}|jo@acme.example`, hash = crypto.createHash('sha256').update(sub).digest('base64url'); await T.samlSeen(rec, sub); await T.samlSeen(rec, `samlp|${late}|jo`); await T.samlSeen(rec, 'auth0|jo');
+    ok('whoever has signed in is to be deleted at Auth0 ten minutes on, said to the Meter sealed; nobody of another connection is', told.length === 1 && told[0][0] === 'auth0-forget' && told[0][1].k === hash && (await M.openSso(env, 'who', told[0][1].who)) === sub && !J2(told).includes('jo@') && Math.abs(told[0][1].at - Date.now() - 10 * MIN) < 5e3 && asked === 0, J(told));
+    a.users.set(sub, {}); await T.samlSeen(rec, sub, true); ok('…after an admin\'s test at once, so that the second test finds nobody there; and the Meter knows, should that have failed', a.users.size === 0 && told.length === 2, J([a.users.size, told.length]));
+    M.testing.limits.samlForgetMs = 60; a.fault('who-drop', 'hang'); let t0 = Date.now(); await T.samlSeen(rec, sub, true); t0 = Date.now() - t0; ok('…and an Auth0 that does not answer does not hold the admin\'s browser', t0 < 3000, String(t0)); delete M.testing.limits.samlForgetMs;
+    /* ---- the last failure ---- */
+    events.length = 0; await T.samlLast(rec, 'saml-certificate'); const l1 = kv.sso.last; await T.samlLast(rec, 'saml-certificate'); await T.samlLast(rec, 'token'); await T.samlLast({ ...rec, connection: late }, 'denied');
+    ok('how a sign-in failed is a line on the card and no more: of what an admin can put right, of the setup in use, and not written over and over', l1.why === 'saml-certificate' && Math.abs(l1.at - Date.now()) < 5e3 && kv.sso.last === l1 && J(events) === J(['sso']), J([kv.sso.last, events]));
+    /* ---- closed for a while ---- */
+    const D = 86400e3, t = 1000 * D; kv.sso = null; kv.ssoNext = { ...rec, at: t - 13 * D, testedAt: t - 13.5 * D }; T.ssoDrop = k => { kv[k] = null; }; T.sso_discard = () => { kv.ssoNext = null; }; kv.daily = { samlSync: true };
+    await T.samlTick(t + 3 * D, 3 * D); const stays = !!kv.ssoNext; await T.samlTick(t + 4.1 * D); ok('the time the server was closed is given to a setup that waits to be turned on', stays && kv.ssoNext === null);
+    kv.ssoNext = { ...rec, at: t, testedAt: t + 5 * D }; await T.samlTick(t + 18 * D); const two = !!kv.ssoNext; await T.samlTick(t + 19.1 * D); ok('…its fourteen days run from the last good test, if that was later; and once it has been on, it is not thrown away', two && kv.ssoNext === null);
+    kv.ssoNext = { ...rec, at: t, lived: true }; await T.samlTick(t + 60 * D); ok('…turned off for sixty days it is still there', !!kv.ssoNext); kv.ssoNext = null;
+    kv.sso = { ...rec, was: { saml: rec.saml, until: t + D }, saml: { ...rec.saml, ends: t + 500 * D } }; await T.samlTick(t + 2 * D, 2 * D); ok('…and to the days in which the old certificate can be put back', kv.sso.was && kv.sso.was.until === t + 3 * D, J(kv.sso.was));
+    /* ---- the live setup changes ---- */
+    const said = [], sent = []; T.ssoSwitched = () => true; T.ssoTell = (...x) => said.push(x[0]); T.mailAdmin = async k => sent.push(k); kv.ssoTest = { slot: 'ssoNext' }; await T.samlPut(rec); const other = !!kv.ssoTest; kv.ssoTest = { slot: 'sso' }; await T.samlPut(rec);
+    ok('other details in use: a test of those before goes, one of the draft stays; and with company sign-in only on, open pages hear that it may have stopped or begun', other && kv.ssoTest === null && J(said) === J(['policy', 'policy']), J([other, kv.ssoTest, said]));
+    kv.sso = { ...rec, saml: { ...rec.saml, ends: t + 5 * D } }; await T.samlTick(t); const one = sent.length; kv.sso = { ...rec, saml: { ...rec.saml, ends: t - D } }; await T.samlTick(t); ok('several reminders due are one; and none is sent of a certificate that has run out already', one === 1 && sent.length === 1, J([one, sent]));
+    const mail = M.ssoMail('saml-ends', { ends: Date.UTC(2028, 2, 3, 12) }); ok('the reminder is fixed words and a date', mail.subject === 'Your company\u2019s sign-in certificate runs out on 3 March 2028' && !/SAML|Auth0/.test(mail.text), J(mail));
+  } finally { globalThis.fetch = real; M.testing.limits = {}; }
+}
+
+(async () => { for (const part of [modules, theMeter, theTeam, theAdmin, theClock, theParts]) try { await part(); } catch (e) { ok(part.name + ' ran to its end', false, String((e && e.stack) || e)); } })();

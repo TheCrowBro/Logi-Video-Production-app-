@@ -47,6 +47,11 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `REPLY_TO` | variable, already set | Where replies to the licence emails and the team emails go (the support address) |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
 | `ORG_GOOGLE_CLIENT_ID`, `ORG_GOOGLE_CLIENT_SECRET` | variable, secret | Vdex's own client at Google Cloud, for teams on Enterprise whose company sign-in is Google Workspace. Its one redirect address is the one the setup shows for Google. Without both, Google cannot be chosen; other providers need nothing here |
+| `ORG_AUTH0_DOMAIN` | variable | For SAML company sign-in: the tenant's own address at Auth0, `<name>.eu.auth0.com` (another region is not taken, as the list of sub-processors says European Union). Without it, or any other `ORG_AUTH0_…` that is not optional, SAML cannot be chosen, and teams that use it cannot sign in with it: unsetting this one switches SAML off |
+| `ORG_AUTH0_SIGNIN` | variable, optional | The address of ours that people pass through on the way (a custom domain at Auth0, such as `signin.crowmade.app`). **Decide before the first customer**: it is in what every customer types at their provider, so it cannot change once one uses it |
+| `ORG_AUTH0_CLIENT_ID`, `ORG_AUTH0_CLIENT_SECRET` | variable, secret | The sign-in application at Auth0 |
+| `ORG_AUTH0_MGMT_CLIENT_ID`, `ORG_AUTH0_MGMT_CLIENT_SECRET` | variable, secret | The management application at Auth0, with which Vdex makes, changes and removes each customer's connection |
+| `ORG_AUTH0_MAX` | variable, optional | How many customers' connections there may be at once (1 when unset). Keep it at what the plan at Auth0 pays for |
 
 While any Stripe setting is unset nothing can be bought, and every team stays as it is (on its trial, or as Stripe
 last said): no trial runs out, no team turns read-only or is deleted for not being paid for, and no warning is sent.
@@ -383,6 +388,7 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
 | `org webhook no-ticket <tid>`, `org webhook second-base <tid>`, `org webhook seats-max <tid>` | A payment came that bought nothing (no good ticket, a second base, or seats past the team's 200); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
+| `org auth0 <step> <status>` | Auth0 refused or did not answer (`0`) one request for SAML sign-in: `token` the management keys, `con-…` a connection, `org-…` an organization, `who-drop` a person's deletion. One now and then needs nothing, as deletions are tried again | If they go on: check Auth0's status page, then the management application's secret and scopes. An email comes for what needs you |
 
 **Changing `ORG_TOKEN_SECRET`.** There are two ways.
 
@@ -465,6 +471,35 @@ Workspace. If an admin asks you:
   signed out. The card says how many before the admin goes on.
 - When Enterprise ends, company sign-in only is paused (everyone can use a code), and is on again by itself if the team
   comes back to Enterprise.
+
+**SAML company sign-in, through Auth0.** For companies whose provider speaks only SAML. It is not in use yet: until the first
+run against the real service has passed, leave the settings unset and "Not in use yet" on the list of sub-processors. To
+set it up:
+
+1. Make a tenant at Auth0 in the **European Union** region, used for nothing else, with a second factor on your account; and
+   a second, free one for testing.
+2. Make a **Regular Web Application**: client secret sent by POST, RS256, the grant **Authorization Code** only, and
+   under **Login experience** *Business users*, with an organization required and no prompt for it. Its one callback
+   address is the one that **Totals for all teams** in the licence generator shows once the settings are in; no other address
+   goes in any box. Set the tenant's error page to the same address.
+3. Make a **Machine to Machine** application for the Management API with exactly these scopes: `create:connections`,
+   `read:connections`, `update:connections`, `update:connections_options`, `delete:connections`,
+   `create:organizations`, `read:organizations`, `delete:organizations`, `create:organization_connections`, `delete:users`.
+4. Delete the database and the Google connection that a new tenant starts with. No Actions; account linking stays off.
+5. Put the settings above in, and set `ORG_AUTH0_MAX` to what the plan allows. Before a second customer, move to a plan that
+   has room, then raise it.
+
+- **What it costs.** Every connection has a place in the plan, whether anyone signs in or not: also a setup that is turned off but
+  not removed, and that of a team whose Enterprise has ended, as its sign-in goes on. A team gives its place back when its admin
+  removes the setup, when the team ends, or fourteen days after saving one that was never turned on.
+- **Totals for all teams** shows the places taken and allowed, how many are being deleted, and the made-up names of any
+  that could not be deleted for a week. Look those up at Auth0 and delete them by hand.
+- **Emails to you**, each kind at most once a day: a team found no place free; Auth0 refuses the management keys, or the sign-in
+  keys; something at Auth0 is no longer what Vdex made (it is left alone); something could not be deleted.
+- Never rename or edit a connection or organization at Auth0 by hand. Their names are made up and say nothing of the customer.
+- When Auth0 is down, nobody can sign in with SAML; those who are signed in go on working.
+- An admin is told by Vdex 30, 7 and 1 days before their company's certificate runs out. The new one goes in under **Team**,
+  **Company sign-in**, **New certificate**; the one before can be put back for seven days.
 
 ## Things to know
 
