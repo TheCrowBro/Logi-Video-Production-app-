@@ -45,6 +45,12 @@ export function covered(st, mid, dom, set) {
   return !!m && (m.role === 'member' || m.role === 'admin') && (typeof dom !== 'string' || set.has(dom));
 }
 
+// The domain that is compared with the proven ones: what follows the last @ of a cleaned address, as it is written, which is
+// also how a company sign-in looks its team up and what its provider's address is held to (sso.mjs). An international name
+// typed in its own letters is therefore not the proven `xn--…`: company sign-in could not let that address in, so it is not
+// covered and keeps emailed codes.
+export const mailDomain = email => email.slice(email.lastIndexOf('@') + 1);
+
 // When a sign-in was last real: a token's `aat`, or its `iat` for a token made before B6 (refresh copies `aat`).
 export const aatOf = x => (isInt(x.aat) ? x.aat : isInt(x.iat) ? x.iat : null);
 // The end of a session that began at `aat`, for a session of `days` (daysOf() below: a team's 1, 7 or 30, or a company's own).

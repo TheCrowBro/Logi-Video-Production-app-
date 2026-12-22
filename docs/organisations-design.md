@@ -3031,8 +3031,9 @@ paused: Enterprise ended"; the session length is every team's and does not chang
 **Company sign-in only** (`policy.mjs`; `ssoOnly` in the team's signed policy). While it is on, staff at the team's proven
 domains are let in by a company sign-in alone. Covered (`covered()`): members and admins whose address is at a domain that
 stands now, but not the primary admin, who must be able to put a broken setup right with an emailed code; never a
-freelancer or a guest; a token too old to say its domain (`dom`) counts as covered. It is worked out at every request and
-kept nowhere, so another role, a step-down or a lost domain holds from the next one. It holds only while the team is on
+freelancer or a guest. The address's domain is compared as it is written (`mailDomain`), as company sign-in itself does, so
+an address with an international domain in its own letters, which no company sign-in could let in, keeps codes; a token
+too old to say its domain (`dom`) counts as covered. It is worked out at every request and kept nowhere, so another role, a step-down or a lost domain holds from the next one. It holds only while the team is on
 Enterprise, a setup is live and a domain stands: `effective` then says `ssoOnly: true`, and otherwise `false` with `paused`
 naming the first that is missing (`enterprise`, `setup`, `domain`); the signed value stays as it is. A covered person's token
 that no company sign-in made is refused `unauthorised`, why `sso`, at every door (`ssoGate`, after `sessionGate`): whatever

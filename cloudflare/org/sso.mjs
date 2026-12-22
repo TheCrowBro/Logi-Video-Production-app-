@@ -22,7 +22,7 @@ import { cleanEmail } from '../worker.mjs';
 import { cleanTag, CONTACT } from './check.mjs';
 import { issue } from './auth.mjs';
 import { shareOf } from './meter.mjs';
-import { ssoDays } from './policy.mjs';
+import { ssoDays, mailDomain } from './policy.mjs';
 import { holderOf } from './domainlock.mjs';
 import { teamOfRid } from './rid.mjs';
 import { startFlow, openState, finishFlow, SsoError } from './oidc.mjs';
@@ -39,7 +39,6 @@ const isInt = v => Number.isSafeInteger(v);
 const DID = /^d_[A-Za-z0-9_-]{22}$/, SIG = /^[A-Za-z0-9_-]{86}$/;
 const hashText = async text => b64u.enc(await sha256(utf8(text)));
 const codeHash = (salt, h, code) => hashText(salt + '|' + h + '|' + code);
-const domainOf = email => email.slice(email.lastIndexOf('@') + 1);
 const pause = ms => new Promise(done => setTimeout(done, Math.max(0, ms)));
 
 /* -------------------------------------------------- open routes -------------------------------------------------- */
@@ -60,7 +59,7 @@ export async function ssoStart(request, env, ctx, who) {
   if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
   let url = null;
   try {
-    const held = await holderOf(env, domainOf(email)), r = held ? await team(env, held.tid, 'ssoStart', { x: forTeam(null, held.tid), b: { domain: domainOf(email) } }) : null;
+    const held = await holderOf(env, mailDomain(email)), r = held ? await team(env, held.tid, 'ssoStart', { x: forTeam(null, held.tid), b: { domain: mailDomain(email) } }) : null;
     if (r && r.status === 200 && r.body.sso === true) {
       const { rid, setup, meta, maxAge, oldest } = r.body;
       url = (await startFlow(env, { rid, setup, meta, device: { did, sign: dev.sign, dh: dev.dh, kind: dev.kind }, back: b.back, port: b.port, email, maxAge, oldest, prompt: ssoSetup.promptOf(setup.provider, again) })).url;
@@ -169,7 +168,7 @@ export const ssoOps = {
   // (`rec`: the setup `ls` was worked out from, a moment ago.)
   ssoFor(d, ah, rec, ls) {
     const st = this.ssoTeam(), t = now(), live = this.ssoLive();
-    if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || ls !== d.ls || !this.ssoProven(domainOf(d.email))) refuse('sso-link', { why: 'off' });
+    if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || ls !== d.ls || !this.ssoProven(mailDomain(d.email))) refuse('sso-link', { why: 'off' });
     const mid = Object.keys(st.members).find(k => { const m = st.members[k]; return m.ah === ah && !(m.until && m.until <= t) && (m.state === 'member' || (m.state === 'invited' && t <= m.exp)); });
     if (!mid) refuse('not-invited', { email: d.email });
     // C: held goes here (a person the company's staff list has locked out), before anything is mailed.

@@ -8,13 +8,12 @@
 // The code's own record (hash, expiry, tries) is the address's Mailbox (mailbox.mjs).
 import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS, SESSION, sessionDays, claimDays } from '../../js/org/proto.js';
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
-import { domainOf } from '../../js/org/domain-name.js';
 import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit, forTeam } from './router.mjs';
 import { send, codeMail, ssoOnlyMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
 import { cleanTag, CONTACT } from './check.mjs';
-import { ssoDays } from './policy.mjs';
+import { ssoDays, mailDomain } from './policy.mjs';
 
 // The weekly licence check's bans (check.mjs, §10.13): an address, a device or a desktop computer's install tag that
 // is on the list signs in to no team, renews no sign-in, and joins or starts no team, until the owner lifts it. (The
@@ -46,7 +45,7 @@ export async function sessionFor(env, tid) {
 // anybody's starting a team. Asked anew each time, and never before an answer that must not say whether an address is
 // known. A team that cannot be asked covers nobody.
 async function companyOnly(env, { ah, email, tid, invited = [], purpose }) {
-  const covers = async t => { const r = await team(env, t, 'policyFor', { x: { tid: t }, b: { ah, dom: domainOf(email) } }).catch(() => null); return !!r && r.status === 200 && r.body.covered === true; };
+  const covers = async t => { const r = await team(env, t, 'policyFor', { x: { tid: t }, b: { ah, dom: mailDomain(email) } }).catch(() => null); return !!r && r.status === 200 && r.body.covered === true; };
   if (tid) return covers(tid);
   if (!['join', 'recover'].includes(purpose) || !invited.length) return false;
   return (await Promise.all(invited.map(covers))).every(Boolean);
@@ -68,7 +67,7 @@ export async function issue(env, ctx, { ah, did, kind, it = '', only = null, onl
   const exp = endOf(iat, aat, days), sso = via === 'sso';
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
   if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email, via } }));
-  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only, ...(onlyWhy ? { onlyWhy } : {}) } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: domainOf(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
+  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only, ...(onlyWhy ? { onlyWhy } : {}) } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: mailDomain(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
 }
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const pass = r => reply(r.body, r.status);

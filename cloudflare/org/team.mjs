@@ -34,8 +34,7 @@ import { clinkOps, clinkForget, clinkDepart } from './clinks.mjs'; // client sha
 import { LOCK_READS, LOCK_FEEDS_READS, lockOf, lockRule, lockAt, lockFeedsStop } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 import { ADMINS_READS } from '../../js/org/proto.js'; // up to three admins (B6, A2)
 import { lockwordOps, lockwordForget } from './lockword.mjs'; // a freelancer's or guest's word on their lock (B5d)
-import { policyOps, aatOf, madeBy, covered } from './policy.mjs'; // the team's server-held policy: the session length (B6, A3), and company sign-in only
-import { domainOf } from '../../js/org/domain-name.js';
+import { policyOps, aatOf, madeBy, covered, mailDomain } from './policy.mjs'; // the team's server-held policy: the session length (B6, A3), and company sign-in only
 import { domainOps, DOMAIN_MAILS, domainNoticeMail } from './domains.mjs'; // the company domains the team proved (B6, B1)
 import { ssoSetupOps } from './ssosetup.mjs'; // company sign-in's setup (B6)
 import { ssoOps } from './sso.mjs'; // company sign-in itself (B6)
@@ -772,7 +771,7 @@ export class Team {
     });
     for (const r of rows) {
       const to = await openText(this.env, r.to_sealed), data = JSON.parse(r.data || '{}'); let mail = null;
-      if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, company: !!to && covered(this.log(), data.mid, domainOf(to), this.ssoNow()), stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
+      if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, company: !!to && covered(this.log(), data.mid, mailDomain(to), this.ssoNow()), stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
       else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
       else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
