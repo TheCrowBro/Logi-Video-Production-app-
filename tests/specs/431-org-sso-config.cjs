@@ -12,12 +12,13 @@ const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const { mockIdp, visit } = require(path.join(REPO, 'tests/org-mock-idp.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 900);
-const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, joinsPerRequesterHour: 500, joinsPerRequesterDay: 500, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000, ridKeptMs: 0, domainCheckMs: 0, ssoAskMs: 0, policyCacheMs: 0 };
+const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, joinsPerRequesterHour: 500, joinsPerRequesterDay: 500, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000, ridKeptMs: 0, domainCheckMs: 0, ssoAskMs: 0, ssoMailsTeamDay: 1000, policyCacheMs: 0 };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
 const OKTA = { setup: { provider: 'okta', issuer: 'https://acme.okta.com', clientId: '0oa1b2c3d4' }, meta: { issuer: 'https://acme.okta.com' }, secret: 'a-client-secret' };
 
 // The setup, on a team of its own.
 async function setups({ org, ada, other, test, peek, idps, txt, asked, during }) {
+  const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
   const { proto, keys, log } = org.K, P = '/t/' + ada.tid + '/sso', DAY = 86400e3; let r;
   const idp = o => { const i = mockIdp({ now: org.now, ...o }); idps.push(i); return i; }, sha = async t => keys.b64u.enc(await keys.sha256(keys.utf8(t)));
   const err = (a, code, why) => a.status === proto.ERR[code] && a.body.error === code && (why === undefined || a.body.why === why);
@@ -27,7 +28,9 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
     const said = { do: what, ...fields, ...signs }; if (said.secret !== undefined) said.secret = await sha(said.secret);
     return { do: what, ...fields, at, sig: await by.dev.sign('policy', { t, sso: said, at }) };
   };
-  const act = async (what, fields, over = {}) => { const p = over.as || ada; return p.api('POST', P, await body(p, what, fields, over)); };
+  // (`on` names the draft an admin sees now, unless told otherwise; `entry`: its line in the activity log)
+  const seenNow = async () => ((await get()).next || {}).v || 'none';
+  const act = async (what, fields = {}, over = {}) => { const p = over.as || ada, f = what === 'on' && !own(fields, 'v') ? { v: await seenNow(), ...fields } : fields; return p.api('POST', P, { ...(await body(p, what, f, over)), ...(over.entry ? { act: over.entry } : {}) }); };
   const typed = (i, more = {}) => { const { provider, ...s } = i.setup; return { ...s, ...(provider === 'google' ? {} : { secret: i.secret }), ...more }; }; // eslint-disable-line no-unused-vars
   const save = (i, more, over) => act('save', typed(i, more), over);
   // A sign-in's start for a test, as a device signs it.
@@ -128,12 +131,15 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   await tested(okta); await ada.sync(); await ada.post('settings', { admit: 'auto' }); const notStrict = await act('on'); await ada.post('settings', { admit: 'strict' });
   await unprove(ada, 'acme.example'); const noDomain = await act('on'); await prove(ada, 'acme.example');
   ok('turning it on asks for the rest again: each new device let in by an admin, and a domain that stands', err(notStrict, 'strict-needed') && err(noDomain, 'domain-proof') && (await get()).live === null, J([notStrict, noDomain]));
+  await tested(okta); const seen1 = await seenNow(); await save(okta); await tested(okta); const seen2 = await seenNow();
+  r = [await act('on', { v: seen1 }), await ada.api('POST', P, await body(ada, 'on')), await act('on', { v: seen2 }, { signs: { v: seen1 } }), await get()];
+  ok('…and names the draft the admin saw: one saved and tested by somebody else since is not turned on (conflict), nor one that is not named or not signed for', seen1 !== seen2 && /^[\w-]{22}$/.test(seen2) && err(r[0], 'conflict') && err(r[1], 'bad-request') && err(r[2], 'forbidden') && r[3].live === null && r[3].next.testedAt > 0, J(r));
   await subjects(); r = await act('on'); g = r.body;
   ok('turned on: the draft is the live setup, with who turned it on, and there is no draft', r.status === 200 && g.live && g.live.issuer === okta.issuer && cfgOf(g.live) === c1 && g.live.by === ada.did && g.live.testedAt > 0 && g.next === null && g.test.live === true, J(r));
   ok('…the primary admin is told by email', J(await subjects()) === J(['Company sign-in is on for your team']));
   await ada.sync(); r = await ada.post('settings', { admit: 'auto' }); ok('…and the team cannot go back to letting devices in by itself (sso-strict)', err(r, 'sso-strict'), J(r));
   // Off and to auto at once with on: whichever is first, never both.
-  await act('off'); const [a1, a2] = await Promise.all([act('on'), ada.post('settings', { admit: 'auto' })]); await ada.sync(); g = await get();
+  await act('off'); const vOn = await seenNow(), [a1, a2] = await Promise.all([act('on', { v: vOn }), ada.post('settings', { admit: 'auto' })]); await ada.sync(); g = await get();
   ok('turned on and let in by themselves, asked for at the same moment: one of the two', (a1.status === 200) !== (a2.status === 200) && (a1.status === 200 ? g.live && g.strict : !g.live && !g.strict), J([a1.status, a2.status, g]));
   if (!g.strict) await ada.post('settings', { admit: 'strict' }); if (!g.live) { r = await act('on'); ok('(on again)', r.status === 200, J(r)); }
 
@@ -143,10 +149,18 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   ok('a new secret for the same app is a draft with the same redirect address; the live setup is as it was', r.status === 200 && cfgOf(g.next) === c1 && cfgOf(g.live) === c1 && !g.next.testedAt && J((await peek(ada)).sso) === live, J(r));
   r = await trying(ada, { live: true }); const oldLive = await answer(await visit(r.body.url, [okta])); g = await get();
   ok('the live one can be tested too, each by what it is: the old secret fails, and the live setup stays', g.test.live === true && oldLive.why === 'client-refused' && g.live && g.fail === null, J([oldLive, g]));
-  r = await tested(okta); await org.fetch('/_test/sso', { method: 'POST', body: { tid: ada.tid, link: ada.ah } }); await act('on'); g = await get();
-  ok('…tested and turned on, it takes the live one\'s place', r.why === '' && !!g.live && g.next === null, J([r, g]));
+  const T3 = await visit((await trying()).body.url, [okta]); await trying(); r = await answer(T3); g = await get(); const k3 = await peek(ada);
+  ok('a test whose place another test has taken is still a test when its answer comes: nothing of it, and never a sign-in through the live setup', r.test === true && r.why === 'off' && !g.test.at && g.fail === null && !g.next.testedAt && k3.ssoback.length === 0 && k3.ssoIds.length === 0, J([r, g, k3.ssoback]));
+  const linked = (p, more = {}) => test('sso', { tid: ada.tid, link: p.ah, ...more }), has = (l, p) => l.some(x => x.mid === p.mid);
+  r = await tested(okta); await linked(ada); await act('on'); g = await get();
+  ok('…tested and turned on, it takes the live one\'s place, and everybody stays linked', r.why === '' && !!g.live && g.next === null && has(g.links, ada), J([r, g]));
+  r = [await act('off'), await act('on')]; ok('…as they do when it is turned off and on again', r.every(a => a.status === 200 && has(a.body.links, ada)), J(r));
+  await linked(bea, { days: 1 }); r = new URL((await trying(ada, { live: true })).body.url).searchParams.get('max_age');
+  ok('a company that lets one person\'s sign-in last a day: the oldest sign-in asked for is half of that, for everybody', r === '43200', J(r));
   const kept2 = typed(okta); delete kept2.secret; r = await act('save', kept2); const c2 = typed(okta, { clientId: 'another-app' }); delete c2.secret; const c3 = typed(idp({ provider: 'okta' })); delete c3.secret;
   ok('for the same app the secret need not be typed again; for another app or issuer it must be, so it never goes there', r.status === 200 && r.body.next.secret === true && err(await act('save', c2), 'bad-request', 'secret') && err(await act('save', c3), 'bad-request', 'secret'), J(r));
+  const twin = idp({ provider: 'okta' }), c5 = typed(twin, { clientId: okta.clientId }), c6 = { ...c5 }; delete c6.secret; const c7 = await act('save', c6), c8 = await act('save', c5);
+  ok('…also where only the issuer is another and the client id the same; and that is another app, with a redirect address of its own', twin.issuer !== okta.issuer && err(c7, 'bad-request', 'secret') && c8.status === 200 && cfgOf(c8.body.next) !== c1, J([c7, c8]));
   r = await save(okta, { clientId: 'another-app' }); const c4 = cfgOf(r.body.next); ok('…and another app has a redirect address of its own', r.status === 200 && /^[0-9a-f]{32}$/.test(c4) && c4 !== c1, J(r));
   r = await act('discard'); ok('a draft is dropped, the live setup left alone', r.status === 200 && r.body.next === null && !!r.body.live, J(r));
 
@@ -165,6 +179,10 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   ok('Google is used through Vdex\'s own client: a client id or secret typed by an admin is refused, and only a domain the team has proven is taken', r[0].status === 200 && r[0].body.google === true && err(r[1], 'bad-request', 'client') && err(r[2], 'bad-request', 'secret') && err(r[3], 'bad-request', 'hd') && r[4].status === 200 && r[4].body.next.hd === 'acme.example', J(r));
   await other.sync(); await other.post('settings', { admit: 'strict' }); const op = '/t/' + other.tid + '/sso', oat = org.now(); r = await other.api('POST', op, { do: 'draft', provider: 'google', at: oat, sig: await other.dev.sign('policy', { t: other.tid, sso: { do: 'draft', provider: 'google' }, at: oat }) });
   ok('…with one redirect address for every team, the one its owner has registered', cfgOf(r.body.next) === gc && cfgOf((await get()).next) === gc && !JSON.stringify((await peek(ada)).ssoNext).includes(goo.secret), J(r));
+  // Two domains proven; the setup names the first, which is then taken away.
+  await tested(goo); await prove(ada, 'second.example'); await unprove(ada, 'acme.example'); const goNo = await act('on'); await prove(ada, 'acme.example');
+  during(() => unprove(ada, 'acme.example')); const goSave = await act('save', { hd: 'acme.example' }); during(null); g = await get(); await prove(ada, 'acme.example'); await unprove(ada, 'second.example');
+  ok('…and the very domain it names must still be proven when it is saved and turned on: another one of the team\'s does not do', err(goNo, 'domain-proof') && err(goSave, 'domain-proof') && J(g.domains) === J(['second.example']) && g.live.provider === 'entra', J([goNo, goSave, g]));
   r = await tested(goo); const goOn = await act('on'); ok('…tested and turned on like any other', r.why === '' && goOn.status === 200 && goOn.body.live.provider === 'google', J([r, goOn]));
   await org.set({ vars: { ORG_GOOGLE_CLIENT_ID: null, ORG_GOOGLE_CLIENT_SECRET: null } }); r = [await trying(ada, { live: true }), await get()];
   ok('…and not while Vdex has no client there', err(r[0], 'not-ready') && r[1].google === false, J(r));
@@ -173,13 +191,19 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   const any = idp({ provider: 'oidc' }); secrets.push(any.secret); await act('draft', { provider: 'oidc' }); await save(any); r = await tested(any); await act('on'); await subjects(); g = await get();
   ok('any other provider that does OpenID Connect', r.why === '' && g.live.provider === 'oidc', J([r, g]));
   // Somebody signs in through the live setup (an answer that is no test).
-  const signsIn = async change => { const s = await trying(ada, { live: true }), v = await visit(s.body.url, [any]); await trying(ada, { live: true }); if (change) change(v); return test('sso', { tid: ada.tid, answer: { state: v.state, path: v.path, code: v.code, iss: v.iss } }).then(a => a.body); };
+  const signsIn = async change => { const s = await test('sso', { tid: ada.tid, start: { did: ada.did, sign: ada.dev.pub.sign, dh: ada.dev.pub.dh, kind: 'web' } }), v = await visit(s.body.url, [any]); if (change) change(v); return test('sso', { tid: ada.tid, answer: { state: v.state, path: v.path, code: v.code, iss: v.iss } }).then(a => a.body); };
   r = await signsIn(v => { v.code = 'made-up'; }); g = await get();
   ok('a made-up code says nothing against the provider', r.test === false && r.why === 'exchange' && g.fail === null, J([r, g]));
   await ada.sync(); const socket = await ada.live(), quiet = await cal.live(), was = any.secret; any.secret = 'changed-at-the-company';
   r = [await signsIn(), await signsIn()]; g = await get(); const told = await subjects(), frame = await socket.wait('domainNotice'), acts = (await ada.api('GET', '/t/' + ada.tid + '/activity')).body.entries.filter(e => e.ev && e.ev.k === 'sso');
   ok('a provider that no longer takes the secret: the admins see it at once and in the activity log, the primary admin has one email, and it stays on', r.every(a => a.why === 'client-refused') && g.fail.why === 'client-refused' && !!g.live && J(told) === J(['Your company sign-in has stopped working']) && !!frame && frame.what === 'sso-failing' && acts.length === 1 && acts[0].ev.w === 'failing' && !quiet.frames.some(f => f.t === 'domainNotice'), J([r, g.fail, told, socket.frames, acts]));
-  const since = g.fail.at; await org.skew(skew0 + DAY); await signsIn(); const next = await subjects(); g = await get(); await org.skew(skew0);
+  const framed = () => socket.frames.filter(f => f.t === 'domainNotice').length, frames0 = framed();
+  any.secret = was; await signsIn(); const mended = (await get()).fail; any.secret = 'changed-at-the-company'; await signsIn(); g = await get();
+  const more = await subjects(), notes = (await ada.api('GET', '/t/' + ada.tid + '/activity')).body.entries.filter(e => e.ev && e.ev.k === 'sso');
+  ok('…also when it works in between: shown each time, told once a day', mended === null && g.fail.why === 'client-refused' && J(more) === '[]' && notes.length === 1 && framed() === frames0, J([mended, g.fail, more, notes]));
+  any.secret = was; r = await answer(await visit((await trying(ada, { live: true })).body.url, [any])); g = await get();
+  ok('…a test of it that passes puts it right too', r.test === true && r.why === '' && g.test.live === true && g.fail === null, J([r, g]));
+  any.secret = 'changed-at-the-company'; await signsIn(); g = await get(); const since = g.fail.at; await org.skew(skew0 + DAY); await signsIn(); const next = await subjects(); g = await get(); await org.skew(skew0);
   ok('…once a day, with the day it began', J(next) === J(['Your company sign-in has stopped working']) && g.fail.at === since, J([next, g.fail, since]));
   any.secret = was; await signsIn(); g = await get(); ok('…until a sign-in works again', g.fail === null, J(g.fail)); socket.close(); quiet.close();
   // Its document is read again once a day; what no longer fits is not taken.
@@ -188,16 +212,30 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   ok('the provider\'s document is read again once it is a day old; one that would not be saved is not taken, and the test still stands for what was tested', none === 0 && J(m1.meta) === J(m0.meta) && m1.metaAt === m0.metaAt && m2.metaAt > m0.metaAt && m2.testedAt === m0.testedAt, J([none, m0, m1, m2]));
 
   /* ---------------------------------------- off, unlink, remove, also after Enterprise ---------------------------------------- */
-  await test('sso', { tid: ada.tid, link: bea.ah }); await org.hooks({ ent: false });
+  await linked(bea); await save(any); await org.hooks({ ent: false });
   r = [await act('save', typed(any)), await act('draft', { provider: 'okta' }), await act('on'), await trying(ada, { live: true })];
   ok('once Enterprise is over nothing is changed or tested', r.every(a => err(a, 'enterprise')) && !!(await get()).live, J(r));
+  r = await signsIn(); ok('…people go on signing in', r.test === false && r.why === '' && r.email === any.person.email, J(r));
+  r = await act('discard'); ok('…a draft is dropped', r.status === 200 && r.body.next === null && !!r.body.live, J(r));
   r = await act('unlink', { mid: bea.mid }); const nobody = await act('unlink', { mid: 'm_nobody' });
   ok('…but one person\'s link is taken away', r.status === 200 && r.body.links.length === 0 && err(nobody, 'not-found'), J([r, nobody]));
   await subjects(); r = await act('off'); g = r.body; const offMail = await subjects();
   ok('…and it is turned off: the setup is a draft, still tested, and the primary admin is told', r.status === 200 && g.live === null && g.next.issuer === any.issuer && g.next.testedAt > 0 && J(offMail) === J(['Company sign-in is off for your team']), J([r, offMail]));
-  await org.hooks({ ent: true }); r = await act('on'); ok('(on again without another test)', r.status === 200 && !!r.body.live, J(r)); await org.hooks({ ent: false });
-  await test('sso', { tid: ada.tid, link: bea.ah }); await subjects(); r = await act('clear'); const gone = await peek(ada);
-  ok('…and removed: the setup and its secret, the test, the provider\'s keys and every link go; the routing number stays; the primary admin is told', r.status === 200 && gone.sso === null && gone.ssoNext === null && gone.ssoTest === null && gone.ssoFail === null && gone.ssoIds.length === 0 && gone.rid === rid && J(await subjects()) === J(['Company sign-in is off for your team']), J([r, gone]));
+  await org.hooks({ ent: true }); r = await act('on'); ok('(on again without another test)', r.status === 200 && !!r.body.live, J(r)); await subjects();
+  // On and off over and over: two more emails are left today.
+  const waits = async () => (await peek(ada)).mailq.filter(m => /^sso-/.test(m.kind)); await org.set({ limits: { ssoMailsTeamDay: (await peek(ada)).daily.ssoOn + 2 } });
+  await act('off'); await act('on'); const lastWord = await subjects(); await act('off'); const quietNow = await subjects(); await act('on'); r = await waits();
+  ok('turned off and on over and over: one email with the last word, and past the day\'s few the last word waits for tomorrow, alone', J(lastWord) === J(['Company sign-in is on for your team']) && J(quietNow) === '[]' && r.length === 1 && r[0].kind === 'sso-on' && r[0].due > org.now(), J([lastWord, quietNow, r]));
+  await org.skew(skew0 + DAY + 120e3); const tomorrow = await subjects(); await org.skew(skew0); await org.set({ limits: { ssoMailsTeamDay: 1000 } });
+  ok('…when it is sent', J(tomorrow) === J(['Company sign-in is on for your team']) && (await waits()).length === 0, J(tomorrow));
+  // What an admin does is in the activity log, sealed by their device.
+  const box = keys.b64u.enc(await keys.boxSeal({ magic: proto.ACT.magic, n: 1, to: (await keys.newActKey()).pub, info: proto.ACT.info, aad: 'a', plain: new Uint8Array(proto.padSizes(proto.LIMITS.activitySealed)[0] - 101).fill(32) }));
+  const lines0 = async () => (await ada.api('GET', '/t/' + ada.tid + '/activity')).body.entries.filter(e => e.ct && e.by === ada.did).length, had = []; let from = await lines0();
+  for (const f of [() => save(any, {}, { entry: box }), () => act('discard', {}, { entry: box }), () => act('off', {}, { entry: box }), () => act('on', {}, { entry: box }), () => save(any, { secret: 'a b' }, { entry: box }), () => act('on', { v: 'none' }, { entry: box })]) { const a = await f(), to = await lines0(); had.push([a.status, to - from]); from = to; }
+  ok('what an admin does to the setup is a line in the activity log from their device, and what was refused is not', J(had.map(h => h[1])) === J([1, 1, 1, 1, 0, 0]) && had.slice(0, 4).every(h => h[0] === 200) && had.slice(4).every(h => h[0] !== 200), J(had));
+  await org.hooks({ ent: false });
+  await linked(bea); await subjects(); const held = await peek(ada); r = await act('clear'); const gone = await peek(ada);
+  ok('…and removed: the setup and its secret, the test, the provider\'s keys and every link go; the routing number stays; the primary admin is told', r.status === 200 && gone.sso === null && gone.ssoNext === null && gone.ssoTest === null && gone.ssoFail === null && held.jwks.length > 0 && gone.jwks.length === 0 && held.ssoIds.length === 1 && gone.ssoIds.length === 0 && gone.rid === rid && J(await subjects()) === J(['Company sign-in is off for your team']), J([r, gone]));
   r = await act('clear'); ok('…a second time changes nothing and tells nobody', r.status === 200 && J(await subjects()) === '[]', J(r));
   const lines = org.logs.map(l => l.message).join('\n');
   ok('no secret, client id or address of any of it is in the server\'s logs', secrets.every(x => !lines.includes(x)) && !lines.includes(okta.clientId) && !lines.includes('acme.example'), lines.slice(0, 600));
@@ -251,10 +289,10 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
     ok('a hand-back past its time goes at the team\'s next alarm, and one that is not stays; the alarm is set for it', J(r.ssoback.map(b => b.h)) === J(['h2']) && r.alarm !== null && r.alarm <= Date.now() + 3600e3, J([r.ssoback, r.alarm - Date.now()]));
 
     /* ---------------------------------------------- it goes with the team ---------------------------------------------- */
-    await test('sso', { tid: ada.tid, link: ada.ah }); const code = await (async () => { const after = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: ada.ip, body: { email: ada.email, purpose: 'forget', terms: proto.ORG_TERMS_VERSION } }); return org.codeFor(ada.email, { after }); })();
+    await test('sso', { tid: ada.tid, link: ada.ah }); await test('sso', { tid: ada.tid, keys: 'https://acme.okta.com' }); const full = await peek(ada); const code = await (async () => { const after = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: ada.ip, body: { email: ada.email, purpose: 'forget', terms: proto.ORG_TERMS_VERSION } }); return org.codeFor(ada.email, { after }); })();
     await ada.sync(); const entry = await ada.entry('end', {}); r = await ada.api('POST', '/t/' + ada.tid + '/end', { code, prev: ada.state.head, entry, entries: [entry] }); await org.settle(); await org.alarm({ team: ada.tid });
     const gone = await peek(ada), back = await teamOf(rid);
-    ok('a deleted team keeps nothing of its company sign-in, not for the week its member list is kept: the setup and its secret, the links, the hand-backs, the number and the way back', r.status === 200 && !!gone.going && !gone.gone && gone.sso === null && gone.ssoNext === null && gone.rid === null && gone.ssoIds.length === 0 && gone.ssoback.length === 0 && back === null, J([r.status, r.body, gone, back]));
+    ok('a deleted team keeps nothing of its company sign-in, not for the week its member list is kept: the setup and its secret, the provider\'s keys, the links, the hand-backs, the number and the way back', r.status === 200 && !!gone.going && !gone.gone && gone.sso === null && gone.ssoNext === null && gone.rid === null && full.jwks.length === 1 && gone.jwks.length === 0 && full.ssoIds.length === 1 && gone.ssoIds.length === 0 && gone.ssoback.length === 0 && back === null, J([r.status, r.body, gone, back]));
     r = await org.fetch('/_test/sso', { method: 'POST', body: { tid: ada.tid, rid: true } });
     ok('…and is given no new number', r.status !== 200 && (await peek(ada)).rid === null, J(r));
     ok('…another team\'s is untouched', (await teamOf(zid)) === zed.tid);
