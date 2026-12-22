@@ -1,7 +1,8 @@
-// Vdex for Organisations, the server: the team's server-held policy (B6, A3). Today it holds one thing, the session
-// length: how many days (js/org/proto.js SESSION) everyone in the team may go between real sign-ins (an email code),
-// counted from their last one, whatever they do in between. It is never a log entry, so an older Vdex reduces nothing
-// new: the server keeps it (kv `policy`), because the server is what issues and takes tokens.
+// Vdex for Organisations, the server: the team's server-held policy (B6, A3). It holds the session length and
+// whether staff must sign in with their company (`ssoOnly`, below). The session length is how many days (js/org/proto.js
+// SESSION) everyone in the team may go between real sign-ins (an email code), counted from their last one, whatever they
+// do in between. It is never a log entry, so an older Vdex reduces nothing new: the server keeps it (kv `policy`),
+// because the server is what issues and takes tokens.
 //
 // Any admin sets it, from their device, which signs the value (SIGN.policy over { t, policy, at }). The signature is
 // kept with the value and every device checks it before it shows it, so a server without an admin device's key cannot
@@ -12,6 +13,8 @@
 //    session (team.mjs device(): `unauthorised`, why `session`), so a shorter session applies at once;
 //  - the sockets of devices past the new length are closed (`bye` `closed`, why `session`) when it is shortened, and any
 //    socket past its length is closed as the next frame goes to it (team.mjs broadcast());
+//  - while "company sign-in only" holds, a token of a person it covers that was not made by a company sign-in is refused
+//    the same way (`unauthorised`, why `sso`), and their sockets are closed (why `sso`): ssoGate(), cutOff(), below;
 //  - auth.mjs asks policyFor() at a sign-in and a renewal, so a token never runs past `aat` + the session.
 // These are methods of the Team object (team.mjs adds them to its prototype), kept here so the team's own file changes
 // little.
@@ -24,13 +27,22 @@ const isInt = v => Number.isSafeInteger(v);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const DID = /^d_[A-Za-z0-9_-]{22}$/, SIG = /^[A-Za-z0-9_-]{86}$/;
 // What applies (B6, A4): the stored value, signed by an admin, is never rewritten; what needs Enterprise is worked out
-// beside it. "Company sign-in only" (`ssoOnly`, kept by Part B's route) applies only while the team is on Enterprise
-// (its 30 days' grace included): after that it is paused, so email codes work again, and the app shows it as "On,
-// paused: Enterprise ended". The session length is every team's, and is unchanged. `p`: the stored policy, or null.
-export function effective(p, ent) {
+// beside it. "Company sign-in only" (`ssoOnly`) applies only while the team is on Enterprise (its 30 days' grace
+// included), a company sign-in is live and a domain stands: without one of them it is paused, `paused` names the first
+// that is missing, and email codes work again; when it is back, so is the switch, from the same signed value. The session
+// length is every team's, and is unchanged. `p`: the stored policy, or null.
+export function effective(p, { ent, live, domains } = {}) {
   const out = { session: sessionDays(p && p.session) };
-  if (p && p.ssoOnly === true) { out.ssoOnly = !!ent; if (!ent) out.paused = 'enterprise'; }
+  if (p && p.ssoOnly === true) { const paused = !ent ? 'enterprise' : !live ? 'setup' : !domains ? 'domain' : ''; out.ssoOnly = !paused; if (paused) out.paused = paused; }
   return out;
+}
+// Whom "company sign-in only" covers: members and admins at a domain the team has proven, but not the primary admin (who
+// must be able to put a broken setup right with an emailed code), nor freelancers and guests. It is worked out at every
+// request and kept nowhere, so a lapse, a lost domain or another role holds from the next one. `set`: ssoNow() below;
+// `dom`: the domain of the address that signed in; a token too old to say it counts as covered.
+export function covered(st, mid, dom, set) {
+  const m = set && st && mid !== st.admin && Object.prototype.hasOwnProperty.call(st.members, mid) ? st.members[mid] : null;
+  return !!m && (m.role === 'member' || m.role === 'admin') && (typeof dom !== 'string' || set.has(dom));
 }
 
 // When a sign-in was last real: a token's `aat`, or its `iat` for a token made before B6 (refresh copies `aat`).
@@ -49,8 +61,10 @@ export const madeBy = x => ({ ...(typeof x.via === 'string' ? { via: x.via } : {
 export const policyOps = {
   // The policy as stored: { session, at, by, sig }, or null (the defaults: SESSION.dflt days).
   policy() { const p = this.kv('policy'); return isObj(p) ? p : null; },
-  sessionDays() { const p = this.policy(); return sessionDays(p && p.session); },
-  effective() { return effective(this.policy(), hooks.isEnterprise(this.face())); }, // (A4)
+  sessionDays(p = this.policy()) { return sessionDays(p && p.session); },
+  effective(p = this.policy()) { return p && p.ssoOnly === true ? effective(p, { ent: hooks.isEnterprise(this.face()), live: !!this.ssoLive(), domains: this.provenDomains().length > 0 }) : effective(p); }, // (A4)
+  // "Company sign-in only" as it holds now: the domains it covers, or null. (A team without it reads its policy and no more.)
+  ssoNow(p = this.policy()) { return this.effective(p).ssoOnly ? new Set(this.provenDomains().map(d => d.domain)) : null; },
   // The length of one sign-in's session: `x` is a token's payload, a socket's ticket or its attachment, which all say how
   // it was made (`via`) and what the company sent (`cd`).
   daysOf(x, days = this.sessionDays()) { return x.via === 'sso' ? ssoDays(x.cd, days) : days; },
@@ -59,9 +73,16 @@ export const policyOps = {
     const aat = aatOf(x); if (aat === null) return;
     if (now() > sessionEnd(aat, this.daysOf(x))) refuse('unauthorised', { why: 'session' });
   },
+  // A request's token of a person `mid` who must sign in with their company, made another way: refused at once. It stands
+  // beside every sessionGate(), after it. (x.via: a company's token has been held to this team already, team.mjs fetch().)
+  ssoGate(x, st, mid) { if (x.via !== 'sso' && covered(st, mid, x.dom, this.ssoNow())) refuse('unauthorised', { why: 'sso' }); },
   // A socket's attachment past its session (its ticket carried the sign-in's `aat`, `via` and `cd`). `days`: the team's.
   pastSession(a, days = this.sessionDays()) { return !!a && isInt(a.aat) && now() > sessionEnd(a.aat, this.daysOf(a, days)); },
-  closeSession(ws) { this.frame(ws, { t: 'bye', code: 'closed', why: 'session' }); try { ws.close(1000, 'closed'); } catch { /* gone */ } },
+  // Why a socket is to be closed: `session` or `sso`, by the same two rules, or ''. cutter(): for many at once, with what
+  // the rules go by read once.
+  cutOff(a, st, set, days) { return this.pastSession(a, days) ? 'session' : !!a && a.via !== 'sso' && covered(st, a.mid, a.dom, set) ? 'sso' : ''; },
+  cutter() { const p = this.policy(), st = this.log(), set = this.ssoNow(p), days = this.sessionDays(p); return a => this.cutOff(a, st, set, days); },
+  closeSession(ws, why = 'session') { this.frame(ws, { t: 'bye', code: 'closed', why }); try { ws.close(1000, 'closed'); } catch { /* gone */ } },
   // GET /t/:t/policy → { policy: { session, at, by, sig } | null, session, effective }: every device of the team (each checks the
   // signature against the log's admin devices before it shows who set it). POST, an admin's device, signed over
   // { t, policy: { session }, at } with the purpose `policy`: { policy: { session }, at, sig, act? }. `at` is the device's

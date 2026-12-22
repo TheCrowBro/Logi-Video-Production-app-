@@ -64,6 +64,15 @@ const J = v => String(JSON.stringify(v)).slice(0, 900), DAY = 86400e3, HOUR = 36
     ok('a provider that answers with an old sign-in: taken while it is within the session, for what is left of it', six.status === 200 && Math.abs(pl6.exp - (org.now() + DAY)) < 60e3, J([six.body, pl6]));
     ok('…past it nobody is signed in, and the app is told to ask for a new one, which gets in', J(eight.body) === J({ again: true }) && fresh.status === 200 && fresh.body.aat > org.now() - 60e3, J([eight, fresh.body]));
 
+    /* ------------------------------------------ the doors of those not in yet ------------------------------------------ */
+    // An invited person's token is not held to the team's length when it is made, as they are in no team: the team holds them to it.
+    const strict = await ssoTeam(org, { days: 1, domain: 'strict.example' }), A = strict.ada, P = '/t/' + strict.tid, { keys, log } = org.K, inv = {}, who = {};
+    for (const n of ['waiting', 'asking', 'linked']) { inv[n] = await A.invite(n + '@strict.example', ['bookings'], { link: n === 'linked' }); who[n] = await S.person(n + '@strict.example'); await who[n].signIn('join'); }
+    const w = who.linked, i = inv.linked; w.tid = strict.tid; r = [await who.waiting.join(strict.tid, inv.waiting.mid), await who.waiting.api('GET', '/join'), await w.api('GET', P + '/pack/' + i.mid)]; const pack = r[2].body; await w.take(pack.log);
+    const dev = await keys.openLink(keys.readLink(new URL(i.link.url).hash).secret, pack.pack, w.state.members[i.mid].link, i.mid), admit = async () => { const e = await w.entry('admit', { mid: i.mid, device: { did: w.did, sign: w.dev.pub.sign, dh: w.dev.pub.dh }, via: 'link', proof: await log.linkProof(dev, { tid: strict.tid, mid: i.mid, did: w.did, prev: w.state.head }) }); return w.api('POST', P + '/log', { prev: w.state.head, entries: [e] }); };
+    await go(DAY + HOUR); const doors = [await who.waiting.api('GET', '/join'), await who.asking.join(strict.tid, inv.asking.mid), await w.api('GET', P + '/pack/' + i.mid), await admit()]; await w.signIn('join'); const inNow = await admit();
+    ok('a device that waits, one that asks to join, one that opens a join link and one that lets itself in by it are held to the team\'s length as well; signed in anew it goes on', r.every(a => a.status === 200) && doors.every(ended) && inNow.status === 200, J([r.map(a => a.status), doors, inNow]));
+
     /* ------------------------------------------- closed at the company ------------------------------------------- */
     week.idp.hostile = { error: 'access_denied' }; const works = await sync(dan), away = await S.arrive(dan); await till(fresh.body.exp + 5e3); r = [await sync(dan), await S.arrive(dan)]; const members = (await (async () => { await week.ada.signIn('join'); await week.ada.sync(); return week.ada.state.members[dan.mid].state; })());
     ok('an account the company has closed: Vdex works to the end of the session and no sign-in gets past the company; the person is still in the team', works.status === 200 && away.why === 'denied' && r[0].status === 401 && r[1].why === 'denied' && members === 'member', J([works.status, away.to, r, members]));

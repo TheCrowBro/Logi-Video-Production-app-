@@ -3028,6 +3028,18 @@ down to one. A server-held policy that needs Enterprise is never rewritten: poli
 signed value (`effective`), so "company sign-in only" is paused (email codes work again) and the app shows it as "On,
 paused: Enterprise ended"; the session length is every team's and does not change.
 
+**Company sign-in only** (`policy.mjs`; `ssoOnly` in the team's signed policy). While it is on, staff at the team's proven
+domains are let in by a company sign-in alone. Covered (`covered()`): members and admins whose address is at a domain that
+stands now, but not the primary admin, who must be able to put a broken setup right with an emailed code; never a
+freelancer or a guest; a token too old to say its domain (`dom`) counts as covered. It is worked out at every request and
+kept nowhere, so another role, a step-down or a lost domain holds from the next one. It holds only while the team is on
+Enterprise, a setup is live and a domain stands: `effective` then says `ssoOnly: true`, and otherwise `false` with `paused`
+naming the first that is missing (`enterprise`, `setup`, `domain`); the signed value stays as it is. A covered person's token
+that no company sign-in made is refused `unauthorised`, why `sso`, at every door (`ssoGate`, after `sessionGate`): whatever
+asks `device()`, a join request, a device that waits or was just let in, a join link's package and the entry that uses it.
+A socket is held to the same two rules (`cutOff`) when it opens, when it says something and before any frame goes to it: it
+is closed, `bye` `closed`, why `session` or `sso`.
+
 **Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
 `proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
 a domain (`GET`/`POST /t/:t/domains`, signed `SIGN.policy` over `{ t, domains: { do, domain }, at }`), at most 10 a team,

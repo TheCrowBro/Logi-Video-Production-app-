@@ -102,9 +102,10 @@ export class Team extends RealTeam {
       if (b.frames) this.billFrames(); // (`frames`: the sockets told, as a real billing change does)
       return json({ ok: true, sub: s });
     }
-    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as Part B's route will (one with `ssoOnly`); → what policyFor gives inside the Worker, and the stored value
+    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as the route will (one with `ssoOnly`); `stand`: a domain proven and a company sign-in live beside it, which company sign-in only needs to hold (one nobody there uses covers nobody); → what policyFor gives inside the Worker, and the stored value
       const b = await request.json().catch(() => ({}));
       if (b.put !== undefined) this.put('policy', b.put);
+      if (b.stand) { this.put('domains', { [b.stand]: { tok: 'test', at: 0, how: 'dns', proven: 1, next: Date.now() + testing.skew + 3650 * 86400e3 } }); this.put('sso', { provider: 'okta', issuer: 'https://idp.' + b.stand, clientId: 'test', cfg: 'f'.repeat(32), at: 0 }); }
       return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
     }
     if (p === '/_domains') { // B6 B1: what company sign-in will ask inside the Worker (domains.mjs), which no route names

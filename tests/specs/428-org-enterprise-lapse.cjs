@@ -85,7 +85,7 @@ function standIn(key) {
       if (res.status === 200) await by.take([e]); return res;
     };
     const demote = async (by, mid) => { await fresh(by); await by.sync(); return by.post('admins', { mid, admin: false, pages: ['bookings'] }); };
-    const policyFor = (tid, put) => org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: put === undefined ? {} : { put } }).then(r => r.body);
+    const policyFor = (tid, put) => org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: put === undefined ? {} : { put, stand: 'nobody.example' } }).then(r => r.body);
     const getPolicy = async p => { await fresh(p); return (await p.api('GET', '/t/' + p.tid + '/policy')).body; };
 
     /* ---------------------------------- a team on Enterprise, with a second admin ---------------------------------- */
@@ -100,7 +100,8 @@ function standIn(key) {
     b = await bill(ada);
     ok('a second admin takes a seat: the members counted are the same (only the primary admin takes none)', b.members === seats0 && b.members === 3, J([seats0, b.members]));
 
-    // "Company sign-in only", as Part B's route will keep it: signed by Ada's device, stored with its signature.
+    // "Company sign-in only", signed by Ada's device and stored with its signature, beside a live company sign-in and a
+    // proven domain that nobody here has an address at: it holds, and covers nobody (435 has whom it covers).
     const at = org.now(), value = { session: 30, ssoOnly: true }, sig = await ada.dev.sign('policy', { t: ada.tid, policy: value, at });
     const stored = { ...value, at, by: ada.did, sig };
     let pf = await policyFor(ada.tid, stored);
@@ -226,7 +227,7 @@ async function screens() {
     // The signed "company sign-in only", as Part B's route will store it.
     const tid = await a.page.evaluate(() => O.team.tid), at = Date.now();
     const stored = await a.page.evaluate(async ({ at }) => { const x = O.team._, policy = { session: 30, ssoOnly: true }; return { ...policy, at, by: x.me.did, sig: await x.me.sign('policy', { t: x.tid, policy, at }) }; }, { at });
-    await org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: { put: stored } });
+    await org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: { put: stored, stand: 'nobody.example' } });
     r = await ssoLine(b);
     ok('in the grace the Sign-in card shows "company sign-in only" on, set by Ada (the signature checks out)', r.sso === 'on: Company sign-in only: on.' && /Set by/.test(r.said), r);
 
