@@ -78,6 +78,12 @@ export function ssoOnlyMail() {
   const last = 'If your company\u2019s sign-in does not work, ask an admin of your team. If you did not ask for this, there is nothing to do.';
   return { subject: 'Sign in to Vdex with your company', text: `${first}\n\n${steps.map((s, i) => `${i + 1}. ${s}`).join('\n')}\n\n${old}\n\n${last}\n`, html: `<p>${first}</p><ol>${steps.map(s => `<li>${s}</li>`).join('')}</ol><p>${old}</p><p>${last}</p>` };
 }
+// In place of a code, to somebody the company's staff list has locked out (B6: auth.mjs sendCode), who has just asked for
+// one. One fixed text, as above; the way back in is an admin's to open.
+export function heldMail() {
+  const lines = ['Your company has stopped your access to your team on Vdex, so Vdex has not sent a code.', 'Ask an admin of your team: only they can let you back in. Then ask Vdex for a code again.', 'If you did not ask for this, there is nothing to do.'];
+  return { subject: 'Your access to your team on Vdex', text: lines.join('\n\n') + '\n', html: lines.map(l => `<p>${l}</p>`).join('') };
+}
 const dateOf = t => new Date(t).toISOString().slice(0, 10);
 // An invitation names the admin's verified sign-in address and nothing else about the team: no team name and no
 // person's name (the server knows neither). `stop` is the signed link behind "Don't invite this address again".

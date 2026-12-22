@@ -10,7 +10,7 @@ import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS, SESSION, sessionDays, claimDa
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
 import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit, forTeam } from './router.mjs';
-import { send, codeMail, ssoOnlyMail, plainPage } from './mail.mjs';
+import { send, codeMail, ssoOnlyMail, heldMail, plainPage } from './mail.mjs';
 import { cleanEmail, isReview, checkReview, requesterOf } from '../worker.mjs';
 import { cleanTag, CONTACT } from './check.mjs';
 import { ssoDays, mailDomain } from './policy.mjs';
@@ -23,7 +23,8 @@ const banKeys = ({ ah, did, it }) => ['a:' + ah, 'd:' + did, ...(cleanTag(it) ? 
 async function notBanned(env, who, peek = false) { const r = await meter(env, 'ban-peek', { keys: banKeys(who) }).catch(() => null); if (r && r.status === 200 && r.body.banned) { if (peek) return false; refuse('banned', { contact: CONTACT }); } return true; }
 // A banned person may still delete their organisation sign-in (org-privacy.html §8): a code asked for with purpose
 // `forget` gives them a sign-in marked `only: 'forget'`, which index.mjs lets reach Delete my organisation sign-in alone.
-// So does a person who must sign in with their company (`onlyWhy: 'sso'`; companyOnly() below).
+// So does a person who must sign in with their company (`onlyWhy: 'sso'`), and one the company's staff list has locked out
+// (`onlyWhy: 'held'`; standing() below).
 
 const PURPOSES = ['start', 'join', 'recover', 'forget'];
 // The session length of the team an address is in (B6, A3: policy.mjs), asked of the team only after a code was checked
@@ -39,22 +40,25 @@ export async function sessionFor(env, tid) {
   if (r && r.status === 200) { if (policies.size > 20000) policies.clear(); policies.set(tid, { at: t, days }); }
   return days;
 }
-// Whether "company sign-in only" (B6: policy.mjs) covers an address, for the words and emails here alone: the team refuses
-// a covered person's token itself, at every door. Of the team it is in (`tid`), or, for somebody in none who asks to join
-// or to come back, of every team that invites it (`invited`): one team's switch must not stop a stranger's codes, nor
-// anybody's starting a team. Asked anew each time, and never before an answer that must not say whether an address is
-// known. A team that cannot be asked covers nobody.
-async function companyOnly(env, { ah, email, tid, invited = [], purpose }) {
-  const covers = async t => { const r = await team(env, t, 'policyFor', { x: { tid: t }, b: { ah, dom: mailDomain(email) } }).catch(() => null); return !!r && r.status === 200 && r.body.covered === true; };
-  if (tid) return covers(tid);
-  if (!['join', 'recover'].includes(purpose) || !invited.length) return false;
-  return (await Promise.all(invited.map(covers))).every(Boolean);
+// How an address stands with the team it is in (`tid`), or, for somebody in none who asks to join or to come back, with
+// every team that invites it (`invited`): 'held', locked out by the company's staff list (B6: scim.mjs); 'sso', covered by
+// "company sign-in only" (policy.mjs); or ''. For the words and emails here alone: the team refuses such a person itself, at
+// every door. Of several teams all must say so, for one team's switch or lock-out must not stop a stranger's codes, another
+// team's invitation, nor anybody's starting a team: 'held' if each holds them, 'sso' if each does one or the other. Asked
+// anew each time, and never before an answer that must not say whether an address is known. A team that cannot be asked
+// says nothing of anybody.
+async function standing(env, { ah, email, tid, invited = [], purpose }) {
+  const says = async t => { const r = await team(env, t, 'policyFor', { x: { tid: t }, b: { ah, dom: mailDomain(email) } }).catch(() => null), v = r && r.status === 200 ? r.body : {}; return v.held === true ? 'held' : v.covered === true ? 'sso' : ''; };
+  if (tid) return says(tid);
+  if (!['join', 'recover'].includes(purpose) || !invited.length) return '';
+  const all = await Promise.all(invited.map(says)); return !all.every(Boolean) ? '' : all.every(v => v === 'held') ? 'held' : 'sso';
 }
 // A token's end: its 30 days, or its last real sign-in (`aat`) plus the session, whichever comes first.
 const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + days * DAY);
 // The one place a sign-in's token is made (authVerify, and company sign-in: sso.mjs) → the Response the device keeps.
 //   ah, did, kind, it   the address (hashed), the device, its kind, and a desktop's install tag ('' for none)
-//   only, onlyWhy       'forget' for a sign-in that may do nothing else; 'sso' where that is for company sign-in only
+//   only, onlyWhy       'forget' for a sign-in that may do nothing else; 'sso' where that is for company sign-in only, 'held'
+//                       for someone the company's staff list has locked out
 //   iat, aat, days      when it is made, the last real sign-in, and the session's length: it ends at endOf()
 //   at, invitations     what the address's Mailbox says it is in ({ tid, mid, role } or null) and is invited to
 //   via, tid, cd        how they signed in; for a company sign-in (`sso`), the one team it is good for, and the session
@@ -135,13 +139,14 @@ export async function authStart(request, env, ctx, who) {
 // The email goes after the answer, if its class still has room in the day's share (and, for a team that has not paid,
 // in that team's three a day). Only then is the code made and recorded in the address's Mailbox: an ask that finds no
 // room spends nothing of the address's, and the code it holds stays good.
-// Somebody who must sign in with their company is told so in place of the code, which nobody then has: everything else,
+// Somebody who must sign in with their company, or whom its staff list has locked out, is told so in place of the code, which
+// nobody then has: everything else,
 // the counts, the tries and what a wrong code is answered, is as for anyone, and the code sent before it stops working.
 async function sendCode(env, email, ah, purpose, { teams, tid }, tag) {
-  const company = purpose !== 'forget' && (await companyOnly(env, { ah, email, tid, invited: teams, purpose }));
+  const stands = purpose !== 'forget' ? await standing(env, { ah, email, tid, invited: teams, purpose }) : '';
   const room = await meter(env, 'mail-take', { cls: purpose === 'start' ? 'start' : 'code', teams: purpose === 'start' ? [] : teams });
   const made = await mailbox(env, ah, 'issue', { ah, purpose, tag, took: room.status === 200 && room.body.ok === true });
-  if (made.status === 200 && made.body.code) await send(env, { to: email, ...(company ? ssoOnlyMail() : codeMail(made.body.code, purpose)) });
+  if (made.status === 200 && made.body.code) await send(env, { to: email, ...(stands === 'held' ? heldMail() : stands === 'sso' ? ssoOnlyMail() : codeMail(made.body.code, purpose)) });
 }
 // POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, only?, in?, invitations }.
 // `proof` is the device's signature over 'vdex-org auth v1\n' + canon({ email, purpose, did, at }), with the email as sent.
@@ -160,10 +165,11 @@ export async function authVerify(request, env, ctx) {
   const it = dev.kind === 'desktop' ? cleanTag(request.headers.get('X-Vdex-Install')) : '';
   let only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? 'forget' : null, onlyWhy = '';
   if (!only) await notBanned(env, { ah, did, it });
-  // Who must sign in with their company is told so once the code was right, and never before; to delete their sign-in, a
-  // code is enough. (A code from before it was turned on, one sent anyway, or the reviewers' fixed one.)
+  // Who must sign in with their company, or is locked out by its staff list (`removed`, why `held`), is told so once the code
+  // was right, and never before; to delete their sign-in, a code is enough. (A code from before it was turned on, one sent anyway, or the reviewers' fixed one.)
   const iat = r.body.iat, at = r.body.in;
-  if (!only && (await companyOnly(env, { ah, email, tid: at && at.tid, invited: r.body.invitations.map(i => i.tid), purpose }))) { if (purpose !== 'forget') refuse('sso-only'); only = 'forget'; onlyWhy = 'sso'; }
+  const stands = only ? '' : await standing(env, { ah, email, tid: at && at.tid, invited: r.body.invitations.map(i => i.tid), purpose });
+  if (stands) { if (purpose !== 'forget') refuse(...(stands === 'held' ? ['removed', { why: 'held' }] : ['sso-only'])); only = 'forget'; onlyWhy = stands; }
   const aat = iat, days = await sessionFor(env, at && at.tid); // (aat: this is a real sign-in; via: how, B6 A3)
   return issue(env, ctx, { ah, did, kind: dev.kind, it, only, onlyWhy, iat, aat, at, via: reviewer(env, email) ? 'trusted' : 'code', days, email, invitations: r.body.invitations });
 }
@@ -274,7 +280,8 @@ export async function join(request, env, ctx, auth, who) {
     tids = [...(box.body.in ? [box.body.in.tid] : []), ...box.body.invitations.map(i => i.tid)].filter(t => auth.tid === undefined || t === auth.tid).slice(0, 6);
   }
   // (a team that knows this device but refuses it, its session length run out or its Vdex too old to read the log: that
-  // answer, so the device is told why; B6)
-  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: forTeam(auth, tid), b: { from } }); if (r.status === 200 || (r.body && (r.body.error === 'unauthorised' || r.body.error === 'proto' || r.body.error === 'expired'))) return pass(r); }
-  return no('not-invited');
+  // answer, so the device is told why; B6. After every one was asked: another that has invited them may let them in)
+  let why = null;
+  for (const tid of tids) { const r = await team(env, tid, 'joinState', { x: forTeam(auth, tid), b: { from } }); if (r.status === 200) return pass(r); if (!why && r.body && ['unauthorised', 'proto', 'expired'].includes(r.body.error)) why = r; }
+  return why ? pass(why) : no('not-invited');
 }

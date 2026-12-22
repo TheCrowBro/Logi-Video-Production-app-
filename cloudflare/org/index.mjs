@@ -108,8 +108,9 @@ export async function orgStatus(env) { return modeOf(env) === 'on' && (await rea
 const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
 // The refusals that count towards a sign-in's day (router.mjs countRefused). Not a session that ran out, nor one that must be
 // a company's (`unauthorised`, why `session` or `sso`; B6): a tab left open keeps asking, and would use up the day of the
-// good sign-in that follows on the same device.
-const counts = (code, why) => ['removed', 'forbidden', 'not-invited'].includes(code) || (code === 'unauthorised' && why !== 'session' && why !== 'sso');
+// good sign-in that follows on the same device. Nor that of someone the staff list has locked out (why `held`), who would
+// still be shut out for the day once let back in.
+const counts = (code, why) => why !== 'held' && (['removed', 'forbidden', 'not-invited'].includes(code) || (code === 'unauthorised' && why !== 'session' && why !== 'sso'));
 const WHILE_CLOSED = ['authStart', 'authVerify', 'authForget', 'end', 'admin'];
 
 /* ------------------------------------------------- team routes ------------------------------------------------- */
@@ -219,7 +220,7 @@ export async function handleOrg(request, env, ctx) {
       if (!auth) { openLimit(who); return refusal('unauthorised'); }
       info.auth = auth;
       { const rd = request.headers.get('X-Org-Reads'); if (rd !== null && /^\d{1,2}$/.test(rd)) auth.reads = Number(rd); } // (what its Vdex reads, on every road to the team, its billing and joining too: B6, the admins gate)
-      if (auth.only === 'forget' && name !== 'authForget') return auth.onlyWhy === 'sso' ? refusal('sso-only') : refusal('banned', { contact: 'support@crowmade.app' }); // a sign-in to delete it, of a banned person or of one who signs in with their company (auth.mjs)
+      if (auth.only === 'forget' && name !== 'authForget') return auth.onlyWhy === 'sso' ? refusal('sso-only') : auth.onlyWhy === 'held' ? refusal('removed', { why: 'held' }) : refusal('banned', { contact: 'support@crowmade.app' }); // a sign-in to delete it, of a banned person, of one who signs in with their company or of one whom its staff list has locked out (auth.mjs)
       if (!ownRoute(auth, name, params)) return refusal('forbidden'); // a company's sign-in, at anything but its own team (B6; the team's object asks again: team.mjs fetch())
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);

@@ -194,6 +194,7 @@ export class Team {
     // (a shared or unlocked computer) is not that member, and signs in again with the member's address to be one.
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
+    this.heldGate(mid); // locked out by the company's staff list (B6: scim.mjs): a socket's ticket too, given before they were
     if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
     if (!x.ticketed) { this.sessionGate(x); this.ssoGate(x, st, mid); } // a sign-in older than the team's session length, at once (B6, A3: policy.mjs), or not made with the company where it must be
     if (!x.ticketed) this.lockGate(x.reads); // a Vdex from before the team's device lock rule is kept out of its data (B5d, §15.21)
@@ -528,7 +529,7 @@ export class Team {
       const m = fresh && typeof d.mid === 'string' && Object.prototype.hasOwnProperty.call(st0.members, d.mid) ? st0.members[d.mid] : null;
       const ah = !fresh ? null : d.via === 'recovery' ? st0.members[st0.admin].ah : m && m.state === 'invited' && m.link && !m.link.used ? m.ah : null;
       if (!ah || typeof x.ah !== 'string' || x.ah !== ah) this.device(x);
-      { const mid = d.via === 'recovery' ? st0.admin : d.mid; this.sessionGate(x); this.ssoGate(x, st0, mid); } // (as device() asks of everybody else: B6)
+      { const mid = d.via === 'recovery' ? st0.admin : d.mid; this.heldGate(mid); this.sessionGate(x); this.ssoGate(x, st0, mid); } // (as device() asks of everybody else: B6)
       x.stranger = true;
     } else this.count(me, shaped && entries.every(e => DAY_FREE_OPS.includes(e.op)));
     if (!shaped) refuse('bad-request');
@@ -577,6 +578,7 @@ export class Team {
           after.push(() => mailbox(this.env, m.ah, 'uninvite', { tid: this.tid, mid: body.mid }));
         } else if (op === 'admit') {
           const m = st.members[body.mid], dev = body.device, via = body.via; let row = null;
+          if (this.isHeld(body.mid)) refuse('forbidden', { why: 'held' }); // (nobody lets in someone the staff list has locked out, on another device or as somebody new: an admin lets them back in first: B6, scim.mjs. Their own device was told so above)
           // 4. The server knows which address really asked: an admission by `auto` or `admin` needs the join request
           // this device stored under a token of that member's address.
           if (via === 'auto' || via === 'admin') { row = this.one('SELECT mid, kind, mail, via FROM joins WHERE did = ?', dev.did); if (!row || row.mid !== body.mid || (via === 'auto' && row.via === 'sso')) refuse('forbidden'); } // (a request made with a company sign-in is an admin's to answer, whatever the team's `admit` says now and whether or not its setup still stands: B6)
@@ -641,6 +643,7 @@ export class Team {
           // in one batch with the heir's new recovery key (checked once the batch is through: `handover`).
           const m = st.members[body.mid], nm = next.members[body.mid], had = scopesFor(m.role, m.pages, m.chat), has = scopesFor(nm.role, nm.pages, nm.chat);
           if (body.admin && !hooks.isEnterprise(this.face())) refuse('enterprise');
+          if (body.admin && this.isHeld(body.mid)) refuse('forbidden', { why: 'held' }); // (an admin is never locked out, so someone who is cannot be made one: B6, scim.mjs)
           if (!this.adminsAt() && !adminsSeen) { const low = this.notReady(st); if (low.length) refuse('proto', { why: 'admins', min: ADMINS_READS, devices: low.slice(0, 50) }); adminsSeen = true; }
           for (const did of Object.keys(m.devices)) for (const sc of has) if (next.scopes[sc] && !had.includes(sc)) expect.push({ s: sc, e: next.scopes[sc].e, to: did, key: true });
           const lost = had.filter(sc => !has.includes(sc)), dids = Object.keys(m.devices);
@@ -749,6 +752,7 @@ export class Team {
     const me = this.count(this.admin(x)), st = me.st, m = MID.test(b.mid) ? st.members[b.mid] : null, email = EMAIL(b.email), t = now();
     if (!m || m.state !== 'invited' || !email || (await ahOf(this.env, email)) !== m.ah) refuse('not-found');
     if (t > m.exp) refuse('expired');
+    if (this.isHeld(b.mid)) refuse('forbidden', { why: 'held' }); // (locked out by the staff list: B6, scim.mjs. Before their address's object hears of it)
     const listed = await mailbox(this.env, m.ah, 'invite', { tid: this.tid, mid: b.mid, exp: m.exp });
     if (listed.status === 200 && listed.body.full) return { sent: false, mail: 'full', left: Math.max(0, EMAILS.sendsPerInvitation - (this.kv('inv:' + b.mid) || { n: 0 }).n) }; // nothing went, and the admin is told
     const sent = listed.status === 200 && listed.body.mail ? await this.inviteMail({ mid: b.mid, ah: m.ah, exp: m.exp, email }, t) : true; // an address that asked not to be invited: answered as sent, and nothing goes
@@ -772,7 +776,8 @@ export class Team {
     });
     for (const r of rows) {
       const to = await openText(this.env, r.to_sealed), data = JSON.parse(r.data || '{}'); let mail = null;
-      if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, company: !!to && covered(this.log(), data.mid, mailDomain(to), this.ssoNow()), stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
+      if ((r.kind === 'invite' || r.kind === 'digest') && this.isHeld(data.mid)) mail = null; // (locked out by the staff list since it was queued: B6)
+      else if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, company: !!to && covered(this.log(), data.mid, mailDomain(to), this.ssoNow()), stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
       else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
       else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
@@ -805,6 +810,7 @@ export class Team {
       if (!st || st.ended) refuse('not-invited');
       const m = MID.test(mid) ? st.members[mid] : null;
       if (!m || m.ah !== x.ah || (m.state !== 'invited' && m.state !== 'member')) refuse('not-invited');
+      this.heldGate(mid); // (B6)
       if (!isObj(req) || req.t !== this.tid || req.mid !== mid || req.did !== x.did || !(await checkJoin(req))) refuse('bad-request');
       if (!ORG_TERMS_ACCEPTED.includes(req.terms)) refuse('terms');
       this.adminsGate(x.reads); this.sessionGate(x); this.ssoGate(x, st, mid); // (B6: a Vdex from before admins could not read this team's log; and the sign-in as every other road asks)
@@ -843,11 +849,12 @@ export class Team {
     this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log, whether it waits or is in)
     const mid = memberOf(st, x.did);
     // Admitted: the log and its wraps only past the checks a team route makes (device(): its own address, a guest's end,
-    // the team's session length, company sign-in only, the device lock rule; what it reads, above), so a sign-in the team has cut off fetches
+    // a lock-out by the staff list, the team's session length, company sign-in only, the device lock rule; what it reads, above), so a sign-in the team has cut off fetches
     // nothing here either. (Its level is noted at its first request to the team, as before: devs.rd.)
     if (mid) {
       const m = st.members[mid];
       if (m.ah !== x.ah) refuse('unauthorised');
+      this.heldGate(mid);
       if (m.until && m.until <= now()) refuse('expired', { why: 'guest' });
       this.sessionGate(x); this.ssoGate(x, st, mid); this.lockGate(x.reads);
       const page = this.entries(Math.max(0, Number(b.from) || 0));
@@ -855,6 +862,9 @@ export class Team {
     }
     if (!this.indexed) this.indexes();
     const row = this.one('SELECT mid, via FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
+    // Someone locked out by the staff list is told that: their request went as they were (scim.mjs), and to say that they are
+    // not invited, or were not let in, would not be so. Whoever holds the address is meant, as nobody else asks for them.
+    const theirs = Object.keys(st.members).find(k => st.members[k].ah === x.ah && st.members[k].state !== 'gone'); if (theirs) this.heldGate(theirs);
     if (!row) refuse('not-invited');
     this.sessionGate(x); this.ssoGate(x, st, row.mid); // (one that waits is told to sign in as the team wants it, not left waiting: B6)
     return { state: st.admit === 'strict' || row.via === 'sso' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
@@ -907,6 +917,7 @@ export class Team {
   op_pack(b, x, p) {
     const st = this.alive(), m = st.ended ? null : st.members[p.mid];
     if (!m || m.ah !== x.ah) refuse('forbidden');
+    this.heldGate(p.mid); // (B6)
     this.adminsGate(x.reads); this.sessionGate(x); this.ssoGate(x, st, p.mid); // (B6: a Vdex from before admins could not read this team's log; and the sign-in as above)
     if (m.state !== 'invited' || !m.link || m.link.used) refuse('not-found');
     if (now() > m.exp) refuse('expired');

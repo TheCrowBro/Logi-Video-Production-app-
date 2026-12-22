@@ -59,7 +59,7 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     r = await row('bea@acme.example');
     ok('switched on again, they are still locked out: only an admin lets them in', r.state === 'back' && r.hold.id === hold.id && (await list()).counts.held === 1, r);
     r = [await T.lift(bea.mid, 'AAAAAAAAAAAA'), await T.lift(bea.mid, hold.id, { by: bea }), await T.post({ do: 'lift', mid: bea.mid, hold: hold.id, ...(await T.sign('policy', { mid: bea.mid, hold: hold.id })) }), await T.lift(bea.mid, hold.id, { time: org.now() - 3600e3 })];
-    ok('let back in: only the hold the admin saw (409 hold), only by an admin, signed as that, and now', r[0].status === 409 && r[0].body.why === 'hold' && r[1].status === 403 && r[2].status === 403 && r[3].body.error === 'clock', r.map(x => x.body));
+    ok('let back in: only the hold the admin saw (409 hold), never by themselves, signed as that, and now', r[0].status === 409 && r[0].body.why === 'hold' && r[1].status === 401 && r[1].body.why === 'held' && r[2].status === 403 && r[3].body.error === 'clock', r.map(x => x.body));
     r = await T.lift(bea.mid, hold.id);
     ok('…and then they are a member as before', r.status === 200 && r.body.counts.held === 0 && (await row('bea@acme.example')).state === 'member', r.body);
     ok('…a second time there is nothing to lift (404)', (await T.lift(bea.mid, hold.id)).status === 404);

@@ -9,6 +9,7 @@
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
 //                      can send a request while the object waits on R2 (as a slow bucket would let it);
 //                      { slow: { op, ms } }: every team's object answers the Worker's operation of that name that much later;
+//                      { slowMail: { op, ms } }: the same of every address's object;
 //                      { slowSeal: ms }: a person the staff list's provider sends waits that long between being sealed and
 //                      being written, so a spec can change something in that gap (B6: scim.mjs scimStore());
 //                      { fail: ['mailbox:role'] }: an address's object fails at the operation of that name
@@ -75,6 +76,7 @@ let r2Wait = 0;
 // operation of that name, 'team:check' for every team's): answered 500, the object never reached.
 let failing = new Set();
 let slow = null; // (/_test/set slow)
+let slowMail = null; // (/_test/set slowMail)
 let slowSeal = 0; // (/_test/set slowSeal)
 const SCIM_KV = ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told', 'rid'];
 const fails = (o, request) => { const op = new URL(request.url).pathname.slice(1); return failing.has(o + op) ? json({ error: 'server' }, 500) : null; };
@@ -188,6 +190,7 @@ export class Mailbox extends RealMailbox {
   async fetch(request) {
     const p = new URL(request.url).pathname;
     const failed = fails('mailbox:', request); if (failed) return failed;
+    if (slowMail && p === '/' + slowMail.op) await new Promise(r => setTimeout(r, slowMail.ms));
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true }); }
     if (p === '/_peek') { const t = tables(this), r = t.includes('kv') ? rows(this, "SELECT v FROM kv WHERE k = 'm'")[0] : null; return json({ exists: t.length > 0, m: r ? JSON.parse(r.v) : null }); }
     return super.fetch(request);
@@ -208,8 +211,9 @@ async function test(url, request, env) {
   const p = url.pathname, q = url.searchParams;
   if (p === '/_test/set') {
     const b = await request.json();
-    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); slow = null; slowSeal = 0; }
+    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); slow = null; slowMail = null; slowSeal = 0; }
     if (b.slow !== undefined) slow = b.slow;
+    if (b.slowMail !== undefined) slowMail = b.slowMail;
     if (typeof b.slowSeal === 'number') slowSeal = b.slowSeal;
     if (Array.isArray(b.fail)) failing = new Set(b.fail);
     if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
