@@ -68,12 +68,12 @@ export function domainSay(e, domain, team) {
 // already stays so until an admin finishes it. Said whether or not the team has one: this card cannot tell.
 const LIST = d => ` If your team has a staff list from a provider, people at ${d} who leave your company are no longer locked out by it. Anyone locked out already stays locked out until an admin lets them back in or removes them.`;
 // How a domain stands, in one line.
-export function stateWords(r) {
+export function stateWords(r, d) {
   if (r.taking) return `Proven by an emailed code. Another team has proven it by a DNS record: it becomes theirs on ${date(r.taking.from)}, unless you add the DNS record below and press Check before then.`;
   if (r.stands && r.how === 'dns') return r.failing ? `Vdex can no longer find its DNS record. Put it back by ${date(r.lapse)}, or this domain stops being proven.` : 'Proven by its DNS record. Leave the record in place: Vdex looks for it every week.';
   if (r.stands) return `Proven by an emailed code until ${date(r.until)}. A DNS record does not run out.`;
   if (r.pending) return r.pending.from ? `Your DNS record is right. Another team holds this domain by an emailed code, so it becomes yours on ${date(r.pending.from)}. Leave the record in place.` : 'Your DNS record is right. Another team holds this domain by an emailed code. Vdex is telling them, and will show here when it becomes yours.';
-  if (r.lapsed) return ({ dns: 'No longer proven: its DNS record was missing for too long.', mail: 'No longer proven: the emailed code was good for a year, and that has ended.', moved: 'No longer yours: another team has proven it by a DNS record.', owner: 'Released from your team by Crow Made.' }[r.lapsed.why] || 'No longer proven.') + LIST(r.domain);
+  if (r.lapsed) return ({ dns: 'No longer proven: its DNS record was missing for too long.', mail: 'No longer proven: the emailed code was good for a year, and that has ended.', moved: 'No longer yours: another team has proven it by a DNS record.', owner: 'Released from your team by Crow Made.' }[r.lapsed.why] || 'No longer proven.') + LIST(d);
   return 'Not proven yet.';
 }
 // What the server's `domainNotice` says as it happens ('' for what only has an open card read again: `policy`, `setup`). `name`: the member it is about.
@@ -144,7 +144,7 @@ export function card(el, team, { changed = () => {}, last = () => 0, adds = () =
         r.code ? input(kd, 'The 6-digit code', { inputmode: 'numeric', maxlength: '9', 'data-dom': 'code' }, `Sent to ${r.code.box}@${d}.`) : null,
         r.code ? h('div', { class: 'actions' }, prove('use', go => btn('Use the code', 'use' + i, go, { cls: 'primary', data: 'use' }), useCode)) : null));
     return h('li', { class: 'card org-dom', 'data-domain': d, 'data-state': r.taking ? 'taking' : r.stands ? (r.failing ? 'failing' : r.how) : r.pending ? 'pending' : r.lapsed ? 'lapsed' : 'new' },
-      h('h4', null, d), h('p', { class: r.failing || r.taking || (r.lapsed && !r.stands && !r.pending) ? 'small warn' : 'small', 'data-dom-state': '' }, stateWords(r)),
+      h('h4', null, d), h('p', { class: r.failing || r.taking || (r.lapsed && !r.stands && !r.pending) ? 'small warn' : 'small', 'data-dom-state': '' }, stateWords(r, d)),
       h('p', { class: 'muted small' }, r.addedBy ? `Added by ${who(r.addedBy)}. ` : 'Vdex could not check who added this. ', `Only addresses ending in @${d} count, not those at a name under it.`),
       more.n ? h('p', { class: 'small warn', 'data-dom-adds': '' }, `Company sign-in only is on. As soon as ${d} is proven, ${its} in with your company, and can no longer use an email code.${more.me ? ' You are one of them.' : ''} Check first that they are given Vdex at your provider.`) : null,
       isDns ? h('details', null, h('summary', null, 'Show the DNS record'), dns) : may ? dns : h('p', { class: 'small' }, 'The team needs Enterprise to prove a domain.'),
