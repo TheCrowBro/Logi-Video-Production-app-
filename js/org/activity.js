@@ -112,6 +112,7 @@ function rowsOfEntry(x, e, inner) {
     if (e.ok && Number.isInteger(a.i) && e.ok[a.i] !== '1') continue;   // the server did not take that record: nothing happened
     const title = String(a.t || ''), k = String(a.k || ''), row = { at: e.at, who, mid: inner.mid, did: inner.by, title, rid: a.i === undefined ? '' : k + ':' + a.r, key: inner.by + '|' + a.op + '|' + k + '|' + a.r + '|' + (a.op === 'edit' ? (a.f || []).join() + JSON.stringify(a.x || {}) : '') };
     if (a.op === 'files+' || a.op === 'files-') { const n = (a.x && a.x.n) || 0; Object.assign(row, { group: 'files', what: (a.op === 'files+' ? 'added ' : 'removed ') + n + (n === 1 ? ' file ' : ' files ') + (a.op === 'files+' ? 'to' : 'from') + ' the chat of', detail: a.x && Array.isArray(a.x.names) ? a.x.names.join(', ') : '' }); }
+    else if (a.op === 'policy' && a.r === 'domain') Object.assign(row, { group: 'settings', what: a.x && a.x.gone ? 'removed the email domain' : 'added the email domain', detail: '', key: row.key + '|' + title + '|' + (a.x && a.x.gone ? 'gone' : 'new') });   // (B6, B1)
     else if (a.op === 'policy') Object.assign(row, { group: 'settings', what: 'changed how often everyone signs in again', title: '', detail: a.x && [1, 7, 30].includes(a.x.session) ? (a.x.session === 1 ? 'every day' : 'every ' + a.x.session + ' days') : '' });   // (B6, A3)
     else if (a.op === 'keep') Object.assign(row, { group: 'keeping', what: 'changed how long the team keeps things', title: '', detail: a.x ? keepWords(a.x) : '' });
     else if (a.op === 'archive') Object.assign(row, { group: 'keeping', what: 'archived booking', detail: a.x && a.x.how === 'drive' ? 'copy to Google Drive' : 'copy saved on a device' });
@@ -124,8 +125,11 @@ function rowsOfEntry(x, e, inner) {
   return out;
 }
 const BILL_WORDS = { trial: 'on its free trial', paid: 'paid', late: 'paid, a payment late', readonly: 'read-only (not paid)', unpaid: 'not paid yet', ended: 'ended' };
+// (k 'dom': something about a domain the team proves, js/org/domains.js)
+const DOM_WORDS = { proven: y => 'is proven' + (y === 'dns' ? ' by its DNS record' : ' by an emailed code'), failing: () => 'cannot be confirmed: its DNS record is missing', taking: () => 'was proven by another team by a DNS record', yours: () => 'is the team’s now', lapsed: y => ({ dns: 'is no longer proven: its DNS record was missing too long', mail: 'is no longer proven: the emailed code’s year ended', moved: 'is another team’s now', owner: 'was released by Crow Made' }[y] || 'is no longer proven') };
 function rowOfEvent(e) {
   const ev = e.ev, bits = [];
+  if (ev.k === 'dom') return { at: e.at, who: 'Domains', what: String(ev.d), title: '', detail: (DOM_WORDS[ev.w] || (() => 'changed'))(ev.y), group: 'settings', key: 'ev|' + e.seq };
   if (ev.state) bits.push('the team is now ' + (BILL_WORDS[ev.state[1]] || ev.state[1]));
   if (ev.paid) bits.push('a payment came: paid until ' + new Date(ev.paid).toISOString().slice(0, 10));
   if (ev.seats) bits.push('seats ' + ev.seats[0] + ' → ' + ev.seats[1]);
@@ -204,7 +208,7 @@ export async function page(team, { before = 0 } = {}) {
   const devs = await devicesOf(x), { ring } = await ringOf(x, got.mine, devs), rows = []; let unread = 0, last = before;
   for (const e of Array.isArray(got.entries) ? got.entries : []) {
     last = e.seq;
-    if (e.ev && e.ev.k === 'bill') { rows.push(rowOfEvent(e)); continue; }
+    if (e.ev && (e.ev.k === 'bill' || e.ev.k === 'dom')) { rows.push(rowOfEvent(e)); continue; }
     const its = itemsOf(e), bound = new Set(), wrong = new Set(); let checked = null;
     if (e.ct) try {
       const ct = b64u.dec(e.ct), n = boxN(ct, ACT.magic); let plain = null;
