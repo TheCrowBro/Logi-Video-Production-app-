@@ -330,7 +330,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('stamping a deploy writes the build into both files and lists the published files for offline use, the newest pages and modules among them', good.status === 0 && sw1.includes("const BUILD = 'abc1234';") && ver1.includes("export const BUILD = 'abc1234';") && ["'shared.html'", "'js/menu.js'", "'js/search.js'", "'js/roles.js'", "'js/role-picker.js'"].every(f => sw1.includes(f)), (good.stdout + good.stderr).trim());
   // The two lists: the files of Vdex for Organisations are on ORG_SHELL and nowhere on SHELL, and no file is on both.
   const listIn = (text, name) => [...text.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  const shell1 = listIn(sw1, 'SHELL'), org1 = listIn(sw1, 'ORG_SHELL'), orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
+  const shell1 = listIn(sw1, 'SHELL'), org1 = listIn(sw1, 'ORG_SHELL'), orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html|org-subprocessors\.html)$)/.test(f);
   ok('…with the files of Vdex for Organisations on a list of their own, and none of them on the list everyone downloads', org1.includes('js/org/proto.js') && org1.every(orgFile) && !shell1.some(orgFile) && !org1.some(f => shell1.includes(f)) && scripts('js').every(f => (orgFile(f) ? org1 : shell1).includes(f)), `ORG_SHELL: ${org1.join(', ')}`);
   fs.writeFileSync(swPath, origSw.replace('const ORG_SHELL = [', 'const ORG_FILES = [')); fs.writeFileSync(verPath, origVer);
   const bad2 = stamp();
