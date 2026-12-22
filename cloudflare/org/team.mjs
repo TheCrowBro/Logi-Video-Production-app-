@@ -39,6 +39,7 @@ import { domainOps, DOMAIN_MAILS, domainNoticeMail } from './domains.mjs'; // th
 import { ssoSetupOps } from './ssosetup.mjs'; // company sign-in's setup (B6)
 import { ssoOps } from './sso.mjs'; // company sign-in itself (B6)
 import { ridOps } from './rid.mjs'; // the team's routing number (B6)
+import { scimOps, SCIM_TABLES } from './scim.mjs'; // the staff list from the company's provider (B6)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -118,7 +119,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE joins ADD COLUMN via TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); for (const q of SSO_TABLES) this.sql.exec(q); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE joins ADD COLUMN via TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); for (const q of [...SSO_TABLES, ...SCIM_TABLES]) this.sql.exec(q); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -689,14 +690,14 @@ export class Team {
       // 8. One transaction.
       const stored = entries.map(e => JSON.stringify(e)), heads = []; let s2 = st0;
       for (const e of entries) { s2 = { n: e.n, head: await hashOf(e) }; heads.push(s2.head); }
-      this.state.storage.transactionSync(() => {
+      try { this.state.storage.transactionSync(() => {
         entries.forEach((e, i) => this.sql.exec('INSERT INTO log VALUES (?, ?, ?)', e.n, heads[i], stored[i]));
         for (const f of tx) f();
         this.putWraps(wraps, t);
         if (bundle) this.put('bundle', bundle);
         if (rots) d.rot = (d.rot || 0) + rots;
         this.put('state', st); this.put('daily', d);
-      });
+      }); } catch (e) { this.heldNow = undefined; throw e; } // (whom the staff list holds is read again: nothing of the batch stands: scim.mjs)
       this.wrapsMoved(); // (a page taken away, or a new recovery key, deleted wraps in it)
       this.st = st; this.pending = null;
       this.addUsage(added, 0);
@@ -1366,6 +1367,7 @@ export class Team {
     this.unitForget(); // its shoot days' shares (B5b: unit.mjs)
     if (!(await this.domainForget())) { await this.wake(Date.now() + 1e3); return false; } // its domains, let go for another team (B6, B1: domains.mjs)
     this.ssoForget(); // its company sign-in's setup and secret (B6: ssosetup.mjs)
+    this.scimForget(); // the staff list, its token and whom it locked out (B6: scim.mjs)
     if (!(await this.ridForget())) { await this.wake(Date.now() + 1e3); return false; } // its routing number leads nowhere (B6: rid.mjs)
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
@@ -1523,3 +1525,4 @@ Object.assign(Team.prototype, lockwordOps); // (B5d: lockword.mjs)
 Object.assign(Team.prototype, policyOps); // (B6, A3: policy.mjs, the session length)
 Object.assign(Team.prototype, domainOps); // (B6, B1: domains.mjs, the team's email domains)
 Object.assign(Team.prototype, ssoSetupOps, ssoOps, ridOps); // (B6: ssosetup.mjs, sso.mjs, rid.mjs: company sign-in)
+Object.assign(Team.prototype, scimOps); // (B6: scim.mjs, the staff list from the company's provider)

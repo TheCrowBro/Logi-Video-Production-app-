@@ -30,6 +30,7 @@ import { calFeed } from './feeds.mjs'; // (B4c: a calendar feed's public address
 import { clientGet, putClinkFile } from './clinks.mjs'; // (B5a: a client link's public address, and its files' uploads)
 import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { ssoStart, ssoCallback, ssoFinish } from './sso.mjs'; // (B6: company sign-in's open routes)
+import { scimRoute } from './scim.mjs'; // (B6: the staff list a company's provider keeps)
 import { madeBy } from './policy.mjs';
 import { ssoPage } from './mail.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
@@ -132,6 +133,7 @@ const TEAM_OPS = {
   policy: { op: 'policy' }, // (B6, A3: policy.mjs)
   domains: { op: 'domains' }, // (B6, B1: domains.mjs)
   sso: { op: 'sso' }, // (B6: ssosetup.mjs)
+  people: { op: 'people', q: ['after', 'id'] }, // (B6: scim.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = forTeam(auth, params.t), head = request.headers.get('X-Org-Head');
@@ -182,6 +184,10 @@ export async function handleOrg(request, env, ctx) {
     const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: forTeam(info.auth, params.t || (body && body.tid)), b: body || {}, p: { name: hookName, auth: kind } }) };
     if (name === 'webhook' && request.method === 'POST') return await hooks.routes.webhook(request, env, ctx, info);
     if (mode === 'off') return no('not-ready'); // dark: not logged, nothing looked at
+    // A company's provider (B6) is answered in SCIM's form whatever is wrong, closed and a method that is none included, so
+    // it is handed over before the rules below: they answer as Vdex's own devices are answered. No device signs it in, no
+    // page of a browser's sends it, and its limits are its own (scim.mjs).
+    if (name === 'scim') return await scimRoute(request, env, { params, url, who, mode });
     // While closed, what lets people leave stays open, as the terms promise they always can (review 36): a code to
     // delete (auth/start and auth/verify answer `closed` for any other purpose: auth.mjs), Delete my organisation
     // sign-in, and an admin's delete of their team; and the owner's signed tools, which the wind-down needs.

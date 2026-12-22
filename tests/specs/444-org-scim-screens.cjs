@@ -20,15 +20,12 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
     a.ctx.on('request', q => { if (/\/org\//.test(q.url())) sent.push(q.url() + ' ' + (q.postData() || '')); });
     await B.startTeam(org, a, 'ada@acme.example'); await org.hooks({ ent: true });
     const bmid = await B.joinTeam(org, a, b, 'bea@acme.example', ['bookings', 'crew']), tid = await a.page.evaluate(() => O.team.tid);
-    // The page's own way to the list, whether or not the app has the address yet; `window.FAKE`: an answer in its place.
+    // `window.FAKE`: an answer in place of the server's.
     for (const d of [a, b]) await d.page.evaluate(() => {
       const x = O.team._, real = x.req.bind(x);
       x.req = async (name, o = {}) => {
-        if (name !== 'people') return real(name, o);
-        if (window.FAKE) { const r = await window.FAKE(o); if (r && r.error) throw new O.api.ApiError(r.error, { status: 400, body: r }); return structuredClone(r); }
-        const q = new URLSearchParams(Object.entries(o.query || {})), s = await O.api.session();
-        let res; try { res = await fetch('org/t/' + O.team.tid + '/people?' + q, { method: o.body ? 'POST' : 'GET', headers: { Authorization: 'Bearer ' + s.token, 'X-Org-Reads': String(O.proto.ADMINS_READS), ...(o.body ? { 'Content-Type': 'application/json' } : {}) }, body: o.body ? JSON.stringify(o.body) : undefined }); } catch { throw new O.api.ApiError('offline'); }
-        const body = await res.json(); if (!res.ok) throw new O.api.ApiError(body.error, { status: res.status, body }); return body;
+        if (name !== 'people' || !window.FAKE) return real(name, o);
+        const r = await window.FAKE(o); if (r && r.error) throw new O.api.ApiError(r.error, { status: 400, body: r }); return structuredClone(r);
       };
     });
     const show = d => d.page.evaluate(async () => { if (O.off) O.off(); await O.stub('scim'); await O.wait(() => { const c = document.querySelector('#org-stub'); return !c.children.length || !/Fetching/.test(c.textContent); }); await new Promise(r => setTimeout(r, 60)); return document.querySelector('#org-stub').innerText; });

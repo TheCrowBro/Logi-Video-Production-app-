@@ -28,7 +28,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const off = await open({ bindings: false }), { proto } = off.K;
       const st = await off.fetch('/org/status', { raw: true });
       ok('with ORG unset, /org/status answers exactly {"mode":"off"}', st.status === 200 && st.body.toString() === '{"mode":"off"}' && /max-age=300/.test(st.headers.get('cache-control')), st.body.toString());
-      const fill = { t: 't_' + 'A'.repeat(22), mid: 'm_' + 'B'.repeat(16), fid: 'f1', i: 0, room: 'g', cfg: 'c'.repeat(32) }, bad = [];
+      const fill = { t: 't_' + 'A'.repeat(22), mid: 'm_' + 'B'.repeat(16), fid: 'f1', i: 0, room: 'g', cfg: 'c'.repeat(32), rid: 'd'.repeat(32), rest: '' }, bad = [];
       for (const name of Object.keys(proto.ROUTES)) for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
         if (name === 'status' && method === 'GET') continue;
         const r = await off.fetch(proto.route(name, fill), { method, ...(method === 'GET' ? {} : { body: { email: 'pat@example.com', purpose: 'start' } }) });

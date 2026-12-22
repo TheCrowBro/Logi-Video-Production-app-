@@ -96,6 +96,8 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     ok('a member at a domain the team has not proven is told of, not held', r.state === 'told' && r.proven === false && !r.hold && r.mid === cy.mid && (await cy.api('GET', '/t/' + T.tid + '/sync?since=')).status === 200, r);
     r = await T.hide({ mid: cy.mid });
     ok('…and once dealt with is a member off at the provider, listed no more as needing anything', r.status === 200 && r.body.counts.told === 0 && (await T.hide({ mid: cy.mid })).status === 404, r.body);
+    r = (await T.inside({ undone: ada.mid })).undone;
+    ok('a batch of the log that locks someone out and then fails leaves nobody locked out', r.failed === 'undone' && r.held === false && !(await kv()).held[ada.mid], r);
     r = await T.inside({ demoted: ada.mid });
     ok('an admin made a plain member who was switched off before is locked out then', !!r.kv.held[ada.mid] && !(r.kv.told || {})[ada.mid], r.kv);
     ok('…and their token is off, saying that its maker is one no more', r.kv.scim === null && r.kv.scimOff.why === 'maker' && r.kv.scimOff.mid === ada.mid && (await T.send('GET', '/Users')).status === 401, r.kv);
@@ -111,7 +113,7 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     await U.hide({ id: eli.id, on: false }); ok('…putting them back does', (await urow('eli@uno.example')).state === 'waiting');
     await U.hide({ id: eli.id, on: true }); await ou.unassign(eli.id); await ou.reassign(eli.id);
     ok('…and so does the provider taking them away and adding them again', (await urow('eli@uno.example')).state === 'waiting');
-    await U.admin.sync(); await ou.assign(who('dee@uno.example', 'Dee')); await U.inside({ left: { mid: dee.mid, ah: dee.ah, op: 'remove' } }); r = await U.admin.post('remove', { mid: dee.mid });
+    await U.admin.sync(); await ou.assign(who('dee@uno.example', 'Dee')); await U.gone(dee, 'remove');
     r = await urow('dee@uno.example');
     ok('removed from the team while still at the provider: not asked about as someone new, and it says when they were removed', r && r.state === 'removed' && r.how === 'remove' && r.was > 0 && !r.mid, r);
     await ou.unassign(deeRow.id); await ou.reassign(deeRow.id);
@@ -135,7 +137,7 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     for (const [n, op] of [['jon', 'uninvite'], ['joy', 'lapse']]) {
       const p = await W.member(n + '@way.example'), x = await wo.assign(who(n + '@way.example', n)); await wo.change(x.id, { userName: n + '.reed@way.example', emails: [{ primary: true, value: n + '.reed@way.example', type: 'work' }] });
       ok(`${n}: another address at the provider is shown as moved`, (await wrow(y => y.id === x.id)).moved === true);
-      const inv2 = await W.admin.invite(n + '.reed@way.example', ['bookings']); await W.gone(inv2, 'uninvite', op); r = (await W.inside()).rows.find(y => y.id === x.id);
+      const inv2 = await W.inviteAs('member', n + '.reed@way.example', ['bookings'], op === 'lapse' ? { ms: 60e3 } : {}); if (op === 'lapse') await go(61e3); await W.gone(inv2, op); r = (await W.inside()).rows.find(y => y.id === x.id);
       ok(`…the new address's invitation gone (${op}): the row is still the member's`, r.mid === p.mid && r.quiet === 0, r);
       await wo.unassign(x.id); ok('…who is locked out when the provider switches them off', !!(await wkv()).held[p.mid], await wkv());
     }
@@ -162,7 +164,7 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     // invitations: cancelled, run out, left out after
     const sam = await wo.assign(who('sam@way.example', 'Sam')), samIn = await W.admin.invite('sam@way.example', ['bookings']);
     await W.gone(samIn, 'uninvite'); r = await wrow(x => x.id === sam.id); ok('an invitation cancelled: said as that, not as someone removed from the team', r.state === 'removed' && r.how === 'uninvite' && !r.was, r);
-    const tia = await wo.assign(who('tia@way.example', 'Tia')), tiaIn = await W.admin.invite('tia@way.example', ['bookings']); await W.gone(tiaIn, 'uninvite', 'lapse'); r = await wrow(x => x.id === tia.id);
+    const tia = await wo.assign(who('tia@way.example', 'Tia')), tiaIn = await W.inviteAs('member', 'tia@way.example', ['bookings'], { ms: 60e3 }); await go(61e3); await W.gone(tiaIn, 'lapse'); r = await wrow(x => x.id === tia.id);
     ok('one that ran out: they wait again', r.state === 'waiting' && !r.how, r);
     await W.hide({ id: tia.id, on: true }); ok('…and can be left out, as anyone waiting', (await wrow(x => x.id === tia.id)).state === 'left-out');
     // held, then gone; and what cannot be put away
@@ -188,6 +190,9 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     ok('a token by one admin, then one by another: both work for now', (await W.send('GET', '/Users', { token: t1 })).status === 200 && (await W.send('GET', '/Users')).status === 200);
     r = await W.demote(ben.mid); r = [(await W.send('GET', '/Users', { token: t1 })).status, (await W.send('GET', '/Users', { token: t2 })).status, r.kv.scimOff];
     ok('the first is an admin no more: their token is off at once, the other\'s goes on, and nothing is said to be off', J(r) === J([401, 200, null]), r);
+    // an international domain, in either spelling
+    await W.prove('xn--bcher-kva.example'); await wo.assign(who('ida@bücher.example', 'Ida')); await wo.assign(who('max@xn--bcher-kva.example', 'Max'));
+    ok('an address at a proven international domain is at it in its own letters too', (await wrow(x => x.address === 'ida@bücher.example')).proven === true && (await wrow(x => x.address === 'max@xn--bcher-kva.example')).proven === true, (await W.people()).body.rows);
     // at a domain not proven
     await W.prove('oth.example'); const oz = await W.member('oz@oth.example'); await W.promote(oz.mid); const ozRow = await wo.assign(who('oz@oth.example', 'Oz')); await wo.unassign(ozRow.id); await W.hide({ mid: oz.mid });
     const drop = await W.sign('policy', { domains: { do: 'remove', domain: 'oth.example' } }); r = await W.admin.api('POST', '/t/' + W.tid + '/domains', { do: 'remove', domain: 'oth.example', ...drop }); if (r.status !== 200) throw new Error('domain still there ' + J(r.body));
@@ -207,6 +212,7 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     /* ------------------------------------------------- the token ------------------------------------------------- */
     const V = await S.team(org, D, 'vic@vee.example', { strict: false, domain: null });
     ok('a team that has set nothing up: no address, no token', J([(await V.people()).body.base, (await V.people()).body.token, (await V.people()).body.provider]) === J([null, null, null]));
+    await org.fetch('/_test/old?team=' + V.tid, { method: 'POST' }); r = await V.people(); ok('a team made before there was a list has one from the first time it is asked', r.status === 200 && r.body.rows.length === 0, r);
     ok('a provider Vdex does not know is refused', (await V.setup('google')).status === 400);
     r = await V.setup('entra'); const base = r.body.base; await V.setup('okta');
     ok('set up: an address of the team\'s own, kept when the provider is changed', /^https:\/\/vdex\.crowmade\.app\/org\/scim\/v2\/[0-9a-f]{32}$/.test(base) && (await V.people()).body.base === base && (await V.people()).body.provider === 'okta', r);
@@ -258,8 +264,6 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     ok('only the team\'s admins see any of it or change it (403)', r.every(x => x.status === 403), r.map(x => x.body));
     await U.admin.signIn('join'); r = []; for (const b of [{ do: 'scim' }, { do: '__proto__' }, { do: 'setup' }, { do: 'setup', provider: 'okta', x: 1 }, { do: 'hide', mid: 'm_x' }, { do: 'hide', id: 'x', on: true }, { do: 'hide', id: eli.id, on: 1 }, { do: ['setup'], provider: 'okta' }, { do: 'make', hash: 'x', was: 0, revokeNow: false, at: 1, sig: 'x' }]) r.push((await U.post(b)).status);
     ok('anything not exactly one of the five acts is refused (400)', r.every(x => x === 400), r);
-    r = await U.inside({ forget: true });
-    ok('as a team ends nothing of it is left', r.rows.length === 0 && ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told'].every(k => r.kv[k] === null), r);
     ok('no address, name or token in anything the server logged', !/@|Poe |vsc1\./.test(org.logs.map(l => l.message).join('\n')) && !org.logs.some(l => l.level === 'error'), org.logs.map(l => l.message));
   } catch (e) { ok('the spec ran to its end', false, String(e && e.stack)); } finally { if (org) await org.stop(); }
 })();

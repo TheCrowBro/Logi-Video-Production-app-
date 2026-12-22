@@ -29,7 +29,7 @@
 // member; SCIM_TABLES with the team's indexes; scimForget() as the team ends.
 import { SCIM, LIMITS, TIMES, FRAMES } from '../../js/org/proto.js';
 import { b64u, utf8, verify as verifySig } from '../../js/org/keys.js';
-import { domainOf } from '../../js/org/domain-name.js';
+import { cleanDomain } from '../../js/org/domain-name.js';
 import { roleOf } from '../../js/org/log.js';
 import { now, limit, ready, refuse, Refusal, randomId, ahOf, subOf, sealText, openText, team as inTeam } from './secrets.mjs';
 import { readText, logRefusal } from './router.mjs';
@@ -226,8 +226,9 @@ export const scimOps = {
     }
     if (row.rev === 1 || f.change === 'on' || f.change === 'off' || f.moved) after.push(() => this.scimSay(...who));
   },
-  // The proven domain an address is at, or ''.
-  scimProven(address) { const d = address ? this.provenFor(address) : null; return d ? d.domain : ''; },
+  // The proven domain an address is at, or ''. An international name counts in either spelling, its own letters or `xn--…`
+  // (company sign-in, which could not let the first in, takes the second alone: policy.mjs mailDomain): it is the same company.
+  scimProven(address) { const d = address ? cleanDomain(address.slice(address.lastIndexOf('@') + 1)) : ''; return d && this.provenDomains().some(p => p.domain === d) ? d : ''; },
 
   /* ---- locked out ---- */
   // Asked at every door, so kept in memory; each write of it makes it be read again.

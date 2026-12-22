@@ -257,6 +257,40 @@ async function inviteGroup(browser, org, { ad }) {
   await noSheet(page);
   await tryFor(async () => !(await member(page, 'fay@example.com')), 8000);
   ok('Cancel the invitation: it is gone from the team', !(await member(page, 'fay@example.com')) && !/Fay/.test(await partText(page, 'members')), await partText(page, 'members'));
+  // Asked before each thing the sheet sends (`before`: B6, the staff list): it is given what is about to go, and stops it.
+  await page.evaluate(async () => {
+    const m = await import('./js/org/members.js'), x = window.vdexTeam.team._, real = x.req.bind(x), T = window.HOOK = { sent: [], got: [], stop: 1 }; T.back = () => { x.req = real; };
+    x.req = (name, o = {}) => { if (name === 'invitePrepare' || name === 'inviteResend') T.sent.push(name); if (name === 'log' && o.body) T.sent.push(...o.body.entries.map(e => e.op).filter(op => op === 'invite' || op === 'uninvite')); return real(name, o); };
+    T.open = (email, stop) => { T.sent = []; T.got = []; T.stop = stop; m.inviteSheet(window.vdexTeam.team, () => {}, { before: async (p, mid) => { T.got.push({ ...p, mid }); if (T.got.length >= T.stop) throw m.said('LOOK AGAIN ' + T.got.length); } }); document.getElementById('org-invite-email').value = email; };
+  });
+  const hook = () => page.evaluate(() => ({ sent: window.HOOK.sent, got: window.HOOK.got })), stopped = async n => { await tryFor(async () => (await top(page)).said.includes('LOOK AGAIN ' + n), 8000); return (await top(page)).said.includes('LOOK AGAIN ' + n) ? hook() : null; };
+  const hooked = async (email, stop, button) => { await page.evaluate(([e, n]) => window.HOOK.open(e, n), [email, stop]); await sheetIs(page, 'Invite someone'); await tap(page, button); };
+  const shut = async () => { await page.keyboard.press('Escape'); await noSheet(page); };
+  let hk;
+  await hooked('hal@example.com', 1, 'Email an invitation'); hk = await stopped(1); await shut();
+  ok('the sheet asks before it sends: with what is about to go, and nothing goes when the answer is no', !!hk && !hk.sent.length && hk.got[0].email === 'hal@example.com' && hk.got[0].pages.includes('bookings'), hk);
+  await hooked('hal@example.com', 2, 'Email an invitation'); hk = await stopped(2); await shut();
+  ok('…again once the address has been looked at, just before the invitation', !!hk && hk.sent.join() === 'invitePrepare', hk);
+  await hooked('hal@example.com', 1, 'Make a join link'); hk = await stopped(1); await shut();
+  ok('…before a join link', !!hk && !hk.sent.length, hk);
+  await org.set({ limits: { invitePerTeamDay: 1 } });
+  try {
+    for (const b of ['Make the invitation without an email', 'Make a join link instead']) {
+      await hooked('hal@example.com', 2, 'Email an invitation'); await sheetIs(page, 'The email can’t be sent today'); await tap(page, b); hk = await stopped(2); await shut();
+      ok(`…before “${b}”`, !!hk && hk.sent.join() === 'invitePrepare', hk);
+    }
+  } finally { await org.set({ limits: { invitePerTeamDay: null } }); }
+  await hooked('cy@example.com', 2, 'Email an invitation'); await sheetIs(page, 'Already invited'); await tap(page, 'Send again'); hk = await stopped(2); await shut();
+  ok('…before Send again, to someone invited already', !!hk && hk.sent.join() === 'invitePrepare', hk);
+  await page.route('**/org/t/*/log', async r => { const res = await r.fetch(), b = await res.json().catch(() => null); await r.fulfill({ response: res, json: b && b.head ? { ...b, mail: 'full' } : b }); });
+  await hooked('hal@example.com', 3, 'Email an invitation'); await sheetIs(page, 'Invitation made'); await page.unroute('**/org/t/*/log');
+  await tap(page, 'Make a join link instead'); hk = await stopped(3); await shut();
+  ok('…and before an invitation is cancelled for a link instead: it stands', !!hk && hk.sent.join() === 'invitePrepare,invitePrepare,invite' && hk.got[1].mid === '' && hk.got[2].mid === ((await member(page, 'hal@example.com')) || {}).mid && (await member(page, 'hal@example.com')).state === 'invited', hk);
+  await page.route('**/org/t/*/invite/resend', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mail: 'full', left: 1 }) }));
+  await hooked('hal@example.com', 3, 'Email an invitation'); await sheetIs(page, 'Already invited'); await tap(page, 'Send again'); await sheetIs(page, 'Send them the link instead'); await page.unroute('**/org/t/*/invite/resend');
+  await tap(page, 'Make a join link instead'); hk = await stopped(3); await shut();
+  ok('…also where Send again leads to a link', !!hk && hk.sent.join() === 'invitePrepare,inviteResend' && !hk.got[0].mid && !!hk.got[1].mid && hk.got[2].mid === hk.got[1].mid && ((await member(page, 'hal@example.com')) || {}).link !== true, hk);
+  await page.evaluate(async () => { window.HOOK.back(); const t = window.vdexTeam.team; await t.admin.uninvite(t.members().find(m => m.email === 'hal@example.com').mid); });
   ok('no script error (inviting)', real(ad).length === 0, real(ad));
 }
 

@@ -1,10 +1,6 @@
-// The staff list from a provider (B6, Part C) in specs: the organisation harness (tests/org-harness.cjs) with
-//   POST /_test/scim-team   { tid, left?: { mid, ah, op }, demoted?: mid, forget?, late?: id } → { rows, kv }: what the team's own files ask of
-//                      cloudflare/org/scim.mjs as someone goes, as an admin becomes a member and as the team ends; and
-//                      what the team holds of the list. `late`: a row read once and written, written again and deleted
-//                      as it was read, and written once more with the token switched off meanwhile → `late`, the answers
-// and, while cloudflare/org/index.mjs does not name scimRoute, with scim.mjs joined to the Worker here: its tables, its
-// operations, the provider's address and GET and POST /org/t/:t/people. Once index.mjs does, only that address is added.
+// The staff list from a provider (B6, Part C) in specs: the organisation harness (tests/org-harness.cjs), a team with a
+// proven domain that lets devices in by hand, its admins' side of the list and its provider's. All of it goes through the
+// real Worker; what a team holds of the list is read with POST /_test/scim (tests/org-worker-entry.mjs).
 //
 //   const S = require('../org-scim-early.cjs');
 //   const D = S.resolver(), org = await S.startOrg({ root, vars, limits, outbound: D.handle });
@@ -12,58 +8,16 @@
 //   T.setup('okta'); T.make(); T.revoke(); T.lift(mid, hold); T.hide(body); T.people(query)      the admins' side
 //   T.send(method, path, { type, body, token, auth, ip })   the provider's, for tests/org-mock-scim.cjs
 const fs = require('fs'), path = require('path'), crypto = require('crypto');
-const REPO = path.resolve(__dirname, '..'), H = require('./org-harness.cjs');
+const H = require('./org-harness.cjs');
 
-const SEAM = `
-import { scimOps as scimOps_, SCIM_TABLES as scimTables_ } from '../cloudflare/org/scim.mjs';
-const scimFetch_ = RealTeam.prototype.fetch;
-RealTeam.prototype.fetch = async function (request) {
-  if (new URL(request.url).pathname !== '/_scim') return scimFetch_.call(this, request);
-  const b = await request.json(); this.tid = b.tid;
-  if (b.left) this.state.storage.transactionSync(() => this.scimLeft(b.left.mid, b.left.ah, b.left.op));
-  if (b.demoted) { const after = []; this.state.storage.transactionSync(() => this.scimDemoted(b.demoted, after)); for (const f of after) f(); }
-  if (b.forget) this.scimForget();
-  let late; if (b.late) {
-    const rec = this.kv('scim'), s = this.scimStore({ rid: this.kv('rid'), hash: rec.hash }), r = await s.get(b.late), f = { key: r.u.userName.toLowerCase(), address: '', was: '', change: '', moved: false }, u = externalId => ({ ...r.u, externalId });
-    late = [await s.save(r, u('one'), f), await s.save(r, u('two'), f), await s.remove(r, f)]; const now = await s.get(b.late); this.put('scim', null);
-    late.push(await s.save(now, u('three'), f).catch(e => ({ code: e.code }))); this.put('scim', rec);
-  }
-  const t = tables(this), kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; };
-  return json({ rows: t.includes('scim_users') ? rows(this, 'SELECT * FROM scim_users ORDER BY at, id') : [], kv: Object.fromEntries(['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told', 'rid'].map(k => [k, kv(k)])), counted: this.daily().n, ...(late ? { late } : {}) });
-};
-const scimTest_ = async (request, env) => { const b = await request.json(); return stubOf(env, 'TEAM', b.tid).fetch('https://object/_scim', { method: 'POST', body: JSON.stringify(b) }); };
-`;
-const WIRING = `
-import { scimRoute as scimRoute_ } from '../cloudflare/org/scim.mjs';
-import { requester as scimWho_, forTeam as scimFor_, readJson as scimJson_ } from '../cloudflare/org/router.mjs';
-import { bearer as scimBearer_ } from '../cloudflare/org/auth.mjs';
-import { modeOf as scimMode_, no as scimNo_, reply as scimReply_ } from '../cloudflare/org/secrets.mjs';
-Object.assign(RealTeam.prototype, scimOps_);
-const scimIndexes_ = RealTeam.prototype.indexes;
-RealTeam.prototype.indexes = function (...a) { const out = scimIndexes_.apply(this, a); for (const q of scimTables_) this.sql.exec(q); return out; };
-const scimWired_ = async (request, env) => {
-  const url = new URL(request.url), s = /^\\/org\\/scim\\/v2\\/([0-9a-f]{32})((?:\\/.*)?)$/.exec(url.pathname), p = /^\\/org\\/t\\/(t_[A-Za-z0-9_-]{22})\\/people$/.exec(url.pathname), mode = scimMode_(env);
-  if (!s && !p) return null;
-  if (mode === 'off') return scimNo_('not-ready');
-  if (s) return scimRoute_(request, env, { params: { rid: s[1], rest: s[2] }, url, who: scimWho_(request), mode });
-  const auth = await scimBearer_(request, env); if (!auth) return scimNo_('unauthorised');
-  const x = scimFor_(auth, p[1]), rd = request.headers.get('X-Org-Reads'); if (rd !== null) x.reads = Number(rd);
-  const r = await team(env, p[1], 'people', { x, b: request.method === 'POST' ? await scimJson_(request) : {}, p: { t: p[1], ...Object.fromEntries(['after', 'id'].map(k => [k, url.searchParams.get(k)]).filter(([, v]) => v !== null)) } });
-  return scimReply_(r.body, r.status);
-};
-`;
-// The harness reads its Worker's entry before it first waits for anything, so for that long it is given a longer one.
+// Whether the team's own log tells the staff list of someone who goes, and of an admin made a member (team.mjs, scim.mjs
+// scimLeft() and scimDemoted()). Until it does, gone() and demote() below ask for it themselves, after the entry; once it
+// does they only post the entry, so nothing is done twice.
+let tells = { left: false, demoted: false };
 function startOrg(options = {}) {
-  const root = options.root || process.env.VDEX_ROOT || REPO, entry = path.join(__dirname, 'org-worker-entry.mjs'), real = fs.readFileSync;
-  const wired = /scimRoute/.test(real(path.join(root, 'cloudflare/org/index.mjs'), 'utf8'));
-  const last = 'return worker.fetch(request, env, ctx);';
-  fs.readFileSync = function (file, ...a) {
-    const text = real.call(fs, file, ...a); if (path.resolve(String(file)) !== entry) return text;
-    if (!text.includes(last)) throw new Error('org-worker-entry.mjs no longer ends as org-scim-early.cjs expects');
-    return text.replace(last, () => `if (url.pathname === '/_test/scim-team') return scimTest_(request, env);\n    ${wired ? '' : 'const early = await scimWired_(request, env); if (early) return early;\n    '}${last}`)
-      .replace("if (url.pathname.startsWith('/_test/'))", "if (url.pathname.startsWith('/_test/') && url.pathname !== '/_test/scim-team')") + SEAM + (wired ? '' : WIRING);
-  };
-  try { return H.startOrg(options); } finally { fs.readFileSync = real; }
+  const text = fs.readFileSync(path.join(options.root || process.env.VDEX_ROOT || path.resolve(__dirname, '..'), 'cloudflare/org/team.mjs'), 'utf8');
+  tells = { left: /this\.scimLeft\(/.test(text), demoted: /this\.scimDemoted\(/.test(text) };
+  return H.startOrg(options);
 }
 // The resolver domain proof asks: every name in `txt` has that text.
 function resolver() {
@@ -74,7 +28,7 @@ function resolver() {
     return new Response(JSON.stringify(got ? { Status: 0, Question: [{ name, type: 16 }], Answer: [{ name, type: 16, TTL: 300, data: '"' + got + '"' }] } : { Status: 3, Question: [{ name, type: 16 }] }), { headers: { 'Content-Type': 'application/dns-json' } });
   } };
 }
-const inside = (org, tid, body = {}) => org.fetch('/_test/scim-team', { method: 'POST', body: { tid, ...body } }).then(r => r.body);
+const inside = (org, tid, body = {}) => org.fetch('/_test/scim', { method: 'POST', body: { tid, ...body } }).then(r => r.body);
 
 async function team(org, D, email, { strict = true, domain = email.split('@')[1] } = {}) {
   const { proto } = org.K, admin = await org.person(email); admin.reads = proto.ADMINS_READS;
@@ -106,20 +60,20 @@ async function team(org, D, email, { strict = true, domain = email.split('@')[1]
       const a = await admin.api('POST', at('/domains'), await sign('add')); D.txt.set('_vdex-challenge.' + name, a.body.domains[name].record.text);
       const r = await admin.api('POST', at('/domains'), { do: 'check', domain: name }); if (r.status !== 200) throw new Error('not proven ' + JSON.stringify(r.body));
     },
-    // An invitation in another role than a member's.
-    async inviteAs(role, address, pages) {
+    // An invitation in another role than a member's, or one that runs out sooner (`ms`: from now).
+    async inviteAs(role, address, pages, { ms = 14 * 86400e3 } = {}) {
       const prep = await admin.api('POST', at('/invite/prepare'), { email: address, role }), mid = 'm_' + crypto.randomBytes(12).toString('base64url'), t = org.now();
-      const r = await admin.post('invite', { mid, ah: prep.body.ah, pages, exp: t + 14 * 86400e3, role, ...(role === 'guest' ? { until: t + 7 * 86400e3 } : {}) }); if (r.status !== 200) throw new Error('not invited ' + JSON.stringify([prep.body, r.body])); return { mid, ah: prep.body.ah };
+      const r = await admin.post('invite', { mid, ah: prep.body.ah, pages, exp: t + ms, ...(role === 'member' ? {} : { role }), ...(role === 'guest' ? { until: t + 7 * 86400e3 } : {}) }); if (r.status !== 200) throw new Error('not invited ' + JSON.stringify([prep.body, r.body])); return { mid, ah: prep.body.ah };
     },
-    // Someone goes as the log says it (`op`: uninvite, remove), and scim.mjs is told. `told`: what it is told, when that is
-    // another thing (lapse: the server's clock would have to move two weeks).
-    async gone(p, op, told = op) { await admin.sync(); const r = await admin.post(op, { mid: p.mid }); if (r.status !== 200) throw new Error('not gone ' + JSON.stringify(r.body)); return T.inside({ left: { mid: p.mid, ah: p.ah, op: told } }); },
+    // Someone goes, as the log says it (`op`: remove, uninvite, or lapse once the time of an inviteAs(…, { ms }) is past)
+    // → what the team holds of the list then.
+    async gone(p, op) { await admin.sync(); const r = await admin.post(op, { mid: p.mid }); if (r.status !== 200) throw new Error('not gone ' + JSON.stringify(r.body)); return T.inside(tells.left ? {} : { left: { mid: p.mid, ah: p.ah, op } }); },
     async promote(mid) {
       await admin.sync(); const { log } = org.K, e = await admin.entry('admins', { mid, admin: true }), next = await log.reduce(admin.state, e), m = admin.state.members[mid], had = proto.scopesFor(m.role, m.pages, m.chat), list = [];
       for (const did of Object.keys(m.devices)) for (const s of proto.SCOPES) if (next.scopes[s] && !had.includes(s)) list.push({ s, e: next.scopes[s].e, to: did });
       const r = await admin.api('POST', at('/log'), { prev: admin.state.head, entries: [e], wraps: await admin.wraps(list, next) }); if (r.status !== 200) throw new Error('not promoted ' + JSON.stringify(r.body)); await admin.take([e]);
     },
-    async demote(mid) { await admin.sync(); const r = await admin.post('admins', { mid, admin: false, pages: ['bookings'] }); if (r.status !== 200) throw new Error('not demoted ' + JSON.stringify(r.body)); return T.inside({ demoted: mid }); },
+    async demote(mid) { await admin.sync(); const r = await admin.post('admins', { mid, admin: false, pages: ['bookings'] }); if (r.status !== 200) throw new Error('not demoted ' + JSON.stringify(r.body)); return T.inside(tells.demoted ? {} : { demoted: mid }); },
     // Someone in the team: invited, and joined. { mid, ah, …person }
     async member(address, pages = ['bookings'], { role = '' } = {}) {
       const inv = role ? await T.inviteAs(role, address, pages) : await admin.invite(address, pages), p = await org.person(address); p.reads = proto.ADMINS_READS;

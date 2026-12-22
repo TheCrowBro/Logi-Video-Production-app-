@@ -491,22 +491,25 @@ export function memberSheet(team, mid, redraw = () => {}) {
   return F;
 }
 
-async function resend(team, F, m, after) {
+// `before`: awaited before anything is sent (inviteSheet()); it throws to stop that.
+async function resend(team, F, m, after, before = () => {}) {
+  await before();
   let r;
   try { r = await team.admin.resend(m.mid); } catch (e) {
     if (e && e.code === 'mail-cap') throw said(e.retry && e.retry < TIMES.day / 2 ? `This invitation was emailed a short time ago. It can be sent again in ${Math.max(1, Math.ceil(e.retry / 60000))} minutes. Or tell ${m.email} to open ${JOIN_AT} and sign in with that address.` : `This invitation can’t be emailed again today. Tell ${m.email} to open ${JOIN_AT} and sign in with that address.`);
     throw e;
   }
-  if (r.mail === 'full') { F.say(`This person has too many invitations waiting. Send them the link instead.`); offerLink(team, F, m, after); return; }
+  if (r.mail === 'full') { F.say(`This person has too many invitations waiting. Send them the link instead.`); offerLink(team, F, m, after, before); return; }
   toast(`The invitation was emailed to ${m.email} again.`);
   F.say(`The invitation was emailed to ${m.email} again.${Number.isFinite(r.left) ? ` It can be sent ${plural(r.left, 'more time')}.` : ''}`);
 }
 // The address holds too many invitations (`full`): this one goes by a link instead. The invitation without a link is
 // cancelled and made again with one, with the same pages.
-function offerLink(team, F, m, after) {
+function offerLink(team, F, m, after, before = () => {}) {
   F.step('Send them the link instead',
     h('p', null, `${m.email} has too many invitations waiting, so this one was not emailed. Send them the link instead: Vdex cancels this invitation and makes one with a join link, with the same pages.`),
     h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => {
+      await before();
       await team.admin.uninvite(m.mid);
       const r = await team.admin.invite({ email: m.email, name: m.name, pages: m.pages, link: true, mail: false, ...(ROLE_WORD[m.role] ? { role: m.role, chat: !!m.chat, days: 7 } : {}) });
       after(); showLink(team, F, { email: m.email, name: m.name }, r.link);
@@ -536,7 +539,11 @@ const ticks = (chosen, idp) => {
   }
   return { el: h('fieldset', { class: 'org-pages' }, h('legend', null, 'Pages they can see'), els), get: () => PAGES.filter(p => boxes[p].checked) };
 };
-export function inviteSheet(team, redraw = () => {}) {
+// `before` (B6, the staff list: scim.js): async ({ email, name, pages, role?, days? }, mid) → nothing, asked just
+// before each thing this sheet sends, with what it is about to send: the invitation, its email, its link, and the same
+// again by another button. `mid`: the invitation that stands for that address already ('' while there is none): it is sent
+// again, or cancelled for a link. Throwing (said('…')) stops it there: nothing more is sent, and the words show in the sheet.
+export function inviteSheet(team, redraw = () => {}, { before = () => {} } = {}) {
   if (refusedOut(team)) return null;
   css('people');
   const F = flow('Invite someone', { keeps: true });
@@ -556,34 +563,34 @@ export function inviteSheet(team, redraw = () => {}) {
   const ctx = () => { const e = email.value.trim().toLowerCase(), m = team.members().find(x => x.email === e); return { team, email: e, name: m ? m.name || m.email : '' }; };
   // (`act` takes ctx itself, read when a refusal comes, so the words name who was typed.)
   // A refusal of invite/prepare in words of its own; `invited` offers Send again.
-  const refused = e => {
+  const refused = (e, p) => {
     if (e && e.code === 'invited') {
       const m = team.members().find(x => x.state === 'invited' && (x.mid === (e.body && e.body.mid) || x.email === email.value.trim().toLowerCase()));
-      if (m) { F.step('Already invited', h('p', null, say(e, ctx())), h('div', { class: 'actions' }, act(F, 'Send again', () => resend(team, F, m, redraw), 'btn primary', ctx()), h('button', { class: 'btn ghost', type: 'button', onclick: () => memberSheetFrom(F, team, m.mid, redraw) }, 'Open the invitation'), closeBtn(F))); return true; }
+      if (m) { F.step('Already invited', h('p', null, say(e, ctx())), h('div', { class: 'actions' }, act(F, 'Send again', () => resend(team, F, m, redraw, () => before(p, m.mid)), 'btn primary', ctx()), h('button', { class: 'btn ghost', type: 'button', onclick: () => memberSheetFrom(F, team, m.mid, redraw) }, 'Open the invitation'), closeBtn(F))); return true; }
     }
     return false;
   };
   const viaEmail = async () => {
-    const p = read();
+    const p = read(); await before(p, '');
     let prep;
-    try { prep = await team._.req('invitePrepare', { body: { email: p.email, ...(p.role === 'guest' ? { role: 'guest' } : {}) } }); } catch (e) { if (refused(e)) return; throw e; }
+    try { prep = await team._.req('invitePrepare', { body: { email: p.email, ...(p.role === 'guest' ? { role: 'guest' } : {}) } }); } catch (e) { if (refused(e, p)) return; throw e; }
     if (!prep.mail) {
       F.step('The email can’t be sent today',
         h('p', null, `Vdex has sent all the invitation emails it can today, so no email will go to ${p.email}.`),
         h('p', null, `You can still make the invitation and tell ${p.email} yourself to open ${JOIN_AT} and sign in with that address. Or make a join link and send it to them.`),
         h('div', { class: 'actions' },
-          act(F, 'Make the invitation without an email', async () => { const r = await team.admin.invite({ ...p, mail: false }); redraw(); done(p, r); }, 'btn primary', ctx()),
-          act(F, 'Make a join link instead', async () => { const r = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, r.link); }, 'btn ghost', ctx()),
+          act(F, 'Make the invitation without an email', async () => { await before(p, ''); const r = await team.admin.invite({ ...p, mail: false }); redraw(); done(p, r); }, 'btn primary', ctx()),
+          act(F, 'Make a join link instead', async () => { await before(p, ''); const r = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, r.link); }, 'btn ghost', ctx()),
           closeBtn(F, 'Cancel')));
       return;
     }
-    let r;
-    try { r = await team.admin.invite({ ...p, mail: true }); } catch (e) { if (refused(e)) return; throw e; }
+    let r; await before(p, '');
+    try { r = await team.admin.invite({ ...p, mail: true }); } catch (e) { if (refused(e, p)) return; throw e; }
     redraw(); done(p, r);
   };
-  const viaLink = async () => { const p = read(); let r; try { r = await team.admin.invite({ ...p, link: true, mail: false }); } catch (e) { if (refused(e)) return; throw e; } redraw(); showLink(team, F, p, r.link); };
+  const viaLink = async () => { const p = read(); await before(p, ''); let r; try { r = await team.admin.invite({ ...p, link: true, mail: false }); } catch (e) { if (refused(e, p)) return; throw e; } redraw(); showLink(team, F, p, r.link); };
   const done = (p, r) => {
-    if (r.mail === 'full') { F.step('Invitation made', h('p', null, 'This person has too many invitations waiting. Send them the link instead.'), h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => { await team.admin.uninvite(r.mid); const again = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, again.link); }, 'btn primary', ctx()), closeBtn(F, 'Not now'))); return; }
+    if (r.mail === 'full') { F.step('Invitation made', h('p', null, 'This person has too many invitations waiting. Send them the link instead.'), h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => { await before(p, r.mid); await team.admin.uninvite(r.mid); const again = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, again.link); }, 'btn primary', ctx()), closeBtn(F, 'Not now'))); return; }
     const words = r.mail === 'sent' ? `An invitation was emailed to ${p.email}. ${p.name || 'They'} will be added the next time someone in the team has Vdex open, after they sign in.`
       : `The invitation is made, but the email could not be sent today. Tell ${p.email} to open ${JOIN_AT} and sign in with that address.`;
     F.step('Invitation made', h('p', null, words), h('p', { class: 'muted small' }, `It runs ${LIMITS.invitationDays} days. You can send it again or cancel it from Members.`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
