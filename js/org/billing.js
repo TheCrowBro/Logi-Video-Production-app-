@@ -5,7 +5,7 @@
 // one sentence of §12.9 stands in their place. Reached only by import(), from js/pages/team.js.
 import { h, toast, announce } from '../util.js';
 import * as api from './api.js';
-import { BILLING, TIMES } from './proto.js';
+import { BILLING, TIMES, ENTERPRISE } from './proto.js';
 import { STORE, dateOf, lastDay, plural, say, flow, act, said, pinOk, refusedOut } from './members.js';
 import { css, storeApp, app } from './where.js';
 import { SITE } from '../version.js';
@@ -46,6 +46,8 @@ const money = (p, per) => {
   return p.taxed ? `${amount} ${price.currency} ${per} in ${p.taxed.place}, including ${p.taxed.rate}% ${p.taxed.tax}` : `${amount} ${price.currency} ${per} plus any tax where you live`;
 };
 const fallback = (n, per) => `${n.toLocaleString('en-US')} ${BILLING.currency} ${per} plus any tax where you live`;
+// Enterprise's price in words (B6): the list price, always a month (the country's total is on the payment page).
+const entPrice = () => `${ENTERPRISE.price.toLocaleString('en-US')} ${BILLING.currency} a ${ENTERPRISE.every}`;
 
 /* ------------------------------------------------ the read-only line ------------------------------------------------ */
 // Why this device's edits cannot go to the team now, in words, for the screens where a member would otherwise type
@@ -171,15 +173,19 @@ export function subscriptionCard(team, redraw) {
   const kids = [h('p', { class: 'org-state' }, stateLine(team, b))];
   if (b) kids.push(h('p', null, `${plural(b.members, 'member')} and ${plural(b.invitations, 'invitation')} waiting, for ${plural(b.seats, 'seat')}.${b.over ? ' That is more than the seats.' : ''}`));
   if (b && Array.isArray(b.seatSubs) && b.seatSubs.length && !storeApp()) kids.push(h('ul', { class: 'org-list' }, b.seatSubs.map(s => h('li', null, `${plural(s.qty, 'extra seat')}, paid until ${dateOf(s.until)}`))));
+  // Enterprise (B6): a monthly subscription of its own on top of the plan, shown while the team is on it.
+  if (b && b.ent) kids.push(h('p', { class: 'org-ent' }, storeApp() ? 'This team is on Enterprise.' : `Enterprise: ${entPrice()}${b.entSub ? `, paid until ${dateOf(b.entSub.until)}${b.entSub.cancelAtEnd ? '. It will not renew: it ends then.' : '.'}` : '.'}`));
   if (sell && deletedNow({ billing: b })) kids.push(h('p', { class: 'muted small' }, 'There is nothing left to pay for: the team is no longer on Vdex’s server.'));
   else if (sell) {
     const priced = h('p', { class: 'org-price muted small' }, `Vdex for Organisations: ${fallback(BILLING.basePrice, 'a year')}, for the admin and ${BILLING.baseSeats} seats. Each extra seat: ${fallback(BILLING.seatPrice, 'a year')}.`);
     priceOf().then(p => { if (p && p.base) priced.textContent = `Vdex for Organisations: ${money(p.base, 'a year')}, for the admin and ${BILLING.baseSeats} seats. Each extra seat: ${money(p.seat, 'a year')}.`; });
     kids.push(priced);
-    const paying = b && (b.state === 'paid' || b.state === 'late');
+    const paying = b && (b.state === 'paid' || b.state === 'late'), entSale = !!(paying && b.sellEnt && !b.ent);
+    if (entSale) kids.push(h('p', { class: 'org-ent-price muted small' }, `Enterprise: ${entPrice()}, on top of the plan, renewing each month until it is cancelled. Up to ${ENTERPRISE.admins} admins (each admin after the first takes a seat).`));
     kids.push(h('div', { class: 'actions' },
       !paying ? h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'base') }, b && (b.state === 'readonly' || b.state === 'unpaid') ? 'Pay to carry on' : 'Buy') : null,
-      paying ? h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'seats') }, 'Add seats') : null),
+      paying ? h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'seats') }, 'Add seats') : null,
+      entSale ? h('button', { class: 'btn', type: 'button', 'data-buy': ENTERPRISE.kind, onclick: () => buy(team, ENTERPRISE.kind) }, 'Add Enterprise') : null),
       paying ? h('p', { class: 'muted small' }, 'Each purchase of seats is a yearly subscription of its own. To have fewer, cancel one at Link, where you paid: its seats go at the end of its year.') : null);
   } else if (storeApp()) kids.push(h('p', { class: 'org-store' }, STORE));
   else kids.push(h('p', { class: 'muted small' }, 'Buying is not open just now. Vdex shows Buy here as soon as it is.'));
@@ -197,7 +203,7 @@ export function subscriptionCard(team, redraw) {
 export async function buy(team, kind) {
   if (!sells()) return null;   // (never drawn where it may not be: this is the net)
   await css('people');
-  const what = kind === 'seats' ? 'Add seats' : 'Buy';
+  const what = kind === 'seats' ? 'Add seats' : kind === ENTERPRISE.kind ? 'Add Enterprise' : 'Buy';
   const F = flow(what);
   const get = async () => {
     F.step(what, h('p', { role: 'status' }, 'Getting the payment page ready…'));

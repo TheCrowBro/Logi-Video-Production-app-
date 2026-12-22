@@ -129,6 +129,7 @@ function rowOfEvent(e) {
   if (ev.paid) bits.push('a payment came: paid until ' + new Date(ev.paid).toISOString().slice(0, 10));
   if (ev.seats) bits.push('seats ' + ev.seats[0] + ' → ' + ev.seats[1]);
   if (ev.storage) bits.push('extra storage ' + ev.storage[0] + ' → ' + ev.storage[1] + ' GiB');
+  if (ev.ent !== undefined) bits.push(ev.ent ? 'Enterprise started' : 'Enterprise ended');
   if (ev.cancel !== undefined) bits.push(ev.cancel ? 'the subscription will end at the end of its period' : 'the subscription renews again');
   return { at: e.at, who: 'Billing', what: 'changed', title: '', detail: bits.join('; '), group: 'billing', key: 'ev|' + e.seq };
 }

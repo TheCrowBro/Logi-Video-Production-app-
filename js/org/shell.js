@@ -523,6 +523,7 @@ const V = {
   // the billing this device was last shown (a pull, `hello`, a `bill` frame or GET billing: each made for this device)
   // says `sell: true` (an admin on the website, while it is on sale).
   sell: () => maySell() && !!(team.billing && team.billing.sell === true),
+  enterprise: () => !!(team.billing && team.billing.ent === true), // (B6: the team is on Enterprise, as the server last said)
   on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
   unread,
   chatSlot: (el, opts) => slot('chat', el, m => m.slot(el, opts)),

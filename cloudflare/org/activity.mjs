@@ -77,6 +77,7 @@ export const actOps = {
     if ((a.storage || 0) !== (b.storage || 0)) ev.storage = [a.storage || 0, b.storage || 0];
     if (b.paidUntil && b.paidUntil !== a.paidUntil) ev.paid = b.paidUntil;
     if (base(a) !== base(b)) ev.cancel = base(b);
+    if (!!a.ent !== !!b.ent) ev.ent = !!b.ent; // Enterprise started or ended (B6)
     if (Object.keys(ev).length > 1) this.actNote(ev);
   },
   // Boxes of the key for a device that is no longer an admin's, or from one, go (a device keeps its own copy of what it

@@ -511,6 +511,10 @@ export const ERR = freeze({
   'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
   'links-full': 409, // the team (or the booking) has as many live client links as it may (B5a: CLINK.perTeam, perBooking)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
+  enterprise: 402, // B6: that needs the team on Enterprise
+  'admins-max': 409, // B6: the team has as many admins as Enterprise allows (ENTERPRISE.admins)
+  'primary-only': 403, // B6: only the primary admin may do that (recovery words, ending the team, new terms, the primary's devices)
+  handover: 409, // B6: a step-down is waiting for the new primary admin's recovery words: nothing else is taken until then
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
@@ -570,6 +574,11 @@ export const ADDON = freeze({
   prices: freeze({ store50: 50, store200: 200, store1000: 2000 }),
 });
 export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
+// B6: the Enterprise tier, a monthly subscription of its own on top of the team plan (a Payment Link of its own:
+// ORG_PAYMENT_LINKS ent=plink_…, ORG_ENT_URL). It never outlives the base. Price in USD a month; `admins`: the most a
+// team may have on it (the primary admin and two more, each of the two taking a seat).
+export const ENTERPRISE = freeze({ kind: 'ent', price: 200, every: 'month', admins: 3 });
+export const isEnt = kind => kind === ENTERPRISE.kind;
 // The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
 export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);
 
