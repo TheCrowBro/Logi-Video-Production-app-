@@ -4645,6 +4645,31 @@ Hello, the vault, auto-lock). Single sign-on, the first half of idea 11, is a la
   grew by about 400 bytes (the two hooks; spec 133's lock.js budget says so); the shell's part is in `shell.js`, the rest
   loads with `import()`. Cost: §16.3, "What B5d adds".
 
+### 15.22 B6: Frame.io links on a booking (Enterprise)
+
+A booking keeps links to its reviews on Frame.io (specs 460 to 462). They are only links to tap: neither the app nor the
+server fetches one (no preview, no icon), and Vdex sends Frame.io nothing.
+
+- **The data.** `frameio` on the booking: at most 10 rows of `{ id, label, url }` (`js/org/frameio.js` `FRAMEIO`: a label
+  of 80 characters, an address of 2,000). It is in the booking's core record under the Bookings key, never in its money
+  part, so the server cannot see it. Rows have ids, so two devices' changes merge row by row (§8.6). Two lists that
+  together pass ten make a record the shape refuses: that edit goes to Not saved on the device that made it.
+- **What counts as an address** (`ok()`, one check for the record's shape, the sheet and every place that draws a link):
+  `https:` only, the host `f.io`, `frame.io` or a name under `frame.io` as the browser reads it, no user name, password or
+  port, no space or backslash. It is kept as given; the sheet only takes spaces off its ends and puts `https://` before an
+  address with no scheme.
+- **On screen** (`js/org/frameio-ui.js` + `frameio.css`, fetched by `import()`): in the Delivery part of the booking's
+  page, each an `<a>` with `target="_blank"` and `rel="noopener noreferrer"`, by its label or "Frame.io review". Whoever may
+  change the booking (the admins, members with Bookings, while the team takes changes) gets **Add / Change Frame.io links**
+  while the team is on Enterprise, its 30 days' grace included (§12.11). After it the links open and cannot be changed, and
+  the page says why; on a team without Enterprise a booking with none shows nothing. The app alone holds this, since the
+  server cannot see the field: a changed copy of the app could write links all the same, into the team's own data.
+- **Where they go.** Into a freelancer's or guest's share of the booking (`SHARE_FIELDS`, §13.7; on their Shared with you
+  card, checked again before they are drawn). Not into calendar feeds, client links, Share with crew or templates, each of
+  which picks its fields by name.
+- **Older Vdex.** An older build lets the field through and keeps it, also when it saves the booking from its own form
+  while the links change elsewhere (spec 462), and shows nothing. No `*_READS` level rises.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
