@@ -73,6 +73,12 @@
 .org-sso-which .check span { min-width: 0; }
 .org-sso-steps { margin: 0; padding-inline-start: 1.4em; display: grid; gap: 8px; }
 .org-sso [data-sso-said]:empty { display: none; }
+.org-sso-hint { display: block; }
+.org-sso-address { display: grid; gap: 4px; }
+.org-sso-address .org-dom-text { overflow-wrap: anywhere; }
+.org-sso textarea, .org-flow .field textarea, .org-sso input[type=file], .org-flow input[type=file] { width: 100%; min-width: 0; max-width: 100%; }
+.org-flow .org-sso-which .check span { overflow-wrap: anywhere; }
+[data-sso-found]:empty { display: none; }
 .org-sso-result { padding: 10px 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; }
 .org-sso-result h3 { margin-top: 0; }
-.org-sso h3, .org-sso h4, .org-sso legend { color: var(--text); }
+.org-sso h3, .org-sso h4, .org-sso legend, .org-sso-which legend, .org-sso a { color: var(--text); }
