@@ -168,8 +168,8 @@ async function turning(org, S, { admins }) {
   /* --------------------------------------------------- off --------------------------------------------------- */
   await ada.signIn('join'); T.idp.secret = 'changed'; r = await set(ada, { session: 30, ssoOnly: false }, { act: keys.b64u.enc(await keys.boxSeal({ magic: proto.ACT.magic, n: 1, to: (await keys.newActKey()).pub, info: proto.ACT.info, aad: 'a', plain: new Uint8Array(proto.padSizes(proto.LIMITS.activitySealed)[0] - 101).fill(32) })) }); await kim.signIn('join'); const inNow = await kim.api('GET', P + '/sync?since='), log = (await ada.api('GET', P + '/activity')).body.entries[0];
   ok('with the company\'s sign-in broken, the primary admin signs in with an emailed code and turns it off; everybody\'s emailed code works again, and it is in the activity log', r.status === 200 && r.body.policy.ssoOnly === false && J(r.body.effective) === J({ session: 30 }) && inNow.status === 200 && !!log.ct && log.by === ada.did, J([r, log, inNow.status]));
-  r = [await set(cal, on), await set(cal, { session: 30, ssoOnly: false }), await set(ada, { session: 7 }), await T.act('off')];
-  ok('an admin who signed in with the company this last hour turns it on, with no test; off again, an older Vdex sets the length as ever, and the setup is turned off', r.every(a => a.status === 200) && J(r[2].body.effective) === J({ session: 7 }) && r[3].body.live === null, J(r));
+  r = [await set(cal, on), await set(cal, { session: 30, ssoOnly: false })]; await go(61 * MIN); const stale = await set(cal, on); r.push(await set(ada, { session: 7 }), await T.act('off'));
+  ok('an admin who signed in with the company this last hour turns it on, with no test, and an hour later does not; off again, an older Vdex sets the length as ever, and the setup is turned off', r.every(a => a.status === 200) && err(stale, 'sso-only', 'signin') && J(r[2].body.effective) === J({ session: 7 }) && r[3].body.live === null, J([r, stale]));
 }
 // Emailed codes while it is on: what is sent, to whom, what a code is worth, and what is told to nobody.
 async function codes(org, S) {
@@ -188,6 +188,7 @@ async function codes(org, S) {
   r = [await verify(eli, sixth(old.m[0]), 'forget')]; for (let i = 0; i < 5; i++) r.push(await verify(eli, '100000', 'recover'));
   const them = await asks(dan, 'recover'), other = []; await verify(dan, sixth(them.m[0]) === '100000' ? '100001' : '100000', 'recover'); for (let i = 0; i < 5; i++) other.push(await verify(dan, '100001', 'recover'));
   ok('…the code sent before it stops working, and typing at it is answered as at any address: wrong, and after five, too many', J(r.map(a => a.body.error)) === J(['code', 'code', 'code', 'code', 'code', 'tries']) && J(other.map(a => a.body.error)) === J(['code', 'code', 'code', 'code', 'tries']), J([r, other]));
+  r = await asks(eli, 'start'); ok('…and also when, already in the team, they ask to start another', J(r.m.map(kind)) === J([FIXED]), J(r));
   r = [await asks(ada, 'join'), await asks(dan, 'join')]; ok('…while the primary admin and a member at another domain are sent a code as ever', r.every(x => J(x.m.map(kind)) === J(['code'])), J(r));
   await org.set({ limits: { codesPerAddressHour: 3 } }); const ann = await S.person('ann@codes.example'), far = await S.person('far@far.example'), n = {}; await ada.sync(); await ada.invite(ann.email); await ada.invite(far.email);
   for (const p of [ann, far]) { const from = org.mail.length; for (let i = 0; i < 5; i++) { await start(p.email, 'join', p.ip); await org.settle(); } await new Promise(done => setTimeout(done, 500)); n[p.email] = mails(p.email, from).filter(m => /Vdex code|with your company/.test(m.subject)).map(kind); } await org.set({ limits: { codesPerAddressHour: 100 } });
@@ -221,9 +222,10 @@ async function codes(org, S) {
   ok('when the company\'s sign-in stops working the primary admin is told that staff have no other way in, that they themselves have, and what they can turn off', broken.length === 1 && /Until then staff cannot sign in once their session ends\. You can, with an emailed code, and you can turn Company sign-in only off\.$/.test(broken[0].text.trim()) && !/people can sign in with an emailed code/.test(broken[0].text), J(broken));
 
   /* ------------------------------------------------- what is not counted ------------------------------------------------- */
-  eli.tid = T.tid; const left = []; for (let i = 0; i < 25; i++) left.push(await eli.api('GET', P + '/sync?since=')); r = await T.signIn(eli); const inNow = await eli.api('GET', P + '/sync?since=');
-  ok('a tab left open that is refused twenty-five times does not use up the day of the good sign-in after it', left.every(a => a.status === 401 && a.body.why === 'sso') && r.status === 200 && inNow.status === 200, J([left[24], r, inNow.status]));
-  r = await T.only(false); const back = await asks(bea, 'join'); ok('turned off, everybody is sent a code again', r.status === 200 && J(back.m.map(kind)) === J(['code']) && (await verify(bea, sixth(back.m[0]), 'join')).status === 200, J([r, back]));
+  eli.tid = T.tid; await org.set({ limits: { refusedPerSignInDay: proto.LIMITS.refusedPerSignInDay } }); const left = []; // (the real 20, which the other checks here are spared)
+  for (let i = 0; i < 25; i++) left.push(await eli.api('GET', P + '/sync?since=')); r = await T.signIn(eli); const inNow = await eli.api('GET', P + '/sync?since=');
+  ok('a tab left open that is refused twenty-five times does not use up the day of the good sign-in after it', left.every(a => a.status === 401 && a.body.why === 'sso') && r.status === 200 && inNow.status === 200, J([left[24], r, inNow.status])); await org.set({ limits: { refusedPerSignInDay: 5000 } });
+  r = await T.only(false); const back = await asks(bea, 'join'); await ada.signIn('join'); await new Promise(done => setTimeout(done, 300)); const n3 = await notes(); ok('turned off, everybody is sent a code again, and the primary admin\'s is no longer noted', r.status === 200 && n3 === n2 && J(back.m.map(kind)) === J(['code']) && (await verify(bea, sixth(back.m[0]), 'join')).status === 200, J([r, back, n2, n3]));
 }
 // The body of an admin's test.
 async function tryIt(p, org) { const at = org.now(); return { do: 'test', device: { did: p.did, sign: p.dev.pub.sign, dh: p.dev.pub.dh, kind: p.kind }, back: 'web', at, proof: await p.dev.sign('sso', { email: '', did: p.did, at, back: 'web', kind: p.kind, again: '' }) }; }

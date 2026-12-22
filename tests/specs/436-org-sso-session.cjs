@@ -32,7 +32,8 @@ const J = v => String(JSON.stringify(v)).slice(0, 900), DAY = 86400e3, HOUR = 36
       await till(end - 10e3); const [a, b] = [await kept.ticket(), await kept.ticket()], inTime = S.org.socket(bea.tid, a, { ip: bea.ip }), opened = await inTime.opened; await till(end + 5e3); const late = await S.org.socket(bea.tid, b, { ip: bea.ip }).opened, token = await sync(bea); r = [await sync(kept), await renew(kept)];
       inTime.send({ t: 'mark', room: 'g', seq: 0 }); const bye = await inTime.wait('bye');
       ok('…and just past it none does: a request, a renewal, the open socket and one more opened with a ticket given in time', opened && !late && token.status === 401 && r.every(ended) && bye && bye.code === 'closed' && bye.why === 'session', J([opened, late, token, r, bye])); inTime.close();
-      const again = await T.signIn(bea, { again: 'fresh' }); ok('…signing in there again moves it on', again.status === 200 && again.body.aat > pl.aat && (await sync(bea)).status === 200, J(again));
+      await S.org.set({ limits: { refusedPerSignInDay: S.org.K.proto.LIMITS.refusedPerSignInDay } }); r = []; for (let i = 0; i < 25; i++) r.push(await sync(kept)); // (the real 20 refusals a day: a tab left open does not use them up)
+      const again = await T.signIn(bea, { again: 'fresh' }), on = await sync(bea); await S.org.set({ limits: { refusedPerSignInDay: 5000 } }); ok('…signing in there again moves it on, also after twenty-five refusals', r.every(ended) && again.status === 200 && again.body.aat > pl.aat && on.status === 200, J([again, on.status, r[24]]));
     }
     // An emailed code in the team of one day is held to that day, whatever a company sends for others.
     const cal = await month.member('cal@month.example'); await cal.signIn('join'); r = await S.payload(cal.token);
