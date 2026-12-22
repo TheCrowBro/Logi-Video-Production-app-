@@ -98,9 +98,8 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     const adaRows = r.rows.filter(x => /ada\.adminsui/.test(x)), beaRows = r.rows.filter(x => /bea\.adminsui/.test(x));
     ok('…and another admin gets Remove it on a notice about a member\'s device, not on one about the primary admin\'s', adaRows.length >= 1 && adaRows.every(x => !/Remove it/.test(x)) && beaRows.length >= 1 && beaRows.every(x => /Remove it/.test(x)), r);
     // (the two stand-in devices write no record saying what they read: taken out again, so the team's days stay writable;
-    // Ada's device pulls first, as Cal's Team page may have written to the log meanwhile)
-    await pull(a);
-    await a.page.evaluate(async ds => { for (const d of ds) await O.team.admin.drop(d); await O.settle(); }, [cal2.did, ada2.did]);
+    // Cal's device, a new admin with its Team page open, may write to the log meanwhile: Ada's device pulls and asks again)
+    for (const d of [cal2.did, ada2.did]) for (let i = 0; ; i++) { await pull(a); const e = await a.page.evaluate(async x => { try { await O.team.admin.drop(x); await O.settle(); return ''; } catch (er) { return er && er.code || String(er); } }, d); if (!e) break; if (e !== 'head' || i >= 4) throw new Error('drop ' + e); }
     // Stop being admin.
     await pull(a);
     btns = await sheetFor(a, cmid);
