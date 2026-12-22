@@ -1,13 +1,14 @@
-// Vdex for Organisations: signing in with the person's company, on the web and Android (B6; docs/organisations-design.md
-// §12.11). The address step of js/org/first-use.js asks the server whether an address signs in this way; from there on it
+// Vdex for Organisations: signing in with the person's company (B6; docs/organisations-design.md §12.11). The address step of js/org/first-use.js asks the server whether an address signs in this way; from there on it
 // is here: the step that says where the person is about to be sent, the way back, the first time's emailed code, and
 // what went wrong (the words: js/org/company-words.js). The device signs each step (js/org/api.js signIn.company).
 //
-// The page is left for the provider's and opened again by its answer, behind the PIN like any start. What must outlast
-// that is one sealed note in the team's cache, `meta.ssoGoing`:
+// On the web and Android the page is left for the provider's and opened again by its answer, behind the PIN like any
+// start. The desktop app opens the person's own web browser and its local address hears the answer (desktop/main.js); the
+// iPhone app opens the phone's sign-in window; in both Vdex stays where it is, and an answer that comes while it is locked
+// waits for the PIN (go() below). What must outlast a trip is one sealed note in the team's cache, `meta.ssoGoing`:
 //   { at, until, purpose: 'join' | 'again' | 'test', email (as typed), tid (again), linkAt (a join link's text), mode,
 //     apps, kept (the switch of a beta was kept for this trip alone), host, stage: 'away' | 'code', fresh (already sent
-//     once to sign in anew), shown (said to be unfinished, once),
+//     once to sign in anew), anew (a real sign-in there was asked for, so every try of it asks), shown (said to be unfinished, once),
 //     h, back (the hand-back, and when it came), mail, sent (the first time's code: to where, and whether it was mailed) }
 // A hand-back with no such note here was started somewhere else: nothing of it goes to the server. What comes in the
 // address is anybody's to write, and a browser may bring an old answer again: it never ends a sign-in that is under way.
@@ -16,9 +17,13 @@ import { SSO } from './proto.js';
 import { kit, why, inTeam } from './first-use.js';
 import { ssoSay, CODE_WORDS } from './company-words.js';
 import { css, keep, switches } from './where.js';
+import * as native from '../native.js';
+import * as lock from '../lock.js';
+import { flush } from '../store.js';
+import * as api from './api.js';
 
 const { begin, act, said, field, onEnter, closeBtn, load } = kit;
-const MIN = 60e3, KEY = 'ssoGoing', wait = ms => new Promise(r => setTimeout(r, ms));
+const MIN = 60e3, ASK_AGAIN = 8 * MIN, KEY = 'ssoGoing', wait = ms => new Promise(r => setTimeout(r, ms));
 const note = {
   async get() { const { idb } = await load(); return (await idb.exists()) ? (await idb.open()).get('meta', KEY) : undefined; },
   async put(g) { await (await (await load()).idb.open()).put('meta', KEY, g); return g; },
@@ -47,35 +52,101 @@ const address = F => h('button', { class: ghost, type: 'button', onclick: () => 
 
 /* ------------------------------------------------ on the way out ------------------------------------------------ */
 // The step before leaving: it says where the person will sign in. Vdex goes there only on their press.
-// to: { host } as the server just gave it. `text`: something to say first.
+// to: { host } as the server just gave it. `text`: something to say first. An iPhone app from before the sign-in window
+// cannot go there: it says how to update, and the emailed code is the way on.
 export function step(F, to, text = '') {
-  const S = F.S; S.host = to.host;
+  const S = F.S, way = wayBack(), old = way === 'ios' && !native.auth.available(); S.host = to.host;
+  const go = old ? null : act(F, 'Sign in with your company', () => leave(F));
   F.step('Sign in with your company',
     text ? h('p', { role: 'status' }, text) : null,
     h('p', null, 'Your team uses your company’s sign-in for addresses at ', b(S.email.split('@').pop()), '. You sign in at ', b(S.host), ', then come back here.'),
-    S.again ? null : h('ol', null, h('li', null, 'Sign in with your company.'), h('li', null, 'Type a code Vdex emails you. This is only asked the first time.'), S.linkAt ? null : h('li', null, 'An admin of your team lets this device in.')),
-    actions(act(F, 'Sign in with your company', () => leave(F)), codeInstead(F), address(F)));
+    old ? h('p', null, 'Update Vdex from the App Store to sign in with your company.') : null,
+    way === 'desktop' ? h('p', null, 'It opens in your web browser.') : null,
+    S.again ? h('p', { class: 'muted small' }, 'What you changed on this device is kept, and goes to the team once you have signed in.') : old ? null : h('ol', null, h('li', null, 'Sign in with your company.'), h('li', null, 'Type a code Vdex emails you. This is only asked the first time.'), S.linkAt ? null : h('li', null, 'An admin of your team lets this device in.')),
+    actions(go, codeInstead(F, old ? 'btn primary' : ghost), address(F)));
+  return go;
 }
+// The person typed an emailed code, and their team takes the company's sign-in only.
+export const only = F => failed(F, 'sso-only');
 // To the provider. The address is asked for at the press, so it has its whole life left; if it leads somewhere else than
-// was said, that is said first. `again` as js/org/api.js has it.
-async function leave(F, again = '') {
-  const S = F.S, m = await load(); m.api.signIn.kind = (await import('./where.js')).app();
+// was said, that is said first. `again` as js/org/api.js has it: with nothing
+// else said, what these screens were opened for (F.S.anew, js/org/first-use.js signInAgain).
+async function leave(F, again = F.S.anew || '') {
+  const S = F.S, m = await load(), here = ['desktop', 'ios'].includes(wayBack()); m.api.signIn.kind = (await import('./where.js')).app();
   // (this sheet keeps what is typed in it; another that does is a form left open underneath)
-  if (document.querySelectorAll('.sheet-back[data-keeps]').length > 1) throw said('Save or close what you are writing first: Vdex leaves this page for a moment.');
+  if (!here && document.querySelectorAll('.sheet-back[data-keeps]').length > 1) throw said('Save or close what you are writing first: Vdex leaves this page for a moment.');
   let to; try { to = await m.api.signIn.company.start(S.email, { again, ms: 15000 }); } catch (e) { if (e && e.code === 'clock') throw said(ssoSay('clock').text); throw e; }
   if (!F.alive) return;
-  if (!to) { await note.drop(); failed(F, 'off'); return; }
+  if (!to) { S.trip = null; await note.drop(); failed(F, 'off'); return; }
   if (to.host !== S.host) { step(F, to, S.host ? 'Your company’s sign-in has moved. Check the address below, then go on.' : ''); return; }
   // A Vdex that heard of teams only from a link (while they are in their beta) is told at its next start that they are on,
   // so that this sign-in is taken up there.
-  const at = Date.now(), old = await note.get(), kept = S.mode === 'beta' && (switches().mode === 'off' || !!(old && old.kept));
+  const old = await note.get(), kept = S.mode === 'beta' && (switches().mode === 'off' || !!(old && old.kept));
   if (!S.again) keep(S.mode, S.apps);
-  await note.put({ at, until: at + SSO.goingMin * MIN, purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, stage: 'away', ...(again === 'fresh' ? { fresh: true } : {}) });
-  location.assign(to.url);
-  // The button stays out of reach while the page is going. If the browser brings this very page back (its Back button),
-  // it carries on from here.
-  const back = await new Promise(res => { const on = e => { if (e.persisted) { removeEventListener('pageshow', on); res(true); } }; addEventListener('pageshow', on); setTimeout(() => { if (document.visibilityState === 'visible') { removeEventListener('pageshow', on); res(false); } }, 20000); });
-  if (back) { const g = await note.get(); if (g) await note.put({ ...g, shown: true }); step(F, to, UNFINISHED); }
+  S.fresh = again === 'fresh';
+  const g = { purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, ...(S.fresh ? { fresh: true } : {}), ...(S.anew ? { anew: true } : {}) };
+  if (wayBack() === 'desktop') { browser(F, to, g, again); return; }
+  const r = await go(to.url, g); if (!F.alive || !r) return;
+  if (r.sso) { arrived(F, r.g, r.sso); return; }
+  if (r.error === 'unfinished') { const n = await note.get(); if (n) await note.put({ ...n, shown: true }); step(F, to, UNFINISHED); return; }
+  await note.drop();
+  if (r.error === 'closed') step(F, to, 'The sign-in window was closed before it finished. Nothing was changed.'); else failed(F, r.error);
+}
+const wayBack = () => { const w = api.signIn.company.way(); return w ? w.back : ''; };
+// go(url, going) → Promise: opens the company's page at `url`, the way this app does it, with `going` in the note:
+//   null                                  the page is being left; what comes back is taken up at the next start (back() below)
+//   { sso, g }                            what came back while Vdex stayed open: a hand-back, `x.<why>` or `t`, and the note
+//   { error }                             'unfinished': the browser brought this very page back; 'closed': the phone's window was
+//                                         closed; or a reason of js/org/company-words.js; 'replaced', 'cancelled': nothing to say
+// Also an admin's way to test their setup (js/org/sso.js; purpose 'test').
+export async function go(url, going) {
+  const m = await load(), way = wayBack(), at = Date.now(), g = await note.put({ ...going, at, until: at + SSO.goingMin * MIN, stage: 'away' }); let r = null;
+  if (way === 'desktop') {
+    r = await window.vdexDesktop.companySignIn(url).catch(() => null) || { error: 'refused' };
+    if (r.error) r = { error: { address_taken: 'port-taken', timed_out: 'browser-late', replaced: 'replaced', cancelled: 'cancelled' }[r.error] || 'unknown' };
+  } else if (way === 'ios') {
+    let to = null, bad = 'closed'; try { to = await native.auth.start(url); } catch { bad = 'no-window'; }
+    // (the address says which trip it answers, as the desktop app's own does)
+    const q = new URL(to || 'vdex://signin').searchParams, { sha256, utf8, b64u } = m.keys, n = b64u.enc(await sha256(utf8(new URL(url).searchParams.get('state') || ''))).slice(0, 22);
+    r = !to ? { error: bad } : q.get('sso') && q.get('n') === n ? { sso: q.get('sso') } : { error: 'unknown' };
+  } else {
+    flush();
+    location.assign(url);
+    // The button stays out of reach while the page is going. If the browser brings this very page back (its Back button),
+    // it carries on from here.
+    return new Promise(res => { const on = e => { if (e.persisted) { removeEventListener('pageshow', on); res({ error: 'unfinished' }); } }; addEventListener('pageshow', on); setTimeout(() => { if (document.visibilityState === 'visible') { removeEventListener('pageshow', on); res(null); } }, 20000); });
+  }
+  if (going.purpose === 'test') await note.drop();   // (whoever asked goes on from the answer itself)
+  if (r.error) return r;
+  const came = Date.now(); await unlocked();
+  return { ...r, g: { ...g, back: came } };
+}
+// Vdex may have locked itself while the person was away, or be about to as it is shown again: on after the PIN.
+async function unlocked() {
+  if (!lock.enabled()) return;
+  while (document.hidden) await new Promise(res => document.addEventListener('visibilitychange', res, { once: true }));
+  await wait(50);
+  while (lock.isLocked()) await wait(300);
+}
+// The desktop app's waiting screen, while the person is in their web browser.
+function browser(F, to, g, again) {
+  const S = F.S, trip = S.trip = {}, began = Date.now(), on = () => F.alive && S.trip === trip;
+  const stop = () => window.vdexDesktop.cancelCompanySignIn().catch(() => {});
+  const open = async () => {
+    try {
+      const r = await go(to.url, g); if (!on() || r.error === 'replaced') return;
+      S.trip = null;
+      if (r.sso) { arrived(F, r.g, r.sso); return; }
+      await note.drop(); if (r.error !== 'cancelled') failed(F, r.error);
+    } catch (e) { console.warn('org:', e); if (on()) trouble(F, e); }
+  };
+  F.step('Finish in your web browser',
+    h('p', null, 'Vdex opened ', b(to.host), ' in your web browser. Sign in there, and Vdex carries on by itself.'),
+    h('p', { class: 'org-wait', role: 'status' }, 'Waiting for your web browser…'),
+    actions(act(F, 'Open the page again', async () => { if (Date.now() - began > ASK_AGAIN) await leave(F, again); else open(); }, ghost),   // (the page's address is good for ten minutes)
+      h('button', { class: ghost, type: 'button', onclick: async () => { S.trip = null; stop(); await note.drop().catch(() => {}); const from = step(F, to); if (from) from.focus(); } }, 'Cancel')));
+  F.closed.then(() => { if (S.trip === trip) { stop(); note.drop().catch(() => {}); } });
+  open();
 }
 const UNFINISHED = 'You came back before the sign-in finished. Nothing was changed.';
 
@@ -86,7 +157,7 @@ async function screens(g, sw = {}) {
   if (again ? !t || t.tid !== g.tid : inTeam()) return null;
   await css('shell');
   const F = begin('Signing you in');
-  Object.assign(F.S, { email: g.email, host: g.host, fresh: !!g.fresh });
+  Object.assign(F.S, { email: g.email, host: g.host, fresh: !!g.fresh, anew: g.anew ? 'fresh' : '' });
   if (again) F.S.steps = kit.againSteps(F, t);
   else Object.assign(F.S, { purpose: 'join', linkAt: g.linkAt, link: g.linkAt ? m.keys.readLink('#team=' + g.linkAt) : null, mode: sw.mode || g.mode, apps: sw.apps || g.apps });
   return F;
@@ -94,17 +165,29 @@ async function screens(g, sw = {}) {
 // back(what, { mode, apps }) → Promise, settled when the screens are closed. what: the hand-back, `x.<why>` when it
 // failed, or `t` after an admin's test (their setup card reads the rest).
 export async function back(what, sw) {
+  let own = false;   // (the screens of signing in again were shown: the shell need not ask for it at once)
+  try { return await cameBack(what, sw, () => { own = true; }); }
+  finally { if (inTeam()) import('./shell.js').then(m => m.returned({ ask: !own }), () => {}); }
+}
+async function cameBack(what, sw, again) {
   const g = await note.get();
   if (g && g.purpose === 'test') await note.drop();
   if ((what === 't' && !(g && live(g))) || (g && g.purpose === 'test')) { if (inTeam() && window.logiGo) window.logiGo('team'); return undefined; }
   const F = g ? await screens(g, sw) : null;
   if (!F) { if (g) await note.drop(); return elsewhere(); }
+  if (g.purpose === 'again') again();
   const bad = /^x\.(.*)$/s.exec(what);
   if (Date.now() > g.until) { await note.drop(); failed(F, 'expired'); return F.closed; }
   if (live(g) && (bad || what === 't' || what === g.h)) takeUp(F, g);
   else if (bad) { await note.put({ ...g, shown: true }); failed(F, bad[1]); }   // (the note stays: a true answer to the trip still counts)
   else { const to = { ...g, h: what, back: Date.now(), stage: 'away' }; if (!live(g)) await note.put(to); finish(F, to, g); }
   return F.closed;
+}
+// An answer that came while Vdex stayed open (the desktop app, the iPhone app).
+async function arrived(F, g, what) {
+  const bad = /^x\.(.*)$/s.exec(what);
+  if (bad) { await note.drop(); failed(F, bad[1]); return; }
+  await finish(F, await note.put({ ...g, h: what }), { ...g, h: '', back: 0 });
 }
 async function elsewhere(F) {
   await css('shell');
@@ -251,7 +334,7 @@ function codeStep(F, g) {
 // the person pressed something (`g`); the rest end this sign-in.
 async function refused(F, e, g = null) {
   const code = (e && e.code) || '', body = (e && e.body) || {};
-  if (g && code === 'mail-cap' && body.why === 'sends') throw said(CODE_WORDS.sends);
+  if (g && code === 'mail-cap' && ['sends', 'day'].includes(body.why)) throw said(CODE_WORDS[body.why]);
   if (g && [...PASSING, 'mail-cap', 'clock'].includes(code)) throw code === 'clock' ? said(ssoSay('clock').text) : e;
   await note.drop();
   if (code === 'forbidden') { elsewhere(F); return; }
@@ -271,9 +354,10 @@ function failed(F, reason, { email = '', typed = '', twice = false } = {}) {
   const w = ssoSay(reason, { email, typed, twice }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
   const kids = [
     ['fresh', () => act(F, 'Sign in there again', () => leave(F, 'fresh'), on('fresh'))], ['other', () => another(F, on('other'))],
-    ['again', () => act(F, 'Try again', () => leave(F, twice ? 'fresh' : ''), on('again'))],
+    ['again', () => act(F, 'Try again', () => leave(F, twice ? 'fresh' : undefined), on('again'))],
+    ['company', () => act(F, 'Sign in with your company', () => leave(F), on('company'))],
     ['code', () => codeInstead(F, on('code'))], ['close', () => h('button', { class: on('close'), type: 'button', onclick: () => F.close() }, 'Close')],
-  ].filter(([k]) => k === w.next || k === 'code' || k === 'close' || (k === 'again' && w.next !== 'fresh' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again)).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
+  ].filter(([k]) => k === w.next || (k === 'code' && w.next !== 'company') || k === 'close' || (k === 'again' && !['fresh', 'company'].includes(w.next) && reason !== 'port-taken' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again)).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
   F.step(TITLE, h('p', { role: 'alert' }, w.text),
     w.ref ? h('p', { class: 'muted small' }, `Tell your admin: ${w.ref}`) : null,
     w.copy ? actions(h('button', { class: ghost, type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(w.copy); toast('Address copied'); } catch { toast('Could not copy. Select the address and copy it yourself.'); } } }, 'Copy the address')) : null,

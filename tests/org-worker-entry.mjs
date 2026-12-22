@@ -7,7 +7,8 @@
 //   POST /_test/set    { skew, vars, limits, reset, anyPlace, fail }: the server's clock, its ORG switches and other variables, and
 //                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
-//                      can send a request while the object waits on R2 (as a slow bucket would let it)
+//                      can send a request while the object waits on R2 (as a slow bucket would let it);
+//                      { slow: { op, ms } }: every team's object answers the Worker's operation of that name that much later
 //   GET  /_test/peek   ?team=<tid> | ?mailbox=<ah> | ?trial=<th> | ?domain=<name> (its lock) | ?meter=1: what an object holds, read without
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
@@ -62,6 +63,7 @@ let r2Wait = 0;
 // Calls to an object that fail, as a busy or broken object answers (/_test/set fail: ['check-report'] for the Meter's
 // operation of that name, 'team:check' for every team's): answered 500, the object never reached.
 let failing = new Set();
+let slow = null; // (/_test/set slow)
 const fails = (o, request) => { const op = new URL(request.url).pathname.slice(1); return failing.has(o + op) ? json({ error: 'server' }, 500) : null; };
 const slowBucket = b => new Proxy(b, { get(o, k) { const v = o[k]; if (k === 'list') return async (...a) => { if (r2Wait) await new Promise(r => setTimeout(r, r2Wait)); return v.apply(o, a); }; return typeof v === 'function' ? v.bind(o) : v; } });
 // The objects, each with more addresses of its own: /_alarm runs its alarm, /_due runs it if it goes off soon,
@@ -85,6 +87,7 @@ export class Team extends RealTeam {
     const p = new URL(request.url).pathname;
     if (!p.startsWith('/_')) this.calls = (this.calls || 0) + 1; // how often the Worker called this object (it must not, for a socket without a ticket)
     const failed = fails('team:', request); if (failed) return failed;
+    if (slow && p === '/' + slow.op) await new Promise(r => setTimeout(r, slow.ms));
     if (p === '/_alarm') { await this.alarm(); return json({ ok: true, next: await this.state.storage.getAlarm() }); }
     if (p === '/_due') {
       // As the runtime does it: the alarm runs, and is then gone unless the run set another.
@@ -102,9 +105,10 @@ export class Team extends RealTeam {
       if (b.frames) this.billFrames(); // (`frames`: the sockets told, as a real billing change does)
       return json({ ok: true, sub: s });
     }
-    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as Part B's route will (one with `ssoOnly`); → what policyFor gives inside the Worker, and the stored value
+    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as the route will (one with `ssoOnly`); `stand`: a domain proven and a company sign-in live beside it, which company sign-in only needs to hold (one nobody there uses covers nobody); → what policyFor gives inside the Worker, and the stored value
       const b = await request.json().catch(() => ({}));
       if (b.put !== undefined) this.put('policy', b.put);
+      if (b.stand) { this.put('domains', { [b.stand]: { tok: 'test', at: 0, how: 'dns', proven: 1, next: Date.now() + testing.skew + 3650 * 86400e3 } }); this.put('sso', { provider: 'okta', issuer: 'https://idp.' + b.stand, clientId: 'test', cfg: 'f'.repeat(32), at: 0 }); }
       return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
     }
     if (p === '/_domains') { // B6 B1: what company sign-in will ask inside the Worker (domains.mjs), which no route names
@@ -122,7 +126,7 @@ export class Team extends RealTeam {
       if (b.answer) {
         const a = b.answer, { test, rec } = await this.ssoPick(a.state); let out = null, why = '';
         try { if (!rec) why = 'off'; else out = await finishFlow(this.env, { ...a, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), once: () => true, cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d) }); } catch (e) { if (!e.why) throw e; why = e.why; }
-        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
+        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days, aat: out.aat } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
         return json({ test, why, email: out ? out.email : null });
       }
       const rid = await this.rid(true); if (b.rid) return json({ rid });
@@ -172,7 +176,8 @@ async function test(url, request, env) {
   const p = url.pathname, q = url.searchParams;
   if (p === '/_test/set') {
     const b = await request.json();
-    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); }
+    if (b.reset) { testing.skew = 0; testing.vars = {}; testing.limits = {}; r2Wait = 0; failing = new Set(); slow = null; }
+    if (b.slow !== undefined) slow = b.slow;
     if (Array.isArray(b.fail)) failing = new Set(b.fail);
     if (typeof b.r2Wait === 'number') r2Wait = b.r2Wait;
     if (typeof b.skew === 'number') testing.skew = b.skew;

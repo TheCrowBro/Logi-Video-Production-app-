@@ -34,7 +34,7 @@ import { clinkOps, clinkForget, clinkDepart } from './clinks.mjs'; // client sha
 import { LOCK_READS, LOCK_FEEDS_READS, lockOf, lockRule, lockAt, lockFeedsStop } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 import { ADMINS_READS } from '../../js/org/proto.js'; // up to three admins (B6, A2)
 import { lockwordOps, lockwordForget } from './lockword.mjs'; // a freelancer's or guest's word on their lock (B5d)
-import { policyOps, aatOf } from './policy.mjs'; // the team's server-held policy: the session length (B6, A3)
+import { policyOps, aatOf, madeBy, covered, mailDomain } from './policy.mjs'; // the team's server-held policy: the session length (B6, A3), and company sign-in only
 import { domainOps, DOMAIN_MAILS, domainNoticeMail } from './domains.mjs'; // the company domains the team proved (B6, B1)
 import { ssoSetupOps } from './ssosetup.mjs'; // company sign-in's setup (B6)
 import { ssoOps } from './sso.mjs'; // company sign-in itself (B6)
@@ -194,7 +194,7 @@ export class Team {
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
     if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
-    if (!x.ticketed) this.sessionGate(x); // a sign-in older than the team's session length, at once (B6, A3: policy.mjs)
+    if (!x.ticketed) { this.sessionGate(x); this.ssoGate(x, st, mid); } // a sign-in older than the team's session length, at once (B6, A3: policy.mjs), or not made with the company where it must be
     if (!x.ticketed) this.lockGate(x.reads); // a Vdex from before the team's device lock rule is kept out of its data (B5d, §15.21)
     if (!x.ticketed) { this.readsAre(x.did, x.reads); this.adminsGate(x.reads); } // what its Vdex reads, kept; and a Vdex from before admins kept out once the team has had one (B6)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
@@ -254,16 +254,16 @@ export class Team {
   billingFor(me) { return hooks.deviceBilling(this.face(), { admin: !!me.admin, store: me.kind === 'play' || me.kind === 'ios' }); }
   // A `bill` frame to every socket, each with its own device's view of billing (made once for each kind of view).
   billFrames() {
-    const made = new Map(), late = [], over = [], days = this.sessionDays();
+    const made = new Map(), late = [], over = [], cut = this.cutter();
     this.each((ws, a) => {
-      if (this.pastEnd(a)) { late.push(ws); return; } // (as broadcast(): a guest past their end, B2, and a sign-in past the session length, B6 A3, are sent nothing and closed)
-      if (this.pastSession(a, days)) { over.push(ws); return; }
+      if (this.pastEnd(a)) { late.push(ws); return; } // (as broadcast(): a guest past their end, B2, and a sign-in past the session length, B6 A3, or not the company's where it must be, are sent nothing and closed)
+      const why = cut(a); if (why) { over.push([ws, why]); return; }
       const me = { admin: !!a.admin, kind: a.kind || this.kindOf(a) }, key = (me.admin ? 'a:' : 'm:') + me.kind;
       if (!made.has(key)) made.set(key, { t: FRAMES.bill, billing: this.billingFor(me) });
       this.frame(ws, made.get(key));
     });
     for (const ws of late) this.closeLate(ws);
-    for (const ws of over) this.closeSession(ws);
+    for (const [ws, why] of over) this.closeSession(ws, why);
   }
   // Members and open invitations, counted apart (PPL-11). The admin needs no seat.
   counts(st = this.pending || this.log()) {
@@ -296,7 +296,7 @@ export class Team {
   // A guest whose end has passed is sent no frame, whatever it is, before any device has written `lapse` (B2): their
   // socket is closed instead (`removed`: only a reason to pull, which the server then refuses). Looked at as a frame
   // goes, so a guest's socket costs nothing at their end.
-  broadcast(frame, pred = () => true) { const late = [], over = [], days = this.sessionDays(); this.each((ws, a) => { if (this.pastEnd(a)) late.push(ws); else if (this.pastSession(a, days)) over.push(ws); else if (pred(a)) this.frame(ws, frame); }); for (const ws of late) this.closeLate(ws); for (const ws of over) this.closeSession(ws); }   // (over: a socket past its sign-in's session length, B6 A3)
+  broadcast(frame, pred = () => true) { const late = [], over = [], cut = this.cutter(); this.each((ws, a) => { if (this.pastEnd(a)) { late.push(ws); return; } const why = cut(a); if (why) over.push([ws, why]); else if (pred(a)) this.frame(ws, frame); }); for (const ws of late) this.closeLate(ws); for (const [ws, why] of over) this.closeSession(ws, why); }   // (over: a socket past its sign-in's session length, B6 A3, or not the company's where it must be)
   pastEnd(a) { const st = this.log(), m = st && Object.prototype.hasOwnProperty.call(st.members, a.mid) ? st.members[a.mid] : null; return !!m && !!m.until && m.until <= now(); }
   closeLate(ws) { this.frame(ws, { t: FRAMES.bye, code: 'removed' }); try { ws.close(1000, 'removed'); } catch { /* gone */ } }
   bye(pred, code) { this.each((ws, a) => { if (pred(a)) { this.frame(ws, { t: FRAMES.bye, code }); try { ws.close(1000, code); } catch { /* gone */ } } }); }
@@ -311,14 +311,14 @@ export class Team {
       const me = this.device({ did: x.did, kind: x.kind, geo: x.geo, ticketed: true }), t = now();
       this.lockGate(x.rd); // (a ticket given to a Vdex from before the device lock rule: B5d)
       this.readsAre(me.did, x.rd); this.adminsGate(x.rd); // (…and from before admins: B6)
-      if (this.pastSession({ aat: x.aat })) refuse('unauthorised', { why: 'session' }); // (a ticket whose sign-in's session has run out since: B6, A3)
+      const why = this.cutter()({ ...x, mid: me.mid }); if (why) refuse('unauthorised', { why }); // (a ticket whose sign-in's session has run out since, or that is no longer enough: B6, A3)
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
       this.bye(a => a.did === me.did, 'replaced'); // only this device's older socket: nobody else's is ever closed to make room
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1], [me.did, me.mid]);
-      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind, ...(isInt(x.rd) ? { rd: x.rd } : {}), ...(isInt(x.aat) ? { aat: x.aat } : {}) });
+      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind, ...(isInt(x.rd) ? { rd: x.rd } : {}), ...(isInt(x.aat) ? { aat: x.aat } : {}), ...madeBy(x) });
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // pings never wake the object
       this.frame(pair[1], { t: FRAMES.hello, head: this.head(me.st), c: this.counter(), cursor: String(this.counter()), billing: this.billingFor(me) });
       return new Response(null, { status: 101, webSocket: pair[0] });
@@ -341,7 +341,7 @@ export class Team {
     if (!isObj(f) || f.t !== FRAMES.mark || typeof f.room !== 'string' || !scopeOfRoom(f.room) || !isInt(f.seq) || f.seq < 0 || !a) { try { ws.close(1008, 'bad-frame'); } catch { /* gone */ } return; }
     const st = this.log(); if (!st || st.ended || memberOf(st, a.did) !== a.mid) return;
     if (this.pastEnd(a)) { this.closeLate(ws); return; } // a guest whose end has passed (B2)
-    if (this.pastSession(a)) { this.closeSession(ws); return; } // a sign-in past the team's session length (B6, A3)
+    const why = this.cutter()(a); if (why) { this.closeSession(ws, why); return; } // a sign-in past the team's session length (B6, A3), or not the company's where it must be
     if (!this.indexed) this.indexes();
     try { this.count({ mid: a.mid, admin: false }); } catch (e) { if (!(e instanceof Refusal)) throw e; try { ws.close(1008, 'busy-day'); } catch { /* gone */ } return; }
     this.marks(a, { [f.room]: f.seq });
@@ -357,7 +357,7 @@ export class Team {
   webSocketError() {}
   async op_ticket(b, x) {
     const me = this.count(this.device(x)), exp = now() + LIMITS.ticketSeconds * 1e3;
-    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp, ...(isInt(x.reads) ? { rd: x.reads } : {}), ...(aatOf(x) !== null ? { aat: aatOf(x) } : {}) }) };   // (rd: what its Vdex reads, held to the device lock rule: B5d; aat: when its sign-in was last real, for the session length: B6, A3)
+    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp, ...(isInt(x.reads) ? { rd: x.reads } : {}), ...(aatOf(x) !== null ? { aat: aatOf(x) } : {}), ...madeBy(x) }) };   // (rd: what its Vdex reads, held to the device lock rule: B5d; aat: when its sign-in was last real, for the session length: B6, A3; and how it was made)
   }
 
   /* -------------------------------------------------- starting -------------------------------------------------- */
@@ -415,7 +415,11 @@ export class Team {
   async op_adminMail(b, x) {
     const st = this.log(); if (!st || st.ended || st.members[st.admin].ah !== x.ah) return { ok: false };
     const email = EMAIL(b.email); if (!email || (await ahOf(this.env, email)) !== x.ah) return { ok: false };
-    this.put('admin', await sealText(this.env, email)); return { ok: true };
+    this.put('admin', await sealText(this.env, email));
+    // Company sign-in only spares the primary admin (B6: policy.mjs); that they used an emailed code meanwhile is noted for
+    // the other admins. (b.via: how they signed in, auth.mjs issue().)
+    if (b.via !== undefined && b.via !== 'sso' && this.ssoNow()) this.actNote({ k: 'sso', w: 'primary-code' });
+    return { ok: true };
   }
   async adminAddress() { const sealed = this.kv('admin'); return sealed ? openText(this.env, sealed) : null; }
 
@@ -523,6 +527,7 @@ export class Team {
       const m = fresh && typeof d.mid === 'string' && Object.prototype.hasOwnProperty.call(st0.members, d.mid) ? st0.members[d.mid] : null;
       const ah = !fresh ? null : d.via === 'recovery' ? st0.members[st0.admin].ah : m && m.state === 'invited' && m.link && !m.link.used ? m.ah : null;
       if (!ah || typeof x.ah !== 'string' || x.ah !== ah) this.device(x);
+      { const mid = d.via === 'recovery' ? st0.admin : d.mid; this.sessionGate(x); this.ssoGate(x, st0, mid); } // (as device() asks of everybody else: B6)
       x.stranger = true;
     } else this.count(me, shaped && entries.every(e => DAY_FREE_OPS.includes(e.op)));
     if (!shaped) refuse('bad-request');
@@ -766,7 +771,7 @@ export class Team {
     });
     for (const r of rows) {
       const to = await openText(this.env, r.to_sealed), data = JSON.parse(r.data || '{}'); let mail = null;
-      if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
+      if (r.kind === 'invite') { const admin = await this.adminAddress(); mail = inviteMail({ admin: admin || 'Someone', exp: data.exp, company: !!to && covered(this.log(), data.mid, mailDomain(to), this.ssoNow()), stop: SITE + '/org/no-invites?k=' + (await signTicket(this.env, 'no-invites', { ah: data.ah })) }); }
       else if (r.kind === 'device') mail = deviceMail(data);
       else if (CHECK_MAILS.includes(r.kind)) mail = checkMail(r.kind, data);
       else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
@@ -801,7 +806,7 @@ export class Team {
       if (!m || m.ah !== x.ah || (m.state !== 'invited' && m.state !== 'member')) refuse('not-invited');
       if (!isObj(req) || req.t !== this.tid || req.mid !== mid || req.did !== x.did || !(await checkJoin(req))) refuse('bad-request');
       if (!ORG_TERMS_ACCEPTED.includes(req.terms)) refuse('terms');
-      this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log)
+      this.adminsGate(x.reads); this.sessionGate(x); this.ssoGate(x, st, mid); // (B6: a Vdex from before admins could not read this team's log; and the sign-in as every other road asks)
       if (memberOf(st, x.did) === mid) return { state: 'admitted', fresh: false };
       if (x.via === 'sso' && mid === st.admin) refuse('sso-link', { why: 'primary' }); // (B6: the primary admin adds a device with an emailed code: whoever runs the company's sign-in is not them)
       if (Object.prototype.hasOwnProperty.call(st.seen, x.did) || (this.kv('blocked') || []).includes(x.did)) refuse('not-invited'); // a device id is never let in twice
@@ -837,19 +842,20 @@ export class Team {
     this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log, whether it waits or is in)
     const mid = memberOf(st, x.did);
     // Admitted: the log and its wraps only past the checks a team route makes (device(): its own address, a guest's end,
-    // the team's session length, the device lock rule; what it reads, above), so a sign-in the team has cut off fetches
+    // the team's session length, company sign-in only, the device lock rule; what it reads, above), so a sign-in the team has cut off fetches
     // nothing here either. (Its level is noted at its first request to the team, as before: devs.rd.)
     if (mid) {
       const m = st.members[mid];
       if (m.ah !== x.ah) refuse('unauthorised');
       if (m.until && m.until <= now()) refuse('expired', { why: 'guest' });
-      this.sessionGate(x); this.lockGate(x.reads);
+      this.sessionGate(x); this.ssoGate(x, st, mid); this.lockGate(x.reads);
       const page = this.entries(Math.max(0, Number(b.from) || 0));
       return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps };
     }
     if (!this.indexed) this.indexes();
     const row = this.one('SELECT mid, via FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
     if (!row) refuse('not-invited');
+    this.sessionGate(x); this.ssoGate(x, st, row.mid); // (one that waits is told to sign in as the team wants it, not left waiting: B6)
     return { state: st.admit === 'strict' || row.via === 'sso' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
   }
   wrapsFor(did, after) {
@@ -900,7 +906,7 @@ export class Team {
   op_pack(b, x, p) {
     const st = this.alive(), m = st.ended ? null : st.members[p.mid];
     if (!m || m.ah !== x.ah) refuse('forbidden');
-    this.adminsGate(x.reads); // (B6: a Vdex from before admins could not read this team's log)
+    this.adminsGate(x.reads); this.sessionGate(x); this.ssoGate(x, st, p.mid); // (B6: a Vdex from before admins could not read this team's log; and the sign-in as above)
     if (m.state !== 'invited' || !m.link || m.link.used) refuse('not-found');
     if (now() > m.exp) refuse('expired');
     const pack = this.kv('pack:' + p.mid); if (!pack) refuse('not-found');

@@ -46,6 +46,18 @@
 // org.K                                { keys, log, envelope, proto }: js/org/*.js as loaded here
 // org.stop()
 //
+// ssoTeam(org, { days, claim, only })  a team whose people sign in with their company, on any org startOrg() made: on
+//                                      Enterprise (org.hooks: any other stand-in set there goes), each device let in by an
+//                                      admin, its domain proven, a stand-in provider (org-mock-idp.cjs) saved, tested and
+//                                      turned on, all through the real routes; → { …, S: org-sso-flow.cjs's helpers }
+//   days: the team's session length (1, 7 or 30)    claim: the length the company sends (vdex_session_days)
+//   only: company sign-in only is on (T.only(on) turns it on and off)     domain, provider, admin: as it says below
+//   T.ada (the primary admin, a Person: signed in by an emailed code), T.tid, T.domain, T.idp
+//   T.as(email, more)                  who is signed in at the company now, having signed in there this moment
+//   T.signIn(p, o)                     p signs in with the company, its first link's code included → the last answer of finish
+//   T.device(email, { kind })          a person's device as T.signIn left it; T.member(email, pages)  somebody in the team, who
+//                                      signed in with an emailed code (T.signIn(p) then gives them a company's)
+//
 // A Person (one device of one address) keeps what a device keeps: its keys, token, the log it has verified (`state`,
 // `entries`), its key ring, its cursor.
 //   p.signIn(purpose = 'join', { code, terms }) → the verify answer; sets p.token, p.ah
@@ -86,8 +98,11 @@ async function startOrg(options = {}) {
   const K = { keys: await import(path.join(ROOT, 'js/org/keys.js')), log: await import(path.join(ROOT, 'js/org/log.js')), envelope: await import(path.join(ROOT, 'js/org/envelope.js')), proto: await import(path.join(ROOT, 'js/org/proto.js')) };
   const mail = [], logs = [];
   const outbound = async request => {
-    const u = new URL(request.url);
+    const u = new URL(request.url), name = u.hostname === 'cloudflare-dns.com' ? u.searchParams.get('name') : null, said = name && org.dns.get(name); // (org.dns, org.idps: ssoTeam's, and org-sso-flow.cjs's)
+    if (said) return new Response(JSON.stringify({ Status: 0, Answer: [{ name, type: 16, TTL: 300, data: JSON.stringify(said) }] }), { headers: { 'Content-Type': 'application/dns-json' } });
     if (options.outbound) { const r = await options.outbound(request.clone()); if (r) return r; }
+    for (const idp of org.idps) { const r = await idp.handle(request.clone()); if (r) return r; }
+    if (name && org.idps.length) return new Response(JSON.stringify({ Status: 3 }), { headers: { 'Content-Type': 'application/dns-json' } });
     if (u.hostname === 'api.resend.com') {
       const b = await request.json().catch(() => ({}));
       if (org.mailStatus !== 200) return new Response('{}', { status: org.mailStatus });
@@ -108,7 +123,7 @@ async function startOrg(options = {}) {
   const url = String(await mf.ready).replace(/\/$/, '');
   let skew = 0, ips = 0;
   const org = {
-    url, mail, logs, K, mailStatus: 200, mf,
+    url, mail, logs, K, mailStatus: 200, mf, dns: new Map(), idps: [],
     now: () => Date.now() + skew,
     // `alone`: for a body the server refuses from its length, before reading it. It may answer and close while the
     // body is still on its way, which a shared connection reports as a failed fetch. So the request goes on a
@@ -354,4 +369,34 @@ class Person {
   async live() { const s = this.org.socket(this.tid, await this.ticket(), { ip: this.ip }); await s.opened; return s; }
 }
 
-module.exports = { startOrg, Person, SITE, sleep };
+/* ---------------------------------------- a team that signs in with its company ---------------------------------------- */
+async function ssoTeam(org, { days, claim, only = false, domain = 'acme.example', provider = 'okta', admin = 'ada@' + domain } = {}) {
+  const { ssoOn } = require('./org-sso-flow.cjs'), S = await ssoOn(org), { proto, keys } = org.K, J = v => String(JSON.stringify(v)).slice(0, 600);
+  const ada = await S.team(admin, { domain }), at = '/t/' + ada.tid, idp = S.idp(provider, { domain }), took = (r, what) => { if (r.status !== 200) throw new Error(what + ' ' + J([r.status, r.body])); return r.body; };
+  const T = { S, ada, tid: ada.tid, domain, idp };
+  if (provider === 'google') await org.set({ vars: { ORG_GOOGLE_CLIENT_ID: idp.clientId, ORG_GOOGLE_CLIENT_SECRET: idp.secret } });
+  T.as = (email, more = {}) => Object.assign(idp.person, { email, sub: 'sub-' + email, authTime: org.now(), claims: claim === undefined ? {} : { vdex_session_days: claim }, ...more });
+  T.act = async (what, more = {}) => { const t = org.now(), sso = { do: what, ...more }, said = { ...sso, ...(more.secret === undefined ? {} : { secret: keys.b64u.enc(await keys.sha256(keys.utf8(more.secret))) }) }; return ada.api('POST', at + '/sso', { ...sso, at: t, sig: await ada.dev.sign('policy', { t: ada.tid, sso: said, at: t }) }); };
+  T.test = async () => {
+    const t = org.now(), s = took(await ada.api('POST', at + '/sso', { do: 'test', device: { did: ada.did, sign: ada.dev.pub.sign, dh: ada.dev.pub.dh, kind: ada.kind }, back: 'web', at: t, proof: await ada.dev.sign('sso', { email: '', did: ada.did, at: t, back: 'web', kind: ada.kind, again: '' }) }), 'no test');
+    const b = await S.back(ada, s.url); if (!b.test) throw new Error('the test failed ' + J(b.to)); return b;
+  };
+  // What an admin does, in their order. (A provider's redirect address goes into its app before the client id is typed.)
+  took(await T.act('draft', { provider }), 'no draft');
+  const { provider: _, clientId, ...typed } = idp.setup; void _;
+  took(await T.act('save', { ...typed, ...(provider === 'google' ? {} : { clientId, secret: idp.secret }) }), 'not saved');
+  T.as(admin); await T.test();
+  const live = took(await T.act('on', { v: took(await ada.api('GET', at + '/sso'), 'not read').next.v }), 'not on').live; idp.cfg = live.redirect.split('/').pop();
+  // The policy, as an admin's device signs it.
+  T.policy = async policy => { const t = Math.max(org.now(), ((T.said || {}).at || 0) + 1), v = { policy, at: t, sig: await ada.dev.sign('policy', { t: ada.tid, policy, at: t }) }; T.said = { ...policy, at: t, by: ada.did, sig: v.sig }; return v; };
+  const session = days || proto.SESSION.dflt; if (days) took(await ada.api('POST', at + '/policy', await T.policy({ session })), 'no length');
+  // The switch, through the route. Turning it on needs a test in the last hour: another is made where the clock has moved on.
+  T.only = async (on = true) => { const send = async () => ada.api('POST', at + '/policy', await T.policy({ session, ssoOnly: on })); let r = await send(); if (on && r.body.why === 'signin') { T.as(admin); await T.test(); r = await send(); } return r; };
+  if (only) took(await T.only(), 'not only');
+  T.signIn = async (p, o = {}) => { if (idp.person.email !== p.email) T.as(p.email); return S.link(p, o); };
+  T.device = async (email, o) => { const p = await S.person(email, o); T.last = await T.signIn(p); return p; };
+  T.member = async (email, pages) => { if ((await ada.api('GET', at + '/policy')).status === 401) await ada.signIn('join'); return S.member(ada, email, pages); }; // (the clock may have moved past the admin's session)
+  return T;
+}
+
+module.exports = { startOrg, ssoTeam, Person, SITE, sleep };

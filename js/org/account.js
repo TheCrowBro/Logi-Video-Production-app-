@@ -29,12 +29,15 @@ export async function draw(el) {
 const drawAll = () => { for (const el of document.querySelectorAll('.org-account')) draw(el).catch(() => {}); };
 addEventListener('org-change', () => unpressed(drawAll));   // (not under a press)
 
+const cancelJoin = () => act('Cancel my request', async () => { await (await import('./space.js')).join.cancel(); toast('Your request was cancelled.'); changed(); });
 function personal(waits) {
   const kids = [h('p', null, 'This Vdex is personal.')];
   if (waits === 'start') kids.push(h('p', { role: 'status' }, 'A team you started is saved on this device and is not on Vdex’s server yet. Vdex finishes starting it when it can reach the server.'),
     h('div', { class: 'actions' }, act('Finish starting it', () => openFlow('start'), 'btn primary'), act('Join a team', () => openFlow('join')), act('Discard this team', askDiscard)));
   else if (waits === 'join') kids.push(h('p', { role: 'status' }, 'This device is waiting to be let in to a team. Vdex tells you when it is in.'),
-    h('div', { class: 'actions' }, act('Cancel my request', async () => { await (await import('./space.js')).join.cancel(); toast('Your request was cancelled.'); changed(); })));
+    h('div', { class: 'actions' }, cancelJoin()));
+  else if (waits === 'out') kids.push(h('p', { role: 'status' }, 'This device is waiting to be let in to a team, but its sign-in has ended. Sign in again, so that you can be let in.'),
+    h('div', { class: 'actions' }, act('Sign in again', () => openFlow('join'), 'btn primary'), cancelJoin()));
   else kids.push(h('div', { class: 'actions' }, mayStart() ? act('Start a team', () => openFlow('start')) : null, act('Join a team', () => openFlow('join'))));
   kids.push(forget());
   return kids;

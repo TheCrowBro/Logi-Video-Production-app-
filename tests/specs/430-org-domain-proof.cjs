@@ -327,7 +327,7 @@ function resolver() {
     await until(async () => (await look(d1)).state === 'mail'); r = await look(d1);
     ok('a code emailed to the mailbox chosen proves it, for a year; a wrong one is said', /not the code/.test(wrong.said) && r.state === 'mail' && /Proven by an emailed code until/.test(r.text), [wrong, r]);
     // Another team's DNS proof, while the card is open.
-    const hal = await newTeam('hal@admin-h.example'); const stop = await d1.page.evaluate(() => { window.offWatch = DM.watch(O.team); return true; });
+    const hal = await newTeam('hal@admin-h.example'); const stop = await d1.page.evaluate(() => { window.toldWhat = []; import('./js/org/live.js').then(l => l.on('domainNotice', f => { window.toldWhat.push(f.what); DM.notice(f, O.team); })); return true; });
     const halRec = (await add(hal, 'fay.example')).record.text; D.set('fay.example', q(halRec)); await check(hal, 'fay.example');
     let seen = await until(async () => (await look(d1)).state === 'taking', 6000); if (!seen) { await open(d1); seen = await until(async () => (await look(d1)).state === 'taking'); }
     r = await look(d1);

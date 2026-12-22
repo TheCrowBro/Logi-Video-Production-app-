@@ -11,6 +11,7 @@ const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 
 async function joinAs(org, a, d, email, more) {
+  if (more && more.role) await until(async () => { await pull(a); return a.page.evaluate(() => O.team.rolesReady); }, 30000);   // (a role is given only once every device has said it reads them)
   const inv = await a.page.evaluate(([e, m]) => O.team.admin.invite({ email: e, name: 'TEAM-SECRET ' + e.split('@')[0], pages: [], ...m }), [email, more]);
   const s = await B.signIn(org, d, email, 'join'), i = s.invitations.find(x => x.mid === inv.mid) || {};
   await d.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.space.show(true); await O.settle(); }, [i.tid, i.mid]);

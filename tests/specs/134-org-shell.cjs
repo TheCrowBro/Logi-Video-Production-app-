@@ -72,7 +72,7 @@ async function signIn(org, d, email, { tick = true } = {}) {
   const page = d.page, after = Date.now();
   await page.fill('#org-email', email);
   if (tick) await page.check('#org-agree');
-  await tap(page, 'Email me a code');
+  await tap(page, /^(Email me a code|Continue)$/);
   await sheetIs(page, 'Check your email');
   const code = await org.codeFor(email, { after });
   await page.fill('#org-code', code || '');
@@ -372,7 +372,7 @@ async function joinGroup(browser, org) {
   ok('step 1, on a brand-new device: the link opens the Join screen, before any walkthrough, and the link has left the address bar', s.sheet === 'Join a team' && !s.tour && !/#/.test(r.href) && !r.link, [s, r]);
   ok('…which asks for the address the admin invited', /Type the email address your admin invited\. Vdex emails you a 6-digit code to check it is yours\./.test(s.text), s.text);
   let after = Date.now();
-  await dan.page.fill('#org-email', 'dan@example.com'); await dan.page.check('#org-agree'); await tap(dan.page, 'Email me a code');
+  await dan.page.fill('#org-email', 'dan@example.com'); await dan.page.check('#org-agree'); await tap(dan.page, 'Continue');
   await sheetIs(dan.page, 'Check your email');
   s = await look(dan.page);
   ok('step 3: the code screen also says what it means when no email comes', /If no email comes, there may be no invitation for this address: ask your admin to check the address they typed\./.test(s.text), s.text);
@@ -467,7 +467,7 @@ async function joinGroup(browser, org) {
   ok('a right code for an address with nothing waiting: "No invitation was found for this address…", with a way to try another address', /No invitation was found for this address\. Ask your admin to check the address they typed\./.test(s.text) && s.buttons.join() === 'Use another address,Close', s);
   await junk.ctx.unroute('**/org/auth/verify', none);
   await tap(junk.page, 'Use another address'); await sheetIs(junk.page, 'Join a team');
-  await junk.page.fill('#org-email', 'gus@example.com'); await junk.page.check('#org-agree'); await tap(junk.page, 'Email me a code');
+  await junk.page.fill('#org-email', 'gus@example.com'); await junk.page.check('#org-agree'); await tap(junk.page, 'Continue');
   await sheetIs(junk.page, 'Check your email');
   for (let i = 0; i < 4 && (await look(junk.page)).buttons.includes('Send a new code'); i++) { await tap(junk.page, 'Send a new code'); await sleep(500); }
   s = await look(junk.page);
@@ -1787,7 +1787,7 @@ async function lineGroup(browser, org, { rest = true } = {}) {
   r = await m.page.evaluate(() => document.getElementById('org-email').value);
   ok('Sign in again asks for the address, filled in with the member’s own', r === 'mo@example.com', r);
   let after = Date.now();
-  await m.page.fill('#org-email', 'lia@example.com'); await tap(m.page, 'Email me a code'); await sheetIs(m.page, 'Check your email');
+  await m.page.fill('#org-email', 'lia@example.com'); await tap(m.page, 'Continue'); await sheetIs(m.page, 'Check your email');
   await m.page.fill('#org-code', await org.codeFor('lia@example.com', { after }) || ''); await tap(m.page, 'Continue');
   await sheetIs(m.page, 'Sign in again', 8000).catch(() => {}); await tryFor(async () => (await look(m.page)).said, 5000);
   s = await look(m.page);
@@ -1795,7 +1795,7 @@ async function lineGroup(browser, org, { rest = true } = {}) {
   ok('…another address is refused with why, and its sign-in is not kept; what waits still waits', s.said === 'lia@example.com is not the address this device is in Line Team with. Sign in with mo@example.com.' && r.session === null && r.n >= 1, [s.said, r]);
   if (s.sheet !== 'Sign in again') { await d.ctx.close(); await m.ctx.close(); return; }
   after = Date.now();
-  await m.page.fill('#org-email', 'mo@example.com'); await tap(m.page, 'Email me a code'); await sheetIs(m.page, 'Check your email');
+  await m.page.fill('#org-email', 'mo@example.com'); await tap(m.page, 'Continue'); await sheetIs(m.page, 'Check your email');
   await m.page.fill('#org-code', await org.codeFor('mo@example.com', { after }) || ''); await tap(m.page, 'Continue');
   await noSheet(m.page).catch(() => {});
   r = await tryFor(() => m.page.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);
@@ -1851,7 +1851,7 @@ async function goneAwayCase(browser, org, line, { reinvite = false } = {}) {
   if (s.sheet === 'Sign in again') await tap(m.page, 'Sign in again'); else await m.page.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
   await sheetIs(m.page, 'Sign in again', 8000).catch(() => {});
   const after = Date.now();
-  await tap(m.page, 'Email me a code').catch(() => {}); await sheetIs(m.page, 'Check your email', 10000).catch(() => {});
+  await tap(m.page, 'Continue').catch(() => {}); await sheetIs(m.page, 'Check your email', 10000).catch(() => {});
   s = await look(m.page);
   ok('…waiting for a code, the person is told why one may not come, and can remove the copy from there (review of X3b)', s.sheet === 'Check your email' && new RegExp(`If no email comes, you may no longer be in ${T}, or it may have been deleted\\.`).test(s.text) && s.buttons.includes(`Remove ${T} from this device`), s);
   if (reinvite) {
@@ -1891,7 +1891,7 @@ async function twoTabSignIn(browser, org, line) {
   if ((await look(B)).sheet === 'Sign in again') await tap(B, 'Sign in again'); else await B.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
   await sheetIs(B, 'Sign in again', 8000).catch(() => {});
   const after = Date.now();
-  await tap(B, 'Email me a code'); await sheetIs(B, 'Check your email');
+  await tap(B, 'Continue'); await sheetIs(B, 'Check your email');
   await B.fill('#org-code', await org.codeFor('tmo@example.com', { after }) || ''); await tap(B, 'Continue');
   await noSheet(B).catch(() => {});
   const toast = await tryFor(async () => (await look(B)).toast, 8000) || '';
@@ -1958,7 +1958,7 @@ async function earlyTabCase(browser, org, line) {
   await A.evaluate(() => { const b = document.querySelector('#orgLine button'); if (b) b.click(); });
   await sheetIs(A, 'Sign in again', 8000).catch(() => {});
   at = Date.now();
-  await tap(A, 'Email me a code'); await sheetIs(A, 'Check your email');
+  await tap(A, 'Continue'); await sheetIs(A, 'Check your email');
   await A.fill('#org-code', await org.codeFor('emo@example.com', { after: at }) || ''); await tap(A, 'Continue');
   await noSheet(A).catch(() => {});
   const sent = await tryFor(() => A.evaluate(() => window.vdexTeam.team.pending().n === 0), 20000);

@@ -71,7 +71,7 @@ const DAY = 86400e3, HOUR = 3600e3;
     await b.page.locator('.sheet').last().locator('button', { hasText: 'Sign in again' }).first().click();
     await b.page.waitForSelector('#org-email');
     await b.page.fill('#org-email', 'bea.sessionui@example.com');
-    await b.page.locator('.sheet').last().locator('button', { hasText: 'Email me a code' }).click();
+    await b.page.locator('.sheet').last().locator('button', { hasText: 'Continue' }).click();
     await b.page.waitForSelector('#org-code');
     await b.page.fill('#org-code', await org.codeFor('bea.sessionui@example.com', { after }));
     await b.page.locator('.sheet').last().locator('button', { hasText: 'Continue' }).click();

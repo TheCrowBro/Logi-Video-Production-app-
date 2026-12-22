@@ -85,7 +85,7 @@ function standIn(key) {
       if (res.status === 200) await by.take([e]); return res;
     };
     const demote = async (by, mid) => { await fresh(by); await by.sync(); return by.post('admins', { mid, admin: false, pages: ['bookings'] }); };
-    const policyFor = (tid, put) => org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: put === undefined ? {} : { put } }).then(r => r.body);
+    const policyFor = (tid, put) => org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: put === undefined ? {} : { put, stand: 'nobody.example' } }).then(r => r.body);
     const getPolicy = async p => { await fresh(p); return (await p.api('GET', '/t/' + p.tid + '/policy')).body; };
 
     /* ---------------------------------- a team on Enterprise, with a second admin ---------------------------------- */
@@ -100,7 +100,8 @@ function standIn(key) {
     b = await bill(ada);
     ok('a second admin takes a seat: the members counted are the same (only the primary admin takes none)', b.members === seats0 && b.members === 3, J([seats0, b.members]));
 
-    // "Company sign-in only", as Part B's route will keep it: signed by Ada's device, stored with its signature.
+    // "Company sign-in only", signed by Ada's device and stored with its signature, beside a live company sign-in and a
+    // proven domain that nobody here has an address at: it holds, and covers nobody (435 has whom it covers).
     const at = org.now(), value = { session: 30, ssoOnly: true }, sig = await ada.dev.sign('policy', { t: ada.tid, policy: value, at });
     const stored = { ...value, at, by: ada.did, sig };
     let pf = await policyFor(ada.tid, stored);
@@ -195,7 +196,11 @@ async function screens() {
   // (the card drawn for a copy of the team: it reads the billing the device was sent by the hooks, not an admin's look,
   // which the route answers from the real billing)
   const card = d => d.page.evaluate(async () => { const Bi = await import('./js/org/billing.js'); const el = Bi.subscriptionCard({ ...O.team }, () => {}); return [...el.querySelectorAll('.org-ent')].map(p => p.dataset.ent + ': ' + p.textContent).join(' | '); });
-  const ssoLine = d => d.page.evaluate(async () => { const S = await import('./js/org/session-ui.js'); const el = document.createElement('div'); document.body.append(el); const off = S.card(el, O.team); await O.wait(() => /Set by|could not check|default/.test(el.textContent)); const x = el.querySelector('[data-sso-only]'); const out = { said: (el.querySelector('[data-session-said]') || {}).textContent || '', sso: x ? x.dataset.ssoOnly + ': ' + x.textContent : '' }; off(); el.remove(); return out; });
+  // The two cards of the one signed value: how often everyone signs in (js/org/session-ui.js), and "company sign-in only" (js/org/sso.js).
+  const ssoLine = d => d.page.evaluate(async () => {
+    const S = await import('./js/org/session-ui.js'), C = await import('./js/org/sso.js'), a = document.createElement('div'), b = document.createElement('div'); document.body.append(a, b);
+    const offs = [S.card(a, O.team), C.card(b, O.team)]; await O.wait(() => /Set by|could not check|default/.test(a.textContent) && b.querySelector('[data-sso-only]')); const x = b.querySelector('[data-sso-only]');
+    const out = { said: (a.querySelector('[data-session-said]') || {}).textContent || '', sso: x ? x.dataset.ssoOnly + ': ' + x.textContent : '' }; for (const f of offs) f(); a.remove(); b.remove(); return out; });
   let org = null, browser = null;
   try {
     org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: { ...B.LIMITS, policyCacheMs: 0 } });
@@ -226,9 +231,9 @@ async function screens() {
     // The signed "company sign-in only", as Part B's route will store it.
     const tid = await a.page.evaluate(() => O.team.tid), at = Date.now();
     const stored = await a.page.evaluate(async ({ at }) => { const x = O.team._, policy = { session: 30, ssoOnly: true }; return { ...policy, at, by: x.me.did, sig: await x.me.sign('policy', { t: x.tid, policy, at }) }; }, { at });
-    await org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: { put: stored } });
+    await org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: { put: stored, stand: 'nobody.example' } });
     r = await ssoLine(b);
-    ok('in the grace the Sign-in card shows "company sign-in only" on, set by Ada (the signature checks out)', r.sso === 'on: Company sign-in only: on.' && /Set by/.test(r.said), r);
+    ok('in the grace "company sign-in only" shows as on, set by Ada (the signature checks out)', /^on: On\. The sign-in settings were last changed by /.test(r.sso) && !/by you/.test(r.sso) && /Set by/.test(r.said), r);
 
     // After the grace.
     await org.hooks({ ent: false, entEnded: Date.now() - DAY }); for (const d of [a, b]) await pull(d);
@@ -237,7 +242,7 @@ async function screens() {
     r = await card(a);
     ok('after the grace the Subscription card says when Enterprise ended', /^ended: Enterprise ended on /.test(r), r || '(no Enterprise line)');
     r = await ssoLine(b);
-    ok('after the grace the Sign-in card shows "On, paused: Enterprise ended", still set by Ada', /^paused: Company sign-in only: on, paused: Enterprise ended\./.test(r.sso) && /Set by/.test(r.said), r);
+    ok('after the grace the Company sign-in card shows "On, paused: Enterprise ended", still set by Ada', /^enterprise: On, paused: Enterprise ended\./.test(r.sso) && /Set by/.test(r.said), r);
     const kept = (await org.fetch('/_test/policy?team=' + encodeURIComponent(tid), { method: 'POST', body: {} })).body;
     ok('…while the server keeps the signed value exactly as Ada signed it, and tells a sign-in it does not apply', JSON.stringify(kept.stored) === JSON.stringify(stored) && kept.policyFor.ssoOnly === false, kept);
     const ra = await lapse(a), rb = await lapse(b);
