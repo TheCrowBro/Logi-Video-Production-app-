@@ -130,7 +130,7 @@ const until = async (fn, ms = 12000) => { const end = Date.now() + ms; for (;;) 
 const URLS = { ok: 'https://login.acme.example/metadata', two: 'https://sso.acme.example/two', page: 'https://www.acme.example/', gone: 'https://gone.acme.example/m' };
 // In the page: the team's calls of the setup go to `window.__s`, whose fields are what GET answers.
 //   __s.posts   what was sent (`saml` as it came), in order        __s.next faults: __s.fault = [{ code, why } | 'lost' (done, and no answer) |
-//   'open' (kept, but Auth0 did not answer)]        __s.hold: a promise each post waits for        __s.meta: what is at a metadata address
+//   'open' (kept, but Auth0 did not answer) | 'refused' (Auth0 will not take it) | 'slow' (putting back: begun, and no answer)]        __s.hold: a promise each post waits for        __s.meta: what is at a metadata address
 //   __s.result(why, email)   the last test's answer comes in        __s.only: "company sign-in only" is on
 async function server(meta) {
   const L = await import('./js/org/saml.js'), { ApiError } = await import('./js/org/api.js'), t = O.team, real = O.real = O.real || t._.req.bind(t._), me = t._.me.did, mid = t.me.mid, DAY = 86400e3; let n = 0;
@@ -154,8 +154,13 @@ async function server(meta) {
     if (b.do === 'discard') s.next = null;
     if (b.do === 'off') { s.next = { ...s.live, ...mark }; s.live = null; }
     if (b.do === 'clear') { s.live = s.next = s.test = null; }
+    if (b.do === 'renew' && fault === 'refused') { s.live = { ...s.live, ...mark }; no('bad-request', 'saml-refused'); } // (undone again, but written)
+    if (b.do === 'renew' && fault === 'theirs') { s.live = { ...s.live, at: b.at + 5, by: 'd' }; no('bad-request', 'saml-refused'); } // (and another admin has changed it since)
+    if (b.do === 'renew' && !b.saml) { if (!s.live.saml.open) no('bad-request'); s.live = { ...s.live, ...mark, saml: { ...s.live.saml } }; if (fault !== 'open') delete s.live.saml.open; return view(); }
     if (b.do === 'renew') { const was = s.live.saml, d = await details(b.saml), same = d.mark === was.mark && d.signIn === was.signIn && !was.open; if (same) return { ...view(), same: true };
       s.live = { ...s.live, ...mark, saml: { acs: was.acs, entity: was.entity, step: 'made', tests: 0, ...d, host: new URL(d.signIn).host, fresh: true, ...(fault === 'open' ? { open: true } : {}), back: was.back || { ends: was.ends, until: Date.now() + 7 * DAY } } }; s.old = s.old || was; if (s.test) s.test = null; s.recent = false; }
+    if (b.do === 'back' && fault === 'slow') { s.live = { ...s.live, ...mark }; throw new ApiError('timeout'); } // (begun, and not done when the answer is lost)
+    if (b.do === 'back' && fault === 'open') { s.live = { ...s.live, ...mark, saml: { ...s.live.saml, open: true } }; return view(); }
     if (b.do === 'back') { s.live = { ...s.live, ...mark, saml: { ...s.old } }; delete s.old; }
     return view();
   };
@@ -166,7 +171,7 @@ async function server(meta) {
     if (name !== 'sso') return real(name, o);
     if (!o.body) { return view(); }
     s.posts.push(structuredClone(o.body)); s.ms = o.ms; const f = s.fault.shift(); if (s.hold) await s.hold; if (f && f.code) no(f.code, f.why);
-    const r = await does(o.body, f); if (f === 'open') { if (o.body.do === 'save') no('bad-request', 'saml-down'); return r; } if (f === 'lost') throw new ApiError('timeout'); return r;
+    const r = await does(o.body, f); if (f === 'open') no('bad-request', 'saml-down'); if (f === 'lost') throw new ApiError('timeout'); return r;
   };
   void mid; return true;
 }
@@ -292,12 +297,16 @@ async function screens(browser, lib) {
 
     await draw(on('x.live.saml.url = undefined;')); await p.click(I('saml-new')); r = await sheet(); ok('with no link saved there is none to read again', !r.buttons.includes('Read the link again') && r.buttons.includes('Use this certificate'), J(r.buttons));
     await p.check(I('new-how-boxes')); await p.fill(I('new-signIn'), 'https://login.acme.example/saml'); await p.fill(I('new-cert'), key); r = await inSheet(v => v.bad.length > 0); ok('…a private key is refused there as well', r.bad.join() === 'org-sso-new-cert' && (await p.inputValue(I('new-cert'))) === '' && /private key/.test(r.text), J(r));
-    await p.fill(I('new-cert'), pem('rsa-2031')); await srv(x => { x.fault = ['open']; }); await tap('Use this certificate'); r = await inSheet(v => /may not be in use yet/.test(v.text)); ok('…Auth0 did not say yes: that it may not be in use', /may not be in use yet/.test(r.text) && (await posts()).length === 1 && (await posts())[0].saml.cert === bare('rsa-2031'), J(r)); await tap('Close');
-    s = await is(v => v.notes.some(x => /^open/.test(x))); await p.click(I('saml-again')); s = await is(v => !v.notes.some(x => /^open/.test(x))); r = await posts(); ok('…Try again sends the very same', r.length === 2 && r[1].do === 'renew' && J(r[0].saml) === J(r[1].saml), J(r));
-    const acts = (await posts()).map(x => x.act); await p.click(I('saml-back')); r = await sheet(); await tap('Put it back'); s = await is(v => !v.does.includes('saml-back')); ok('Put the old one back asks first, and nobody needs a code for it', /Nobody is asked for a code because of it/.test(r.text) && (await posts()).at(-1).do === 'back' && s.notes.length === 0 && /The old certificate is back in use/.test(s.said), J([r, s]));
+    await p.fill(I('new-cert'), pem('rsa-2031')); await srv(x => { x.fault = ['refused', 'open']; }); await tap('Use this certificate'); r = await inSheet(v => /could not use those details/.test(v.text)); ok('…one Auth0 will not take: said there, with what was given still in its boxes', /could not use those details/.test(r.text) && (await p.inputValue(I('new-cert'))) !== '', J(r)); await srv(x => { x.posts = []; });
+    await tap('Use this certificate'); r = await inSheet(v => /may not be in use yet/.test(v.text)); ok('…pressed again, and Auth0 did not say yes: that it may not be in use', /may not be in use yet/.test(r.text) && r.buttons.includes('Test it') && (await posts()).length === 1 && (await posts())[0].saml.cert === bare('rsa-2031'), J([r.text.slice(-300), await posts()])); await tap('Close');
+    s = await is(v => v.notes.some(x => /^open/.test(x))); await p.click(I('saml-again')); s = await is(v => !v.notes.some(x => /^open/.test(x))); r = await posts(); ok('…Try again has the server give Auth0 what it keeps, so it works from any admin\'s device', r.length === 2 && r[1].do === 'renew' && !('saml' in r[1]) && (await srv(x => x.ms)) === 120e3 && /The new certificate is in use now/.test(s.said), J([r, s.said]));
+    const acts = (await posts()).map(x => x.act); await srv(x => { x.fault = ['slow']; }); await p.click(I('saml-back')); await tap('Put it back'); await until(async () => !(await sheet()).title); s = await is(v => !!v.said); ok('…a Put back whose answer is lost before it is done is not said to be done', /did not answer/.test(s.said) && !/is back in use/.test(s.said) && s.does.includes('saml-back'), J(s.said));
+    await srv(x => { x.fault = ['open']; }); await p.click(I('saml-back')); r = await sheet(); await tap('Put it back'); const none = await inSheet(v => /did not answer/.test(v.text)); ok('…nor one Auth0 did not answer about; and the same press again goes through', /did not answer\. Nothing is lost/.test(none.text), J(none)); await tap('Put it back'); s = await is(v => !v.does.includes('saml-back')); ok('Put the old one back asks first, and nobody needs a code for it', /Nobody is asked for a code because of it/.test(r.text) && (await posts()).at(-1).do === 'back' && s.notes.length === 0 && /The old certificate is back in use/.test(s.said), J([r, s]));
     r = await p.evaluate(async list => { const A = await import('./js/org/activity.js'), t = O.team, x = Object.create(t._); await A.upkeep(t); const entries = list.map((ct, i) => ({ seq: 9 - i, at: 5, ...(ct && ct.ct ? ct : { ct }) })); x.req = async (n, o = {}) => { const g = await O.real(n, o); return n === 'activity' ? { ...g, entries } : g; }; return (await A.page({ ...t, _: x })).rows.map(q => A.line(q)); }, [...acts.slice(-1), (await posts()).at(-1).act]);
     ok('the activity log says who put in a new certificate, and who put the old one back', r.length === 2 && /put in a new sign-in certificate$/.test(r[0]) && /put the old sign-in certificate back$/.test(r[1]), J(r));
     await draw(on()); await p.click(I('saml-new')); await srv(x => { x.live.at += 5; }); await tap('Read the link again'); r = await inSheet(v => /changed since you looked/.test(v.text)); ok('changed by another admin meanwhile: nothing is sent, and it says so', /The settings have changed since you looked/.test(r.text) && (await posts()).length === 0, J([r, await posts()])); await tap('Not now');
+
+    await draw(on()); await p.click(I('saml-new')); await srv(x => { x.meta = { ...x.meta, [x.live.saml.url]: x.meta['https://sso.acme.example/two'] }; x.fault = ['theirs']; }); await tap('Read the link again'); await inSheet(v => /could not use those details/.test(v.text)); await tap('Read the link again'); r = await inSheet(v => /changed since you looked/.test(v.text)); ok('…also when that was while Auth0 was refusing this one\'s', /changed since you looked/.test(r.text) && (await posts()).length === 1, J([r, await posts()])); await tap('Not now');
 
     /* ---- the other states ---- */
     s = await draw(on('x.live.saml.fresh = true; x.only = true;')); ok('untested, with company sign-in only on: that it is paused, and what happens when it works', /Company sign-in only is paused until it works, so people can use emailed codes\. When it works, people who used an emailed code meanwhile are asked to sign in with the company\./.test(s.notes.join()), J([s.notes, s.only]));
@@ -309,6 +318,7 @@ async function screens(browser, lib) {
     s = await draw(on('x.live.saml.down = true;')); ok('Vdex\'s own side is down: off just now, with codes for everyone, never "On"', s.state === 'Off just now: this is on Vdex’s side. Everyone can sign in with an email code.', J(s.state));
     s = await draw(on('x.ent = false; x.live.saml.fresh = true; x.live.saml.back = { ends: Date.now() + D, until: Date.now() + 3 * D };')); await p.click(I('saml-new')); r = await sheet(); ok('without Enterprise: the link can be read again and the old certificate put back, and nothing else; the next to sign in tests it', /tested by the next person who signs in/.test(s.notes.join()) && s.does.includes('saml-back') && !s.does.includes('saml-test') && (await p.locator(I('p-okta')).count()) === 0 && r.title === 'Read the link again' && J(r.buttons) === J(['Read the link again', 'Not now']), J([s.does, r])); await tap('Not now');
     s = await draw(on('x.ent = false; x.live.saml.url = undefined;')); ok('…with no link there is nothing to change', !s.does.includes('saml-new') && s.does.includes('remove'), J(s.does));
+    s = await draw(on('x.ent = false; x.live.saml.url = undefined; x.live.saml.open = true;')); ok('…but what Auth0 has not confirmed can still be given to it again', s.does.includes('saml-again') && !s.does.includes('saml-new'), J(s.does));
 
     /* ---- beside it, and away ---- */
     await draw(on()); await p.click(I('saml-new')); await tap('Set it up beside this one'); s = await is(v => /vdex-1/.test(v.prov) && v.open.includes('provider') && v.focus === 'org-sso-s-provider'); ok('moving to another SAML provider: a second setup beside the one in use, with addresses of its own', J((await posts()).map(x => x.do)) === J(['draft']) && (await srv(x => !!x.live && x.next.saml.step === 'details')) && s.focus === 'org-sso-s-provider' && /^On/.test(s.state), J([s.state, s.focus, await posts()]));

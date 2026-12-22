@@ -13,8 +13,8 @@
 //     steps()              the text that "Send these steps to someone" sends
 //     clean() }            what was typed is saved or given up
 //   rows(got)              the Notices card's rows: [{ kind, text, part }]
-//   c = { got(), team, run, sure, send, draft, tell, line, btn, flow, typed(), keep, still, mark, may, focusOn, draw, busy(), isOn(), test,
-//   go }: the card's own of those names; those with () are asked each time, as the card replaces what they give.
+//   c = { got(), team, run, sure, send, draft, tell, line, btn, flow, typed(), keep, still, mark, may, focusOn, draw, busy(), isOn(), test, again() (whether "company sign-in
+//   only" is paused may be another now), go }: the card's own of those names; those with () are asked each time, as the card replaces what they give.
 //
 // Of what is typed here only what was read from it is kept on the device (sso.js `ssoTyped`: addresses and
 // certificates, which are no secrets), never a file or a pasted text itself. A private key empties its box at once.
@@ -264,14 +264,17 @@ export function parts(c) {
     if (s.open) note('open', NOT_YET);
     if (s.fresh) note('fresh', 'New certificate, not tested yet. ', may ? 'Test it.' : 'It is tested by the next person who signs in.', c.isOn() ? ' ' + PAUSED : '');
     if (s.last && s.last.at) { const ref = ssoRef(s.last.why); note('last', `Somebody could not sign in at ${when(s.last.at)}: ${testWords(s.last.why)}`, /^saml-/.test(s.last.why) && ref ? h('span', { class: 'muted' }, ` (${ref})`) : ''); }
-    kids.push(actions(s.open && (may || s.url) ? btn('Try again', 'saml-again', again, 'primary') : null, s.fresh && may ? btn('Test it', 'saml-test', () => c.test(true), s.open ? 'ghost' : 'primary') : null,
+    kids.push(actions(s.open ? btn('Try again', 'saml-again', again, 'primary') : null, s.fresh && may ? btn('Test it', 'saml-test', () => c.test(true), s.open ? 'ghost' : 'primary') : null,
       may ? btn('New certificate', 'saml-new', renew) : s.url ? btn('Read the link again', 'saml-new', renew) : null, s.back ? btn('Put the old one back', 'saml-back', back) : null), c.line('saml'));
     return kids;
   };
-  let kept = null; // what was last sent for the live setup, for Try again
-  const change = saml => c.send(team, c.got(), 'renew', { saml }, { do: 'renew', p: 'auth0' });
-  const again = () => { const s = of(live()), v = kept && kept.at === live().at ? kept.v : s.url ? { url: s.url, pick: s.mark } : null; if (!v) { renew(); return; }
-    c.run('saml', async () => { await c.still(c.mark()); const g = await slowly('saml', 'Asking again…', () => change(v)); kept = { at: (g.live || {}).at, v }; tell('saml', of(g.live).open ? SAVE['saml-down'] : 'The new certificate is in use now.', !!of(g.live).open); return g; }); };
+  // (without `saml`: Vdex's sign-in service is given again what the server keeps, whichever admin's device asks)
+  const acts = async (what, more) => { const g = await c.send(team, c.got(), what, more, { do: what, p: 'auth0' }); await c.again(); return g; };
+  const change = saml => acts('renew', saml ? { saml } : {});
+  const again = () => c.run('saml', async () => { await c.still(c.mark()); const g = await slowly('saml', 'Asking again…', () => change()); tell('saml', of(g.live).open ? SAVE['saml-down'] : 'The new certificate is in use now.', !!of(g.live).open); return g; });
+  // The server keeps a change that Vdex's sign-in service did not answer about, and says so with `saml-down`; one it would not take
+  // is undone. Either way the settings are others than the sheet was opened on, by this device's own doing.
+  const wrote = (e, m) => (e && ['saml-down', 'saml-refused'].includes(e.why) && (live() || {}).by === team._.me.did ? c.mark() : m);
 
   /* ---- a new certificate ---- */
   const renew = () => {
@@ -282,8 +285,8 @@ export function parts(c) {
     const go = async (v, link) => {
       if (!(await pinOk('change the certificate of company sign-in'))) return;
       let g; F.say('One moment… This can take up to half a minute.');
-      try { await c.sure(async () => { await c.still(m); g = await change(v); kept = { at: (g.live || {}).at, v }; return g; }); }
-      catch (e) { if (link || !boxed(e && e.why)) throw e; f.wrong(e.why); shown(); throw said('Nothing was changed.'); }
+      try { await c.sure(async () => { await c.still(m); g = await change(v); return g; }); }
+      catch (e) { m = wrote(e, m); if (e && e.why === 'saml-down' && of(live()).open) { done(c.got(), link); return; } if (link || !boxed(e && e.why)) throw e; f.wrong(e.why); shown(); throw said('Nothing was changed.'); }
       m = c.mark(); done(g, link);
     };
     const done = (g, link) => {
@@ -304,10 +307,11 @@ export function parts(c) {
       c.got().next ? null : [h('h3', null, 'Moving to another provider?'), h('p', null, 'Set it up beside this one. People go on signing in as they do now until you have tested the new one and turned it on.'), actions(h('button', { type: 'button', class: 'btn ghost', 'data-sso-do': 'beside', onclick: () => { F.close(); start(); } }, 'Set it up beside this one'))]);
   };
   const back = () => {
-    const s = of(live()), title = 'Put the old certificate back?', F = c.flow(title), m = c.mark();
+    const s = of(live()), title = 'Put the old certificate back?', F = c.flow(title); let m = c.mark();
     F.step(title, h('p', null, `Vdex takes your company’s sign-in with the certificate from before again, until ${day(s.back.ends)}. Make that one active at your provider too. Nobody is asked for a code because of it.`),
       actions(act(F, 'Put it back', async () => { if (!(await pinOk('put the old certificate back'))) return; F.say('One moment… This can take up to half a minute.');
-        await c.sure(async () => { await c.still(m); const g = await c.send(team, c.got(), 'back', {}, { do: 'back', p: 'auth0' }); kept = null; tell('saml', of(g.live).open ? SAVE['saml-down'] : 'The old certificate is back in use.', !!of(g.live).open); return g; }); F.close(); c.focusOn('s-saml'); }), closeBtn(F, 'Not now')));
+        try { await c.sure(async () => { await c.still(m); const g = await acts('back', {}); const not = !!of(g.live).back; tell('saml', not ? SAVE['saml-down'] : 'The old certificate is back in use.', not); return g; }); } catch (e) { m = wrote(e, m); throw e; } // (`back` still there: the answer was lost, and it is not done yet)
+        F.close(); c.focusOn('s-saml'); }), closeBtn(F, 'Not now')));
   };
 
   return { provider, live: liveBox, trying, answer, words: saveWords, under: why => (boxed(why) ? F0.wrong(why) && F0.bad() : ''), steps, clean: () => F0.clear() };

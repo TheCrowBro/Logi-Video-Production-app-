@@ -3184,6 +3184,11 @@ a metadata address nor the document.
   itself is done one act after another.
 - **Removal.** A team tells the Meter which names it has (`auth0-keep`), after every change and once a day; what is no longer
   among them the Meter deletes, again and again until it is gone. A saved draft that was never turned on goes after 14 days (`SAML.draftDays`).
+- **Signing in.** The company is asked every time (`max_age` 0), since Auth0's own session would let in someone the company has shut out.
+  Only this team's organization and this setup's connection are taken (`org_id`, and `sub` beginning `samlp|<connection>|`). A sign-in begun
+  before the last change is `changed`, and its code is sent nowhere. A draft is tested twice in a row by one admin with one account: a
+  provider that gives another identifier each time is `saml-name`. What is wrong at Auth0 or with Vdex's app there is never told to the
+  team's admins as their fault: `client-refused` goes to the owner (`auth0-tell`).
 - **People.** Auth0 notes everyone who passes. `samlSeen` has the Meter delete them there `SAML.forgetMin` minutes after each sign-in,
   successful or not, and an admin's test at once.
 - **The certificate's end.** The primary admin has an email 30, 7 and 1 days before (`saml-ends`; one only, if several are due).
@@ -3203,7 +3208,10 @@ whom the switch covers is signed out by it, and is told to sign in with the comp
 to the server, so the card reads the settings again just before and stops, saying so, if they are not the ones it showed.
 Two other steps put the switch into force for people at once, and say whom, and ask, first: proving another domain, and
 turning on a setup while the switch waits for one. In the desktop app a test waits in the web browser with the card still
-usable, and can be opened again or cancelled. Who the switch is about is worked out on the device, which knows the addresses. Changes go
+usable, and can be opened again or cancelled. Who the switch is about is worked out on the device, which knows the addresses. SAML's half
+of the card is `js/org/saml-ui.js`, fetched once a setup is SAML's or an admin chooses it. It reads a file, a pasted text or a certificate on the device, and sends what was
+read, never the file. A change that Auth0 did not answer about stands and is shown as not sure, with **Try again** (`renew` without `saml`); after each
+change of a certificate the card reads the policy again, as the switch may wait for it. Changes go
 in the activity log as `policy` entries (`r` `sso` or `only`); the server's own events there are `{ k: 'sso', w }`.
 `notice()` in `js/org/domains.js` words the `domainNotice` frames, on whatever page the admin is, and is fetched only as one comes.
 When an admin changes the setup or the policy, the other admins' devices get one with `what: 'setup'` or `'policy'`, which

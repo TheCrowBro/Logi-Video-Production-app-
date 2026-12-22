@@ -127,7 +127,7 @@ async function send(team, got, what, more = {}, log = null) {
   const mark = async t => b64u.enc(await sha256(utf8(t))), signed = { ...sso, ...(more.secret === undefined ? {} : { secret: await mark(more.secret) }), ...(more.saml && more.saml.cert !== undefined ? { saml: { ...more.saml, cert: await mark(more.saml.cert) } } : {}) };
   const entry = log ? await seal(x, [{ op: 'policy', k: 'team', r: 'sso', t: log.t || 'Company sign-in', x: { do: log.do, ...(log.p ? { p: log.p } : {}) } }]) : '';
   const body = { ...sso, at, sig: await x.me.sign('policy', { t: x.tid, sso: signed, at }), ...(entry ? { act: entry } : {}) };
-  if (!more.saml && what !== 'back') return x.req('sso', { body });
+  if (!more.saml && !['renew', 'back'].includes(what)) return x.req('sso', { body });
   // (SAML's settings are made at Auth0 as well, which can take a minute. If the answer never came, they may be saved all the same: that is looked up)
   try { return await x.req('sso', { body, ms: 120e3 }); } catch (e) {
     if (!e || !['timeout', 'offline'].includes(e.code)) throw e;
@@ -351,8 +351,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const back = async r => {
     const e = r && r.error, mine = isSaml(about) && !!saml, say = w => (mine ? saml.testWords(w) : w === 'closed' ? CLOSED : testWords(w));
     if (['unfinished', 'browser-late', 'cancelled'].includes(e)) none = true; else if (e && e !== 'replaced') throw said(e === 'closed' || e === 'unknown' ? say(e) : (ssoSay(e) || {}).text || say(e));
-    // (a new certificate that works brings "company sign-in only" back into force)
-    const g = await read(team); if (isOn() && pol.paused === 'setup') pol = await P.read(team).catch(e2 => { cut(e2); return pol; });
+    const g = await read(team); if (pol && pol.paused === 'setup') await held();
     if (r) want = 'result'; return g;
   };
   const browser = ({ host, to = '' }, isLive, leave) => {
@@ -487,7 +486,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   // The parts open and closed as the work moves on to `k` ('': all done).
   const to = k => { for (const [p] of PARTS) open[p].open = p === k; };
   // SAML's half, once something here is SAML's: this answers at once, and the card is drawn again when it has come.
-  const c = { got: () => got, team, run, sure: fn => sure(fn), send, draft: p => draft(p), tell, line, btn, flow, typed: () => typed, keep: () => keep(), clean: () => clean(), still: m => still(m), mark: () => mark(), may, focusOn, draw: () => draw(), busy: () => busy, isOn, test: isLive => goTest(isLive), go: part => { want = part; } };
+  const c = { got: () => got, team, run, sure: fn => sure(fn), send, draft: p => draft(p), tell, line, btn, flow, typed: () => typed, keep: () => keep(), clean: () => clean(), still: m => still(m), mark: () => mark(), may, focusOn, draw: () => draw(), again: () => held(), busy: () => busy, isOn, test: isLive => goTest(isLive), go: part => { want = part; } };
   const need = () => { if (S || samlBad || !withSaml()) return; samlUi().then(m => { S = S || m.parts(c); }, () => { samlBad = true; }).then(() => { if (on && got) { unpressed(draw); go(); changed(); } }); };
   const tidy = g => ({ ...g, links: g.links || [], domains: g.domains || [] });
   const doms = g => { last.set(team, { ...last.get(team), doms: g.list }); const now = g.list.filter(r => r.stands).map(r => r.domain); if (got && now.join() !== got.domains.join() && !busy) { load(); return; } draw(); changed(); };
@@ -515,6 +514,8 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     if (going && going.purpose === 'test' && !going.shown) { x.db.put('meta', 'ssoGoing', { ...going, shown: true }).catch(() => {}); if (mine && !t.at && Date.now() < going.until) none = true; }
     if (mine && ((t.at && t.at !== seen && Date.now() - t.at < 5 * MIN) || none) && !want) { want = 'result'; x.db.put('meta', 'ssoSeen', t.at || 0).catch(() => {}); }
   };
+  // (a new certificate pauses "company sign-in only", and one that works, or the old one back, ends that: read after each)
+  const held = async () => { if (isOn()) pol = await P.read(team).catch(e => { cut(e); return pol; }); };
   // Where show() or the way back from a test wants the person.
   const go = () => {
     if (!want || !got || !root.isConnected || state.parentNode !== root) return; const k = want === 'result' ? 'try' : want, f = want; want = '';
