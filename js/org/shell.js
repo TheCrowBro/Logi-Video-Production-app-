@@ -577,7 +577,7 @@ function lastWeek() { const t = team; billing().then(async b => { await clear();
 // What waits to be sent stays in the queue, and goes once they have. They are asked by a sheet once a visit, never
 // again by itself, so a refusal can never come round as a loop; after that the line above, the switch and Account
 // say it, each with Sign in again.
-let unsigned = false, askedOut = false, outAs = '';   // outAs: the reason last said (api.js signedOutWhy())
+let unsigned = false, askedOut = false, asking = false, outAs = '';   // outAs: the reason last said (api.js signedOutWhy())
 export const signedOut = () => unsigned && !!team && !goneWhy();
 function setOut(on) {
   const as = on ? api.signedOutWhy() : '';
@@ -588,8 +588,8 @@ function setOut(on) {
 // Looked at once the event has settled: a sign-in ended because the member was removed is said by the out-of-team note.
 const lookOut = t => setTimeout(() => api.session().then(s => { if (team === t && !goneWhy()) setOut(!s); }, () => {}), 300);
 async function askOut() {
-  await clear(); await wait(500);
-  if (!signedOut()) return;
+  asking = true; await clear(); await wait(500); await clear();
+  if (!signedOut() || !asking) return;   // (they have opened it themselves meanwhile)
   await css('shell');
   if (stopped()) { stoppedSheet(); return; }
   const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
@@ -629,7 +629,7 @@ const BY_COMPANY = n => `${n} now uses your company’s sign-in. Until you sign 
 export const noCodeText = n => `If you are no longer in ${n}, or it was deleted, signing in again cannot work, and a code may not come: you can remove its copy from this device. Your own Vdex is not touched.`;
 const noCode = () => h('p', { class: 'muted small' }, noCodeText(name()));
 // signInAgain({ again }): the screens of js/org/first-use.js; signedIn() when they are done. again: 'fresh': as it has it.
-export function signInAgain(o) { if (!team) return; const t = team; import('./first-use.js').then(m => m.signInAgain(t, o), () => toast('Signing in ' + MISSING)); }
+export function signInAgain(o) { if (!team) return; asking = false; const t = team; import('./first-use.js').then(m => m.signInAgain(t, o), () => toast('Signing in ' + MISSING)); }
 // signedIn(t): this device is signed in again: what waited is sent, the team is pulled, the live connection made again.
 export function signedIn(t) {
   if (!t || team !== t) return;
