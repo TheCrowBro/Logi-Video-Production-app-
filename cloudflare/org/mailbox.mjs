@@ -135,7 +135,7 @@ export class Mailbox {
     if (!this.alive(m, b.iat)) return no(m.floorWhy === 'removed' ? 'removed' : 'unauthorised');
     if (!s || !Number.isSafeInteger(b.at) || !(b.at > (s.last || 0)) || !(await verifySig(s.sign, 'auth', { token: b.token, at: b.at }, b.sig))) return no('unauthorised');
     s.last = b.at; s.at = t; this.save(m);
-    return reply({ ok: true, kind: s.kind, iat: t });
+    return reply({ ok: true, kind: s.kind, iat: t, in: m.in || null }); // (in: the team whose session length caps the new token, B6 A3)
   }
   op_peek(b, t) {
     const m = this.load(); if (!this.alive(m, b.iat)) return no('unauthorised');

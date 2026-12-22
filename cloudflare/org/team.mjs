@@ -33,6 +33,7 @@ import { clinkOps, clinkForget, clinkDepart } from './clinks.mjs'; // client sha
 import { LOCK_READS, LOCK_FEEDS_READS, lockOf, lockRule, lockAt, lockFeedsStop } from '../../js/org/proto.js'; // the enforced device lock (B5d, idea 11)
 import { ADMINS_READS } from '../../js/org/proto.js'; // up to three admins (B6, A2)
 import { lockwordOps, lockwordForget } from './lockword.mjs'; // a freelancer's or guest's word on their lock (B5d)
+import { policyOps, aatOf } from './policy.mjs'; // the team's server-held policy: the session length (B6, A3)
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -178,6 +179,7 @@ export class Team {
     // (A socket's ticket was given to a request that passed this check: its device is all the ticket names.)
     if (!x.ticketed && m.ah !== x.ah) refuse('unauthorised');
     if (m.until && m.until <= now()) refuse('expired', { why: 'guest' }); // a guest whose time ran out, before any device has written it (B2)
+    if (!x.ticketed) this.sessionGate(x); // a sign-in older than the team's session length, at once (B6, A3: policy.mjs)
     if (!x.ticketed) this.lockGate(x.reads); // a Vdex from before the team's device lock rule is kept out of its data (B5d, §15.21)
     if (!x.ticketed) { this.readsAre(x.did, x.reads); this.adminsGate(x.reads); } // what its Vdex reads, kept; and a Vdex from before admins kept out once the team has had one (B6)
     seen(this, x, mid); // a banned member is refused; the hour, country and region are noted for the weekly check
@@ -275,7 +277,7 @@ export class Team {
   // A guest whose end has passed is sent no frame, whatever it is, before any device has written `lapse` (B2): their
   // socket is closed instead (`removed`: only a reason to pull, which the server then refuses). Looked at as a frame
   // goes, so a guest's socket costs nothing at their end.
-  broadcast(frame, pred = () => true) { const late = []; this.each((ws, a) => { if (this.pastEnd(a)) late.push(ws); else if (pred(a)) this.frame(ws, frame); }); for (const ws of late) this.closeLate(ws); }
+  broadcast(frame, pred = () => true) { const late = [], over = [], days = this.sessionDays(); this.each((ws, a) => { if (this.pastEnd(a)) late.push(ws); else if (this.pastSession(a, days)) over.push(ws); else if (pred(a)) this.frame(ws, frame); }); for (const ws of late) this.closeLate(ws); for (const ws of over) this.closeSession(ws); }   // (over: a socket past its sign-in's session length, B6 A3)
   pastEnd(a) { const st = this.log(), m = st && Object.prototype.hasOwnProperty.call(st.members, a.mid) ? st.members[a.mid] : null; return !!m && !!m.until && m.until <= now(); }
   closeLate(ws) { this.frame(ws, { t: FRAMES.bye, code: 'removed' }); try { ws.close(1000, 'removed'); } catch { /* gone */ } }
   bye(pred, code) { this.each((ws, a) => { if (pred(a)) { this.frame(ws, { t: FRAMES.bye, code }); try { ws.close(1000, code); } catch { /* gone */ } } }); }
@@ -290,13 +292,14 @@ export class Team {
       const me = this.device({ did: x.did, kind: x.kind, geo: x.geo, ticketed: true }), t = now();
       this.lockGate(x.rd); // (a ticket given to a Vdex from before the device lock rule: B5d)
       this.readsAre(me.did, x.rd); this.adminsGate(x.rd); // (…and from before admins: B6)
+      if (this.pastSession({ aat: x.aat })) refuse('unauthorised', { why: 'session' }); // (a ticket whose sign-in's session has run out since: B6, A3)
       if (this.one('SELECT id FROM tickets WHERE id = ?', String(x.id))) refuse('unauthorised');
       this.sql.exec('INSERT INTO tickets VALUES (?, ?, ?, 1)', String(x.id), 'live', t + 2 * LIMITS.ticketSeconds * 1e3);
       if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
       this.bye(a => a.did === me.did, 'replaced'); // only this device's older socket: nobody else's is ever closed to make room
       const pair = new WebSocketPair();
       this.state.acceptWebSocket(pair[1], [me.did, me.mid]);
-      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind, ...(isInt(x.rd) ? { rd: x.rd } : {}) });
+      pair[1].serializeAttachment({ did: me.did, mid: me.mid, admin: me.admin, scopes: me.scopes, kind: me.kind, ...(isInt(x.rd) ? { rd: x.rd } : {}), ...(isInt(x.aat) ? { aat: x.aat } : {}) });
       this.state.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong')); // pings never wake the object
       this.frame(pair[1], { t: FRAMES.hello, head: this.head(me.st), c: this.counter(), cursor: String(this.counter()), billing: this.billingFor(me) });
       return new Response(null, { status: 101, webSocket: pair[0] });
@@ -334,7 +337,7 @@ export class Team {
   webSocketError() {}
   async op_ticket(b, x) {
     const me = this.count(this.device(x)), exp = now() + LIMITS.ticketSeconds * 1e3;
-    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp, ...(isInt(x.reads) ? { rd: x.reads } : {}) }) };   // (rd: what its Vdex reads, held to the device lock rule: B5d)
+    return { k: await signTicket(this.env, 'live', { t: this.tid, did: me.did, kind: me.kind, id: randomId(12), exp, ...(isInt(x.reads) ? { rd: x.reads } : {}), ...(aatOf(x) !== null ? { aat: aatOf(x) } : {}) }) };   // (rd: what its Vdex reads, held to the device lock rule: B5d; aat: when its sign-in was last real, for the session length: B6, A3)
   }
 
   /* -------------------------------------------------- starting -------------------------------------------------- */
@@ -1456,3 +1459,4 @@ Object.assign(Team.prototype, actOps);
 Object.assign(Team.prototype, feedOps); // (B4c: feeds.mjs)
 Object.assign(Team.prototype, clinkOps); // (B5a: clinks.mjs)
 Object.assign(Team.prototype, lockwordOps); // (B5d: lockword.mjs)
+Object.assign(Team.prototype, policyOps); // (B6, A3: policy.mjs, the session length)

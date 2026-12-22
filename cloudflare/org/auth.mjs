@@ -6,7 +6,7 @@
 //    sends, and the token names that device. A token is renewed only by a challenge that device signs;
 //  - the address itself is used in passing (to hash it, and to send to it) and kept nowhere.
 // The code's own record (hash, expiry, tries) is the address's Mailbox (mailbox.mjs).
-import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS } from '../../js/org/proto.js';
+import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS, SESSION, sessionDays } from '../../js/org/proto.js';
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
 import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit } from './router.mjs';
@@ -24,6 +24,21 @@ async function notBanned(env, who, peek = false) { const r = await meter(env, 'b
 // `forget` gives them a sign-in marked `only: 'forget'`, which index.mjs lets reach Delete my organisation sign-in alone.
 
 const PURPOSES = ['start', 'join', 'recover', 'forget'];
+// The session length of the team an address is in (B6, A3: policy.mjs), asked of the team only after a code was checked
+// or a renewal's challenge was, never before an answer that must not say whether an address is known. Kept a minute in
+// each running copy of the Worker; a team that cannot be asked counts as the default (the team itself still refuses a
+// token past its session at once: team.mjs device()).
+const policies = new Map();
+async function sessionFor(env, tid) {
+  if (!tid) return SESSION.dflt;
+  const t = now(), c = policies.get(tid);
+  if (c && t - c.at >= 0 && t - c.at < limit('policyCacheMs', 60e3)) return c.days;
+  const r = await team(env, tid, 'policyFor', { x: { tid }, b: {} }).catch(() => null), days = r && r.status === 200 ? sessionDays(r.body.session) : SESSION.dflt;
+  if (r && r.status === 200) { if (policies.size > 20000) policies.clear(); policies.set(tid, { at: t, days }); }
+  return days;
+}
+// A token's end: its 30 days, or its last real sign-in (`aat`) plus the session, whichever comes first.
+const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + days * DAY);
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const pass = r => reply(r.body, r.status);
 const reviewer = (env, email) => !!env.LICENCES && isReview(env, email); // the store reviewers' fixed address and code, as for the licence
@@ -111,10 +126,10 @@ export async function authVerify(request, env, ctx) {
   const it = dev.kind === 'desktop' ? cleanTag(request.headers.get('X-Vdex-Install')) : '';
   const only = purpose === 'forget' && !(await notBanned(env, { ah, did, it }, true)) ? { only: 'forget' } : null;
   if (!only) await notBanned(env, { ah, did, it });
-  const iat = r.body.iat, exp = iat + LIMITS.tokenDays * DAY, at = r.body.in;
+  const iat = r.body.iat, at = r.body.in, aat = iat, days = await sessionFor(env, at && at.tid), exp = endOf(iat, aat, days); // (aat: this is a real sign-in; via: how, B6 A3)
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
   if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
-  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, ...(it ? { it } : {}), ...only, iat, exp, jti: randomId(9) }), exp, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
+  return reply({ token: await signToken(env, { ah, did, kind: dev.kind, ...(it ? { it } : {}), ...only, iat, exp, aat, via: reviewer(env, email) ? 'trusted' : 'code', jti: randomId(9) }), exp, aat, days, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations: r.body.invitations });
 }
 // POST /org/auth/refresh { token, at, sig }: the device signs 'vdex-org auth v1\n' + canon({ token, at }).
 export async function authRefresh(request, env) {
@@ -123,8 +138,11 @@ export async function authRefresh(request, env) {
   await notBanned(env, v);
   const r = await mailbox(env, v.ah, 'refresh', { did: v.did, iat: v.iat, token: b.token, at: b.at, sig: b.sig });
   if (r.status !== 200) refuse(r.body.error === 'removed' ? 'removed' : 'unauthorised');
-  const exp = r.body.iat + LIMITS.tokenDays * DAY;
-  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, jti: randomId(9) }), exp });
+  // The last real sign-in is copied from the old token and never moved (one from before B6 has none: its `iat` stands
+  // for it), and so are how it was made (`via`) and the company's tenant (`tid`, Part B). Past its session, no renewal.
+  const aat = Number.isSafeInteger(v.aat) ? v.aat : v.iat, days = await sessionFor(env, r.body.in && r.body.in.tid), exp = endOf(r.body.iat, aat, days);
+  if (!Number.isSafeInteger(aat) || !(exp > now())) refuse('unauthorised', { why: 'session' });
+  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, aat, ...(typeof v.via === 'string' ? { via: v.via } : {}), ...(typeof v.tid === 'string' ? { tid: v.tid } : {}), jti: randomId(9) }), exp, aat, days });
 }
 // The link in an invitation email. GET shows one button and changes nothing; POST is the button.
 export async function noInvites(request, env) {
