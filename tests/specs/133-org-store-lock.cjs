@@ -607,15 +607,17 @@ async function workerGroup(browser) {
     fs.writeFileSync(path.join(site, 'js/org/zz.css'), '.org-zz { color: red; }\n');
     fs.writeFileSync(path.join(site, 'js/pages/team.js'), "export const team = { id: 'team' };\n");
     fs.writeFileSync(path.join(site, 'js/zip-write.js'), 'export const zip = 1;\n');
-    for (const f of ['org-terms.html', 'org-privacy.html', 'org-subprocessors.html']) fs.writeFileSync(path.join(site, f), `<!doctype html><meta charset="utf-8"><title>${f}</title><p id="doc">${f}</p>`);
-    { const list = path.join(site, 'tools/site-files.mjs'), text = fs.readFileSync(list, 'utf8'), withDocs = text.replace("export const PAGES = ['index.html',", "export const PAGES = ['index.html', 'org-terms.html', 'org-privacy.html', 'org-subprocessors.html',"); if (withDocs === text) throw new Error('tools/site-files.mjs has no PAGES line to add the two documents to'); fs.writeFileSync(list, withDocs); } // as the track that writes them will list them
+    // The organisation's pages: the three documents, and any other the site publishes (tools/site-files.mjs).
+    const DOCS = [...new Set(['org-terms.html', 'org-privacy.html', 'org-subprocessors.html', ...(await import(path.join(ROOT, 'tools/site-files.mjs'))).PAGES.filter(f => /^org-/.test(f))])];
+    for (const f of DOCS) fs.writeFileSync(path.join(site, f), `<!doctype html><meta charset="utf-8"><title>${f}</title><p id="doc">${f}</p>`);
+    { const list = path.join(site, 'tools/site-files.mjs'), text = fs.readFileSync(list, 'utf8'), withDocs = text.replace("export const PAGES = ['index.html',", `export const PAGES = ['index.html', ${DOCS.map(f => `'${f}'`).join(', ')},`); if (withDocs === text) throw new Error('tools/site-files.mjs has no PAGES line to add the two documents to'); fs.writeFileSync(list, withDocs); } // as the track that writes them will list them
     const stamped = spawnSync(process.execPath, [path.join(site, 'tools/stamp-build.mjs')], { env: { ...process.env, BUILD_SHA: 'aaa1111bbb', GITHUB_SHA: '' }, encoding: 'utf8' });
     const sw1 = fs.readFileSync(path.join(site, 'sw.js'), 'utf8');
     const listIn = (text, name) => [...text.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
     const SHELL = listIn(sw1, 'SHELL'), ORG = listIn(sw1, 'ORG_SHELL');
-    const orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html|org-subprocessors\.html)$)/.test(f);
+    const orgFile = f => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
     // Whatever is under js/org/ in this copy (the tracks add to it), with the three files written above among them.
-    const expectOrg = [...fs.readdirSync(path.join(site, 'js/org'), { recursive: true }).map(f => 'js/org/' + String(f).split(path.sep).join('/')).filter(f => fs.statSync(path.join(site, f)).isFile()), 'js/pages/team.js', 'js/zip-write.js', 'org-privacy.html', 'org-terms.html', 'org-subprocessors.html'];
+    const expectOrg = [...fs.readdirSync(path.join(site, 'js/org'), { recursive: true }).map(f => 'js/org/' + String(f).split(path.sep).join('/')).filter(f => fs.statSync(path.join(site, f)).isFile()), 'js/pages/team.js', 'js/zip-write.js', ...DOCS];
     ok('a stamped worker has two lists: SHELL with no file of Vdex for Organisations, and ORG_SHELL with exactly those (everything under js/org/, the Team page, the zip writer, the two documents)', stamped.status === 0 && !SHELL.some(orgFile) && ORG.every(orgFile) && expectOrg.every(f => ORG.includes(f)) && ['js/org/proto.js', 'js/org/zz-a.js', 'js/org/zz-b.js', 'js/org/zz.css'].every(f => ORG.includes(f)) && ORG.length === expectOrg.length && !ORG.some(f => SHELL.includes(f)) && SHELL.includes('js/store.js') && SHELL.includes('js/pages/bookings.js'), `${SHELL.length} + ${ORG.length}: ${ORG.join(', ')}; ${(stamped.stdout + stamped.stderr).trim()}`);
     // What the organisation's modules fetch, followed through every import, import() and new URL(…, import.meta.url):
     // a file that only they reach is one of theirs, so it must be on ORG_SHELL and never on SHELL, whatever its folder.

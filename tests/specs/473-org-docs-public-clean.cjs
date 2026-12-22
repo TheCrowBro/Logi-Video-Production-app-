@@ -13,9 +13,10 @@ const inFolder = f => f.split('/').slice(0, -1).some(seg => seg.toLowerCase() ==
 const DRAFTS = ['org-terms.html', 'org-privacy.html', 'org-subprocessors.html'];   // the organisation's documents, drafts until the lawyer has finished them
 
 (async () => {
-  const { PAGES } = await import(path.join(ROOT, 'tools/site-files.mjs'));
-  // What is published: the site's pages and folders (tools/stage-site.mjs), and the documents in docs/.
-  const site = [...PAGES, 'styles.css', 'sw.js', 'manifest.webmanifest', ...walk('js'), ...walk('icons'), ...walk('.well-known')].filter(f => fs.existsSync(path.join(ROOT, f)));
+  const { PAGES, HELD } = await import(path.join(ROOT, 'tools/site-files.mjs'));
+  // What is published: the site's pages and folders (tools/stage-site.mjs), the pages held back for now
+  // (HELD: anyone can read them here), and the documents in docs/.
+  const site = [...PAGES, ...HELD, 'styles.css', 'sw.js', 'manifest.webmanifest', ...walk('js'), ...walk('icons'), ...walk('.well-known')].filter(f => fs.existsSync(path.join(ROOT, f)));
   const docs = walk('docs');
   const everything = walk('.');
   ok('the published files and docs/ are found', site.length > 20 && PAGES.length > 5 && docs.length > 3, `${site.length} site files, ${docs.length} docs`);

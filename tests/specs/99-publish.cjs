@@ -16,14 +16,15 @@ try {
   const out = 'stage-test-' + process.pid;
   execFileSync(process.execPath, ['tools/stage-site.mjs', out], { cwd: ROOT, stdio: 'pipe' });
   const files = walk(path.join(ROOT, out)).map(f => path.relative(path.join(ROOT, out), f).split(path.sep).join('/'));
+  const orgPages = read('tools/site-files.mjs').match(/export const PAGES = \[([^\]]*)\]/)[1].match(/'[^']+'/g).map(q => q.slice(1, -1)).filter(f => /^org-/.test(f)); // Vdex for Organisations' own pages
   const tops = [...new Set(files.map(f => f.split('/')[0]))].sort();
-  ok('only the website is published: pages, styles, manifest, worker, js, vendor, icons and .well-known', JSON.stringify(tops) === JSON.stringify(['.well-known', 'client.html', 'crew.html', 'delete-account.html', 'download.html', 'icons', 'index.html', 'invoice.html', 'js', 'manifest.webmanifest', 'org-privacy.html', 'org-subprocessors.html', 'org-terms.html', 'privacy.html', 'prompter.html', 'shared.html', 'signin-google.html', 'styles.css', 'sw.js', 'terms.html', 'vendor']), tops.join(', '));
+  ok('only the website is published: pages, styles, manifest, worker, js, vendor, icons and .well-known', JSON.stringify(tops) === JSON.stringify(['.well-known', 'client.html', 'crew.html', 'delete-account.html', 'download.html', 'icons', 'index.html', 'invoice.html', 'js', 'manifest.webmanifest', ...orgPages, 'privacy.html', 'prompter.html', 'shared.html', 'signin-google.html', 'styles.css', 'sw.js', 'terms.html', 'vendor'].sort()), tops.join(', '));
   ok('no Android, iPhone, desktop, docs, store, test or tool files, no signing key, and never the licence generator or keys', !files.some(f => /^(android|apple|desktop|docs|store|tests|tools|cloudflare|\.github)\/|keystore|licence-(generator|key|codes)|package(-lock)?\.json$|\.md$/.test(f) && f !== 'vendor/LICENSES.md'), files.filter(f => /keystore|^android|^apple|^docs|licence-/.test(f)).join(', '));
   const shell = [...read('sw.js').match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
   ok('every file the offline copy asks for is published', shell.every(f => files.includes(f)), shell.filter(f => !files.includes(f)).join(', '));
   // The second list: the files of Vdex for Organisations, which only a device in a team keeps offline (sw.js).
   const orgShell = [...read('sw.js').match(/const ORG_SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  const orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html|org-subprocessors\.html)$)/.test(f);
+  const orgFile = f => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
   ok('…and so is every file a device in a team keeps offline, which are the files of Vdex for Organisations and no others', orgShell.length > 0 && orgShell.every(f => files.includes(f) && orgFile(f)) && !shell.some(orgFile) && !orgShell.some(f => shell.includes(f)), orgShell.filter(f => !files.includes(f) || !orgFile(f)).concat(shell.filter(orgFile)).join(', '));
   // Vdex for Organisations' two documents (drafts): published, kept out of search engines, each with its own security
   // policy, and on the list only a device in a team keeps offline once a deploy has stamped it (tools/stamp-build.mjs).
@@ -36,8 +37,8 @@ try {
     fs.rmSync(copy, { recursive: true, force: true });
     ok('…and a stamped deploy lists each of them once, on ORG_SHELL and never on SHELL, so a device in no team never downloads them', st.status === 0 && DOCS.every(f => list('ORG_SHELL').filter(x => x === f).length === 1 && !list('SHELL').includes(f)), (st.stdout + st.stderr).trim()); }
   // Linked from nowhere while ORG is unset: no page everyone opens, and no personal module, points at them; only the
-  // organisation's own modules (js/org/, loaded only for a team) and the two documents themselves do.
-  const linkers = [...files.filter(f => /\.(html|js|mjs)$/.test(f) && !DOCS.includes(f) && !/^js\/org\//.test(f) && f !== 'sw.js')].filter(f => /org-(terms|privacy|subprocessors)\.html/.test(read(f)));
+  // organisation's own modules (js/org/, loaded only for a team) and its own pages do.
+  const linkers = [...files.filter(f => /\.(html|js|mjs)$/.test(f) && !orgPages.includes(f) && !/^js\/org\//.test(f) && f !== 'sw.js')].filter(f => /\borg-[a-z-]+\.html/.test(read(f)));
   ok('…and nothing outside Vdex for Organisations links to them', linkers.length === 0, linkers.join(', '));
   ok('no _headers or _redirects in the plain copy', !files.includes('_headers') && !files.includes('_redirects'));
   const WORKER_ROUTES = JSON.parse(read('tools/site-files.mjs').match(/export const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
