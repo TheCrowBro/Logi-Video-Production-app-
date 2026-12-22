@@ -174,6 +174,9 @@ export function subscriptionCard(team, redraw) {
   if (b) kids.push(h('p', null, `${plural(b.members, 'member')} and ${plural(b.invitations, 'invitation')} waiting, for ${plural(b.seats, 'seat')}.${b.over ? ' That is more than the seats.' : ''}`));
   if (b && Array.isArray(b.seatSubs) && b.seatSubs.length && !storeApp()) kids.push(h('ul', { class: 'org-list' }, b.seatSubs.map(s => h('li', null, `${plural(s.qty, 'extra seat')}, paid until ${dateOf(s.until)}`))));
   // Enterprise (B6): a monthly subscription of its own on top of the plan, shown while the team is on it.
+  // …and the 30 days' grace once it has ended (A4), and then that it has ended.
+  if (b && !b.ent && Number(b.entGrace) > 0) kids.push(h('p', { class: 'org-ent', 'data-ent': 'grace' }, `Enterprise has ended. What it adds carries on until ${dateOf(b.entGrace)}: then no one more can be made an admin, and any admins after the first are asked to step down.`));
+  else if (b && !b.ent && Number(b.entEnded) > 0) kids.push(h('p', { class: 'org-ent', 'data-ent': 'ended' }, `Enterprise ended on ${dateOf(b.entEnded)}.`));
   if (b && b.ent) kids.push(h('p', { class: 'org-ent' }, storeApp() ? 'This team is on Enterprise.' : `Enterprise: ${entPrice()}${b.entSub ? `, paid until ${dateOf(b.entSub.until)}${b.entSub.cancelAtEnd ? '. It will not renew: it ends then.' : '.'}` : '.'}`));
   if (sell && deletedNow({ billing: b })) kids.push(h('p', { class: 'muted small' }, 'There is nothing left to pay for: the team is no longer on Vdex’s server.'));
   else if (sell) {

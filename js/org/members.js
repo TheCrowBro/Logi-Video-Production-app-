@@ -403,10 +403,26 @@ function notSavedRow(team, i, redraw, acts = true) {
 const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') + (ROLE_WORD[m.role] ? ' as ' + ROLE_WORD[m.role].toLowerCase() : '') : ROLE_WORD[m.role] ? ROLE_WORD[m.role] + (m.until ? ' until ' + dateOf(m.until) : '') : 'Member');
 const ROLE_WORD = { freelancer: 'Freelancer', guest: 'Guest' }; // (B2: js/org/roles-ui.js)
 const roles = () => import('./roles-ui.js');
-// Up to three admins (B6, A2: js/org/admins-ui.js, loaded when a button needs it). Make admin only while the team is on Enterprise.
-const enterpriseOn = team => !!(team.billing && team.billing.ent === true);
+// Up to three admins (B6, A2: js/org/admins-ui.js, loaded when a button needs it). Make admin only while the team is on
+// Enterprise, or in the 30 days' grace after it ends (A4), as the server last said.
+const enterpriseOn = team => { const b = team.billing; return !!b && (b.ent === true || Number(b.entGrace) > Date.now()); };
 const adminsBtn = (label, fn) => h('button', { class: 'btn ghost', type: 'button', onclick: () => import('./admins-ui.js').then(fn).catch(() => toast('This could not be opened. Check the connection and try again.')) }, label);
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
+// When Enterprise has ended (B6, A4): the Notices card's row for each admin while the team has more than one. In the 30
+// days' grace it says when what Enterprise adds pauses; after it, the admins are asked to step down to one (each admin
+// after the first takes a seat). The server cannot make anyone a member again: only an admin's device signs that.
+export function lapseRows(team, redraw = () => {}) {
+  const b = team.billing, admins = team.admins ? team.admins() : [], primary = team.primary ? team.primary() : '';
+  if (!b || b.ent === true || !team.can('admin') || out(team) || admins.length < 2) return [];
+  const grace = Number(b.entGrace) > Date.now() ? Number(b.entGrace) : 0;
+  if (!grace && !(Number(b.entEnded) > 0)) return [];
+  const me = team.me.mid, others = admins.filter(m => m !== primary).map(m => (team.member(m) || {}).name || (team.member(m) || {}).email || 'an admin').join(', ');
+  const words = grace ? `Enterprise has ended. What it adds carries on until ${dateOf(grace)}; after that no one more can be made an admin, and the team is asked to go back to one admin.`
+    : me === primary ? `Enterprise has ended, and the team has ${admins.length} admins. Vdex asks the other admins (${others}) to step down: each admin after the first takes a seat. Open them in Members to make them members again.`
+    : 'Enterprise has ended, so the team goes back to one admin. Please stop being an admin: each admin after the first takes a seat.';
+  const btns = !grace && me !== primary ? [adminsBtn('Stop being admin', A => A.unmakeSheet(team, me, redraw))] : [];
+  return [h('li', { class: 'org-notice', 'data-kind': 'ent-lapse', 'data-stage': grace ? 'grace' : 'ended' }, h('p', null, words), btns.length ? h('div', { class: 'actions' }, btns) : null)];
+}
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
   const admin = team.can('admin') && !out(team), all = team.members(), people = D.filtered(team, all.filter(m => m.state !== 'invited')), invited = all.filter(m => m.state === 'invited');
