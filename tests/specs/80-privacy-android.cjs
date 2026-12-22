@@ -85,7 +85,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const T = 'cloudflare/org/team.mjs', B = 'cloudflare/org/billing.mjs', MB = 'cloudflare/org/mailbox.mjs', ME = 'cloudflare/org/meter.mjs', AL = 'cloudflare/org/alarms.mjs', NO = 'cloudflare/org/notices.mjs', MA = 'cloudflare/org/mail.mjs', AD = 'cloudflare/org/admin.mjs', RO = 'cloudflare/org/router.mjs', SE = 'cloudflare/org/secrets.mjs', WR = 'cloudflare/wrangler.jsonc';
   const P = 'js/org/proto.js', LOGJS = 'js/org/log.js', ENV = 'js/org/envelope.js', ARC = 'js/org/archive.js', BJS = 'js/org/billing.js', MEM = 'js/org/members.js', FU = 'js/org/first-use.js';
   const src = f => fs.readFileSync(ROOT + '/' + f, 'utf8');
-  const { LIMITS, BILLING, QUOTA, EMAILS, TB } = await import(ROOT + '/js/org/proto.js');
+  const { LIMITS, BILLING, QUOTA, EMAILS, TB, ENTERPRISE } = await import(ROOT + '/js/org/proto.js');
+  const SP = 'cloudflare/org/subprocessors.mjs';   // (B6: the sub-processor list, org-subprocessors.html)
   const { FEED } = await import(ROOT + '/js/org/proto.js');   // (B4c: calendar feeds)
   const { CLINK } = await import(ROOT + '/js/org/proto.js');   // (B5a: client share links)
   const CL = 'cloudflare/org/clinks.mjs', LW = 'cloudflare/org/lockword.mjs';
@@ -275,6 +276,24 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-info': { sec: '§21.2 annex', code: [] },
     'dpa-subs': { sec: '§21.1', code: [has(WR, /"jurisdiction": "eu"/), has(MA, /api\.resend\.com/)] },
     'dpa-subs-change': { sec: '§21.2 annex', code: [], num: [[/at least (\d+) days/, 30]] },
+    // B6: Enterprise (§12.11) and the sub-processor list (§21.2, org-subprocessors.html, kept equal to the code's list by spec 471)
+    'ent-price': { sec: '§12.11', code: [has(P, /ENTERPRISE = freeze\(\{ kind: 'ent', price: 200, every: 'month', admins: 3 \}\)/), has(B, /refuse\('bad-request', \{ why: 'ent-held' \}\)/)], num: [[/is (\d+) US dollars a month/, ENTERPRISE.price]] },
+    'ent-ends': { sec: '§12.11', code: [has(B, /stop\(team, id, 'base-ended'/), has(B, /ent2 \? 'second-ent'/)] },
+    'ent-admins': { sec: '§12.11', code: [has(P, /admins: 3/)], num: [[/up to (\d+) admins/, ENTERPRISE.admins]] },
+    'ent-sso': { sec: '§12.11', code: [] },
+    'ent-scim': { sec: '§12.11', code: [] },
+    'dpa-subs-list': { sec: '§21.2', code: [has(SP, /id: 'google-signin'/), has(SP, /id: 'auth0', name: 'Auth0 by Okta'/)] },
+    'subs-page': { sec: '§21.2', code: [has(SP, /export const SUBPROCESSORS/)] },
+    'o-google-signin': { sec: '§21.2', code: [has(SP, /id: 'google-signin'/)] },
+    'o-auth0': { sec: '§21.2', code: [has(SP, /id: 'auth0'/)] },
+    'sso-held': { sec: '§12.11', code: [] },
+    'subs-cloudflare': { sec: '§21.2', code: [has(SP, /id: 'cloudflare'/), has(WR, /"jurisdiction": "eu"/)] },
+    'subs-resend': { sec: '§21.2', code: [has(SP, /id: 'resend'/), has(MA, /https:\/\/api\.resend\.com\/emails/)] },
+    'subs-stripe': { sec: '§21.2', code: [has(SP, /id: 'stripe'/), has(B, /https:\/\/api\.stripe\.com\/v1\//)] },
+    'subs-google-drive': { sec: '§21.2', code: [has(SP, /id: 'google-drive'/), has(ARC, /https:\/\/www\.googleapis\.com\/auth\/drive\.file/)] },
+    'subs-google-signin': { sec: '§21.2', code: [has(SP, /id: 'google-signin', name: 'Google', upcoming: true/)] },
+    'subs-auth0': { sec: '§21.2', code: [has(SP, /id: 'auth0', name: 'Auth0 by Okta', upcoming: true/)] },
+    'subs-frameio': { sec: '§21.2', code: [lacks('cloudflare/org', /https:\/\/[\w.-]*frame\.io/i)] },
     't-check': { sec: '§10.13', code: [has(CH, /CREATE TABLE IF NOT EXISTS chk_seen \(hour INTEGER, did TEXT, place TEXT/), has(CH, /CREATE TABLE IF NOT EXISTS chk_dev \(did TEXT PRIMARY KEY, it TEXT\)/), has(CH, /request\.cf/), has(CH, /DELETE FROM chk_seen WHERE hour < \?/)], num: [[/the last (\d+) weekly checks/, LIMITS.checkKeptWeeks], [/the findings (\d+) weeks/, LIMITS.checkKeptWeeks], [/a case until we decide it, at most (\d+) days/, constOf(CH, 'CASE_DAYS')]] },
     'c-check': { sec: '§10.13', code: [has(CH, /CREATE TABLE IF NOT EXISTS chk_bans/), has(CH, /CREATE TABLE IF NOT EXISTS chk_teams/), has(CH, /CREATE TABLE IF NOT EXISTS chk_codes/), has(CH, /CREATE TABLE IF NOT EXISTS chk_cases/), has(CH, /metaPut\(m, 'decided', log\.slice\(-100\)\)/), has(CH, /mail: await sealText\(env/)], num: [[/the last (\d+)\)/, 100], [/a case until we decide it, at most (\d+) days/, constOf(CH, 'CASE_DAYS')]] },
     check: { sec: '§10.13', code: [has(CH, /Math\.floor\(rand\(\) \* WEEK\)/), has(CH, /never at anything a member wrote/)], num: [[/on at least (\d+) days of the week/, LIMITS.checkClashDays], [/or on at least (\d+) days when one of the two is a phone/, LIMITS.checkClashDaysWeak], [/(\d+) or more new devices/, LIMITS.checkNewDevices], [/(\d+) or more computers coming onto the code/, LIMITS.checkCodeNew], [/at least (\d+)% of its seats/, Math.round(LIMITS.checkCodeShare * 100)], [/or (\d+) copies of one installation/, LIMITS.checkCodeCopies]] },
@@ -314,12 +333,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'dpa-instructions': 'processing only on the customer\'s instructions', 'dpa-confidential': 'confidentiality of anyone who works on it',
     'dpa-breach': 'breach notice by email without undue delay: the owner sends notice-all breach (fixed words, the day found); what is known beyond them is told by hand', 'dpa-info': 'information to show compliance',
     'dpa-assist': 'help with people\'s requests (Download everything is the code part)', 'dpa-subs-change': '30 days\' notice of a new sub-processor',
+    'ent-sso': 'company sign-in and provisioning come with Enterprise\'s later parts; until they are built no route offers them', 'ent-scim': 'a removal from the provider takes effect when it arrives (Enterprise\'s provisioning, a later part)',
+    'sso-held': 'what the server keeps for company sign-in and provisioning (Enterprise\'s later parts; its tables get their rows in section 3 when they are written)',
     tax: 'no VAT number under Managed Payments: Stripe\'s, to confirm in writing (§24 item 3)',
     'where-place': 'the team server is on only with ORG_PLACE exactly eu (secrets.mjs ready(), placeSet): the owner sets it before teams open (docs/organisations.md, B.2); unset or anything else keeps organisations off, and Cloudflare\'s own placement of the EU objects is checked live (checklist point 8)',
     seats: 'a seat purchase that would take a team past the 200 it counts is cancelled by the server and put on the owed list; the owner refunds it by hand',
   };
   const docs = {};
-  for (const f of ['org-privacy.html', 'org-terms.html']) {
+  for (const f of ['org-privacy.html', 'org-terms.html', 'org-subprocessors.html']) {
     const resp = await page.goto(BASE + f);
     docs[f] = await page.evaluate(() => ({
       title: document.title, text: document.body.innerText,
@@ -331,15 +352,15 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     }));
     docs[f].status = resp && resp.status();
   }
-  const priv = docs['org-privacy.html'], oterms = docs['org-terms.html'];
+  const priv = docs['org-privacy.html'], oterms = docs['org-terms.html'], osubs = docs['org-subprocessors.html'];
   for (const [f, d] of Object.entries(docs)) {
     ok(`${f} is served, titled as a draft, marked "Draft: not in force", noindex, with its own security policy, and fits a phone`, d.status === 200 && /draft/i.test(d.title) && /Draft: not in force\./.test(d.text) && d.robots === 'noindex' && d.csp && d.wide, JSON.stringify({ s: d.status, t: d.title, r: d.robots }));
     ok(`${f}: every paragraph, list item and table row says which promises it makes (data-p)`, d.bare.length === 0, d.bare.join(' | '));
     ok(`${f}: no street address, no phone number, no personal email address: only support@crowmade.app, and the postal address on request`, !/\+?\d[\d ().-]{8,}\d/.test(d.text) && (d.text.match(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g) || []).every(a => a === 'support@crowmade.app') && /postal address, it is available on request from that address/.test(d.text) && !/Laurence|Simmonds|TheCrowBro/.test(d.text), JSON.stringify([d.text.match(/\+?\d[\d ().-]{8,}\d/g), d.text.match(/[\w.+-]+@[\w-]+\.[\w.]+/g)]));
   }
-  const used = new Map(); for (const d of [priv, oterms]) for (const m of d.marked) for (const id of m.ids) used.set(id, [...(used.get(id) || []), m.text]);
+  const used = new Map(); for (const d of [priv, oterms, osubs]) for (const m of d.marked) for (const id of m.ids) used.set(id, [...(used.get(id) || []), m.text]);
   const unknown = [...used.keys()].filter(id => !MAP[id]), unused = Object.keys(MAP).filter(id => !used.has(id));
-  ok('every promise in the two documents is in the promise map, and every promise in the map is in a document', !unknown.length && !unused.length, `not in the map: ${unknown.join(', ')}; in no document: ${unused.join(', ')}`);
+  ok('every promise in the three documents is in the promise map, and every promise in the map is in a document', !unknown.length && !unused.length, `not in the map: ${unknown.join(', ')}; in no document: ${unused.join(', ')}`);
   const fileHas = c => (c.lacks ? !walkDir(ROOT + '/' + c.dir).some(f => c.re.test(fs.readFileSync(f, 'utf8'))) : c.re.test(src(c.f)));
   const WORDNUM = { Twelve: 12, quarter: 0.25, two: 2 };
   const numOk = (texts, [re, want]) => texts.length > 0 && texts.every(t => { const m = re.exec(t); if (!m) return false; const got = m.slice(1).map(x => (x in WORDNUM ? WORDNUM[x] : Number(x.replace(/,/g, '')))), w = [].concat(want); return got.length === w.length && got.every((g, i) => g === w[i]); });
@@ -384,7 +405,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   { const bent = numOk(used.get('long-uploads').map(t => t.replace('within 7 days', 'within 8 days')), MAP['long-uploads'].num[1]);
     const gone = fileHas(has(T, /a behaviour nobody wrote/));
     ok('…and it fails when a page\'s number differs from the code (7 days of unnamed uploads said as 8), or a promise has no code', bent === false && gone === false); }
-  ok('the documents link each other and the personal documents, and nothing else of the site', [priv, oterms].every(d => d.links.every(h => /^(org-terms\.html|org-privacy\.html|terms\.html|privacy\.html)(#[\w-]+)?$|^\.\/$|^#[\w-]+$|^mailto:support@crowmade\.app$|^https:\/\//.test(h))), [...priv.links, ...oterms.links].join(' '));
+  ok('the documents link each other and the personal documents, and nothing else of the site', [priv, oterms, osubs].every(d => d.links.every(h => /^(org-terms\.html|org-privacy\.html|org-subprocessors\.html|terms\.html|privacy\.html)(#[\w-]+)?$|^\.\/$|^#[\w-]+$|^mailto:support@crowmade\.app$|^https:\/\//.test(h))), [...priv.links, ...oterms.links, ...osubs.links].join(' '));
   ok('the terms carry the store apps\' sentence word for word, the consumer-law saving clauses, and the data processing agreement as their annex', /This team’s subscription is managed by its admin\. It can’t be bought or changed in this app\./.test(oterms.text) && /For a consumer\./.test(oterms.text) && /Consumer Rights Act 2015/.test(oterms.text) && /Annex: data processing agreement/.test(oterms.text) && /Sub-processors/.test(oterms.text));
 
   // The Android package and the site agree

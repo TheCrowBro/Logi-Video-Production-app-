@@ -2989,6 +2989,19 @@ from what the server already holds. It opens nothing and stores nothing new. Cos
 in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
 
+### 12.11 Enterprise (B6, December 2026)
+
+A paid team's admin adds Enterprise (`ENTERPRISE` in `js/org/proto.js`: kind `ent`, 200 USD a month, up to 3 admins) as
+storage is added (§12.10): a Payment Link of its own (`ent=plink_…` in `ORG_PAYMENT_LINKS`, its address in `ORG_ENT_URL`;
+without both it is not sold), a ticket of its kind (`buy:ent`), read back from Stripe and counted once. It is sold only
+to a team whose base is paid for (`base-first`), and once (`ent-held`; a second that arrives all the same, or one with no
+base, pays for nothing: cancelled at once and owed). `view()` gives every device `ent` (true only while the base is paid
+or late and an Enterprise subscription counts), the admin `entSub`, and, where Buy may be drawn, `sellEnt`. It never
+outlives the base: once no base counts (cancelled, ended, undone), and when the team is deleted or wound down, it is
+cancelled at Stripe and what was paid past then goes on the owner's list (`entAlone()`, `endSubs()`). `isEnterprise(team)`
+is the hook every Enterprise-only route asks; without it they refuse `enterprise`. Team Budget counts it as a monthly
+running cost. The extra admins, company sign-in and provisioning it brings are built on top of it.
+
 ## 13. Pages and permissions (decision 4)
 
 ### 13.1 What the admin sets
@@ -5152,7 +5165,11 @@ consumer-law saving clauses where a customer is a consumer. The store apps: §12
 The flows show it with a tick box and record `ORG_TERMS_VERSION` (in the log for the admin; in the join request for a
 member).
 
-Both new pages carry `<meta name="robots" content="noindex">`, are linked from nowhere while `ORG` is unset, and are in
+`org-subprocessors.html` (B6, a draft): the sub-processors, each with what it processes, where and why, kept equal to
+the list in `cloudflare/org/subprocessors.mjs`, which names the file and the call behind each; the terms' annex and the
+privacy notice link to it. Its 30 days' notice of a change is the annex's.
+
+All three pages carry `<meta name="robots" content="noindex">`, are linked from nowhere while `ORG` is unset, and are in
 `ORG_SHELL`, not `SHELL`.
 
 ### 21.3 The pages that exist already

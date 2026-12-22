@@ -18,9 +18,9 @@ const build = sha.slice(0, 7), built = new Date().toISOString().slice(0, 10);
 const walk = dir => readdirSync(dir).sort().flatMap(n => { const p = path.join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
 const rel = p => path.relative(root, p).split(path.sep).join('/');
 const files = [...PAGES, ...ROOT_FILES, ...DIRS.flatMap(d => walk(path.join(root, d)).map(rel))].filter(p => !/(^|\/)\./.test(p)); // tools/site-files.mjs
-// Vdex for Organisations: everything under js/org/, the Team page, the zip writer and the two organisation documents.
+// Vdex for Organisations: everything under js/org/, the Team page, the zip writer and the organisation documents.
 // These are left out of SHELL and listed in ORG_SHELL, so no file is in both lists (sw.js says what each is for).
-const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(p);
+const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html|org-subprocessors\.html)$)/.test(p);
 const shell = ['./', ...files.filter(p => !isOrg(p))], orgShell = files.filter(isOrg);
 const listed = (name, list) => `const ${name} = [\n  ${list.map(s => `'${s}'`).join(', ')},\n];`;
 
