@@ -136,8 +136,20 @@ You approve every step that publishes. Each later step needs the one before.
         payment and see the team turn read-only.
 6. **Two guards in Cloudflare, before `ORG=beta`** (they stay for `ORG=on`):
    1. **A rate-limiting rule on `/org/`.** Cloudflare → the zone **crowmade.app** → **Security** → **WAF** →
-      **Rate limiting rules** → **Create rule**, named `vdex-org`. When incoming requests match: **URI Path**
-      **starts with** `/org/` (and, where the plan offers it, **Hostname** **equals** `vdex.crowmade.app`). Count by
+      **Rate limiting rules** → **Create rule**, named `vdex-org`. When incoming requests match, press **Edit expression**
+      and put exactly this:
+
+      ```
+      starts_with(http.request.uri.path, "/org/") and not starts_with(http.request.uri.path, "/org/scim/")
+      ```
+
+      (Where the plan offers the hostname too, add ` and http.host eq "vdex.crowmade.app"` at the end.) The second half
+      matters: `/org/scim/` is where a company's provider (Okta, Microsoft Entra) tells Vdex who has left. All their
+      customers call from a few shared addresses, and a first sync sends more than any person's device, so a rule that
+      counted them would block a removal just when it is wanted. There a team's own server keeps the count instead: 600
+      requests a minute, and 120 more for changes, one of which may be a removal. If the editor will not take the
+      expression, say so before going on: do not leave out its second half, and do not drop the rule. If the rule is
+      there already as `/org/` alone, change it before the first team connects a staff list. Count by
       **IP**; **600 requests** in **1 minute**; action **Block**, for **1 minute**. The Worker's own limits live in each
       running copy of it: this rule is the bound across them all. A device's own allowance is 240 at once and then 4 a
       second, so 600 a minute from one address leaves an office of a few devices room; you may lower it. On
@@ -465,6 +477,44 @@ Workspace. If an admin asks you:
   signed out. The card says how many before the admin goes on.
 - When Enterprise ends, company sign-in only is paused (everyone can use a code), and is on again by itself if the team
   comes back to Enterprise.
+
+**A team's staff list from Okta or Microsoft Entra.** A team on Enterprise can have its provider tell Vdex who starts and
+who leaves (providers call this provisioning, or SCIM). Its admin sets it up alone, under **Team**, **Staff list**. You have
+nothing to do but the rate rule (stage B, step 6.1). What it does:
+
+- **Somebody new waits.** Nobody is let in, and nobody is emailed, on the provider's word: a new person shows under
+  **Waiting to be invited** until an admin taps **Invite**. They take no seat until then.
+- **Somebody removed there is locked out at once.** Their devices are signed out of the team, and nothing goes to them or
+  comes from them. What is on them stays, as it was, and what they had not sent is kept. An admin then finishes: **Hand
+  over and remove** or **Remove from the team**, which is what changes the team's keys and frees the seat. Or **Let them back in**, if
+  it was a mistake.
+- **Only members at a proven domain are locked out.** Admins, freelancers, guests, and anybody at an address of another
+  domain never are: the card says that Vdex has *not* locked them out, and an admin decides.
+
+If an admin asks you:
+
+- *Before they start*: the company's email domain proven, **Approve each device myself** turned on, and Enterprise. Allow a
+  quarter of an hour for the steps, which the card lists for each provider, and which can be sent to whoever looks after the
+  provider. The token is shown once and is not in what is sent. A lost one is no harm: they make another.
+- *Okta*: this may need a second app beside the one for company sign-in; people are then assigned to both. **Deactivate Users**
+  must be on, or Vdex is never told who leaves. Suspending somebody in Okta sends nothing: they deactivate them, or take
+  Vdex away from them. Okta calls only when something changes, so a quiet week is normal.
+- *Entra*: it calls about every 40 minutes, so a removal can take that long. If somebody must be out now, remove them in
+  Vdex. People in a group inside a group are not sent. With **accidental deletions prevention** on, Entra may hold a
+  real leaver back until somebody there allows it: it emails them. When Vdex has heard nothing for a day, the card says so.
+- *The primary admin leaves*: Vdex locks no admin out. They use **Step down** themselves before they go (**Team**, **Members**), or somebody
+  with the recovery key takes it back. A second admin is worth having.
+- *The admin who made the token goes*: the token stops with them, as they may still have it. The card says so, and another admin makes a new
+  one. Until it is pasted in at the provider, leavers have to be removed by hand.
+- *Somebody says they are locked out and should not be*: only an admin of their team can let them back in, in **Staff list**. You cannot. Then they
+  sign in again on the same device, and what they had not sent goes to the team.
+- *Everybody was locked out*: somebody took Vdex away from them all at the provider, or has the token who should not. The admin
+  switches the token off first, then **This was a mistake**.
+- *Enterprise ends*: the provider is still listened to for 30 days, then refused, and the card says to remove leavers by hand.
+  Those locked out stay so, and an admin can still let them back in or remove them.
+
+Not promised, and worth saying when asked: what a locked-out person already has on a device stays readable there; links they
+made for clients stay open until they are removed; and a domain that stops being proven stops new lock-outs for it.
 
 ## Things to know
 
