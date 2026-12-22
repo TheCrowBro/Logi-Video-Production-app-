@@ -28,7 +28,7 @@ export async function checked(x, got) {
   if (!p) return { session, by: '', at: 0, checked: true };
   const st = x.state, mid = Object.keys(st.members).find(m => st.members[m].devices && st.members[m].devices[p.by]), m = mid ? st.members[mid] : null;
   const ok = !!m && m.role === 'admin' && typeof p.sig === 'string' && (await verify(m.devices[p.by].sign, 'policy', { t: x.tid, policy: signedValue(p), at: p.at }, p.sig).catch(() => false));
-  const e = isObj(got.effective) ? got.effective : {}, only = p.ssoOnly !== true ? {} : ok ? { ssoOnly: true, ...(PAUSED.includes(e.paused) ? { paused: e.paused } : {}) } : { unsure: true };
+  const e = isObj(got.effective) ? got.effective : {}, only = p.ssoOnly !== true ? {} : { ...(ok ? { ssoOnly: true } : { unsure: true }), ...(PAUSED.includes(e.paused) ? { paused: e.paused } : {}) };
   return { session, by: ok ? mid : '', at: ok ? p.at : 0, checked: ok && p.session === session, ...only };
 }
 const PAUSED = ['enterprise', 'setup', 'domain'];
