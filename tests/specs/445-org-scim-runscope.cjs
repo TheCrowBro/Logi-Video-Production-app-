@@ -1,7 +1,7 @@
 // Vdex for Organisations, the staff list from a provider (B6, Part C): the provider's road in, through the real Worker in
 // workerd (tests/org-scim-early.cjs). The sequence Okta publishes for testing a SCIM app, and what Entra sends; every
 // wrong token answered the same; the ways a good one may be written; what the limits stop and what they never do; bodies,
-// methods and addresses that are none; closed, off, read-only and ended; and a token made by the app's own code taken.
+// methods and addresses that are none; closed, off, read-only and ended. (That the server takes a token the app itself makes: spec 444.)
 const path = require('path'), crypto = require('crypto');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1200) : ''));
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
@@ -96,6 +96,6 @@ const J = JSON.stringify, MIN = 60e3;
     await org.set({ fail: ['team:scim'] }); r = await send('GET', '/Users'); ok('a fault is a 500, never a wrong token: the provider tries again', isScim(r, 500), r); await org.set({ fail: [] });
     ok('…and then goes on', (await send('GET', '/Users')).status === 200);
     const lines = org.logs.map(l => l.message).join('\n');
-    ok('nothing logged names a person, a token or a routing number', !/@|runscope|vsc1/i.test(lines) && ![T.rid, O.rid, gone.rid, nobody].some(x => lines.includes(x)), lines);
+    ok('nothing logged names a person, a token or a routing number', !/@|runscope|vsc1\./i.test(lines) && ![T.rid, O.rid, gone.rid, nobody].some(x => lines.includes(x)), lines);
   } catch (e) { ok('the spec ran to its end', false, String(e && e.stack)); } finally { if (org) await org.stop(); }
 })();

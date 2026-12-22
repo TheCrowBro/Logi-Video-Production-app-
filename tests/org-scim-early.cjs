@@ -1,7 +1,8 @@
 // The staff list from a provider (B6, Part C) in specs: the organisation harness (tests/org-harness.cjs) with
-//   POST /_test/scim-team   { tid, left?: { mid, ah, op }, demoted?: mid, forget? } → { rows, kv }: what the team's own files ask of
+//   POST /_test/scim-team   { tid, left?: { mid, ah, op }, demoted?: mid, forget?, late?: id } → { rows, kv }: what the team's own files ask of
 //                      cloudflare/org/scim.mjs as someone goes, as an admin becomes a member and as the team ends; and
-//                      what the team holds of the list
+//                      what the team holds of the list. `late`: a row read once and written, written again and deleted
+//                      as it was read, and written once more with the token switched off meanwhile → `late`, the answers
 // and, while cloudflare/org/index.mjs does not name scimRoute, with scim.mjs joined to the Worker here: its tables, its
 // operations, the provider's address and GET and POST /org/t/:t/people. Once index.mjs does, only that address is added.
 //
@@ -22,8 +23,13 @@ RealTeam.prototype.fetch = async function (request) {
   if (b.left) this.state.storage.transactionSync(() => this.scimLeft(b.left.mid, b.left.ah, b.left.op));
   if (b.demoted) { const after = []; this.state.storage.transactionSync(() => this.scimDemoted(b.demoted, after)); for (const f of after) f(); }
   if (b.forget) this.scimForget();
+  let late; if (b.late) {
+    const rec = this.kv('scim'), s = this.scimStore({ rid: this.kv('rid'), hash: rec.hash }), r = await s.get(b.late), f = { key: r.u.userName.toLowerCase(), address: '', was: '', change: '', moved: false }, u = externalId => ({ ...r.u, externalId });
+    late = [await s.save(r, u('one'), f), await s.save(r, u('two'), f), await s.remove(r, f)]; const now = await s.get(b.late); this.put('scim', null);
+    late.push(await s.save(now, u('three'), f).catch(e => ({ code: e.code }))); this.put('scim', rec);
+  }
   const t = tables(this), kv = k => { const r = rows(this, 'SELECT v FROM kv WHERE k = ?', k)[0]; return r ? JSON.parse(r.v) : null; };
-  return json({ rows: t.includes('scim_users') ? rows(this, 'SELECT * FROM scim_users ORDER BY at, id') : [], kv: Object.fromEntries(['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told', 'rid'].map(k => [k, kv(k)])), counted: this.daily().n });
+  return json({ rows: t.includes('scim_users') ? rows(this, 'SELECT * FROM scim_users ORDER BY at, id') : [], kv: Object.fromEntries(['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told', 'rid'].map(k => [k, kv(k)])), counted: this.daily().n, ...(late ? { late } : {}) });
 };
 const scimTest_ = async (request, env) => { const b = await request.json(); return stubOf(env, 'TEAM', b.tid).fetch('https://object/_scim', { method: 'POST', body: JSON.stringify(b) }); };
 `;

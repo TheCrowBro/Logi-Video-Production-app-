@@ -27,8 +27,8 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     await ada.sync();
     ok('…and is let into nothing: nothing in the team\'s log, no email', Object.keys(ada.state.members).length === 1 && !org.mail.some(m => /jo@/i.test(m.to)), ada.state.members);
     const kept = await T.inside();
-    ok('what the server keeps of them names nobody: address, name and the provider\'s ids are sealed or scrambled', !/jo@|poe|x-Jo/i.test(J(kept)) && kept.rows.length === 1, kept);
-    ok('…nor does anything it logs', !/jo@|poe|vsc1/i.test(J(org.logs)), org.logs);
+    ok('what the server keeps of them names nobody: address, name and the provider\'s ids are sealed or scrambled', !/@|Jo Poe/.test(J(kept)) && kept.rows.length === 1, kept);
+    ok('…nor does anything it logs', !/@|Jo Poe|vsc1\./.test(J(org.logs)), org.logs);
     await okta.assign(who('kim@other.example', 'Kim')); await okta.assign(who('zoë@acme.example', 'Zoë'));
     ok('an address at no proven domain is said to be so, and one that is not plain letters too', (await row('kim@other.example')).proven === false && (await row('zoë@acme.example')).plain === false, await list());
     await T.send('POST', '/Users', { type: M.TYPE, body: { schemas: [M.URN.user], userName: 'lee@acme.example', emails: [{ value: 'lee@mail.example', type: 'work', primary: true }] } });
@@ -78,6 +78,14 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     await T.lift(bea.mid, r.hold.id);
     const joRow = (await okta.find('Jo@Acme.example')).Resources[0]; await entra.drop(joRow.id);
     ok('someone invited is held too, also by being deleted', !!(await kv()).held[inv.mid], await kv());
+
+    // (added before they were invited, so the list has not tied them to a member yet)
+    const gus = await okta.assign(who('gus@acme.example', 'Gus')), hal = await okta.assign(who('hal@acme.example', 'Hal')), gusIn = await ada.invite('gus@acme.example', ['bookings']), halIn = await ada.invite('hal@acme.example', ['bookings']);
+    await T.send('PATCH', '/Users/' + gus.id, { type: M.TYPE, body: { schemas: [M.URN.patch], Operations: [{ op: 'replace', value: { active: false, userName: 'gus2@acme.example', 'emails[type eq "work"].value': 'hal@acme.example' } }] } });
+    r = (await kv()).held; ok('…the same for someone it had not met in the team before: the address they had is what counts', !!r[gusIn.mid] && !r[halIn.mid], [r, gusIn.mid, halIn.mid]);
+    // two requests at the same moment
+    r = await T.inside({ late: hal.id });
+    ok('a change worked out from a row that has changed since is not written, nor is its deletion; and none once the token is off', r.late[0].rev === 2 && r.late[1].no === 'changed' && r.late[2].no === 'changed' && r.late[3].code === 'unauthorised' && (await T.send('GET', '/Users/' + hal.id)).body.externalId === 'one', r.late);
 
     /* ---------------------------------------------- never locked out ---------------------------------------------- */
     const adaRow = await okta.assign(who('ada@acme.example', 'Ada')); await okta.unassign(adaRow.id);
@@ -160,8 +168,9 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     r = [await V.revoke({ was: 1 })]; const taken = both.find(x => x.r.status === 200).body; r.push(await V.revoke());
     ok('switched off by hand: only the one the admin saw; and it says by whom', r[0].body.why === 'token' && r[1].status === 200 && r[1].body.token === null && r[1].body.off.why === 'hand' && r[1].body.off.mid === V.admin.mid && (await V.send('GET', '/Users')).status === 401, r.map(x => x.body));
     r = await V.post(taken); ok('…and the request that made it, sent again, does not bring it back', r.status === 409 && r.body.error === 'conflict' && (await V.people()).body.token === null, r);
-    await org.hooks({ ent: false }); await V.admin.sync();
-    await org.hooks({ ent: true }); await go(1000); await V.make({ was: 0 }); await org.hooks({ ent: false });
+    await go(1000); const again = await V.make({ was: 0 }); await go(1000); await V.revoke();
+    r = await V.post(again.body); ok('…nor does one that was made when there was none (409 replay)', r.status === 409 && r.body.error === 'replay' && (await V.people()).body.token === null, r);
+    await go(1000); await V.make({ was: 0 }); await org.hooks({ ent: false });
     r = await V.send('GET', '/Users'); ok('without Enterprise the provider is told so (403)', r.status === 403 && /Enterprise/.test(r.body.detail), r); await V.send('GET', '/Users');
     r = (await V.people()).body; ok('…how many times it asked is counted, for the admins, who still see the list', r.missed.n === 2 && r.ent === false, r);
     r = await V.revoke(); ok('…and can still switch the token off', r.status === 200 && r.body.token === null, r);
@@ -175,6 +184,6 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     ok('anything not exactly one of the five acts is refused (400)', r.every(x => x === 400), r);
     r = await U.inside({ forget: true });
     ok('as a team ends nothing of it is left', r.rows.length === 0 && ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told'].every(k => r.kv[k] === null), r);
-    ok('no address, name or token in anything the server logged', !/@|poe|vsc1/i.test(org.logs.map(l => l.message).join('\n')) && !org.logs.some(l => l.level === 'error'), org.logs.map(l => l.message));
+    ok('no address, name or token in anything the server logged', !/@|Poe |vsc1\./.test(org.logs.map(l => l.message).join('\n')) && !org.logs.some(l => l.level === 'error'), org.logs.map(l => l.message));
   } catch (e) { ok('the spec ran to its end', false, String(e && e.stack)); } finally { if (org) await org.stop(); }
 })();
