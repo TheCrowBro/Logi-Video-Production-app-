@@ -8,9 +8,10 @@
 //
 // The road: POST /org/sso/start says where the person's company signs them in, and keeps nothing: the sign-in travels
 // sealed in the provider's `state`. The provider sends the browser to GET /org/sso/callback/:cfg; the team checks the
-// answer, leaves a hand-back, and the browser goes on to Vdex with the hand-back's ticket after the `#`, where no server
-// or log sees it. POST /org/sso/finish, signed by the device that started, turns it into a token. The ticket alone is
-// nothing: only that device's key finishes it, and every rule is asked again as the team stands by then.
+// answer, leaves a hand-back, and the browser goes on to Vdex with the hand-back's ticket: after the `#`, where no server
+// or log sees it, or to the app on the same device. POST /org/sso/finish, signed by the device that started, turns it
+// into a token. The ticket alone is nothing: only that device's key finishes it, and every rule is asked again as the team
+// stands by then.
 import { SSO, TIMES, FRAMES, DEVICE_KINDS, ORG_TERMS_ACCEPTED } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, didOf, verify as verifySig } from '../../js/org/keys.js';
 import { memberOf } from '../../js/org/log.js';
@@ -45,13 +46,14 @@ const pause = ms => new Promise(done => setTimeout(done, Math.max(0, ms)));
 // The three open routes. `who`: the requester (router.mjs), whom ssoLimit() has counted already. Whatever does not check
 // (a proof, a state, a hand-back this server did not make) is counted by openLimit(who) too.
 
-// POST /org/sso/start { email, device: { did, sign, dh, kind }, back, terms, again?, at, proof } → { sso: true, url, host },
+// POST /org/sso/start { email, device: { did, sign, dh, kind }, back, port?, terms, again?, at, proof } → { sso: true, url, host },
 // or { sso: false }: that address signs in with an emailed code. `proof` is the device's signature over 'vdex-org sso v1\n'
 // + canon({ email, did, at, back, kind, again: again || '' }), with the email as sent. It says that a domain uses company
-// sign-in, and never anything about the address; whatever fails, the answer is the emailed code's.
+// sign-in, and never anything about the address; whatever fails, the answer is the emailed code's. `back`: web, android,
+// ios, or desktop with the `port` the desktop app listens on (ssosetup.mjs backOk()).
 export async function ssoStart(request, env, ctx, who) {
   const began = Date.now(), b = await readJson(request), email = cleanEmail(b.email), dev = b.device, again = b.again === undefined ? '' : b.again;
-  if (!email || typeof b.email !== 'string' || !isObj(dev) || !DEVICE_KINDS.includes(dev.kind) || !['web', 'android'].includes(b.back) || !['', 'fresh', 'other'].includes(again) || !isInt(b.at)) refuse('bad-request'); // (desktop and iPhone: a later step)
+  if (!email || typeof b.email !== 'string' || !isObj(dev) || !DEVICE_KINDS.includes(dev.kind) || !ssoSetup.backOk(b, dev.kind) || !['', 'fresh', 'other'].includes(again) || !isInt(b.at)) refuse('bad-request');
   let did = ''; try { did = await didOf(dev); } catch { /* refused below */ }
   if (!did || did !== dev.did || !(await verifySig(dev.sign, 'sso', { email: b.email, did, at: b.at, back: b.back, kind: dev.kind, again }, b.proof))) { openLimit(who); refuse('bad-request'); }
   if (!ORG_TERMS_ACCEPTED.includes(b.terms)) refuse('terms');
@@ -61,7 +63,7 @@ export async function ssoStart(request, env, ctx, who) {
     const held = await holderOf(env, domainOf(email)), r = held ? await team(env, held.tid, 'ssoStart', { x: forTeam(null, held.tid), b: { domain: domainOf(email) } }) : null;
     if (r && r.status === 200 && r.body.sso === true) {
       const { rid, setup, meta, maxAge, oldest } = r.body;
-      url = (await startFlow(env, { rid, setup, meta, device: { did, sign: dev.sign, dh: dev.dh, kind: dev.kind }, back: b.back, email, maxAge, oldest, prompt: ssoSetup.promptOf(setup.provider, again) })).url;
+      url = (await startFlow(env, { rid, setup, meta, device: { did, sign: dev.sign, dh: dev.dh, kind: dev.kind }, back: b.back, port: b.port, email, maxAge, oldest, prompt: ssoSetup.promptOf(setup.provider, again) })).url;
     }
   } catch { /* an object, or a setup, that cannot be asked: the emailed code */ }
   await pause(limit('ssoStartMs', START_MS) - (Date.now() - began));
@@ -70,19 +72,27 @@ export async function ssoStart(request, env, ctx, who) {
 
 // GET /org/sso/callback/:cfg?state=&code=&iss=&error=: the provider's answer, in the person's browser. A state this
 // server did not make, or that ran out, or was meant for another setup's address, is answered with the plain page before
-// any object is asked. Every other answer goes to Vdex: `#team=sso.<ticket>`, `#team=sso.x.<why>`, and for an admin's
-// test `#team=sso.t`. The place is fixed; nothing in the request chooses it, and what the provider wrote is not repeated.
-const goBack = what => new Response(null, { status: 303, headers: { Location: SITE + '/index.html#team=sso.' + what, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } });
+// any object is asked. Every other answer goes to Vdex, as one word: a hand-back's ticket, `x.<why>`, or `t` for an admin's
+// test. Where to is what the device asked for when it started, sealed in the state; nothing in the request chooses it, and
+// what the provider wrote is not repeated:
+//   web, android   https://vdex.crowmade.app/index.html#team=sso.<word>
+//   desktop        http://127.0.0.1:<port>/?sso=<word>&n=<n>, in the person's web browser: the app itself listens there.
+//                  `n`, the first 22 characters of the state's hash, says which sign-in it is for: the app knows the state
+//                  from the address it opened, and a page that guesses at the port does not
+//   ios            vdex://signin?sso=<word>, which ends the phone's sign-in window
+// A ticket read on the way is worth nothing without the key of the device that started.
+const whereTo = async (flow, state, what) => (flow.back === 'desktop' ? `http://127.0.0.1:${flow.port}/?sso=${what}&n=${(await hashText(state)).slice(0, 22)}` : flow.back === 'ios' ? 'vdex://signin?sso=' + what : SITE + '/index.html#team=sso.' + what);
+const goBack = async (...a) => new Response(null, { status: 303, headers: { Location: await whereTo(...a), 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Content-Type-Options': 'nosniff' } });
 export async function ssoCallback(request, env, ctx, params, who) {
   const q = new URL(request.url).searchParams, get = k => (q.has(k) ? q.get(k) : undefined), state = get('state');
   let flow; try { flow = await openState(env, state); } catch (e) { if (!(e instanceof SsoError)) throw e; }
   if (!flow || flow.cfg !== params.cfg) { openLimit(who); return ssoPage(400); }
-  const tid = await teamOfRid(env, flow.rid); if (!tid) return goBack('x.off'); // (the team ended meanwhile)
+  const tid = await teamOfRid(env, flow.rid); if (!tid) return goBack(flow, state, 'x.off'); // (the team ended meanwhile)
   const r = await team(env, tid, 'ssoBack', { x: forTeam(null, tid), b: { state, path: params.cfg, code: get('code'), iss: get('iss'), error: get('error') === undefined ? undefined : get('error').slice(0, 100) } });
-  if (r.status !== 200) return goBack('x.unknown');
-  if (r.body.why) return goBack('x.' + r.body.why);
-  if (r.body.test) return goBack('t');
-  return goBack(await signTicket(env, 'sso-hand', { r: flow.rid, i: r.body.i, exp: now() + SSO.linkMin * 60e3 + SSO.handbackSec * 1e3 })); // (the row's own end is the one that counts)
+  if (r.status !== 200) return goBack(flow, state, 'x.unknown');
+  if (r.body.why) return goBack(flow, state, 'x.' + r.body.why);
+  if (r.body.test) return goBack(flow, state, 't');
+  return goBack(flow, state, await signTicket(env, 'sso-hand', { r: flow.rid, i: r.body.i, exp: now() + SSO.linkMin * 60e3 + SSO.handbackSec * 1e3 })); // (the row's own end is the one that counts)
 }
 
 // POST /org/sso/finish { h, did, at, proof, send?, code? }: the hand-back, by the device that started it. `proof` is its

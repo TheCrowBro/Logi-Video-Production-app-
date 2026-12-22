@@ -57,6 +57,10 @@ export function vdexClient(env, provider) {
 // "Sign in again" and "another account", as each provider understands them (oidc.mjs startFlow `prompt`). Google never
 // signs a person in again when asked; its list of accounts is the nearest it has.
 export const promptOf = (provider, again) => (again === 'fresh' ? (provider === 'google' ? 'select_account' : 'login') : again === 'other' ? (provider === 'google' || provider === 'entra' ? 'select_account' : 'login') : '');
+// Where a sign-in, or a test, may be sent back to (sso.mjs goBack()): Vdex's own page for the web and Android; the desktop
+// app's own address on that computer, by its `port`; or the iPhone app's own kind of address. The last two only for a
+// device of that kind, which is part of what it signs.
+export const backOk = ({ back, port }, kind) => (back === 'desktop' ? kind === 'desktop' && isInt(port) && port >= 1024 && port <= 65535 : port === undefined && (back === 'web' || back === 'android' || (back === 'ios' && kind === 'ios')));
 const same = (a, b) => !!a && !!b && a.provider === b.provider && a.issuer === b.issuer && a.clientId === b.clientId;
 // What each `do` carries beside at, sig and act; and what a saved setup may say, by its provider.
 const DO = { draft: ['provider'], save: ['issuer', 'clientId', 'secret', 'tenant', 'hd', 'auth', 'secretEnds'], on: ['v'], off: [], discard: [], clear: [], unlink: ['mid'] };
@@ -67,7 +71,7 @@ export const ssoSetupOps = {
   // GET  /t/:t/sso, an admin's device → { ent, strict, domains, google, live, next, test, fail, links }, never a secret.
   // `next.v` says which setup the draft is; `on` brings it back, so what is turned on is what the admin saw and nothing else.
   // POST { do, …, at, sig, act? } (above), signed by the admin's device with the purpose `policy` over
-  //      { t, sso: { do, …, secret: its hash }, at }; { do: 'test', device, back, at, proof, email?, again?, live? } is not:
+  //      { t, sso: { do, …, secret: its hash }, at }; { do: 'test', device, back, port?, at, proof, email?, again?, live? } is not:
   //      its `proof` is a sign-in's (sso.mjs), and it answers { url, host }. Every other answers as GET does.
   // Refusals: `enterprise`, `strict-needed`, `domain-proof` (none stands), `not-ready` (Vdex has no client at that
   // provider), `conflict` (changed meanwhile: also a draft that is not the one `on` names), `sso-only` with why `on` (off
@@ -168,7 +172,7 @@ export const ssoSetupOps = {
   // A sign-in that lets nobody in: it shows that the setup works, and who it says somebody is.
   async ssoTry(b, me) {
     this.ssoEnt(); this.notEnding();
-    if (Object.keys(b).some(k => !['do', 'device', 'back', 'at', 'proof', 'email', 'again', 'live'].includes(k)) || !isObj(b.device) || !isInt(b.at) || typeof b.proof !== 'string' || !SIG.test(b.proof) || !['web', 'android'].includes(b.back)
+    if (Object.keys(b).some(k => !['do', 'device', 'back', 'port', 'at', 'proof', 'email', 'again', 'live'].includes(k)) || !isObj(b.device) || !isInt(b.at) || typeof b.proof !== 'string' || !SIG.test(b.proof) || !backOk(b, b.device.kind)
       || (b.email !== undefined && (typeof b.email !== 'string' || !/^[\x21-\x7e]{3,254}$/.test(b.email))) || ![undefined, '', 'fresh', 'other'].includes(b.again)) refuse('bad-request');
     const at = me.st.members[me.mid].devices[me.did], d = { did: me.did, sign: at.sign, dh: at.dh, kind: b.device.kind }, email = b.email || '', again = b.again || '';
     if (b.device.did !== d.did || b.device.sign !== d.sign || b.device.dh !== d.dh) refuse('forbidden');
@@ -177,7 +181,7 @@ export const ssoSetupOps = {
     const slot = b.live !== true && (this.kv('ssoNext') || {}).meta ? 'ssoNext' : 'sso', rec = this.kv(slot);
     if (!rec || !rec.meta) refuse('not-found');
     if (rec.provider === 'google' && !vdexClient(this.env, 'google')) refuse('not-ready');
-    let flow; try { flow = await startFlow(this.env, { rid: await this.rid(true), setup: rec, meta: rec.meta, device: d, back: b.back, email, prompt: promptOf(rec.provider, again), ...(await this.ssoAges(rec)) }); } catch (e) { if (e instanceof SsoError) refuse('bad-request', { why: e.why }); throw e; }
+    let flow; try { flow = await startFlow(this.env, { rid: await this.rid(true), setup: rec, meta: rec.meta, device: d, back: b.back, port: b.port, email, prompt: promptOf(rec.provider, again), ...(await this.ssoAges(rec)) }); } catch (e) { if (e instanceof SsoError) refuse('bad-request', { why: e.why }); throw e; }
     this.put('ssoTest', { s: await hash(flow.state), slot, v: await setupHash(rec), mid: me.mid, did: me.did, exp: flow.exp });
     this.sql.exec("DELETE FROM tickets WHERE kind = 'ssotest' AND exp <= ?", now()); this.sql.exec("INSERT OR REPLACE INTO tickets VALUES (?, 'ssotest', ?, 0)", 'ssotest:' + (await hash(flow.state)), flow.exp);
     if (slot === 'sso') this.state.waitUntil(this.ssoFreshen());

@@ -3102,6 +3102,13 @@ first-link codes take at most half of the day's share for codes, so no team can 
 | `GET /sso/callback/:cfg` | the person's browser | The provider's answer. `cfg` names the setup, so an answer meant for another is refused before its code is sent anywhere. Answered with a page, never JSON |
 | `POST /sso/finish` | the device that started | It signs, and has its token. A person's first time also needs a code sent to their address |
 
+A sign-in, or an admin's test, comes back where the device that started it asked (`back`, `backOk()`), which travels sealed
+in the state: `https://vdex.crowmade.app/index.html#team=sso.<word>` for the web and Android;
+`http://127.0.0.1:<port>/?sso=<word>&n=<n>` for the desktop app, which opens the sign-in in the person's own web browser and
+listens on that port (1024 or over, sent with `start`); `vdex://signin?sso=<word>` for the iPhone app, whose sign-in window it
+ends. The word is the hand-back's ticket, `x.<why>`, or `t` for a test. `n` is the first 22 characters of the SHA-256 (base64url)
+of the state, which the desktop app has from the address it opened: an answer without the right one is not for it.
+
 The three open routes are counted by requester apart from the others (`ssoLimit`), as a whole office signs in from one
 address on one morning; what does not check there counts as any open request too (`openLimit`). The part of an address
 after the `?` is left out of Cloudflare's logs (`redact_query_string`), since a callback's holds the code.
