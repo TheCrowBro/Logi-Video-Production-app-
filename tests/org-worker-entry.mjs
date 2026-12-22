@@ -22,7 +22,9 @@
 //                      `ssoNext`, `ssoTest`, `ssoFail`, `ssoMails`, `rid`, `ssoIds`, and `ssoback` without what is sealed
 //   GET  /_test/rid    ?rid=: the team a routing number names, as the Worker looks it up; POST /_test/sso { tid, rid: true } makes a team its own,
 //                      { tid, link: ah } links an address to a company account, { tid, back: [[h, exp], …] } leaves hand-backs waiting,
-//                      { tid, clear: true } takes the live setup away, as an admin's Remove does
+//                      { tid, clear: true } takes the live setup away, as an admin's Remove does; { tid, answer: { state, path, code, iss,
+//                      error } } takes a provider's answer to its end for a test or the live setup, and lets nobody in: → { test, why,
+//                      email }; { tid, freshen: true } reads the live setup's document again if it is a day old
 //   POST /_test/ask    { tid | rid | ah, op, body }: an operation of a team's object, a routing number's or an address's, asked straight, as
 //                      only the Worker can: for the checks an object makes again after the Worker's own
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
@@ -43,7 +45,7 @@ import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } 
 import { testing, stubOf, call, team, mailbox, trialName, thOf, ahOf, domOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
-import { newCfg, sealSecret } from '../cloudflare/org/oidc.mjs';
+import { newCfg, sealSecret, finishFlow } from '../cloudflare/org/oidc.mjs';
 import { teamOfRid } from '../cloudflare/org/rid.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
 const standIn = { ...hooks };
@@ -114,6 +116,13 @@ export class Team extends RealTeam {
       if (b.link) { this.sql.exec('INSERT INTO sso_ids VALUES (?, ?, ?, ?, ?, ?, ?)', 'k|' + b.link, 'ls', b.link, 0, 0, 'd', null); return json({ ok: true }); }
       if (b.back) { for (const [h, exp] of b.back) this.sql.exec('INSERT INTO ssoback VALUES (?, ?, ?, ?, ?, ?, ?)', h, exp, 'test', 0, 0, null, ''); return json({ ok: true }); }
       if (b.clear) { this.put('sso', null); return json({ ok: true }); }
+      if (b.freshen) { await this.ssoFreshen(); return json({ ok: true }); }
+      if (b.answer) {
+        const a = b.answer, { test, rec } = await this.ssoPick(a.state); let out = null, why = '';
+        try { if (!rec) why = 'off'; else out = await finishFlow(this.env, { ...a, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), once: () => true, cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d) }); } catch (e) { if (!e.why) throw e; why = e.why; }
+        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
+        return json({ test, why, email: out ? out.email : null });
+      }
       const rid = await this.rid(true); if (b.rid) return json({ rid });
       const cfg = b.setup.cfg || (await newCfg(b.setup.provider, b.setup.clientId)), t = Date.now() + testing.skew;
       this.put('sso', { ...b.setup, cfg, secret: b.secret ? await sealSecret(this.env, this.tid || this.kv('tid'), b.secret) : null, meta: b.meta, metaAt: t, testedAt: t, testedBy: 'test', at: t, by: 'test', sig: 'test' });
