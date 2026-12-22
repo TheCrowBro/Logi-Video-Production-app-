@@ -9,7 +9,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
-const DAY = 86400e3;
+const DAY = 86400e3, J = JSON.stringify;
 
 const until = async (fn, ms = 20000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 150)); } };
 const pull = d => d.page.evaluate(async () => { O.team._.shareAt = 0; await O.sync.pull(O.team, { why: 'test' }); await O.settle(); await new Promise(r => setTimeout(r, 200)); await O.team._.run(() => {}); });
@@ -86,6 +86,47 @@ async function joinAs(org, a, d, email, pages, more) {
     const both = await until(() => a.page.evaluate(() => { const l = O.store.byId('bookings', 'b1').frameio; return l.length === 2 && l[0].label === 'Second cut' && l; }), 8000);
     ok('a link another device added while the sheet was open stays; the one renamed and the one removed are as the sheet left them', !!both && both.map(r => r.label).join('|') === 'Second cut|Late cut', both || await a.page.evaluate(() => O.store.byId('bookings', 'b1').frameio));
 
+    /* ---- the same link changed on two devices, one with its sheet open ---- */
+    const met = d => d.page.evaluate(() => O.team.conflicts().flatMap(c => c.fields.map(f => [c.rid, f.path.join('.'), f.theirs && f.theirs.label || f.theirs])));
+    const edit = d => d.page.evaluate(() => O.settle()).then(() => open(d)).then(() => d.page.click('[data-frameio-edit]')).then(() => d.page.waitForSelector('.sheet input[type=url]'));
+    const link0 = await b.page.evaluate(() => O.store.byId('bookings', 'b1').frameio);
+    const links = (d, l) => d.page.evaluate(async l => { O.store.upsert('bookings', { ...O.store.byId('bookings', 'b1'), frameio: l }); await O.settle(); }, l);
+    await edit(b);
+    await links(a, [{ ...link0[0], url: 'https://f.io/THEIRS' }, link0[1]]); await pull(b);
+    await sheet(b).locator('input[type=url]').nth(0).fill('https://f.io/MINE'); await tap(b, 'Save'); await shut(b); await b.page.evaluate(() => O.settle());
+    let m = await until(async () => { const v = await met(b); return v.length ? v : null; }, 5000) || await met(b);
+    ok('a link someone else changed while the sheet was open: mine stands, and theirs is noted under Changes that met', J(m) === J([['booking:b1', `frameio.${link0[0].id}.url`, 'https://f.io/THEIRS']]) && await b.page.evaluate(() => O.store.byId('bookings', 'b1').frameio[0].url) === 'https://f.io/MINE', m);
+    await b.page.evaluate(async () => { const c = O.team.conflicts()[0]; if (c) await O.team.useTheirs(c.rid, c.fields[0].path, { theirs: c.fields[0].theirs }); await O.settle(); });
+    ok('…and Use theirs puts it back', await b.page.evaluate(() => O.store.byId('bookings', 'b1').frameio[0].url === 'https://f.io/THEIRS' && !O.team.conflicts().length));
+    await pull(a); await edit(b);
+    await links(a, [{ ...link0[0], url: 'https://f.io/THEIRS' }, { ...link0[1], label: 'Renamed there' }]); await pull(b);
+    await tap(b, 'Remove link 2'); await tap(b, 'Save'); await shut(b); await b.page.evaluate(() => O.settle());
+    m = await until(async () => { const v = await met(b); return v.length ? v : null; }, 5000) || await met(b);
+    ok('…so is one taken out here that someone else had just renamed', J(m) === J([['booking:b1', `frameio.${link0[1].id}`, 'Renamed there']]) && await b.page.evaluate(() => O.store.byId('bookings', 'b1').frameio.length) === 1, m);
+    await b.page.evaluate(async () => { const c = O.team.conflicts()[0]; if (c) await O.team.keepMine(c.rid, c.fields[0].path, { theirs: c.fields[0].theirs }); });
+
+    /* ---- the booking's own form open while the booking changes elsewhere ---- */
+    const form = async d => { await open(d); await d.page.evaluate(() => [...document.querySelectorAll('#page .bk-detail button')].find(v => v.textContent.trim() === 'Edit').click()); await d.page.waitForSelector('.sheet form [data-key="notes"]'); };
+    await b.page.evaluate(async () => { O.store.upsert('bookings', { ...O.store.byId('bookings', 'b1'), deliverables: [{ id: 'dl1', name: 'Film' }] }); await O.settle(); }); await pull(a);
+    await form(b);
+    await a.page.evaluate(async () => { const x = O.store.byId('bookings', 'b1'); O.store.upsert('bookings', { ...x, client: 'Harbour Ltd', frameio: [{ ...x.frameio[0], label: 'Third cut' }, { id: 'l2', label: 'Added', url: 'https://f.io/added' }], deliverables: [...x.deliverables, { id: 'dl2', name: 'Trailer' }] }); await O.settle(); });
+    await pull(b);
+    ok('(the change is on the device before its form is saved)', await b.page.evaluate(() => O.store.byId('bookings', 'b1').frameio.length) === 2);
+    await b.page.locator('.sheet form [data-key="notes"]').fill('Bring lights and flags'); await sheet(b).getByRole('button', { name: 'Save', exact: true }).click(); await shut(b);
+    await b.page.evaluate(() => O.settle()); await pull(a);
+    const held = d => d.page.evaluate(() => { const x = O.store.byId('bookings', 'b1'); return [x.notes, x.client, x.frameio.map(r => r.label).join(), x.deliverables.map(r => r.name).join(), (x.crew || []).join()]; });
+    let hs = [await held(a), await held(b)];
+    ok('the booking\'s form saved after links, a deliverable and the client changed elsewhere: all of it stands on both devices', hs.every(v => J(v) === J(['Bring lights and flags', 'Harbour Ltd', 'Third cut,Added', 'Film,Trailer', 'c1'])), hs);
+    ok('…with nothing to settle and nothing unsaved', await b.page.evaluate(() => O.team.conflicts().length + O.team.notSaved().length) === 0, await met(b));
+    await form(b);
+    await a.page.evaluate(async () => { const x = O.store.byId('bookings', 'b1'); O.store.upsert('bookings', { ...x, notes: 'Theirs', frameio: x.frameio.slice(0, 1) }); await O.settle(); }); await pull(b);
+    await b.page.locator('.sheet form [data-key="notes"]').fill('Bring lights'); await sheet(b).getByRole('button', { name: 'Save', exact: true }).click(); await shut(b);
+    await b.page.evaluate(() => O.settle()); await pull(a); hs = [await held(a), await held(b)];
+    m = await until(async () => { const v = await met(b); return v.length ? v : null; }, 5000) || await met(b);
+    ok('…a link taken out elsewhere stays out, and a box both changed keeps mine with theirs noted', hs.every(v => v[0] === 'Bring lights' && v[2] === 'Third cut') && J(m) === J([['booking:b1', 'notes', 'Theirs']]), [hs, m]);
+    await b.page.evaluate(async () => { const c = O.team.conflicts()[0]; if (c) await O.team.keepMine(c.rid, c.fields[0].path, { theirs: c.fields[0].theirs }); });
+    await links(a, [{ ...link0[0], url: 'https://f.io/CUT-SECRET' }, link0[1]]); await pull(b);   // (as they were before)
+
     /* ---- at most ten ---- */
     await open(a); await a.page.waitForSelector('[data-frameio-edit]'); await a.page.click('[data-frameio-edit]'); await a.page.waitForSelector('.sheet input[type=url]');
     for (let i = 2; i < 10; i++) await tap(a, 'Add another link');
@@ -102,6 +143,21 @@ async function joinAs(org, a, d, email, pages, more) {
     s = await until(async () => { const x = await at(g); return x && x.links.length ? x : null; }, 10000) || await at(g);
     ok('a guest with Bookings sees them on its page, with no button and no word about Enterprise', !!s && s.links.length === 2 && !s.btn && !s.ro, s);
 
+    // An admin's device on an older Vdex puts the share again without the field (its list of fields had no such name).
+    const oldPut = await a.page.evaluate(async fm => {
+      const x = O.team._, S = await import('./js/org/shares.js'), m = x.state.members[fm], devices = Object.fromEntries(Object.entries(m.devices).map(([did, d]) => [did, d.dh]));
+      const { frameio, ...older } = O.store.byId('bookings', 'b1'), content = S.shareOf(older, { mid: fm, team: 'T' });
+      const item = await S.seal({ tid: x.tid, me: x.me, mid: fm, devices, content, blind: x.ring.bookings.blind, bid: 'b1', at: Date.now() });
+      await x.req('shares', { body: { put: [item], del: [] }, quiet: true }); return !!frameio && !('frameio' in content);
+    }, fred);
+    await pull(f);
+    const after = await f.page.evaluate(() => { const x = O.team.shared()[0]; return [x.team, (x.frameio || []).map(r => r.label).join()]; });
+    ok('a share put again by an older Vdex, which says nothing of links, leaves the freelancer\'s device the ones it had', oldPut && J(after) === J(['T', 'Second cut,Late cut']), [oldPut, after]);
+    await a.page.evaluate(async () => { O.store.upsert('bookings', { ...O.store.byId('bookings', 'b1'), frameio: [] }); await O.settle(); });
+    const none = await until(async () => { await pull(a); await pull(f); return f.page.evaluate(() => { const x = O.team.shared()[0]; return Array.isArray(x.frameio) && !x.frameio.length; }); }, 20000);
+    ok('…and a list emptied by a newer one empties it there', none);
+    await links(a, [{ ...link0[0], url: 'https://f.io/CUT-SECRET' }, link0[1]]); await pull(g); await open(a);
+
     /* ---- nothing fetched, and the tab a link opens ---- */
     ok('through all of it Frame.io was asked for nothing (no preview, no icon), and nothing sent named a link', asked.length === 0 && leaked.length === 0, [asked, leaked]);
     const [tab] = await Promise.all([a.ctx.waitForEvent('page'), a.page.locator('#page .org-frameio-list a').first().click()]);
@@ -115,6 +171,23 @@ async function joinAs(org, a, d, email, pages, more) {
     await until(() => a.page.evaluate(() => O.team.billing.ent === false), 8000);
     s = await at(a);
     ok('in the 30 days\' grace they can still be changed', !!s && s.btn === 'Change Frame.io links' && !s.ro, [s, await a.page.evaluate(() => O.team.billing)]);
+    // The team read-only while a sheet is open: Enterprise is not what is lacking, and the sheet does not say so.
+    await edit(b); await sheet(b).locator('.org-frameio-row input[type=text]').nth(0).fill('Shut');
+    const toasts = d => d.page.evaluate(() => { window.__toasts = []; new MutationObserver(l => l.forEach(r => r.addedNodes.forEach(n => window.__toasts.push(n.textContent)))).observe(document.body, { childList: true, subtree: true }); });
+    await toasts(b);
+    const stop = await b.page.evaluate(async () => {
+      const wait = ms => new Promise(r => setTimeout(r, ms)), say = () => [...document.querySelectorAll('.sheet .org-say')].pop().textContent, save = async () => { [...document.querySelectorAll('.sheet button')].filter(b => b.textContent === 'Save').pop().click(); await wait(200); return say(); };
+      const x = O.team._, bill = x.billing, can = O.team.can, F = await import('./js/org/frameio-ui.js'), out = {};
+      x.billing = { ...bill, state: 'readonly' }; out.ro = await save(); out.roTop = F.editSheet(O.team, 'b1') === null; x.billing = bill;
+      O.team.can = w => (w === 'bookings' ? false : can.call(O.team, w)); out.page = await save(); out.pageTop = F.editSheet(O.team, 'b1') === null; O.team.can = can;
+      x.billing = { ...bill, ent: false, entGrace: 0 }; out.ent = await save(); out.entTop = F.editSheet(O.team, 'b1') === null; x.billing = bill;
+      out.label = O.store.byId('bookings', 'b1').frameio[0].label; out.toasts = window.__toasts.join(' | '); return out;
+    });
+    ok('a sheet open as the team became read-only says that on Save, not that it needs Enterprise', !/Enterprise/.test(stop.ro) && /read-only/.test(stop.toasts), stop);
+    ok('…one whose person lost Bookings says they can no longer change the booking', /You can no longer change this booking/.test(stop.page), stop);
+    ok('…and only without Enterprise that it needs it; nothing was saved', /needs Enterprise/.test(stop.ent) && stop.label === 'Second cut', stop);
+    ok('…opening the sheet says the same in each case, never nothing', stop.roTop && stop.pageTop && stop.entTop && /You can no longer change this booking/.test(stop.toasts) && /needs Enterprise/.test(stop.toasts), stop);
+    await tap(b, 'Cancel'); await shut(b);
     await a.page.click('[data-frameio-edit]'); await a.page.waitForSelector('.sheet input[type=url]'); await label(0).fill('Too late');
     await org.hooks({ ent: false, entEnded: Date.now() - DAY }); await pull(a);
     s = await until(async () => { const x = await at(a); return x && !x.btn ? x : null; }, 8000) || await at(a);

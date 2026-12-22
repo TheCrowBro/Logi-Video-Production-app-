@@ -12,11 +12,16 @@ import { FRAMEIO, ok, tidy, linksOf, nameOf } from './frameio.js';
 import { merge3 } from './merge3.js';
 import { flow, act, said, out, refusedOut } from './members.js';
 import { css } from './where.js';
+import { note } from './form-merge.js';
 
 const enterprise = T => { const V = window.vdexTeam; return !!V && V.team === T && !!V.enterprise && V.enterprise(); };
 // Who may change the booking they are on: the admins and members with Bookings, while the team takes changes.
 const mayWrite = T => !!T && !!T.me && (T.me.role === 'admin' || T.me.role === 'member') && T.can('bookings') && T.can('edit') && !out(T);
 export const mayEdit = T => mayWrite(T) && enterprise(T);
+const NEEDS = 'Changing Frame.io links needs Enterprise.';
+// Why they may not be changed now: '' when they may; null when it has been said already (out of the team, or the team
+// takes no changes: each says so itself). Enterprise is named only when it is what is lacking.
+const refusal = T => (refusedOut(T) || !T.gate() ? null : !mayWrite(T) ? 'You can no longer change this booking.' : !enterprise(T) ? NEEDS : '');
 
 // list(links) → the links as a list, each opened in a new tab that learns nothing of Vdex; null when there are none.
 export const list = links => (links.length ? h('ul', { class: 'org-frameio-list' }, links.map(r => h('li', null, h('a', { href: r.url, target: '_blank', rel: 'noopener noreferrer' }, nameOf(r))))) : null);
@@ -39,7 +44,7 @@ export function section(T, b) {
     el.replaceChildren(...[
       h('h4', null, 'Frame.io'), list(links) || h('p', { class: 'muted small' }, 'No Frame.io links yet.'),
       may ? h('button', { class: 'btn ghost small', type: 'button', 'data-frameio-edit': '', onclick: () => editSheet(T, b.id) }, links.length ? 'Change Frame.io links' : 'Add Frame.io links')
-        : mayWrite(T) ? h('p', { class: 'muted small', 'data-frameio-ro': '' }, 'Changing Frame.io links needs Enterprise. These still open.') : null].filter(Boolean));
+        : mayWrite(T) ? h('p', { class: 'muted small', 'data-frameio-ro': '' }, NEEDS + ' These still open.') : null].filter(Boolean));
   };
   draw();
   const off = T.on('billing', () => (el.isConnected ? draw() : off()));
@@ -48,7 +53,7 @@ export function section(T, b) {
 
 // The links to change: a row each for its name and address, at most FRAMEIO.max of them.
 export function editSheet(T, id) {
-  if (refusedOut(T) || !mayEdit(T) || !T.gate()) return null;
+  const no = refusal(T); if (no !== '') { if (no) { toast(no); announce(no); } return null; }
   const start = store.byId('bookings', id); if (!start) return null;
   css('frameio');
   // (a row this build would not draw is still a row of the booking's: it is shown here, to put right or take out)
@@ -73,14 +78,16 @@ export function editSheet(T, id) {
         const mine = rows.map(r => ({ ...r, label: String(r.label || '').trim(), url: tidy(r.url) })).filter(r => r.url || r.label);
         const bad = mine.findIndex(r => !ok(r.url));
         if (bad >= 0) throw said(`${mine[bad].label ? `“${mine[bad].label}”` : `Link ${rows.findIndex(r => r.id === mine[bad].id) + 1}`} is not a Frame.io address. It starts with https://f.io/ or https://app.frame.io/`);
-        if (!mayEdit(T)) throw said('Changing Frame.io links needs Enterprise.');
+        const no = refusal(T); if (no === null) return; if (no) throw said(no);
         const now = store.byId('bookings', id); if (!now) throw said('This booking is no longer here.');
         // Links that came from another device while the sheet was open stay: what was changed here is put on top of them.
         // (An emptied list stays a list, so that a link added elsewhere at the same time merges with it by its row.)
-        const all = merge3('booking', { frameio: had }, { frameio: mine }, { frameio: Array.isArray(now.frameio) ? now.frameio : [] }).merged.frameio;
+        const met = merge3('booking', { frameio: had }, { frameio: mine }, { frameio: Array.isArray(now.frameio) ? now.frameio : [] }), all = met.merged.frameio;
         if (all.length > FRAMEIO.max) throw said(`Someone else added links meanwhile, and a booking can have ${FRAMEIO.max}. Remove some, or close this and open it again.`);
         store.upsert('bookings', { ...now, frameio: all, updatedAt: Date.now() });
-        toast('Frame.io links saved'); announce('Frame.io links saved'); F.close();
+        note(T, id, met.conflicts);   // (the same link changed on both sides: this one stands, theirs is kept to settle)
+        const done = met.conflicts.length ? 'Frame.io links saved. Someone else changed the same link: see Changes that met, under Notices on the Team page.' : 'Frame.io links saved';
+        toast(done); announce(done); F.close();
       }, 'btn primary', { team: T }),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => F.close() }, 'Cancel')));
   return F;

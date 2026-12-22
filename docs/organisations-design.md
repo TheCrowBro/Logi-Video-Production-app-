@@ -4667,8 +4667,17 @@ server fetches one (no preview, no icon), and Vdex sends Frame.io nothing.
 - **Where they go.** Into a freelancer's or guest's share of the booking (`SHARE_FIELDS`, §13.7; on their Shared with you
   card, checked again before they are drawn). Not into calendar feeds, client links, Share with crew or templates, each of
   which picks its fields by name.
+- **A form or a sheet open meanwhile.** The booking's own form is filled once, as it opens, and writes every field, those it
+  does not show too. In a team its Save therefore puts what was changed in it on top of the booking as it is then
+  (`js/org/form-merge.js`, §8.6), so links, deliverables or anything else changed elsewhere meanwhile stand. The links'
+  sheet does the same with its rows. Where both sides changed the same box or link, the one saved here stands and the
+  other is noted under Changes that met.
 - **Older Vdex.** An older build lets the field through and keeps it, also when it saves the booking from its own form
-  while the links change elsewhere (spec 462), and shows nothing. No `*_READS` level rises.
+  while it is offline and the links change elsewhere (spec 462), and shows nothing. No `*_READS` level rises. Two limits
+  while such a build is in use. Its form, open online as a change of the links arrives, saves the links as they were when
+  the form opened (as it does every field the form does not show). And an admin's device on it puts shares without the
+  links: a freelancer's or guest's device keeps the ones it holds, but one that starts anew shows none until an updated
+  admin's device next starts and puts the share again.
 
 ## 16. Quotas and the cost model (decisions 13 and 15)
 

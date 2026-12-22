@@ -311,6 +311,9 @@ export async function pull(x) {
       // (a share put by an admin's device on an older Vdex says nothing of days: the days this device had stay, as the
       // server keeps their rows, B5b; a newer Vdex always says, [] for none)
       if (content && !Object.prototype.hasOwnProperty.call(content, 'days') && had && had.content && Array.isArray(had.content.days)) content.days = had.content.days;
+      // (nor of Frame.io links, B6: the ones held stay. A newer Vdex says a list once the booking has had one, [] when it
+      // was emptied, so a share that says nothing is of a booking that never had links, or an older Vdex's)
+      if (content && !Object.prototype.hasOwnProperty.call(content, 'frameio') && had && had.content && Array.isArray(had.content.frameio)) content.frameio = had.content.frameio;
       if (content) { x.shared.set(it.id, { at: it.at, content }); moved = true; }
     }
     x.sharedC = r.c;
