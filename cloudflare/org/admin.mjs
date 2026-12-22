@@ -41,6 +41,8 @@
 //                  as dismissed after 7 days. Nothing is banned without this
 //   lift           lift a ban: { tid, mid } one member's, { tid } every one of the team's (its count of weeks starts
 //                  again), { ref } a desktop code's
+//   domain-release release a company's email domain from whichever team has proven it (B6, B1): { domain }. That team's
+//                  admin is told by email. → { held } false when no team held it. Which team is not said
 // New trials are stopped with the variable ORG_TRIALS_MAX=0 (§4.4), which needs no tool. No tool reads content: the
 // server holds none it could read.
 import codes from '../../desktop/licence-codes.js';
@@ -51,6 +53,8 @@ import { readJson } from './router.mjs';
 import { cleanEmail } from '../worker.mjs';
 import { load, view, quota, change, shop, dayAfter, mayCancel } from './billing.mjs';
 import { ownerChecks } from './check.mjs';
+import { cannot } from './domains.mjs';
+import { domBox, holderOf } from './domainlock.mjs';
 
 const MIN = 60e3;
 // The owner's page is a local file, so these answers (and no others under /org) may be read from another origin.
@@ -104,6 +108,14 @@ export async function admin(request, env) {
       else got.busy.push(tid); // (ending, or not reached): asked again with the same `after`, it is told then
     }
     return out({ ok: true, ...got, next: ids.body.more ? ids.body.tids[ids.body.tids.length - 1] : null });
+  }
+  if (v.op === 'domain-release') {
+    if (cannot(v.domain)) return out({ error: 'bad-request' }, ERR['bad-request']);
+    // The team first, so that it never thinks it holds a domain whose lock is free; then the lock, and any team waiting for it.
+    const had = await holderOf(env, v.domain).catch(() => undefined); if (had === undefined) return out({ error: 'server' }, ERR.server);
+    if (had) { const r = await inTeam(env, had.tid, 'domainTold', { x: { tid: had.tid }, b: { what: 'owner', domain: v.domain } }); if (r.status !== 200) return out({ error: 'busy' }, ERR.busy); }
+    const r = await domBox(env, v.domain, 'domainRelease', { any: true });
+    return r.status === 200 ? out({ ok: true, held: !!had }) : out({ error: 'server' }, ERR.server);
   }
   const email = cleanEmail(v.email);
   if (!email || !['look', 'trial-days', 'allow-start'].includes(v.op)) return out({ error: 'bad-request' }, ERR['bad-request']);

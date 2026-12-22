@@ -60,7 +60,8 @@ export const actOps = {
     this.actAdd(1, size); this.actTrim();
     return good;
   },
-  // The server's own event (billing.mjs change()): no content, only what the team's billing record holds.
+  // The server's own event (billing.mjs change(); domains.mjs: a domain proven, lapsing or taken over): no content, only
+  // what the team's billing record, or its list of domains, holds.
   actNote(ev) {
     if (!this.exists() || !this.log()) return;
     const text = JSON.stringify(ev); this.actReady();

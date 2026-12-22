@@ -32,7 +32,7 @@ const PAGE = 'org-subprocessors.html';
     const code = read(dir + '/' + f).split('\n').map(l => l.replace(/(^|\s)\/\/\s.*$/, '')).join('\n');
     for (const m of code.matchAll(/['"`]https:\/\/([a-z0-9.-]+)/g)) hosts.push([dir + '/' + f, m[1]]);
   }
-  const ours = h => h === 'vdex.crowmade.app' || h === 'object' || /(^|\.)cloudflare\.com$/.test(h);
+  const ours = h => h === 'vdex.crowmade.app' || h === 'object' || /(^|\.)cloudflare\.com$/.test(h) || h === 'cloudflare-dns.com'; // (the last: Cloudflare's own DNS resolver, for the proof of a company's domain, B6 B1)
   const covered = h => SUBPROCESSORS.some(s => s.calls && s.calls.includes('https://' + h));
   const stray = hosts.filter(([, h]) => !ours(h) && !covered(h));
   ok('every outside service the code calls is on the list', hosts.length > 0 && stray.length === 0, stray.map(x => x.join(': ')).join(', '));
