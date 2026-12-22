@@ -498,7 +498,7 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
 | `cloudflare/org/oidc.mjs` | Company sign-in's protocol: OpenID Connect, and nothing of Vdex's own (§12.11) |
 | `cloudflare/org/ssosetup.mjs`, `cloudflare/org/sso.mjs` | Company sign-in: its setup by an admin; start, callback and finish, and who is linked (§12.11) |
-| `cloudflare/org/scim-proto.mjs`, `cloudflare/org/scim.mjs` | The staff list from a company's provider: SCIM 2.0 itself; the provider's road in, the lock-outs and the admins' side (§12.11) |
+| `cloudflare/org/scim-proto.mjs`, `cloudflare/org/scim.mjs`, `cloudflare/org/scimtell.mjs` | The staff list from a company's provider: SCIM 2.0 itself; the provider's road in, the lock-outs and the admins' side; how the admins hear of it (§12.11) |
 | `cloudflare/org/rid.mjs` | A team's routing number, which the addresses given to its company's provider carry (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
@@ -3208,7 +3208,7 @@ and takes the team back, with an emailed code only (`sso-link`, why `primary`), 
 is not them. A sign-in with a company tells nothing of the address outside that team: an address in another team is
 refused with nothing written (`ssoIn`).
 
-**The staff list from a provider** (`scim-proto.mjs`, `scim.mjs`, `rid.mjs`; `js/org/scim.js`; `SCIM` in `proto.js`). A
+**The staff list from a provider** (`scim-proto.mjs`, `scim.mjs`, `scimtell.mjs`, `rid.mjs`; `js/org/scim.js`; `SCIM` in `proto.js`). A
 company's Okta or Entra sends Vdex the people it has assigned (SCIM 2.0, `Users` alone). Its word lets nobody in and signs
 nothing: only an admin's device can write the log. So it does two things. A new person waits until an admin invites them, as
 anyone is invited. And a member who is switched off or deleted there is locked out (`held`) in the same transaction as the
@@ -3252,9 +3252,13 @@ the way in once an admin has let them back; nothing asks the server again by its
 their admin. A device that was waiting to be let in is told that its request has gone, and makes a new one with its next sign-in.
 Nobody is emailed about being locked out or let back in, but for the email in place of a code.
 
+The admins hear of it (`scimtell.mjs`) in their notes, in the activity log and, for the primary admin, by email: an hour after
+somebody first needs an admin, and again on the next two days while anyone still does; and once when a token stopped with its maker. An email says how many, never who. An admin
+it is about is sent none of it, and is not on the list they are shown.
+
 What a team keeps: the table `scim_users`, a row a person, with what the provider sent sealed (`sealText`, a key of the
 server's: the provider reads it back) and scrambled forms to find it by; in `kv`, `scim` (the token's record), `scimOff`,
-`scimAt`, `scimSet`, `scimMiss`, `held` and `told`. All of it goes at once when the team ends. How a row stands (waiting,
+`scimAt`, `scimSet`, `scimMiss`, `scimSaid`, `held` and `told`. All of it goes at once when the team ends. How a row stands (waiting,
 invited, member, removed …) is worked out from the log each time and never kept.
 
 ## 13. Pages and permissions (decision 4)
