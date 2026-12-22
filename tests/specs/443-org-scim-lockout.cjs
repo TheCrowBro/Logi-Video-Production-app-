@@ -19,7 +19,7 @@ const said = a => (a.status === 200 ? 'in' : [a.status, a.body.error, a.body.why
   try {
     org = await S.startOrg({ root: ROOT, vars: { ...S.VARS, ORG_DIGESTS_PER_DAY: '1000' }, limits: { ...S.ROOMY, refusedPerSignInDay: 5000, ssoStartMs: 0, invitePerTeamDay: 200, trialPeekMs: 0, policyCacheMs: 0 }, outbound: D.handle });
     const x = tools(org);
-    await doors(org, D, x); await signing(org, D, x); await company(org, D, x); await sent(org, D, x); await between(org, D, x); await roles(org, D, x); await leaving(org, D, x); await rules(org, D, x);
+    await doors(org, D, x); await signing(org, D, x); await company(org, D, x); await sent(org, D, x); await between(org, D, x); await roles(org, D, x); await leaving(org, D, x); await rules(org, D, x); await telling(org, D, x); await mails(org, D, x);
     ok('no address, name or token in anything the server logged, and no fault', !/@|Family|vsc1\./.test(org.logs.map(l => l.message).join('\n')) && !org.logs.some(l => l.level === 'error' && l.message !== 'org mail resend-500'), org.logs.filter(l => l.level === 'error').map(l => l.message)); // (that one is this spec's)
   } catch (e) { ok('the spec ran to its end', false, String((e && e.stack) || e)); } finally { if (org) await org.stop(); }
 })();
@@ -223,4 +223,56 @@ async function rules(org, D, x) {
   const U = await x.team(D, 'ola@over.example'), jim = await U.member('jim@over.example'), kay = await U.member('kay@over.example'); await U.off(jim); await U.off(kay); await org.hooks({ ent: false });
   const h2 = (await U.inside()).kv.held, no = await U.send('GET', '/Users'), no2 = await U.send('GET', '/Users'); r = [no.status, no2.status, (await U.people()).body.missed.n, said(await U.pull(jim)), (await U.lift(jim.mid, h2[jim.mid].id)).status, said(await U.pull(jim)), (await U.revoke()).status];
   await U.gone(kay, 'remove'); r.push((await U.inside()).kv.held === null); ok('without Enterprise the provider is refused and counted; whoever is locked out stays so, and can be let back in or removed, and the token switched off', J(r) === J([403, 403, 2, HELD, 200, 'in', 200, true]), r); await org.hooks({ ent: true });
+}
+
+/* ---------------------------------------------- how the admins hear of it ---------------------------------------------- */
+async function telling(org, D, x) {
+  const T = await x.team(D, 'tia@tell.example'), tia = T.admin, P = '/t/' + T.tid; let r;
+  const notes = async (p = tia) => (await T.pull(p)).body.notes.filter(n => n.kind === 'scim'), log = async (p = tia) => (await p.api('GET', P + '/activity')).body.entries.map(e => e.ev).filter(e => e && e.k === 'scim');
+  const row = {}, on = async p => { row[p.email] = (await T.okta.assign(who(p.email))).id; }, off = async p => { await T.okta.reassign(row[p.email]); return T.okta.unassign(row[p.email]); }, lift = p => T.back(p), says = l => l.map(n => [n.what, n.mid || '']), first = await log();
+  const al = await T.member('al@tell.example'), bo = await T.member('bo@tell.example'), cy = await T.member('cy@tell.example'), di = await T.member('di@tell.example'), ed = await T.member('ed@tell.example'); await T.promote(ed.mid); await ed.sync(); for (const p of [al, bo, cy, di, ed]) await on(p);
+  ok('making the token is a line of the activity log, with who made it; people already in the team ask nothing of an admin', J(first) === J([{ k: 'scim', w: 'token', by: tia.mid }]) && !(await notes()).length, [first, await notes()]);
+
+  // Notes: the hour's first by name, the others together.
+  const s = await tia.live(); await s.wait('hello'); await off(al); const f = await s.wait('sync', 3000); r = [says(await notes())]; ok('locked out: the admins\' open Vdex is told to pull, and finds a note of whom', !!f && J(r[0]) === J([['held', al.mid]]), [f, r]); s.close();
+  await off(bo); const one = await notes(); await x.go(MIN); await off(cy); r = await notes(); ok('more of them in the same hour are one note with no name, raised once', J(says(r)) === J([['held', al.mid], ['held', '']]) && J(r) === J(one) && r.every(n => n.about === undefined), [one, r]);
+  await lift(bo); r = [says(await notes())]; await lift(cy); r.push(says(await notes())); await lift(al); r.push(says(await notes())); ok('…and each goes as those it is of are let back in', J(r) === J([[['held', al.mid], ['held', '']], [['held', al.mid]], []]), r);
+  await x.go(61 * MIN); await T.okta.reassign(row[di.email]); await off(di); r = says(await notes()); ok('an hour later the next is named again', J(r) === J([['held', di.mid]]), r);
+  await T.okta.reassign(row[di.email]); r = [says(await notes())]; await off(di); r.push(says(await notes())); for (let i = 0; i < 3; i++) { await T.okta.reassign(row[di.email]); await off(di); } await T.okta.reassign(row[di.email]); r.push(says(await notes()).filter(n => n[0] === 'back')); ok('put back by the provider: said, once an hour at most', J(r[0]) === J([['back', di.mid]]) && !r[1].some(n => n[0] === 'back') && r[1].length === 1 && r[2].length === 0, r); await lift(di);
+
+  // An admin whom it is about.
+  await nap(150); await x.go(61 * MIN); const e = await ed.live(), t = await tia.live(); await e.wait('hello'); await t.wait('hello'); e.frames.length = t.frames.length = 0; await off(ed); await t.wait('sync', 3000); await nap(200);
+  r = [says(await notes()), says(await notes(ed)), (await log()).filter(l => l.mid === ed.mid).map(l => l.w), (await log(ed)).filter(l => l.mid === ed.mid).length, (await log(ed)).length > 3, e.frames.filter(z => z.t !== 'hello').map(z => z.t), (await T.people('', ed)).body.counts.told]; e.close(); t.close();
+  ok('an admin the provider has let go: the others are told; they are shown no note, no line of the activity log and no frame', J(r) === J([[['told', ed.mid]], [], ['told'], 0, true, [], 0]), r);
+  const seqs = async p => { const out = []; let before = ''; for (;;) { const a = (await p.api('GET', P + '/activity?limit=2' + (before ? '&before=' + before : ''))).body; out.push(...a.entries.map(z => z.seq)); if (!a.more) return out; before = a.entries[a.entries.length - 1].seq; } }; r = [(await seqs(tia)).length, (await seqs(ed)).length]; ok('…and theirs, read a page at a time, misses nothing else', r[0] - r[1] === 1, r);
+  await off(al); r = [says(await notes(ed)), (await T.pull(ed)).body.notes.length]; ok('…a note that is of someone else as well they are shown', J(r[0]) === J([['held', '']]), r); await lift(al);
+  for (let i = 0; i < 4; i++) { await T.okta.reassign(row[ed.email]); await off(ed); } r = (await log()).filter(l => l.mid === ed.mid).map(l => l.w); ok('switched off and on over and over: one line an hour', J(r) === J(['told']), r); await T.hide({ mid: ed.mid }); r = says(await notes()).filter(n => n[0] === 'told'); ok('…looked at by an admin: its note goes', !r.length, r);
+
+  // New people.
+  const n0 = (await log()).filter(l => l.w === 'added').length; await x.go(61 * MIN); for (let i = 0; i < 12; i++) await T.okta.assign(who(`new${i}@tell.example`)); r = [(await log()).filter(l => l.w === 'added'), says(await notes())]; await x.go(61 * MIN); await T.okta.assign(who('new12@tell.example')); r.push((await log()).filter(l => l.w === 'added').length, says(await notes()));
+  ok('twelve new people are one line of the activity log, and one note that somebody waits; the next hour has a line of its own, and no other note that day', J(r[0][0]) === J({ k: 'scim', w: 'added', n: 12 }) && r[0].length === n0 + 1 && r[2] === n0 + 2 && [r[1], r[3]].every(l => l.filter(n => n[0] === 'waiting').length === 1), r);
+  await x.go(DAY); await T.okta.assign(who('new13@tell.example')); r = says(await notes()).filter(n => n[0] === 'waiting').length; ok('…the day after has', r === 2, r);
+  await tia.signIn('join'); await al.signIn('join'); await off(al); await lift(al); await T.revoke(); r = (await log()).slice(0, 3); ok('let back in, and the token switched off: with the admin who did it', J(r) === J([{ k: 'scim', w: 'off', by: tia.mid }, { k: 'scim', w: 'lift', mid: al.mid, by: tia.mid }, { k: 'scim', w: 'held', mid: al.mid }]), r);
+  for (let i = 0; i < 14; i++) { await x.go(25 * 60 * MIN); if (i % 6 === 0) await tia.signIn('join'); if (!i) await T.make(); await T.okta.assign(who(`day${i}@tell.example`)); } await tia.signIn('join'); r = (await notes()).length; ok('ten notes of the staff list are kept, so the server\'s others keep their place', r === 10, r);
+}
+
+/* ------------------------------------------------ the email to the primary ------------------------------------------------ */
+async function mails(org, D, x) {
+  const T = await x.team(D, 'pam@post.example'), pam = T.admin, LEFT = 'Someone needs removing from your team on Vdex', TOKEN = 'Okta can no longer reach Vdex'; let r, from = org.mail.length;
+  const got = () => { const l = org.mail.slice(from).filter(m => /@post\.example$/.test(m.to) && [LEFT, TOKEN].includes(m.subject)); from = org.mail.length; return l; }, step = async ms => { await x.go(ms); await org.alarm({ team: T.tid }); await org.alarm({ team: T.tid }); await org.settle(); await nap(80); return got(); }, subjects = l => l.map(m => m.to + ' ' + m.subject);
+  const al = await T.member('al@post.example'), bo = await T.member('bo@post.example'), cy = await T.member('cy@post.example'), off = async p => { const w = await T.okta.assign(who(p.email)); await T.okta.unassign(w.id); return w.id; }; await T.promote(cy.mid); await cy.sync();
+  await off(pam); r = [await step(2 * 60 * MIN), await step(DAY)]; ok('the primary admin is not told by email that their own provider has let them go', !r.flat().length, r); await pam.signIn('join');
+  await off(al); r = [await step(50 * MIN)]; await off(bo); r.push(await step(12 * MIN)); ok('someone locked out whom no admin has dealt with for an hour: one email, to the primary admin alone, about all of them', !r[0].length && J(subjects(r[1])) === J([pam.email + ' ' + LEFT]) && /^2 people have left, Okta says, and Vdex has locked them out\./.test(r[1][0].text) && !/NOT locked out/.test(r[1][0].text) && /update Vdex first/.test(r[1][0].text), r);
+  await off(cy); r = [await step(60 * MIN), await step(23 * 60 * MIN)]; const m = r[1][0] || {}; ok('…again a day later; whoever is not locked out comes first, on their own, and it names nobody', !r[0].length && r[1].length === 1 && /^1 person is NOT locked out and needs you: Okta says they have left\.\n\n2 people have left/.test(m.text) && !/@|\bal\b|Family|Given/.test(m.text + m.html), r);
+  await pam.signIn('join'); r = [await step(DAY + MIN), await step(DAY + MIN), await step(5 * DAY)].map(l => l.length); ok('…three in all', J(r) === J([1, 0, 0]), r);
+  await pam.signIn('join'); await T.back(al); await T.back(bo); await T.hide({ mid: cy.mid }); await off(al); r = [(await step(30 * MIN)).length]; await T.back(al); r.push((await step(DAY)).length); await off(al); r.push((await step(61 * MIN)).length); ok('all dealt with, the next is a first one again: an hour is left for it, and nothing goes if it is dealt with in that hour; an admin who has been looked at is not counted', J(r) === J([0, 0, 1]), r);
+  // It waited to be sent, and is no longer so.
+  await pam.signIn('join'); await T.back(al); await off(al); org.mailStatus = 500; await step(61 * MIN); await T.back(al); org.mailStatus = 200; r = await step(21 * MIN); ok('one that waited, with nobody left to deal with as its turn comes, is not sent', !r.length, r);
+  // Invited while switched off.
+  await pam.sync(); await off({ email: 'late@post.example' }); r = [await step(61 * MIN)]; await pam.signIn('join'); await pam.sync(); await T.asked('late@post.example'); r.push(await step(61 * MIN)); ok('someone invited whom the provider has gone counts, as one who is not locked out', !r[0].length && r[1].length === 1 && /^1 person is NOT/.test(r[1][0].text), r);
+  await T.hide({ mid: Object.keys(pam.state.members).find(k => pam.state.members[k].state === 'invited') });
+  // The token's maker is an admin no more.
+  await pam.signIn('join'); await cy.signIn('join'); await pam.sync(); await cy.sync(); await T.make({ by: cy }); await pam.sync(); await T.gone(cy, 'remove'); r = [await step(MIN), await step(DAY)]; const note = (await T.pull(pam)).body.notes.filter(n => n.what === 'token'), act = (await pam.api('GET', '/t/' + T.tid + '/activity')).body.entries.map(e => e.ev).find(e => e && e.w === 'off');
+  ok('the token stopped with the admin who made it: one email to the primary admin, a note, and a line of the activity log that names no admin', J(subjects(r[0])) === J([pam.email + ' ' + TOKEN]) && /remove them yourself/.test(r[0][0].text) && !r[1].length && note.length === 1 && J(act) === J({ k: 'scim', w: 'off' }), [r, note, act]);
+  await pam.signIn('join'); await pam.sync(); await T.promote(bo.mid); await bo.signIn('join'); await bo.sync(); await T.make({ by: bo }); await pam.sync(); await T.gone(bo, 'remove'); await T.make(); r = await step(MIN); ok('…and none where there is a new one by then', !r.length, r);
 }

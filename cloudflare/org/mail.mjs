@@ -70,6 +70,16 @@ export function ssoMail(kind, { provider, domains, why, only } = {}) {
           : `${own} no longer accepts Vdex\u2019s client secret. It may have run out. Put in a new one: Team page, Company sign-in. ${meanwhile}`];
   return { subject, text: words + '\n', html: `<p>${esc(words)}</p>` };
 }
+// To the primary admin, about the staff list the company's provider keeps (B6: scimtell.mjs). `held`, `told`: how many people
+// it says have left, locked out and not, whom no admin has dealt with. How many alone: an email is not encrypted.
+export const SCIM_MAILS = ['scim-left', 'scim-token'];
+export function scimNoticeMail(kind, { provider, held = 0, told = 0 } = {}) {
+  if (!SCIM_MAILS.includes(kind)) return null;
+  const known = provider === 'okta' || provider === 'entra' ? PROVIDER[provider] : '', n = (k, one, more) => (k === 1 ? `1 person ${one}` : `${k} people ${more}`), old = 'If you do not see Staff list there, update Vdex first.';
+  const lines = kind === 'scim-token' ? ['The token was switched off, because the admin who made it is no longer an admin.', `Until there is a new one, ${known || 'your provider'} cannot tell Vdex who has left: remove them yourself. To make one, open Vdex, Team page, Staff list. ${old}`]
+    : [...(told ? [`${n(told, 'is', 'are')} NOT locked out and ${told === 1 ? 'needs' : 'need'} you: ${known || 'your provider'} says they have left.`] : []), ...(held ? [`${n(held, 'has', 'have')} left, ${known || 'your provider'} says, and Vdex has locked them out. An admin needs to finish removing them.`] : []), `Open Vdex, Team page, Staff list. ${old}`];
+  return { subject: kind === 'scim-token' ? `${known || 'Your provider'} can no longer reach Vdex` : 'Someone needs removing from your team on Vdex', text: lines.join('\n\n') + '\n', html: lines.map(l => `<p>${esc(l)}</p>`).join('') };
+}
 // In place of a code, to somebody whose team takes its company's sign-in alone (B6: auth.mjs sendCode). One fixed text: no
 // name of a team, and no link that signs anyone in.
 export function ssoOnlyMail() {

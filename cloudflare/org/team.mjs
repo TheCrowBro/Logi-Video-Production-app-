@@ -18,7 +18,7 @@ import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUS
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
 import { reduce, checkWrap, checkJoin, needs, holders, memberOf, roleOf, OrgLogError } from '../../js/org/log.js';
 import { now, dayOf, DAY, untilTomorrow, limit, reply, no, Refusal, refuse, modeOf, ready, planOf, placeOf, mailbox, trialbox, meter, ahOf, sealText, openText, signTicket, randomId, same } from './secrets.mjs';
-import { send, inviteMail, deviceMail, SITE, SSO_MAILS, ssoMail } from './mail.mjs';
+import { send, inviteMail, deviceMail, SITE, SSO_MAILS, ssoMail, SCIM_MAILS } from './mail.mjs';
 import { removePrefix, removeFile, sweepFiles, chunkSize, chunksOf } from './files.mjs';
 import { hooks } from './index.mjs';
 import { seen, weekly, forget as forgetChecks, teamCall, checkMail, CHECK_MAILS } from './check.mjs'; // the weekly licence check (§10.13)
@@ -40,6 +40,7 @@ import { ssoSetupOps } from './ssosetup.mjs'; // company sign-in's setup (B6)
 import { ssoOps } from './sso.mjs'; // company sign-in itself (B6)
 import { ridOps } from './rid.mjs'; // the team's routing number (B6)
 import { scimOps, SCIM_TABLES } from './scim.mjs'; // the staff list from the company's provider (B6)
+import { scimTellOps } from './scimtell.mjs';
 
 const HOUR = 3600e3, MIN = 60e3;
 const UNNAMED_KEPT = 7 * DAY; // how long a finished upload no message names is kept: a message can wait that long in a device's outbox
@@ -706,7 +707,7 @@ export class Team {
         if (bundle) this.put('bundle', bundle);
         if (rots) d.rot = (d.rot || 0) + rots;
         this.put('state', st); this.put('daily', d);
-      }); } catch (e) { this.heldNow = undefined; throw e; } // (whom the staff list holds is read again: nothing of the batch stands: scim.mjs)
+      }); } catch (e) { this.heldNow = undefined; this.actU = null; throw e; } // (whom the staff list holds, and what the activity log takes, are read again: nothing of the batch stands: scim.mjs)
       this.wrapsMoved(); // (a page taken away, or a new recovery key, deleted wraps in it)
       this.st = st; this.pending = null;
       this.addUsage(added, 0);
@@ -789,6 +790,7 @@ export class Team {
       else if (r.kind === 'digest') mail = this.digestOn(data.mid) ? digestMail(data, await digestOffLink(this.env, this.tid, data.mid)) : null; // (its place in the day's digests was taken when it was queued: digest.mjs; one turned off since is dropped)
       else if (DOMAIN_MAILS.includes(r.kind)) mail = domainNoticeMail(r.kind, data); // (B6, B1)
       else if (SSO_MAILS.includes(r.kind)) mail = ssoMail(r.kind, data); // (B6)
+      else if (SCIM_MAILS.includes(r.kind)) mail = this.scimMail(r.kind); // (B6: scimtell.mjs; null where it is no longer so)
       else if (hooks.mail) mail = await hooks.mail(this.face(), r.kind, data);
       // An invitation's place in the day's emails was taken when it was queued. A notice takes its own now, from the
       // notices' share: with none left today, the new-device notice is dropped and any other waits for tomorrow.
@@ -953,7 +955,7 @@ export class Team {
     }
     if (rows.length >= LIMITS.syncItems * 4 && upTo === rows[rows.length - 1].c) more = true;
     const next = {}; for (const s of me.scopes) next[s] = Math.max(upTo, isInt(since[s]) && since[s] > upTo ? since[s] : 0);
-    const u = this.usage(), notes = me.admin ? this.kv('notes') || [] : [];
+    const u = this.usage(), notes = me.admin ? this.scimNotesFor(me.mid) : []; // (the server's; of the staff list's, none that is about them: scimtell.mjs)
     return {
       head: this.head(st), log: page.log, wraps: wraps.wraps, needs: this.needsFor(me), recs, rooms: this.roomsFor(me), joins: this.joinsFor(me),
       billing: this.billingFor(me), usage: { text: u.text, files: u.files }, c: this.counter(), ...(this.floor() && (me.role === 'admin' || me.role === 'member' || (me.role === 'freelancer' && me.scopes.includes('team'))) ? { floor: this.floor() } : {}), ...(this.lockNow() ? { lock: this.lockNow() } : {}), // (the device lock rule, to every device of the team: B5d) // (the approvals floor, §15.15: told only to those who hold the team's key and write what it governs; not a guest's business, nor a freelancer's outside the team's chat)
@@ -1518,6 +1520,7 @@ export class Team {
     due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
     due(await Promise.resolve().then(() => this.actTick(t)).catch(() => t + HOUR)); // the activity log's keeping (activity.mjs, B2 idea 9)
     due(await this.domainTick(t, stopped).catch(() => t + HOUR)); // the team's domains looked at again (domains.mjs, B6 B1)
+    due(await this.scimTick(t).catch(() => t + HOUR)); // people the staff list has gone whom no admin has dealt with (scimtell.mjs, B6)
     due(this.ssoTick(t)); // company sign-ins on their way that ran out (sso.mjs, B6)
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
@@ -1543,3 +1546,4 @@ Object.assign(Team.prototype, policyOps); // (B6, A3: policy.mjs, the session le
 Object.assign(Team.prototype, domainOps); // (B6, B1: domains.mjs, the team's email domains)
 Object.assign(Team.prototype, ssoSetupOps, ssoOps, ridOps); // (B6: ssosetup.mjs, sso.mjs, rid.mjs: company sign-in)
 Object.assign(Team.prototype, scimOps); // (B6: scim.mjs, the staff list from the company's provider)
+Object.assign(Team.prototype, scimTellOps); // (…and how the admins hear of it: scimtell.mjs)
