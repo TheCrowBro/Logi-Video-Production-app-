@@ -2087,7 +2087,7 @@ One per team, named by the team id. SQLite storage:
 | `files` | `fid PRIMARY KEY, room, msg, mid, size, n, have BLOB, done, at` | Uploads and files |
 | `joins` | `did PRIMARY KEY, mid, req, at, kind, mail, via` | Join requests that wait, with the device's kind and the joiner's address, sealed; `via` is `sso` for one made with a company sign-in, else null (B6, §12.11). `kv.blocked` holds the device ids the admin refused (the newest 500) |
 | `mailq` | `id PRIMARY KEY, kind, to_sealed, due, tries, data` | Emails to send; the address sealed with `k_mail` |
-| `tickets` | `id PRIMARY KEY, kind, exp, used` | Socket tickets used; purchase tickets issued. A used purchase ticket's row is kept 5 days plus 48 hours (its `exp` is set 5 days past its use, and the alarm deletes a row 48 hours past its `exp`); it counts for one payment for 48 hours after its use at `/org/buy` (§12.3) |
+| `tickets` | `id PRIMARY KEY, kind, exp, used` | Socket tickets used; purchase tickets issued; tests of company sign-in (§12.11), by a hash. A used purchase ticket's row is kept 5 days plus 48 hours (its `exp` is set 5 days past its use, and the alarm deletes a row 48 hours past its `exp`); it counts for one payment for 48 hours after its use at `/org/buy` (§12.3) |
 | `events` | `id PRIMARY KEY, at` | Stripe event ids seen, kept 30 days |
 | `arch` | `k PRIMARY KEY, how, size, at` | Bookings whose copy was confirmed |
 | `num` | `kind PRIMARY KEY, n` | Quote and invoice counters |
@@ -3057,9 +3057,9 @@ Adding a domain and proving one for the first time need Enterprise (its 30 days 
 removing one, do not, since company sign-in carries on. Inside the Worker, `provenDomains()`, `provenFor(address)` and
 `op_domainFor` say what a team has proven now, and `holderOf(env, domain)` which team to ask.
 
-**Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). Built in steps: the routes,
-the tables, the limits of a company's token and the emails are there; the routes below answer `not-ready` until their
-steps are.
+**Company sign-in** (`ssosetup.mjs`, `sso.mjs`, `oidc.mjs`, `rid.mjs`; `SSO` in `proto.js`). Built in steps: the setup's
+route, the tables, the limits of a company's token and the emails are there; the three open routes answer `not-ready`
+until their steps are.
 
 | Route | Who | What |
 |---|---|---|
@@ -3071,6 +3071,31 @@ steps are.
 The three open routes are counted by requester apart from the others (`ssoLimit`), as a whole office signs in from one
 address on one morning; what does not check there counts as any open request too (`openLimit`). The part of an address
 after the `?` is left out of Cloudflare's logs (`redact_query_string`), since a callback's holds the code.
+
+Setting it up is `{ do, …, at, sig, act? }`, signed with the purpose `policy` over `{ t, sso: { do, … }, at }` (a secret
+goes into the signed text as its hash):
+
+| `do` | Needs | What |
+|---|---|---|
+| `draft { provider }` | Enterprise | Starts a draft, whose redirect address the admin gives the provider |
+| `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
+| `test { device, back, at, proof }` (a sign-in's own signature) | Enterprise | Where to go for a sign-in that lets nobody in |
+| `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
+| `off` | nothing | The live setup becomes the draft, still tested; links stay |
+| `discard`, `clear`, `unlink { mid }` | nothing | Drops the draft; drops everything but the routing number; drops one person's link |
+
+The live setup and the draft stand side by side, so a new secret or another provider is tried while people go on signing
+in. "Exactly this draft" is `setupHash`: everything that decides where people go and what is taken from there, not the
+provider's document, which is read again once a day (the last good one stays if that fails). A secret may be left out of a
+save only while provider, issuer and client id are those it was given for, so it is never sent to another issuer. The
+redirect address stays the same while a draft that has never passed a test is corrected, and for a new secret of the same
+app; any other change makes a new one. Google has one client, Vdex's own (`ORG_GOOGLE_CLIENT_ID`,
+`ORG_GOOGLE_CLIENT_SECRET`), and without it cannot be chosen. When the live setup's provider refuses Vdex's secret or does
+not answer, the admins are told at most once a day, also when it works in between; the next sign-in or test of it that
+works clears `ssoFail`. Nothing is turned off by itself. Every test is remembered by the hash of its state until it runs
+out (`tickets`, kind `ssotest`), so an answer to one that another test has replaced is never taken for a sign-in. The
+primary admin has an email when it is turned on or off: only the last word of those still waiting, and at most 3 a day
+(`ssoMailsTeamDay`), after which the last word goes the next day, so a team cannot use up the day's notices.
 
 What a team keeps: `sso` (live) and `ssoNext` (a draft) with the secret sealed, `ssoTest`, `ssoFail`, the provider's keys
 (`jwks:…`), all in `kv`; `sso_ids`, who is linked: the account's id at the provider, scrambled (`subOf`), one for an
