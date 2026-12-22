@@ -244,7 +244,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     const all = ((last.get(team) || {}).doms || []).length, n = got.domains.length;
     note.domains.textContent = !n ? ', prove a domain first' : all > n ? `, ${n} of ${all} proven` : `, ${domWords()} ${n === 1 ? 'is' : 'are'} proven`;
     note.provider.textContent = target() && strict() ? `, ${target().provider === 'oidc' || unknown(target()) ? '' : isSaml(target()) ? 'SAML, ' : nameOf(target().provider) + ', '}done` : ', not done';
-    note.try.textContent = saved(got.next) ? (tested() ? ', it works' : ', not tested') : got.live && reach().length ? ', on' : '';
+    note.try.textContent = saved(got.next) ? (tested() ? ', it works' : ', not tested') : got.live && reach().length && !down ? ', on' : '';
     const w = whom(team, reach()), linked = w.here.filter(m => got.links.some(l => l.mid === m.mid));
     note.people.textContent = got.live || got.links.length ? `, ${linked.length} of ${w.here.length}` : '';
     open.people.hidden = !got.live && !got.links.length;
@@ -319,17 +319,19 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const trying = () => {
     const w = target(), t = result(), kids = [];
     if (!w) return [h('p', { class: 'small' }, 'Save your provider’s settings first.'), line('try')];
+    const off = isSaml(w) && !!(w.saml || {}).down; // (Vdex's own side of it is: there is nothing to try, nor to tell anybody)
+    if (off) return [h('p', { class: 'small' }, w === got.live ? 'Company sign-in is off just now: this is on Vdex’s side. Try again later.' : 'These settings cannot be tried just now: this is on Vdex’s side. Try again later.'), line('try')];
     kids.push(h('p', { class: 'small' }, w === got.live ? (reach().length ? `Company sign-in is on.${may() ? ' You can try it at any time: it signs nobody in or out.' : ''}` : `Company sign-in is off until ${lacks() || 'a domain'} is proven.`) : isSaml(w) && S ? S.trying(w) : 'Sign in once yourself. Nobody else can use these settings until this works and you turn them on.'));
     if (trip) return [...kids, h('p', { class: 'small', role: 'status', 'data-sso-trip': '' }, 'Vdex opened ', h('strong', null, trip.host), trip.to ? [' in your web browser, which takes you on to ', h('strong', null, trip.to)] : ' in your web browser', '. Sign in there, and Vdex carries on by itself.'),
       h('div', { class: 'actions' }, btn('Open the page again', 'trip-open', () => { const t0 = trip; if (Date.now() - t0.began > 8 * MIN) goTest(t0.isLive); else t0.open(); }), btn('Cancel', 'trip-stop', () => { trip.stop(); })), line('try')];
     // (the switch below tries the settings in use, also while new ones wait here: that answer is shown as theirs)
     const other = !t && got.test && got.test.live && got.live ? got.test : null, how = verdict(t), good = how === 'ok', bad = good ? '' : how;
     kids.push(answer(t, how, w));
-    const ready = w === got.next && tested();
+    const ready = w === got.next && tested(), use = got.live && reach().length && !(isSaml(got.live) && (got.live.saml || {}).down);
     kids.push(h('div', { class: 'actions' }, ready && may() ? btn('Turn it on', 'on', turnOn, 'primary') : null, may() ? btn(good || bad ? 'Test it again' : 'Test it', 'test', () => goTest(ofLive()), ready || (ofLive() && !bad && !got.fail) ? 'ghost' : 'primary') : null,
-      got.live && reach().length ? btn('Tell your team', 'tell', () => copy(TELL, 'Text')) : null));
+      use ? btn('Tell your team', 'tell', () => copy(TELL, 'Text')) : null));
     if (other && verdict(other)) kids.push(h('p', { class: 'small' }, 'The settings in use now:'), answer(other, verdict(other), got.live));
-    if (got.live && reach().length) kids.push(h('p', { class: 'muted small' }, `Tell your team copies this: “${TELL}”`));
+    if (use) kids.push(h('p', { class: 'muted small' }, `Tell your team copies this: “${TELL}”`));
     return [...kids, line('try')];
   };
   // How a test went: 'ok', why it did not, or '' while nothing is known (one that worked says nothing of a setup that has
@@ -387,7 +389,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
       h('p', { class: 'muted small', id: id('only-hint') }, `Staff at ${google(got.live) ? got.live.hd : 'your proven domains'} must use company sign-in. The primary admin (${who}), freelancers, guests and people at other domains keep email codes.`),
       text ? h('p', { class: 'small', 'data-sso-only': pol.unsure ? 'unsure' : pol.paused || 'on' }, text) : null,
       pol.unsure ? h('div', { class: 'actions' }, btn('Set it again', 'only-again', () => pinOk('set company sign-in only').then(ok => ok && run('switch', () => only(true))))) : null,
-      !ison && may() && reach().length && !ready ? [h('p', { class: 'small', 'data-sso-only': 'untested' }, 'Try company sign-in first (it must have worked in the last hour).'), h('div', { class: 'actions' }, btn('Test it', 'only-test', () => goTest(true)))] : null, line('switch')];
+      !ison && may() && reach().length && !ready && !(isSaml(got.live) && (got.live.saml || {}).down) ? [h('p', { class: 'small', 'data-sso-only': 'untested' }, 'Try company sign-in first (it must have worked in the last hour).'), h('div', { class: 'actions' }, btn('Test it', 'only-test', () => goTest(true)))] : null, line('switch')];
   };
   // Set: from there on it stands, whatever becomes of reading the settings again. It may sign this very device out, if its
   // person is one of those who have to sign in with the company now.

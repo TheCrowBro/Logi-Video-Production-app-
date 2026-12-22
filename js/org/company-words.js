@@ -57,11 +57,12 @@ const OTHER = {
 export const ssoRef = why => (/^saml-/.test(why) ? why.replace('saml-', 'answer: ') : why);
 export const elseWhere = to => `Vdex can’t switch the account for you. Open ${to}, sign out there, then come back and try again.`;
 const FAULT = 'Company sign-in has a fault on Vdex’s side.', OURS = 'setup issuer provider-kind client org discovery-issuer discovery-origin discovery-support token alg kid signature iss aud azp exp iat nonce sub mix-up auth-time-missing auth-time-future'.split(' ');
+const ONLY = 'If your team takes company sign-in only, Vdex cannot send you a code: ask your team’s primary admin, who can turn that off.';
 function through(why, o) {
   const w = ssoSay(why, { ...o, to: '' }); if (!w) return null;
   if (w.next === 'other') return { ...w, text: `${w.text.replace(/ Use (another account to sign in as|the account with|your own company’s) [^]*$/, '')} ${elseWhere(o.to)}${why === 'not-invited' && o.email ? ` If ${o.email} is the right one, ask your admin to invite exactly that address.` : ''}`, next: 'again' };
-  if (why === 'client-refused') return { ...w, text: `${FAULT} We have been told.`, next: 'code', ref: '' };
-  if (OURS.includes(why)) return { ...w, text: `${FAULT} Try again later, or use an email code.`, next: 'code', ref: ssoRef(why) };
+  if (why === 'client-refused') return { ...w, text: `${FAULT} We have been told. ${ONLY}`, next: 'again', ref: '' };
+  if (OURS.includes(why)) return { ...w, text: `${FAULT} Try again later, or use an email code. ${ONLY}`, next: 'again', ref: ssoRef(why) };
   if (why === 'auth-time-old') return { ...w, text: 'Vdex could not check your company’s sign-in just now. Try again.', next: 'again' };
   if (why === 'unreachable') return { ...w, text: 'Company sign-in did not answer. Try again in a few minutes.' };
   return w;

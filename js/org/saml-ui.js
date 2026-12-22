@@ -80,6 +80,8 @@ const PAUSED = 'Company sign-in only is paused until it works, so people can use
 const ALIKE = 'The certificate is the same as before. Your provider has not published a new one yet.';
 const NOT_YET = 'The new certificate may not be in use yet: Vdex’s sign-in service has not confirmed it.';
 const LENGTH = 'Your company’s sign-in does not tell Vdex when someone last typed their password, so the time counts from each time they sign in to Vdex.';
+// (read again from an address that is not the company's own, for the same reason)
+const ASKS = 'Everyone will then be asked for one emailed code the next time they sign in with your company, because that address is neither where your people sign in nor at a domain your team has proven.';
 const until = s => (!s.ends ? '' : s.ends > Date.now() ? `Certificate until ${day(s.ends)}.` : `Its certificate ran out on ${day(s.ends)}.`);
 const STEPS = ['Name ID: something that never changes for a person, such as their employee or user ID. Not one made afresh each time (transient).', 'Add an attribute called email with the person’s work email address.', 'Sign the assertion, with SHA-256. Do not encrypt it.', 'Choose who may use Vdex.', 'If your provider can hide the app’s icon, hide it. People start from Vdex, not from the icon.'];
 
@@ -94,7 +96,7 @@ export function rows(got) {
 /* ------------------------------------------------ what the provider gives ------------------------------------------------ */
 // The choice between a file's or a link's certificates. `is`: the mark of the one in use.
 const marked = m => String(m || '').toUpperCase().replace(/(.{4})(?=.)/, '$1 ');
-const choices = (id, certs, is, on) => h('fieldset', { class: 'org-sso-which' }, h('legend', null, `This has ${certs.length} certificates.`), h('p', { class: 'small' }, 'Vdex uses the one that lasts longest. If the test fails, choose the other.'),
+const choices = (id, certs, is, on, hint = 'Vdex uses the one that lasts longest. If the test fails, choose the other.') => h('fieldset', { class: 'org-sso-which' }, h('legend', null, `This has ${certs.length} certificates.`), h('p', { class: 'small' }, hint),
   certs.map(q => h('label', { class: 'check' }, h('input', { type: 'radio', name: id, id: id + '-' + q.mark, checked: q.mark === is, onchange: () => on(q.mark) }), h('span', null, `Until ${day(q.ends)}`, h('span', { class: 'muted' }, `, ${marked(q.mark)}`)))));
 const overWords = ends => `This certificate ran out on ${day(ends)}. Some providers go on using it. If the test fails, make a new one there.`;
 // Another provider's address, for one there is an easier way for.
@@ -187,10 +189,11 @@ export function parts(c) {
   /* ---- setting it up ---- */
   const start = () => c.run('provider', async () => { const g = await c.send(team, c.got(), 'draft', { provider: 'auth0' }); c.go('provider'); return g; });
   const addresses = r => {
+    if (!of(r).acs) return small('Vdex cannot show the two addresses just now: this is on Vdex’s side. Try again later.');
     const s = of(r), one = (k, label, text, also) => h('div', { class: 'org-sso-address' }, h('p', null, b(label)), h('span', { class: 'org-dom-value' }, h('code', { class: 'org-dom-text', id: 'org-sso-saml-' + k }, text), btn('Copy', 'copy-' + k, () => copy(text, label), 'ghost small', { 'aria-label': 'Copy ' + label.toLowerCase() })), h('p', { class: 'muted small' }, also));
-    return [one('acs', BACK, s.acs || '', 'Also called: ACS URL, Assertion Consumer Service, Reply URL, Single sign-on URL, Recipient, Destination.'), one('entity', WHO, s.entity || '', 'Also called: Entity ID, Audience, Audience URI, Identifier, Service provider ID.')];
+    return [one('acs', BACK, s.acs, 'Also called: ACS URL, Assertion Consumer Service, Reply URL, Single sign-on URL, Recipient, Destination.'), one('entity', WHO, s.entity, 'Also called: Entity ID, Audience, Audience URI, Identifier, Service provider ID.')];
   };
-  const asksFor = r => { const at = hostOf(of(r).acs), made = of(r).step === 'made' || !!of(r).host; return [
+  const asksFor = r => { if (!of(r).acs) return null; const at = hostOf(of(r).acs), made = of(r).step === 'made' || !!of(r).host; return [
     more('cert', 'It asks for a certificate from Vdex', made && at ? small(h('a', { href: `https://${at}/pem?cert=connection`, target: '_blank', rel: 'noopener noreferrer' }, 'Download Vdex’s certificate'), '.') : small('Save your provider’s details first (step two). Vdex’s certificate is here then.')),
     more('start', 'It asks for a start address', small('Give it ', h('code', null, APP), '.'))]; };
   const intro = lost => [
@@ -211,8 +214,10 @@ export function parts(c) {
     const got = c.got();
     if (team.state.admit !== 'strict' || !got.domains.length) { const strict = team.state.admit !== 'strict'; tell('provider', strict ? 'Company sign-in needs an admin to let each new device in. Turn that on first.' : 'Prove a domain first.', true); c.draw(); if (strict) c.focusOn('strict'); return; }
     if (c.busy()) return;
+    // (one chosen in the list below what is saved counts, whichever button is pressed)
+    const s0 = of(got.next), picks = v0 => v0 && v0.url && v0.url === s0.url && !v0.pick && pick && pick !== s0.mark && (s0.certs || []).some(q => q.mark === pick) ? { ...v0, pick } : v0;
     if (!v) { v = await F0.take(); if (!v) { tell('provider', '', false, false); c.draw(); focusBad(F0); return; } }
-    const sent = Object.fromEntries(Object.entries(v).filter(([, x]) => x !== null && x !== undefined)), was = of(got.next).step;
+    const sent = Object.fromEntries(Object.entries(picks(v)).filter(([, x]) => x !== null && x !== undefined)), was = of(got.next).step;
     c.run('provider', async () => {
       const g = await slowly('provider', 'Saving…', () => c.send(team, c.got(), 'save', { saml: sent }, { do: was === 'made' || got.live ? 'save' : 'new', p: 'auth0' })), s = of(g.next);
       if (s.step !== 'made') { tell('provider', SAVE['saml-down'], true); return g; }
@@ -228,10 +233,10 @@ export function parts(c) {
   };
   const provider = lost => {
     const r = next(), l = live(), after = h('p', { class: 'muted small' }, LENGTH);
-    if (!r && l && !lost) return [h('p', { class: 'small' }, 'These two addresses are in the app at your provider:'), addresses(l), asksFor(l), after];
+    if (!r && l && !lost) return [of(l).acs ? h('p', { class: 'small' }, 'These two addresses are in the app at your provider:') : null, addresses(l), asksFor(l), after];
     if (!r) return intro(lost);
     const s = of(r);
-    return [actions(btn('Send these steps to someone', 'send', send)), h('h3', null, 'One: at your provider'), small('Make a new SAML app at your provider, called Vdex. It asks for these two addresses:'), addresses(r),
+    return [s.acs ? actions(btn('Send these steps to someone', 'send', send)) : null, h('h3', null, 'One: at your provider'), small('Make a new SAML app at your provider, called Vdex. It asks for these two addresses:'), addresses(r),
       h('ol', { class: 'org-sso-steps' }, STEPS.map(t => h('li', null, t))), asksFor(r),
       h('h3', null, 'Two: back here'), saved(r, s),
       h('form', { class: 'stack', novalidate: true, onsubmit: e => { e.preventDefault(); save(); } }, F0.nodes(),
@@ -245,7 +250,7 @@ export function parts(c) {
 
   /* ---- testing it ---- */
   const once = r => !!r && !r.testedAt && of(r).tests === 1;
-  const trying = r => [small(once(r) ? 'The first of the two sign-ins worked. Sign in once more: it lets Vdex check that your company gives you the same identifier each time.' : ['Sign in ', b('twice'), ' yourself. The second time lets Vdex check that your company gives you the same identifier each time.'], ' Nobody else can use these settings until this works and you turn them on.')];
+  const trying = r => (r.testedAt > Date.now() - DAY ? [small('Both sign-ins worked. Nobody else can use these settings until you turn them on.')] : [small(once(r) ? 'The first of the two sign-ins worked. Sign in once more: it lets Vdex check that your company gives you the same identifier each time.' : ['Sign in ', b('twice'), ' yourself. The second time lets Vdex check that your company gives you the same identifier each time.'], ' Nobody else can use these settings until this works and you turn them on.')]);
   const answer = (t, how, r) => {
     const good = how === 'ok', first = good && !t.live && once(r), as = t.email ? [' as ', b(t.email)] : '', ref = good ? '' : ssoRef(how);
     const title = first ? 'That worked.' : good ? 'It works.' : 'It did not work, so nothing has changed.';
@@ -258,13 +263,13 @@ export function parts(c) {
   const liveBox = () => {
     const r = live(); if (!r) return [];
     const s = of(r), may = c.may(), soon = s.ends && s.ends - Date.now() < SOON, kids = [];
-    kids.push(h('p', { class: 'small', id: 'org-sso-s-saml', tabindex: '-1', 'data-sso-saml': '' }, 'With ', b(s.host || 'your provider'), ' (SAML). ', until(s)));
+    kids.push(h('p', { class: 'small', id: 'org-sso-s-saml', tabindex: '-1', 'data-sso-saml': '' }, 'With ', b(s.host || 'your provider'), ' (SAML). ', until(s), s.asks ? ` Its details are read from ${hostOf(s.url)}.` : ''));
     const note = (k, ...text) => kids.push(h('p', { class: 'small', 'data-sso-note': k }, text));
     if (soon) note('ends', s.ends > Date.now() ? `Your company’s signing certificate runs out on ${day(s.ends)}. ${may || s.url ? 'Put in the new one when your provider has it.' : 'A new one can be put in only with Enterprise.'}` : 'The certificate’s date has passed. Sign-in may stop at any time.');
     if (s.open) note('open', NOT_YET);
-    if (s.fresh) note('fresh', 'New certificate, not tested yet. ', may ? 'Test it.' : 'It is tested by the next person who signs in.', c.isOn() ? ' ' + PAUSED : '');
+    if (s.fresh) note('fresh', 'New certificate, not tested yet. ', s.down ? '' : may ? 'Test it.' : 'It is tested by the next person who signs in.', c.isOn() ? ' ' + PAUSED : '');
     if (s.last && s.last.at) { const ref = ssoRef(s.last.why); note('last', `Somebody could not sign in at ${when(s.last.at)}: ${testWords(s.last.why)}`, /^saml-/.test(s.last.why) && ref ? h('span', { class: 'muted' }, ` (${ref})`) : ''); }
-    kids.push(actions(s.open ? btn('Try again', 'saml-again', again, 'primary') : null, s.fresh && may ? btn('Test it', 'saml-test', () => c.test(true), s.open ? 'ghost' : 'primary') : null,
+    kids.push(actions(s.open ? btn('Try again', 'saml-again', again, 'primary') : null, s.fresh && may && !s.down ? btn('Test it', 'saml-test', () => c.test(true), s.open ? 'ghost' : 'primary') : null,
       may ? btn('New certificate', 'saml-new', renew) : s.url ? btn('Read the link again', 'saml-new', renew) : null, s.back ? btn('Put the old one back', 'saml-back', back) : null), c.line('saml'));
     return kids;
   };
@@ -278,27 +283,29 @@ export function parts(c) {
 
   /* ---- a new certificate ---- */
   const renew = () => {
-    const title = c.may() ? 'New certificate' : 'Read the link again', F = c.flow(title, { keeps: c.may() }), was = of(live()), S = { signIn: was.signIn }, box = h('div', { class: 'stack' }); let m = c.mark();
+    const title = c.may() ? 'New certificate' : 'Read the link again', F = c.flow(title, { keeps: c.may() }), was = of(live()), S = { signIn: was.signIn }, box = h('div', { class: 'stack' }); let m = c.mark(), before = live();
     const f = form({ pre: 'org-sso-new-', state: () => S, kept: () => {}, draw: () => redrawKeeping(box, fill), ours: () => ours(live()), google: () => false });
     const fill = () => box.replaceChildren(...f.nodes().flat(Infinity).filter(Boolean)), shown = () => { redrawKeeping(box, fill); focusBad(f); };
-    // `v`: what is sent. `link`: the address in use read again, which costs nobody a code.
+    // `v`: what is sent. `link`: it is the address in use, read again.
     const go = async (v, link) => {
       if (!(await pinOk('change the certificate of company sign-in'))) return;
       let g; F.say('One moment… This can take up to half a minute.');
-      try { await c.sure(async () => { await c.still(m); g = await change(v); return g; }); }
-      catch (e) { m = wrote(e, m); if (e && e.why === 'saml-down' && of(live()).open) { done(c.got(), link); return; } if (link || !boxed(e && e.why)) throw e; f.wrong(e.why); shown(); throw said('Nothing was changed.'); }
-      m = c.mark(); done(g, link);
+      try { await c.sure(async () => { await c.still(m); before = live(); g = await change(v); return g; }); }
+      catch (e) { m = wrote(e, m); if (e && e.why === 'saml-down' && of(live()).open) { done(c.got(), v, link); return; } if (link || !boxed(e && e.why)) throw e; f.wrong(e.why); shown(); throw said('Nothing was changed.'); }
+      m = c.mark(); done(g, v, link);
     };
-    const done = (g, link) => {
-      const s = of(g.live), alike = g.same === true || (s.mark === was.mark && s.signIn === was.signIn && !s.open), list = s.certs || []; let use = s.mark;
-      if (alike) { F.step(title, h('p', { role: 'status' }, ALIKE), actions(closeBtn(F))); return; }
-      const moved = s.signIn !== was.signIn;
-      F.step(title, h('p', { role: 'status' }, link ? `Found a new certificate, until ${day(s.ends)}. ` : '', s.open ? NOT_YET : 'The new certificate is in use now.', moved ? ` People sign in at ${s.host} from now on.` : ''),
+    // (the server writes nothing where nothing is changed, so its record is the one from before)
+    const done = (g, v, link) => {
+      const s = of(g.live), b4 = of(before), alike = g.same === true || (g.live.at === before.at && g.live.by === before.by), list = s.certs || []; let use = s.mark;
+      const others = hint => (s.url && list.length > 1 ? [choices('org-sso-new-use', list, use, m => { use = m; }, hint), actions(act(F, 'Use the chosen one', async () => { if (use === s.mark) throw said('That one is in use already.'); await go({ url: s.url, pick: use }, true); }, 'btn ghost'))] : null);
+      if (alike) { F.step(title, h('p', { role: 'status' }, ALIKE), link ? others('The chosen one is in use. If your provider signs with the other, choose that.') : null, actions(closeBtn(F))); return; }
+      const moved = s.signIn !== b4.signIn, another = s.mark !== b4.mark;
+      F.step(title, h('p', { role: 'status' }, link && !v.pick && another ? `Found a new certificate, until ${day(s.ends)}. ` : '', s.open ? NOT_YET : v.pick ? `The certificate until ${day(s.ends)} is in use now.` : another ? 'The new certificate is in use now.' : 'The certificate is the same as before, and these details are in use now.', moved ? ` People sign in at ${s.host} from now on.` : ''),
         s.back ? h('p', null, `The old one can be put back until ${day(s.back.until)}.`) : null,
-        s.url && list.length > 1 ? [choices('org-sso-new-use', list, use, m => { use = m; }), actions(act(F, 'Use the chosen one', async () => { if (use === s.mark) throw said('That one is in use already.'); await go({ url: s.url, pick: use }, true); }, 'btn ghost'))] : null,
+        others(),
         actions(c.may() ? h('button', { type: 'button', class: 'btn primary', onclick: () => { F.close(); c.test(true); } }, 'Test it') : null, closeBtn(F)));
     };
-    const reread = was.url ? [h('p', null, 'Vdex has your provider’s metadata address. When the new certificate is there, read it again: nobody is asked for a code.'), actions(act(F, 'Read the link again', () => go({ url: was.url }, true)))] : null;
+    const reread = was.url ? [h('p', null, was.asks ? `Vdex has your provider’s metadata address, at ${hostOf(was.url)}. When the new certificate is there, read it again. ${ASKS}` : 'Vdex has your provider’s metadata address. When the new certificate is there, read it again: nobody is asked for a code.'), actions(act(F, 'Read the link again', () => go({ url: was.url }, true)))] : null;
     if (!c.may()) { F.step(title, reread, actions(closeBtn(F, 'Not now'))); return; }
     fill();
     F.step(title, h('p', null, 'Your provider can use only one certificate with Vdex at a time. Make the new certificate at your provider, put it in here, then make it active there straight away. For the minutes in between, people may not be able to sign in. People already signed in are not affected.'),
