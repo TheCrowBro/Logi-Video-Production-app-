@@ -30,6 +30,7 @@ import { calFeed } from './feeds.mjs'; // (B4c: a calendar feed's public address
 import { clientGet, putClinkFile } from './clinks.mjs'; // (B5a: a client link's public address, and its files' uploads)
 import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { ssoStart, ssoCallback, ssoFinish } from './sso.mjs'; // (B6: company sign-in's open routes)
+import { madeBy } from './policy.mjs';
 import { ssoPage } from './mail.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
 export { Team } from './team.mjs';
@@ -155,7 +156,7 @@ async function live(request, env, params, url, who) {
   const v = await readTicket(env, 'live', url.searchParams.get('k') || '');
   if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') { openLimit(who); refuse('unauthorised'); }
   if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
-  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '', geo: geoOf(request), ...(Number.isInteger(v.rd) ? { rd: v.rd } : {}), ...(Number.isInteger(v.aat) ? { aat: v.aat } : {}) })); // the kind of the sign-in it was asked under
+  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '', geo: geoOf(request), ...(Number.isInteger(v.rd) ? { rd: v.rd } : {}), ...(Number.isInteger(v.aat) ? { aat: v.aat } : {}), ...madeBy(v) })); // the kind of the sign-in it was asked under, and how it was made (policy.mjs)
   return stubOf(env, 'TEAM', params.t).fetch(new Request('https://object/live', { headers }));
 }
 

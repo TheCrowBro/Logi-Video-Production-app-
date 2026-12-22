@@ -6,8 +6,9 @@
 //    sends, and the token names that device. A token is renewed only by a challenge that device signs;
 //  - the address itself is used in passing (to hash it, and to send to it) and kept nowhere.
 // The code's own record (hash, expiry, tries) is the address's Mailbox (mailbox.mjs).
-import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS, SESSION, sessionDays } from '../../js/org/proto.js';
+import { ORG_TERMS_ACCEPTED, DEVICE_KINDS, LIMITS, SESSION, sessionDays, claimDays } from '../../js/org/proto.js';
 import { didOf, hashOf, verify as verifySig } from '../../js/org/keys.js';
+import { domainOf } from '../../js/org/domain-name.js';
 import { now, dayOf, DAY, untilTomorrow, conf, limit, modeOf, appsOf, reply, no, refuse, mailbox, trialbox, meter, team, ahOf, thOf, tagOf, signToken, readToken, readTicket, randomId } from './secrets.mjs';
 import { readJson, readText, joinLimit, forTeam } from './router.mjs';
 import { send, codeMail, plainPage } from './mail.mjs';
@@ -48,12 +49,14 @@ const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + d
 //   via, tid, cd        how they signed in; for a company sign-in (`sso`), the one team it is good for, and the session
 //                       length the company sent (or null)
 //   email               the address itself: for the admin's notices, and in a company sign-in's answer (the device did not
-//                       type it, or typed another)
+//                       type it, or typed another). The token carries its domain (`dom`), as "company sign-in only" goes
+//                       by it and the team knows addresses by their hash alone; it is on the device that knows the address
+// A company sign-in's answer says `own` when the length is the company's and not the team's.
 export async function issue(env, ctx, { ah, did, kind, it = '', only = null, iat, aat, at = null, via, tid, cd = null, days, email, invitations }) {
   const exp = endOf(iat, aat, days), sso = via === 'sso';
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
   if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email } }));
-  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), jti: randomId(9) }), exp, aat, days, ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
+  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: domainOf(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
 }
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const pass = r => reply(r.body, r.status);
@@ -154,13 +157,13 @@ export async function authRefresh(request, env) {
   const r = await mailbox(env, v.ah, 'refresh', { did: v.did, iat: v.iat, token: b.token, at: b.at, sig: b.sig });
   if (r.status !== 200) refuse(r.body.error === 'removed' ? 'removed' : 'unauthorised');
   // The last real sign-in is copied from the old token and never moved (one from before B6 has none: its `iat` stands
-  // for it), and so are how it was made (`via`), the one team a company's sign-in is good for (`tid`) and the length its company
-  // sent (`cd`). Past its session, no renewal. A company's sign-in is held to its own team's length, and is over once the
-  // address is in another team.
+  // for it), and so are how it was made (`via`), the address's domain (`dom`), the one team a company's sign-in is good
+  // for (`tid`) and the length its company sent (`cd`). Past its session, no renewal. A company's sign-in is held to that length,
+  // or to its own team's, and is over once the address is in another team.
   if (sso && r.body.in && r.body.in.tid !== v.tid) refuse('unauthorised');
   const aat = Number.isSafeInteger(v.aat) ? v.aat : v.iat, own = await sessionFor(env, sso ? v.tid : r.body.in && r.body.in.tid), days = sso ? ssoDays(v.cd, own) : own, exp = endOf(r.body.iat, aat, days);
   if (!Number.isSafeInteger(aat) || !(exp > now())) refuse('unauthorised', { why: 'session' });
-  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, aat, ...(typeof v.via === 'string' ? { via: v.via } : {}), ...(sso ? { tid: v.tid, ...(v.cd !== undefined ? { cd: v.cd } : {}) } : {}), jti: randomId(9) }), exp, aat, days });
+  return reply({ token: await signToken(env, { ah: v.ah, did: v.did, kind: v.kind, ...(cleanTag(v.it) ? { it: v.it } : {}), iat: r.body.iat, exp, aat, ...(typeof v.via === 'string' ? { via: v.via } : {}), ...(typeof v.dom === 'string' ? { dom: v.dom } : {}), ...(sso ? { tid: v.tid, ...(v.cd !== undefined ? { cd: v.cd } : {}) } : {}), jti: randomId(9) }), exp, aat, days });
 }
 // The link in an invitation email. GET shows one button and changes nothing; POST is the button.
 export async function noInvites(request, env) {

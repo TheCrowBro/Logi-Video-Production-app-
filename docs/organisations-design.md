@@ -3106,10 +3106,12 @@ addresses given to a provider carry the team's routing number (`rid`, 32 random 
 is a `Mailbox` object named `r:` and the number.
 
 A company's token has `via: 'sso'`, the one team it is good for (`tid`) and, if the company sent one, a session length
-(`cd`). It is held to that team twice: by the Worker before any handler (`ownRoute`: a route that names no team is closed
+(`cd`); every token has the domain of its address (`dom`), since the team knows addresses by their hash alone. It is held to that team twice: by the Worker before any handler (`ownRoute`: a route that names no team is closed
 to it, but for `/me` and `/join`, which then tell only of that team), and by the team's object before any operation (the
-token's own team goes along as `home`, `forTeam`). A renewal keeps all three, and ends if the address is in another team
-by then. A session is the shorter of the company's and the team's (`ssoDays`).
+token's own team goes along as `home`, `forTeam`). A renewal keeps all of it, and ends if the address is in another team
+by then. A session is as long as the company says, longer or shorter than the team's, or the team's when it says nothing
+(`ssoDays`, `daysOf`); finish then answers `own: true`. A socket's ticket and the socket carry `via`, `dom` and `cd` on
+(`madeBy`), so they end when the token would.
 
 What a company's word is not enough for: each new device is still let in by an admin, so company sign-in needs the team's
 `admit` to be `strict`, and `strict` cannot be left while it is on (`sso-strict`). The rule is the request's own too: one

@@ -35,26 +35,32 @@ export function effective(p, ent) {
 
 // When a sign-in was last real: a token's `aat`, or its `iat` for a token made before B6 (refresh copies `aat`).
 export const aatOf = x => (isInt(x.aat) ? x.aat : isInt(x.iat) ? x.iat : null);
-// The end of a session that began at `aat`, for a session of `days`.
-export const sessionEnd = (aat, days) => aat + sessionDays(days) * DAY;
+// The end of a session that began at `aat`, for a session of `days` (daysOf() below: a team's 1, 7 or 30, or a company's own).
+export const sessionEnd = (aat, days) => aat + days * DAY;
 
-// The session length of a company sign-in: the company's own (`cd`, from its `vdex_session_days`), when it sent one, or
-// the team's, whichever is shorter. (The team's sockets and gates, above, know the team's length alone until a sign-in's
-// `cd` goes with them: then the company's stands by itself.)
-export const ssoDays = (cd, days) => { const c = claimDays(cd); return c === null ? days : Math.min(c, days); };
+// The session length of a company sign-in: the company's own (`cd`, from its `vdex_session_days`), when it sent one,
+// longer or shorter than the team's; or the team's.
+export const ssoDays = (cd, days) => claimDays(cd) ?? days;
+
+// How a sign-in was made, as its token says it: what a socket's ticket and the socket carry on, so that both are held to
+// the same rules as its requests.
+export const madeBy = x => ({ ...(typeof x.via === 'string' ? { via: x.via } : {}), ...(typeof x.dom === 'string' ? { dom: x.dom } : {}), ...(claimDays(x.cd) !== null ? { cd: x.cd } : {}) });
 
 export const policyOps = {
   // The policy as stored: { session, at, by, sig }, or null (the defaults: SESSION.dflt days).
   policy() { const p = this.kv('policy'); return isObj(p) ? p : null; },
   sessionDays() { const p = this.policy(); return sessionDays(p && p.session); },
   effective() { return effective(this.policy(), hooks.isEnterprise(this.face())); }, // (A4)
+  // The length of one sign-in's session: `x` is a token's payload, a socket's ticket or its attachment, which all say how
+  // it was made (`via`) and what the company sent (`cd`).
+  daysOf(x, days = this.sessionDays()) { return x.via === 'sso' ? ssoDays(x.cd, days) : days; },
   // A request's token (x: its payload) past its session: refused at once, whatever the token's own `exp` says.
   sessionGate(x) {
     const aat = aatOf(x); if (aat === null) return;
-    if (now() > sessionEnd(aat, this.sessionDays())) refuse('unauthorised', { why: 'session' });
+    if (now() > sessionEnd(aat, this.daysOf(x))) refuse('unauthorised', { why: 'session' });
   },
-  // A socket's attachment past its session (its ticket carried the sign-in's `aat`).
-  pastSession(a, days = this.sessionDays()) { return !!a && isInt(a.aat) && now() > sessionEnd(a.aat, days); },
+  // A socket's attachment past its session (its ticket carried the sign-in's `aat`, `via` and `cd`). `days`: the team's.
+  pastSession(a, days = this.sessionDays()) { return !!a && isInt(a.aat) && now() > sessionEnd(a.aat, this.daysOf(a, days)); },
   closeSession(ws) { this.frame(ws, { t: 'bye', code: 'closed', why: 'session' }); try { ws.close(1000, 'closed'); } catch { /* gone */ } },
   // GET /t/:t/policy → { policy: { session, at, by, sig } | null, session, effective }: every device of the team (each checks the
   // signature against the log's admin devices before it shows who set it). POST, an admin's device, signed over
