@@ -105,8 +105,8 @@ const keepWords = s => [s.chat !== undefined && 'chat ' + (s.chat ? span(s.chat)
 const nameOf = (x, mid, fallback = '') => { const d = x.dir.get(mid); return (d && (d.name || d.email)) || fallback || 'A former member'; };
 
 // What an admin did to company sign-in (js/org/sso.js): never a secret, an address of the provider's or what it said.
-const SSO_DID = { new: 'set up company sign-in', save: 'changed the company sign-in settings', on: 'turned on company sign-in', off: 'turned off company sign-in', clear: 'removed company sign-in', unlink: 'unlinked the company account of' };
-const PROVIDER = { okta: 'Okta', entra: 'Microsoft Entra', google: 'Google Workspace' };
+const SSO_DID = { new: 'set up company sign-in', save: 'changed the company sign-in settings', on: 'turned on company sign-in', off: 'turned off company sign-in', clear: 'removed company sign-in', unlink: 'unlinked the company account of', renew: 'put in a new sign-in certificate', back: 'put the old sign-in certificate back' };
+const PROVIDER = { okta: 'Okta', entra: 'Microsoft Entra', google: 'Google Workspace', auth0: 'SAML' };
 const ssoRow = ({ x, t }) => { const v = x && typeof x === 'object' ? x : {}, own = Object.prototype.hasOwnProperty; return { what: (own.call(SSO_DID, v.do) ? SSO_DID[v.do] : 'changed company sign-in') + (['new', 'on'].includes(v.do) && own.call(PROVIDER, v.p) ? ' with ' + PROVIDER[v.p] : ''), title: v.do === 'unlink' ? String(t || '') : '' }; };
 // One device entry's actions, as rows.
 function rowsOfEntry(x, e, inner) {
