@@ -8,7 +8,7 @@
 // waits for the PIN (go() below). What must outlast a trip is one sealed note in the team's cache, `meta.ssoGoing`:
 //   { at, until, purpose: 'join' | 'again' | 'test', email (as typed), tid (again), linkAt (a join link's text), mode,
 //     apps, kept (the switch of a beta was kept for this trip alone), host, stage: 'away' | 'code', fresh (already sent
-//     once to sign in anew), shown (said to be unfinished, once),
+//     once to sign in anew), anew (a real sign-in there was asked for, so every try of it asks), shown (said to be unfinished, once),
 //     h, back (the hand-back, and when it came), mail, sent (the first time's code: to where, and whether it was mailed) }
 // A hand-back with no such note here was started somewhere else: nothing of it goes to the server. What comes in the
 // address is anybody's to write, and a browser may bring an old answer again: it never ends a sign-in that is under way.
@@ -56,7 +56,7 @@ const address = F => h('button', { class: ghost, type: 'button', onclick: () => 
 // cannot go there: it says how to update, and the emailed code is the way on.
 export function step(F, to, text = '') {
   const S = F.S, way = wayBack(), old = way === 'ios' && !native.auth.available(); S.host = to.host;
-  const go = old ? null : act(F, 'Sign in with your company', () => leave(F, S.anew));
+  const go = old ? null : act(F, 'Sign in with your company', () => leave(F));
   F.step('Sign in with your company',
     text ? h('p', { role: 'status' }, text) : null,
     h('p', null, 'Your team uses your company’s sign-in for addresses at ', b(S.email.split('@').pop()), '. You sign in at ', b(S.host), ', then come back here.'),
@@ -69,8 +69,9 @@ export function step(F, to, text = '') {
 // The person typed an emailed code, and their team takes the company's sign-in only.
 export const only = F => failed(F, 'sso-only');
 // To the provider. The address is asked for at the press, so it has its whole life left; if it leads somewhere else than
-// was said, that is said first. `again` as js/org/api.js has it.
-async function leave(F, again = '') {
+// was said, that is said first. `again` as js/org/api.js has it: with nothing
+// else said, what these screens were opened for (F.S.anew, js/org/first-use.js signInAgain).
+async function leave(F, again = F.S.anew || '') {
   const S = F.S, m = await load(), here = ['desktop', 'ios'].includes(wayBack()); m.api.signIn.kind = (await import('./where.js')).app();
   // (this sheet keeps what is typed in it; another that does is a form left open underneath)
   if (!here && document.querySelectorAll('.sheet-back[data-keeps]').length > 1) throw said('Save or close what you are writing first: Vdex leaves this page for a moment.');
@@ -83,7 +84,7 @@ async function leave(F, again = '') {
   const old = await note.get(), kept = S.mode === 'beta' && (switches().mode === 'off' || !!(old && old.kept));
   if (!S.again) keep(S.mode, S.apps);
   S.fresh = again === 'fresh';
-  const g = { purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, ...(S.fresh ? { fresh: true } : {}) };
+  const g = { purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, ...(S.fresh ? { fresh: true } : {}), ...(S.anew ? { anew: true } : {}) };
   if (wayBack() === 'desktop') { browser(F, to, g, again); return; }
   const r = await go(to.url, g); if (!F.alive || !r) return;
   if (r.sso) { arrived(F, r.g, r.sso); return; }
@@ -156,7 +157,7 @@ async function screens(g, sw = {}) {
   if (again ? !t || t.tid !== g.tid : inTeam()) return null;
   await css('shell');
   const F = begin('Signing you in');
-  Object.assign(F.S, { email: g.email, host: g.host, fresh: !!g.fresh });
+  Object.assign(F.S, { email: g.email, host: g.host, fresh: !!g.fresh, anew: g.anew ? 'fresh' : '' });
   if (again) F.S.steps = kit.againSteps(F, t);
   else Object.assign(F.S, { purpose: 'join', linkAt: g.linkAt, link: g.linkAt ? m.keys.readLink('#team=' + g.linkAt) : null, mode: sw.mode || g.mode, apps: sw.apps || g.apps });
   return F;
@@ -164,12 +165,17 @@ async function screens(g, sw = {}) {
 // back(what, { mode, apps }) → Promise, settled when the screens are closed. what: the hand-back, `x.<why>` when it
 // failed, or `t` after an admin's test (their setup card reads the rest).
 export async function back(what, sw) {
+  let own = false;   // (the screens of signing in again were shown: the shell need not ask for it at once)
+  try { return await cameBack(what, sw, () => { own = true; }); }
+  finally { if (inTeam()) import('./shell.js').then(m => m.returned({ ask: !own }), () => {}); }
+}
+async function cameBack(what, sw, again) {
   const g = await note.get();
   if (g && g.purpose === 'test') await note.drop();
   if ((what === 't' && !(g && live(g))) || (g && g.purpose === 'test')) { if (inTeam() && window.logiGo) window.logiGo('team'); return undefined; }
   const F = g ? await screens(g, sw) : null;
   if (!F) { if (g) await note.drop(); return elsewhere(); }
-  if (g.purpose === 'again') F.closed.then(() => import('./shell.js')).then(m => m.returned(), () => {});
+  if (g.purpose === 'again') again();
   const bad = /^x\.(.*)$/s.exec(what);
   if (Date.now() > g.until) { await note.drop(); failed(F, 'expired'); return F.closed; }
   if (live(g) && (bad || what === 't' || what === g.h)) takeUp(F, g);
@@ -348,7 +354,7 @@ function failed(F, reason, { email = '', typed = '', twice = false } = {}) {
   const w = ssoSay(reason, { email, typed, twice }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
   const kids = [
     ['fresh', () => act(F, 'Sign in there again', () => leave(F, 'fresh'), on('fresh'))], ['other', () => another(F, on('other'))],
-    ['again', () => act(F, 'Try again', () => leave(F, twice ? 'fresh' : ''), on('again'))],
+    ['again', () => act(F, 'Try again', () => leave(F, twice ? 'fresh' : undefined), on('again'))],
     ['company', () => act(F, 'Sign in with your company', () => leave(F), on('company'))],
     ['code', () => codeInstead(F, on('code'))], ['close', () => h('button', { class: on('close'), type: 'button', onclick: () => F.close() }, 'Close')],
   ].filter(([k]) => k === w.next || (k === 'code' && w.next !== 'company') || k === 'close' || (k === 'again' && !['fresh', 'company'].includes(w.next) && reason !== 'port-taken' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again)).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));

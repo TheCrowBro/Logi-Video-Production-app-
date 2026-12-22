@@ -750,14 +750,15 @@ export async function bring(t) {
   return show('team');
 }
 // The screens of a company sign-in that came back are closed: a sign-in that ends later in this visit is asked for as any.
-export const returned = () => { askedOut = false; };
+// ask: they were not about signing in again, so one that has ended already is asked for now.
+export function returned({ ask = false } = {}) { askedOut = false; if (ask && unsigned) { askedOut = true; askOut(); } }
 // A company sign-in this device started and never finished (js/org/company.js): taken up, or said once, at the next start.
 async function halfWay(t) {
   if (!(await (await openCache()).get('meta', 'ssoGoing'))) return;
   askedOut = true; await clear();
   if (team !== t) return;
-  const up = await (await import('./company.js')).unfinished(t); if (up) { up.closed.then(returned); return; }
-  askedOut = false; if (unsigned) { askedOut = true; askOut(); }
+  const up = await (await import('./company.js')).unfinished(t); if (up) { up.closed.then(() => returned()); return; }
+  returned({ ask: true });
 }
 // resume(): at a start on a device that is in a team. From the cache alone, never the network. A copy that cannot
 // be opened is said in words once the app is drawn, and Vdex starts as the person's own. `at`: what a link brought: with a

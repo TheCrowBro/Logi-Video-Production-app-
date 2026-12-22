@@ -327,6 +327,16 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('…one press signs in; asked for from the notice before the end, the company is asked for a real sign-in', !!r && srv.away.length === aways + 1 && srv.away.at(-1).searchParams.get('prompt') === 'login', [srv.away.length - aways, srv.away.slice(aways).map(u => u.searchParams.get('prompt')), await look(jo)]);
     ok('…a sign-in that ends later in the same visit is asked for again', (await signOut(jo), (await until(async () => (await look(jo)).title === 'Sign in again', 6000))) === true, await look(jo));
     await tap(jo, 'Not now'); await is(jo, '');
+    aways = srv.away.length; idp.hostile = { error: 'access_denied' }; await openAgain(jo, { again: 'fresh' }); await is(jo, COMPANY, 6000); await tap(jo, COMPANY); await unlock(jo); s = await is(jo, BAD); idp.hostile = {};
+    await tap(jo, 'Try again'); await unlock(jo); r = await until(async () => /signed in to .* again/.test((await look(jo)).toast), 25000);
+    ok('…a real sign-in that did not finish the first time is still asked for by Try again', s.title === BAD && !!r && JSON.stringify(srv.away.slice(aways).map(u => u.searchParams.get('prompt'))) === '["login","login"]', [s, srv.away.slice(aways).map(u => u.searchParams.get('prompt'))]);
+    // Back from an admin's test, or with somebody else's answer: a sign-in that ends is still asked for.
+    await jo.page.evaluate(async () => { const db = await (await import('./js/org/idb.js')).open(), now = Date.now(); await db.put('meta', 'ssoGoing', { at: now, until: now + 600e3, purpose: 'test', email: 'jo@acme.example', host: 'x', stage: 'away' }); });
+    await go(jo, 'index.html#team=sso.t'); await unlock(jo); await inTeam(jo); await until(async () => (await note(jo)) === null); await sleep(500); await signOut(jo); s = await is(jo, 'Sign in again', 6000);
+    ok('after the way back from an admin’s test, a sign-in that ends later in the visit is asked for', s.title === 'Sign in again' && s.buttons.includes('Not now'), s);
+    await go(jo, 'index.html#team=sso.junk'); await unlock(jo); s = await is(jo, COMPANY); await sleep(1500); const over = (await look(jo)).title; await tap(jo, 'Close'); r = await is(jo, 'Sign in again', 6000);
+    ok('…and an answer from somewhere else is said first, then the sign-in that has ended is asked for', /started in another window or app/.test(s.text) && over === COMPANY && r.title === 'Sign in again' && r.buttons.includes('Not now'), [s, over, r]);
+    await tap(jo, 'Not now'); await is(jo, '');
     ans = await answers(jo, START, 'hold', 'pass'); await openAgain(jo); await jo.page.waitForSelector('#org-email'); await jo.page.fill('#org-email', 'someone@acme.example'); await sleep(3000); s = await look(jo); await ans.off();
     ok('an address being typed is never taken away by the answer', s.title === 'Sign in again' && s.main === 'Continue' && await jo.page.inputValue('#org-email') === 'someone@acme.example', s);
     await jo.page.keyboard.press('Escape'); await is(jo, '');
@@ -402,8 +412,11 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('…then waits, naming where it went, with the page to open again and Cancel', s.text.includes(host) && /Waiting for your web browser/.test(s.text) && JSON.stringify(s.buttons) === JSON.stringify(['Open the page again', 'Cancel']) && s.focus && !s.wide, s);
     await tap(dee, 'Cancel'); s = await is(dee, COMPANY); r = await dee.page.evaluate(() => document.activeElement.textContent);
     ok('…Cancel goes back with the focus where it was, and lets go of the trip', dee.cancels === 1 && r === COMPANY && (await note(dee)) === null, [dee.cancels, r]);
-    await tap(dee, COMPANY); await is(dee, WEB); const first = dee.give; let n0 = 0; dee.comes = () => { n0++; first({ error: 'replaced' }); return new Promise(res => { dee.give = res; }); }; await tap(dee, 'Open the page again'); await until(() => n0 === 1); await sleep(300); s = await look(dee);
-    ok('…the page opened again: still waiting, and the first one ending says nothing', s.title === WEB, s);
+    await tap(dee, COMPANY); await is(dee, WEB); const first = dee.give; let n0 = 0; dee.comes = () => { n0++; first({ error: 'replaced' }); return new Promise(res => { dee.give = res; }); }; let asks = dee.starts.length; await tap(dee, 'Open the page again'); await until(() => n0 === 1); await sleep(300); s = await look(dee);
+    ok('…the page opened again: still waiting, at the same address, and the first one ending says nothing', s.title === WEB && dee.starts.length === asks, s);
+    const urls = []; dee.comes = u => { urls.push(u); return new Promise(res => { dee.give = res; }); }; await dee.page.evaluate(() => { const real = Date.now; window.__back = () => { Date.now = real; }; Date.now = () => real() + 9 * 60e3; });
+    await tap(dee, 'Open the page again'); await until(() => urls.length === 1, 6000); await dee.page.evaluate(() => window.__back()); s = await is(dee, WEB);
+    ok('…pressed 9 minutes on, when that address is nearly out of date: a new one is asked for, and opened', s.title === WEB && dee.starts.length === asks + 1 && urls.length === 1 && urls[0].endsWith('state=trip-' + (asks + 1)), [dee.starts.length - asks, urls]);
     ans = await answers(dee, FINISH, [200, { link: 'code', email: 'dee@acme.example' }]); dee.give({ sso: hand }); s = await is(dee, CODE); await ans.off();
     ok('…its answer finishes the sign-in here', s.title === CODE && ans.n() === 1, s);
     for (const [error, says, main] of [['timed_out', /That took too long, so the sign-in has run out\./, 'Try again'], ['address_taken', /another program on this computer is using the connection Vdex needs/, 'Email me a code instead']]) {
