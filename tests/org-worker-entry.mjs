@@ -16,6 +16,7 @@
 //                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
 //                      billing exists
 //   GET  /_test/bucket ?prefix=: the keys in the file bucket; POST ?key=: an object put there by hand
+//   POST /_test/token  { token } → { payload }: a token as the server reads it; { payload } → { token }: one signed with that payload
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
 //   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
@@ -31,7 +32,7 @@
 // As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
 // turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, trialName, thOf, ahOf, trialbox } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, trialName, thOf, ahOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
@@ -141,6 +142,10 @@ async function test(url, request, env) {
     if (request.method === 'POST') { await env.ORG_FILES.put(q.get('key'), new Uint8Array(16)); return json({ ok: true }); }
     const keys = []; let cursor; do { const page = await env.ORG_FILES.list({ prefix: q.get('prefix') || '', cursor }); keys.push(...page.objects.map(o => o.key)); cursor = page.truncated ? page.cursor : undefined; } while (cursor);
     return json({ keys });
+  }
+  if (p === '/_test/token') { // POST { token } → its payload (as the server reads it); { payload } → a token signed with it (B6 A3: a token from before `aat`)
+    const b = await request.json().catch(() => ({}));
+    return json(typeof b.token === 'string' ? { payload: await readToken(env, b.token) } : { token: await signToken(env, b.payload || {}) });
   }
   if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
   if (p === '/_test/hooks') {
