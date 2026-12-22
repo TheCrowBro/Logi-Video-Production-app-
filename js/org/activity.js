@@ -112,6 +112,7 @@ function rowsOfEntry(x, e, inner) {
     if (e.ok && Number.isInteger(a.i) && e.ok[a.i] !== '1') continue;   // the server did not take that record: nothing happened
     const title = String(a.t || ''), k = String(a.k || ''), row = { at: e.at, who, mid: inner.mid, did: inner.by, title, rid: a.i === undefined ? '' : k + ':' + a.r, key: inner.by + '|' + a.op + '|' + k + '|' + a.r + '|' + (a.op === 'edit' ? (a.f || []).join() + JSON.stringify(a.x || {}) : '') };
     if (a.op === 'files+' || a.op === 'files-') { const n = (a.x && a.x.n) || 0; Object.assign(row, { group: 'files', what: (a.op === 'files+' ? 'added ' : 'removed ') + n + (n === 1 ? ' file ' : ' files ') + (a.op === 'files+' ? 'to' : 'from') + ' the chat of', detail: a.x && Array.isArray(a.x.names) ? a.x.names.join(', ') : '' }); }
+    else if (a.op === 'policy') Object.assign(row, { group: 'settings', what: 'changed how often everyone signs in again', title: '', detail: a.x && [1, 7, 30].includes(a.x.session) ? (a.x.session === 1 ? 'every day' : 'every ' + a.x.session + ' days') : '' });   // (B6, A3)
     else if (a.op === 'keep') Object.assign(row, { group: 'keeping', what: 'changed how long the team keeps things', title: '', detail: a.x ? keepWords(a.x) : '' });
     else if (a.op === 'archive') Object.assign(row, { group: 'keeping', what: 'archived booking', detail: a.x && a.x.how === 'drive' ? 'copy to Google Drive' : 'copy saved on a device' });
     else {
@@ -129,6 +130,7 @@ function rowOfEvent(e) {
   if (ev.paid) bits.push('a payment came: paid until ' + new Date(ev.paid).toISOString().slice(0, 10));
   if (ev.seats) bits.push('seats ' + ev.seats[0] + ' → ' + ev.seats[1]);
   if (ev.storage) bits.push('extra storage ' + ev.storage[0] + ' → ' + ev.storage[1] + ' GiB');
+  if (ev.ent !== undefined) bits.push(ev.ent ? 'Enterprise started' : 'Enterprise ended');
   if (ev.cancel !== undefined) bits.push(ev.cancel ? 'the subscription will end at the end of its period' : 'the subscription renews again');
   return { at: e.at, who: 'Billing', what: 'changed', title: '', detail: bits.join('; '), group: 'billing', key: 'ev|' + e.seq };
 }
@@ -162,6 +164,12 @@ async function logRows(x) {
       if (had && had.role === 'guest' && now.role === 'guest' && now.until > had.until) Object.assign(r, { what: 'extended the access of', title: m, detail: ['guest until ' + dayOf(now.until), pagesWords(b)].filter(Boolean).join('; ') });
       else if (now.role === 'freelancer' || (had === undefined ? !!b.role : had.role !== now.role || had.chat !== now.chat || had.until !== now.until)) Object.assign(r, { what: 'changed the role of', title: m, detail: ['role: ' + roleWords(b, true) + (now.role === 'freelancer' && !now.chat && had && had.chat ? ' (no team chat)' : ''), now.role === 'freelancer' ? '' : pagesWords(b)].filter(Boolean).join('; ') });
       else Object.assign(r, { what: 'changed the pages of', title: m, detail: [pagesWords(b), b.until ? 'guest until ' + dayOf(b.until) : ''].filter(Boolean).join('; ') });
+    }
+    else if (e.op === 'admins') { // (B6: up to three admins)
+      roles.set(b.mid, grantOf({ role: b.admin ? 'admin' : 'member' }));
+      if (b.admin) Object.assign(r, { what: 'made an admin:', title: m });
+      else if (b.heir) Object.assign(r, { what: 'stepped down as primary admin, handing over to', title: nameOf(x, b.heir), detail: pagesWords(b) });
+      else Object.assign(r, { what: 'made a member again:', title: m, detail: pagesWords(b) });
     }
     else if (e.op === 'settings') Object.assign(r, { what: 'changed how new devices are let in', detail: b.admit === 'strict' ? 'the admin approves each' : 'automatically', group: 'settings' });
     else if (e.op === 'recovery') Object.assign(r, { what: 'made a new recovery key', group: 'settings' });

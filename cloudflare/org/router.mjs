@@ -32,6 +32,8 @@ export const TABLE = {
   reseal: R(['POST'], 'team', { max: LIMITS.pushItems * LIMITS.messageSealed * 1.4 + 64 * 1024 }), // (B2: shares.mjs, a booking's messages under its room's key)
   activity: R(['GET', 'POST'], 'team', { max: 2 * MiB }), // (B2: activity.mjs; POST: an admin device's boxes of the key)
   feed: R(['GET', 'POST'], 'team', { max: FEED.bytes * 1.2 + 4096 }), cal: R(['GET', 'HEAD'], 'feed'), // (B4c: feeds.mjs; cal: a calendar app, by the feed's secret address)
+  policy: R(['GET', 'POST'], 'team'), // (B6, A3: policy.mjs, the session length)
+  handover: R(['GET', 'POST'], 'team'), // (B6: a primary admin's step-down waiting for the heir, team.mjs op_handover)
   lockword: R(['GET', 'POST'], 'team', { max: LOCK.boxes * (LOCK.wordChars + 64) + 1024 }), // (B5d: lockword.mjs, a freelancer's or guest's word on their lock)
   clinks: R(['GET', 'POST'], 'team', { max: CLINK.snapBytes + CLINK.metaSealed + 8192 }), clinkFile: R(['PUT'], 'team', { bulk: true }), client: R(['GET'], 'link'), clientFile: R(['GET', 'HEAD'], 'link'), // (B5a: clinks.mjs; client, clientFile: the client page, by the link's proof)
 };

@@ -61,7 +61,7 @@ export const team = {
       part('banner', () => B.banner(T)),
       chat,
       sharedSlot(T, offs, outside()),
-      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), endsRows())),
+      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), [...endsRows(), ...(M.lapseRows ? M.lapseRows(T, all) : [])])),   // (B6, A4: when Enterprise has ended)
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
@@ -99,7 +99,7 @@ export const team = {
       T.on('gone', all),
       T.on('sync', () => again('usage', 'banner', 'devices')),
       T.on('change', e => { if (e && e.log) all(); else if (e && e.rids && e.rids.length) again('head', 'members', 'devices', 'notices'); }),
-      B.follow(T, () => again('banner', 'settings', 'usage')));
+      B.follow(T, () => again('banner', 'settings', 'usage', 'notices')));
     // signed out, or signed in again (js/org/shell.js says so with this event): the Leave follows
     const signed = () => again('leave');
     addEventListener('org-change', signed); offs.push(() => removeEventListener('org-change', signed));
@@ -247,6 +247,13 @@ function sendSlot(T, redraw) {
   return el;
 }
 
+// How often everyone signs in again (B6, A3: js/org/session-ui.js), fetched when Team settings draws.
+function sessionSlot(T) {
+  const el = h('div', { class: 'org-session-slot', 'data-part': 'session' });
+  import('../org/session-ui.js').then(m => m.card(el, T)).catch(e => console.warn('org:', e));
+  return el;
+}
+
 // Team settings, the admin's (§15.4 point 8).
 function settingsCard(T, redraw) {
   const nameBox = h('input', { id: 'org-team-name', type: 'text', maxLength: 80, value: T.name || '', autocomplete: 'off' });
@@ -268,6 +275,8 @@ function settingsCard(T, redraw) {
     levelRow(T, redraw),
     h('h3', null, 'Sending defaults'),
     sendSlot(T, redraw),
+    h('h3', null, 'Sign-in'),
+    sessionSlot(T),
     h('h3', null, 'Recovery key'),
     h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),

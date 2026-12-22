@@ -523,6 +523,7 @@ const V = {
   // the billing this device was last shown (a pull, `hello`, a `bill` frame or GET billing: each made for this device)
   // says `sell: true` (an admin on the website, while it is on sale).
   sell: () => maySell() && !!(team.billing && team.billing.sell === true),
+  enterprise: () => !!(team.billing && (team.billing.ent === true || Number(team.billing.entGrace) > Date.now())), // (B6: the team is on Enterprise, or in the 30 days' grace after it (A4), as the server last said)
   on(event, fn) { if (!EVENTS.includes(event)) throw new Error('no such event: ' + event); return team.on(event, fn); },
   unread,
   chatSlot: (el, opts) => slot('chat', el, m => m.slot(el, opts)),
@@ -587,7 +588,7 @@ async function askOut() {
   if (!signedOut()) return;
   await css('shell');
   const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
-    h('p', null, `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
+    h('p', null, api.signedOutWhy() === 'session' ? `${n} asks everyone to sign in again from time to time, and it is time. Until you sign in again, nothing goes to the team or comes from it.` : `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
     // (in the person's own Vdex nothing of theirs waits for the team: only what was made in the team, if anything)
     h('p', null, shown() ? (waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : 'Anything you change here waits on this device until you sign in again.')
       : 'Your own Vdex is not affected.' + (waits ? ` ${plural(waits, 'change')} made in ${n} ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : '')),
@@ -705,6 +706,7 @@ export async function open(t, { front = false } = {}) {
     try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') t._.clinkKeep(); } catch { /* no storage */ }
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
+    import('./session-ui.js').then(m => { if (team === t) offs.push(m.watch(t, signInAgain)); }, () => {});   // (a day before the team's session length runs out, said once: B6 A3)
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
     // send what waits, the others that something came in) and takes it up: its line goes, and if it leads it connects
     // again and sends what waited. Only a sign-in to this team as this member counts.

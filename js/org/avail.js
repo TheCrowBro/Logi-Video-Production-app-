@@ -111,6 +111,22 @@ export async function save(team, mid, list) {
   store.update(d => { const l = Array.isArray(d.availability) ? d.availability : (d.availability = []); const i = l.findIndex(r => r && r.id === mid); if (i >= 0) l[i] = rec; else l.push(rec); });
   return rec;
 }
+// A record's boxes no longer match who may read it (B6: an admin made, or made a member again; a device added or taken
+// out): the person's own device seals it again for the readers as they are now, and so does an admin's device for a
+// record an admin wrote (its signed writer stays an admin's). The spans are as this device opens them; one it cannot
+// open (no box for it) it leaves to another. Asked by the Availability card on each look. → how many it wrote.
+export async function reseal(team) {
+  const x = team._; if (!team.apprReady || !x.ring.team || !team.me) return 0;
+  let n = 0;
+  for (const rec of listOf(team)) {
+    const mine = rec.id === team.me.mid;
+    if (!mine && !(team.me.role === 'admin' && !writerOf(team, rec).self)) continue;
+    const want = [...readers(team, rec.id).keys()].slice(0, AVAIL.boxes).sort().join(), have = Object.keys(isObj(rec.box) ? rec.box : {}).sort().join();
+    if (want === have || !(await privOf(team, rec))) continue;
+    await save(team, rec.id, await spansOf(team, rec)); n++;
+  }
+  return n;
+}
 // A freelancer's days written first by someone else (B4b review: another freelancer in the team's chat works out the
 // record's key from the team's blind key and writes it before them; every device refuses it as `writer`, and the server
 // held it as the squatter's, so the person could never mark their days). An admin's device writes such a record back,

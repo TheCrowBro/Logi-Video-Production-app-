@@ -8,7 +8,7 @@
 import { h, sheet, toast, announce } from '../util.js';
 import * as U from '../util.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
-import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel } from './proto.js';
+import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel, ENTERPRISE } from './proto.js';
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
@@ -75,6 +75,10 @@ const SERVER_WORDS = {
   'busy-day': () => 'That is as often as this can be done in one day. Try again tomorrow.',
   'mail-cap': () => 'Vdex has sent all the emails it can for this just now. Try again tomorrow, or make a join link instead.',
   'digest-off': () => 'Vdex is not sending email summaries just now.',
+  enterprise: c => (c.admin && !storeApp() ? 'That needs Enterprise. Add it in Team → Team settings.' : 'That needs Enterprise. Ask your admin.'), // (B6)
+  'admins-max': () => `A team can have ${ENTERPRISE.admins} admins at most. Make one of them a member first.`,
+  'primary-only': () => 'Only the team’s primary admin can do that.',
+  handover: () => 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
   'feeds-off': () => 'The team’s admin has turned calendar links off for the whole team.',
   'links-full': () => 'There are as many live client links as there may be. Revoke one first.', // (B5a)
   clock: () => 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',
@@ -131,6 +135,9 @@ const LOG_WORDS = {
   ended: 'This team has been deleted.',
   format: 'Vdex could not do that. Close this and try again. If it happens again, use Report a problem in Settings.',
   'bad-wrap': 'A key could not be handed over. Try again. If it happens again, tell your admin.',
+  'admins-max': `A team can have ${ENTERPRISE.admins} admins at most. Make one of them a member first.`, // (B6)
+  'primary-only': 'Only the team’s primary admin can do that.',
+  handover: 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
 };
 const KEY_WORDS = 'A key could not be opened on this device. Close Vdex, open it again, and try once more. If it happens again, tell your admin.';
 // What a device refuses when it opens something another device wrote (REFUSED): it is not taken.
@@ -172,6 +179,7 @@ const BUY_WHY = {
   'base-first': 'Seats are added to a team that is paid for. Buy the subscription first.',
   'seat-subs': 'This team has bought seats as many times as it can. To change its seats, write to support.',
   'seats-max': 'This team has all the extra seats a team can have (200). Nothing was charged.',
+  'ent-held': 'This team is on Enterprise already: its subscription runs on. Nothing was charged.', // (B6)
 };
 
 /* ------------------------------------------------ out of the team ------------------------------------------------ */
@@ -275,6 +283,7 @@ export function noticeWords(team, n) {
       : `A new device joined as ${name}.${code} If you did not expect this, tell your admin.`;
     case 'gave-keys': return team.can('admin') ? `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, compare its safety code with them, and remove it if it is not theirs: that changes the keys and shuts it out.`
       : `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
+    case 'handover': return `${name} asks you to take over as the team’s primary admin. Accepting makes you a new recovery key, which only you will hold.`;   // (B6)
     case 'join': return `${name} asks to add a device. Compare the code${n.safety ? ' ' + n.safety : ''} with them, then Let in or Refuse.`;
     case 'deleted-over': return 'Something you deleted had been changed by someone else. It stays deleted.';
     case 'lost-key': return `A new key for ${scopeLabel(n.s)} never reached this device. Vdex is making another.`;
@@ -334,6 +343,7 @@ export function noticesCard(team, redraw, extra = []) {
   const row = n => {
     const btns = [];
     if (!acts) { if (n.kind !== 'join') btns.push(seenBtn(n)); }   // (out of the team: nothing that signs)
+    else if (n.kind === 'handover' && admin) btns.push(adminsBtn('Accept', A => A.acceptSheet(team, redraw)), seenBtn(n));   // (B6)
     else if (n.kind === 'join' && admin && n.req) btns.push(h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse'));
     else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && (admin || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
@@ -393,7 +403,26 @@ function notSavedRow(team, i, redraw, acts = true) {
 const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') + (ROLE_WORD[m.role] ? ' as ' + ROLE_WORD[m.role].toLowerCase() : '') : ROLE_WORD[m.role] ? ROLE_WORD[m.role] + (m.until ? ' until ' + dateOf(m.until) : '') : 'Member');
 const ROLE_WORD = { freelancer: 'Freelancer', guest: 'Guest' }; // (B2: js/org/roles-ui.js)
 const roles = () => import('./roles-ui.js');
+// Up to three admins (B6, A2: js/org/admins-ui.js, loaded when a button needs it). Make admin only while the team is on
+// Enterprise, or in the 30 days' grace after it ends (A4), as the server last said.
+const enterpriseOn = team => { const b = team.billing; return !!b && (b.ent === true || Number(b.entGrace) > Date.now()); };
+const adminsBtn = (label, fn) => h('button', { class: 'btn ghost', type: 'button', onclick: () => import('./admins-ui.js').then(fn).catch(() => toast('This could not be opened. Check the connection and try again.')) }, label);
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
+// When Enterprise has ended (B6, A4): the Notices card's row for each admin while the team has more than one. In the 30
+// days' grace it says when what Enterprise adds pauses; after it, the admins are asked to step down to one (each admin
+// after the first takes a seat). The server cannot make anyone a member again: only an admin's device signs that.
+export function lapseRows(team, redraw = () => {}) {
+  const b = team.billing, admins = team.admins ? team.admins() : [], primary = team.primary ? team.primary() : '';
+  if (!b || b.ent === true || !team.can('admin') || out(team) || admins.length < 2) return [];
+  const grace = Number(b.entGrace) > Date.now() ? Number(b.entGrace) : 0;
+  if (!grace && !(Number(b.entEnded) > 0)) return [];
+  const me = team.me.mid, others = admins.filter(m => m !== primary).map(m => (team.member(m) || {}).name || (team.member(m) || {}).email || 'an admin').join(', ');
+  const words = grace ? `Enterprise has ended. What it adds carries on until ${dateOf(grace)}; after that no one more can be made an admin, and the team is asked to go back to one admin.`
+    : me === primary ? `Enterprise has ended, and the team has ${admins.length} admins. Vdex asks the other admins (${others}) to step down: each admin after the first takes a seat. Open them in Members to make them members again.`
+    : 'Enterprise has ended, so the team goes back to one admin. Please stop being an admin: each admin after the first takes a seat.';
+  const btns = !grace && me !== primary ? [adminsBtn('Stop being admin', A => A.unmakeSheet(team, me, redraw))] : [];
+  return [h('li', { class: 'org-notice', 'data-kind': 'ent-lapse', 'data-stage': grace ? 'grace' : 'ended' }, h('p', null, words), btns.length ? h('div', { class: 'actions' }, btns) : null)];
+}
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
   const admin = team.can('admin') && !out(team), all = team.members(), people = D.filtered(team, all.filter(m => m.state !== 'invited')), invited = all.filter(m => m.state === 'invited');
@@ -428,10 +457,18 @@ export function memberSheet(team, mid, redraw = () => {}) {
         if (m.link !== true) acts.push(act(F, 'Send again', async () => { await resend(team, F, m, () => { redraw(); draw(); }); }, 'btn ghost', { team, email: m.email }));
         acts.push(act(F, 'Cancel the invitation', async () => { await team.admin.uninvite(m.mid); toast(`The invitation to ${title} was cancelled.`); redraw(); F.close(); }, 'btn danger', { team }));
       } else acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
+      if (m.state !== 'invited' && m.role === 'member' && enterpriseOn(team)) acts.push(adminsBtn('Make admin', A => A.makeSheet(team, m.mid, () => { redraw(); draw(); })));   // (B6: up to three admins)
       if (m.state !== 'invited') acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => import('./offboard.js').then(O => O.handOverSheet(team, m.mid, F, redraw)).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Remove and hand over')); // (B2, idea 10)
     }
+    // (B6) An admin other than the primary: made a member again, or taken out, by any admin; the primary steps down.
+    const primary = team.primary ? team.primary() : '';
+    if (admin && m.role === 'admin' && m.state === 'member' && m.mid !== primary) {
+      acts.push(adminsBtn('Stop being admin', A => A.unmakeSheet(team, m.mid, () => { redraw(); draw(); })));
+      if (!mine) acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
+    }
+    if (admin && mine && m.mid === primary && team.admins && team.admins().length >= 2) acts.push(adminsBtn('Step down (choose who takes over)', A => A.stepDownSheet(team, () => { redraw(); draw(); })));
     F.step(title,
-      h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : '')].filter(Boolean).join(' · ')),
+      h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.role === 'admin' && primary ? (m.mid === primary ? 'Primary admin' : 'Admin') : ''].filter(Boolean).join(' · ')),
       h('h3', null, 'Pages'), h('p', null, m.role === 'admin' ? 'Every page: the admin has them all.' : m.role === 'freelancer' ? 'No pages: only the bookings shared with them' + (m.chat ? ', and the team’s chat.' : '.') : pageList(m.pages) + (m.role === 'guest' ? ', and the bookings shared with them. Read-only.' : '')),
       m.state === 'invited' ? (m.link === true ? h('p', { class: 'muted small' }, 'They join with the link you made. It works once.') : h('p', { class: 'muted small' }, 'They are added the next time someone in the team has Vdex open, after they sign in.')) : [
         h('h3', null, 'Devices'),
@@ -635,7 +672,7 @@ const REQUEST_GONE = ['not-found', 'forbidden', 'not-invited', 'member', 'expire
 export function letIn(team, n, after = () => {}) {
   if (refusedOut(team)) return null;
   css('people');
-  const name = who(team, n.mid, 'Someone'), adminDev = n.mid === team.state.admin;
+  const name = who(team, n.mid, 'Someone'), adminDev = n.mid === team.me.mid; // (this admin's own new device: B6, a team may have more than one admin)
   const F = flow('Let this device in?', { keeps: true });
   const answer = async fn => {
     try { await fn(); return true; } catch (e) {
@@ -718,7 +755,7 @@ export async function recoverySheet(team) {
     h('p', null, 'A new recovery key replaces the one you have. The old one stops working once you have typed the new one back here.'),
     h('div', { class: 'actions' }, act(F, 'Make a new key', async () => { const d = await team.admin.newRecovery.draft(); showKey(team, F, d.secret); }, 'btn primary', { team }), closeBtn(F, 'Cancel')));
 }
-function showKey(team, F, secret) {
+function showKey(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null) {
   const groups = secret.split(' ');
   const print = () => { document.body.classList.add('org-print'); const done = () => { document.body.classList.remove('org-print'); removeEventListener('afterprint', done); }; addEventListener('afterprint', done); try { window.print(); } catch { done(); } setTimeout(done, 60e3); };
   F.step('Your new recovery key',
@@ -727,13 +764,14 @@ function showKey(team, F, secret) {
     h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => copy(secret, 'Recovery key') }, 'Copy'), h('button', { class: 'btn ghost', type: 'button', onclick: print }, 'Print')),
     h('p', { class: 'warn' }, 'Write it down. Vdex cannot show it again. Without it, losing your devices loses the team’s admin rights for good.'),
     h('p', { class: 'muted small org-noprint' }, 'Nothing has been sent yet: if you close this now, your old key still works.'),
-    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(team, F, secret) }, 'I have written it down')));
+    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(team, F, secret, confirm, done) }, 'I have written it down')));
 }
-function typeBack(team, F, secret) {
+function typeBack(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null) {
   const box = h('input', { id: 'org-new-key-back', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxLength: 80 });
   const go = act(F, 'Check it', async () => {
-    const r = await team.admin.newRecovery.confirm(box.value);
+    const r = await confirm(box.value);
     if (!r.ok) { box.focus(); throw said(`Group ${r.group} of 8 is not right. Check it against what you wrote down.`); }
+    if (done) return done();
     F.step('Your new recovery key is set', h('p', { role: 'status' }, 'Your new recovery key is set. The old one no longer works: you can throw it away.'), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
     announce('Your new recovery key is set.');
   }, 'btn primary', { team });
@@ -741,7 +779,7 @@ function typeBack(team, F, secret) {
   F.step('Type the new key back',
     h('p', null, 'This checks that what you wrote down is right. Any spacing, and capitals or small letters, will do.'),
     field('org-new-key-back', 'Your new recovery key', box),
-    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret) }, 'Show the key again')));
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret, confirm, done) }, 'Show the key again')));
 }
 // (for js/org/roles-ui.js, B2)
-export { ticks, field, closeBtn, keysSaid };
+export { ticks, field, closeBtn, keysSaid, showKey };

@@ -43,6 +43,7 @@ export function card(el, T) {
   css('avail');
   if (!start) start = monday(A.today());
   if (T.me.role === 'admin') A.repair(T).catch(() => {});   // (a freelancer's days someone else wrote first: B4b review)
+  A.reseal(T).catch(() => {});   // (boxes for the readers as they are now: an admin made or unmade, B6)
   const draw = async () => {
     const from = span === 'week' ? monday(start) : firstOfMonth(start), n = span === 'week' ? 7 : monthLen(from), ds = days(from, n), to = ds[ds.length - 1];
     let ps = people(T);

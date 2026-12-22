@@ -36,7 +36,7 @@ const listOf = name => { const m = sw.match(new RegExp(`const ${name} = \\[([\\s
 const shell = listOf('SHELL'), orgShell = listOf('ORG_SHELL');
 const missing = [...shell, ...orgShell].filter(f => !existsSync(path.join(out, f)));
 if (missing.length) { console.error('The offline file list names files that are not published: ' + missing.join(', ')); process.exit(1); }
-const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(p); // as tools/stamp-build.mjs sorts them
+const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html|org-subprocessors\.html)$)/.test(p); // as tools/stamp-build.mjs sorts them
 const misplaced = [...shell.filter(isOrg), ...orgShell.filter(f => !isOrg(f) || shell.includes(f))];
 if (misplaced.length) { console.error('Files on the wrong offline list (organisation files belong in ORG_SHELL, and nothing else does): ' + misplaced.join(', ')); process.exit(1); }
 // Every local file a page or the manifest points at must be published too.

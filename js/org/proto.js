@@ -74,6 +74,8 @@ export const ROUTES = freeze({
   end: '/t/:t/end',                     // POST  admin: delete the team
   feed: '/t/:t/feed',                   // GET   this member's calendar feed: on or off; POST { do: 'on' | 'renew' | 'put' | 'off' } (B4c, idea 17)
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
+  handover: '/t/:t/handover',           // GET   admins: the primary admin's signed step-down waiting for the heir (B6); POST primary admin: { entry } | { entry: null }
+  policy: '/t/:t/policy',               // GET   the team's server-held policy, as an admin's device signed it (B6: the session length); POST admin, signed: sets it
   lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
@@ -329,6 +331,7 @@ export const LOG_OPS = freeze({
   recovery: 'recovery',   // admin: a new recovery key, with wraps of every scope and epoch for it
   terms: 'terms',         // admin: agreed to a newer version of the organisation terms
   end: 'end',             // admin: the team is deleted
+  admins: 'admins',       // admin (B6, Enterprise): a member made an admin, or an admin a member; the primary admin's step-down names the heir
 });
 export const ADMIT_VIA = freeze(['auto', 'admin', 'link', 'recovery']);
 export const ADMISSION = freeze(['auto', 'strict']);
@@ -352,7 +355,7 @@ export const sendDefaults = main => {
 // own record (`dev:` `reads`), and they are sent only once every device of the team has said so (§9.6.1).
 export const FILE_READS = 1;
 // The text each signature covers begins with one of these (a signature made for one purpose never counts for another).
-export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n', lockword: 'vdex-org lockword v1\n' }); // (lockword: a freelancer's or guest's word on their lock, signed inside its sealed box, B5d; appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
+export const SIGN = freeze({ log: 'vdex-org log v1\n', rec: 'vdex-org rec v1\n', msg: 'vdex-org msg v1\n', wrap: 'vdex-org wrap v1\n', refuse: 'vdex-org refuse v1\n', join: 'vdex-org join v1\n', auth: 'vdex-org auth v1\n', link: 'vdex-org link v1\n', archive: 'vdex-org archive v1\n', keep: 'vdex-org keep v1\n', share: 'vdex-org share v1\n', act: 'vdex-org act v1\n', actkey: 'vdex-org actkey v1\n', gout: 'vdex-org gout v1\n', gear: 'vdex-org gear v1\n', appr: 'vdex-org appr v1\n', feeds: 'vdex-org feeds v1\n', lockword: 'vdex-org lockword v1\n', policy: 'vdex-org policy v1\n' }); // (lockword: a freelancer's or guest's word on their lock, signed inside its sealed box, B5d; appr: a step of an approval, B4b; gout: a gear item's check-out or check-in, B3a; gear: who wrote an equipment log entry or set its condition, B3b)
 // Lengths, in b64u characters (§6.1). hash: a whole SHA-256, as hashOf() gives it and as prev, state.head and every
 // head.h carry it. id: what follows d_, t_ (the first 22 of a hash); a message id; an address hash. hh: the first 22
 // of the writer's log head, in a record or message. pv: the mark of the version before.
@@ -371,6 +374,7 @@ export const FRAMES = freeze({
   read: 'read',     // { room, seq }   another of this member's devices read up to here
   join: 'join',     // { req }         a device asks to be let in
   bill: 'bill',     // { billing }
+  handover: 'handover', // { mid }     the primary admin stepped down and asks this member to take over (B6)
   bye: 'bye',       // { code }        closed for a reason of ERR (removed, ended, closed, replaced…)
   // device → server
   mark: 'mark',     // { room, seq }
@@ -511,6 +515,10 @@ export const ERR = freeze({
   'feeds-off': 409, // the team's admin turned calendar links off for the whole team: no feed is turned on or written (B4c, owner's decision)
   'links-full': 409, // the team (or the booking) has as many live client links as it may (B5a: CLINK.perTeam, perBooking)
   'digest-off': 409, // the email summary is switched off for now (ORG_DIGESTS_PER_DAY 0): it cannot be turned on (B1, idea 19)
+  enterprise: 402, // B6: that needs the team on Enterprise
+  'admins-max': 409, // B6: the team has as many admins as Enterprise allows (ENTERPRISE.admins)
+  'primary-only': 403, // B6: only the primary admin may do that (recovery words, ending the team, new terms, the primary's devices)
+  handover: 409, // B6: a step-down is waiting for the new primary admin's recovery words: nothing else is taken until then
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
@@ -519,7 +527,7 @@ export const ERR = freeze({
 export const REFUSED = freeze(['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'replay', 'chain', 'hole', 'ahead', 'epoch', 'size', 'merge']);
 // What a KeyError and an OrgLogError carry (§25.1, §25.3).
 export const KEY_ERRORS = freeze(['format', 'sig', 'open', 'kc']);
-export const LOG_ERRORS = freeze(['chain', 'time', 'sig', 'signer', 'admin', 'member', 'pages', 'devices', 'known-device', 'expired', 'via', 'req', 'proof', 'not-due', 'epoch', 'recovering', 'ended', 'format', 'bad-wrap']);
+export const LOG_ERRORS = freeze(['chain', 'time', 'sig', 'signer', 'admin', 'member', 'pages', 'devices', 'known-device', 'expired', 'via', 'req', 'proof', 'not-due', 'epoch', 'recovering', 'ended', 'format', 'bad-wrap', 'admins-max', 'primary-only', 'handover']);
 // A wrap a device will not take, as it reports it (POST …/wraps/refuse).
 export const WRAP_REFUSALS = freeze(['sig', 'kc', 'open', 'writer']);
 
@@ -570,6 +578,11 @@ export const ADDON = freeze({
   prices: freeze({ store50: 50, store200: 200, store1000: 2000 }),
 });
 export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes, kind);
+// B6: the Enterprise tier, a monthly subscription of its own on top of the team plan (a Payment Link of its own:
+// ORG_PAYMENT_LINKS ent=plink_…, ORG_ENT_URL). It never outlives the base. Price in USD a month; `admins`: the most a
+// team may have on it (the primary admin and two more, each of the two taking a seat).
+export const ENTERPRISE = freeze({ kind: 'ent', price: 200, every: 'month', admins: 3 });
+export const isEnt = kind => kind === ENTERPRISE.kind;
 // The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
 export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);
 
@@ -585,7 +598,7 @@ export const ACT = freeze({
   magic: 'VXA1', box: 'VXK1',                   // an entry: magic | n (u32) | ephemeral pub (65) | nonce (12) | AES-GCM; a box of the key ring alike
   info: 'vdex-org act v1', boxInfo: 'vdex-org actkey v1',
   v: 1,
-  ops: ['new', 'edit', 'gone', 'archive', 'files+', 'files-', 'keep'], // what a device writes (membership and billing are read, never written)
+  ops: ['new', 'edit', 'gone', 'archive', 'files+', 'files-', 'keep', 'policy'], // what a device writes (policy: the team's session length, B6; an older Vdex skips an op it does not know) (membership and billing are read, never written)
   title: 80, fields: 12, field: 32, acts: 50,   // an action's title in characters, its fields named at most
   boxes: 60,                                    // boxes of the key a team keeps (admin devices x senders)
   ring: 24,                                     // activity keys an admin device holds at most (each rotation adds one)
@@ -620,6 +633,19 @@ export const LOCK_READS = 8;
 // While the rule also stops calendar links (`feeds: 'stop'`) the server holds every request to LOCK_FEEDS_READS instead:
 // a Vdex from before the choice would write team:main's rule without it, and so start the feeds again unseen (B5d review).
 export const LOCK_FEEDS_READS = 9;
+// B6, up to three admins on Enterprise: a log that holds an `admins` entry, which a Vdex from before it cannot reduce.
+// Before a team's first one every device of the team must have said it reads ADMINS_READS (the server keeps each
+// device's level, from the X-Org-Reads header every request of this build carries); after it, every request is held to it.
+export const ADMINS_READS = 10;
+// B6, A3: how often everyone in a team signs in again (an email code, later the company's sign-in), counted in days from
+// their last real sign-in, whatever they do in between. Any admin chooses it; it is a server-held policy (Team kv
+// `policy`, never a log entry, so an older Vdex reads nothing new), stored with the signature of the admin's device that
+// set it (SIGN.policy over { t, policy, at }), which every device checks before it shows it. A token carries `aat`, the
+// time of the last real sign-in, and ends at the earlier of its 30 days and `aat` + the session; the team refuses a
+// token past it at once (`unauthorised`, why `session`), and closes a socket past it (`bye` `closed`, why `session`).
+// `claim`, `claimMax`: the company's own session length in its sign-in (Part B).
+export const SESSION = freeze({ days: [1, 7, 30], dflt: 30, claim: 'vdex_session_days', claimMax: 30 });
+export const sessionDays = v => (SESSION.days.includes(v) ? v : SESSION.dflt);
 export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', feeds: ['keep', 'stop'], feedsDefault: 'keep', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60, wordChars: 1024, wordsDay: 24 });
 // (wordChars, wordsDay: a freelancer's or guest's word on their lock, kept by the server (cloudflare/org/lockword.mjs): the
 // longest sealed box, and how many words a person may give in a day, all their devices together.)

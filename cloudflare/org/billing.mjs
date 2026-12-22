@@ -9,6 +9,8 @@
 //
 //   ORG_BUY_URL, ORG_SEATS_URL   the two Payment Links' addresses (https://buy.stripe.com/…)
 //   ORG_PAYMENT_LINKS            base=plink_…,seats=plink_…: only payments made through these count
+//   ORG_ENT_URL                  the Enterprise Payment Link's address (B6), with ent=plink_… in ORG_PAYMENT_LINKS: while
+//                                either is missing Enterprise is not on sale
 //   ORG_STRIPE_SECRET_KEY        a restricted key: Checkout Sessions: Read, Invoices: Read, Subscriptions: Write (to
 //                                read them, and for the one cancellation above; if Stripe refuses that, the server
 //                                goes on as if it could only read, and says so to the owner and in its emails)
@@ -40,7 +42,7 @@
 // What a team keeps (its own storage, key `bill`): its trial's end, each subscription as Stripe last showed it, the
 // marks, and the days that follow (read-only since, the deletion day, more members than seats since). The state a
 // device is shown is worked out from those and the clock each time it is asked (view()).
-import { BILLING, LIMITS, filesQuota, textQuota, ADDON, isAddon } from '../../js/org/proto.js';
+import { BILLING, LIMITS, filesQuota, textQuota, ADDON, isAddon, ENTERPRISE, isEnt } from '../../js/org/proto.js';
 import { withTax } from '../../js/tax.js';
 import { now, DAY, conf, limit, reply, no, refuse, ready, same, meter, team as inTeam, signTicket, readTicket, randomId, untilTomorrow } from './secrets.mjs';
 import { readText, readJson } from './router.mjs';
@@ -77,9 +79,9 @@ const rows = (team, q, ...a) => [...team.sql.exec(q, ...a)];
 /* ------------------------------------------------ what is for sale ------------------------------------------------ */
 export function shop(env) {
   const links = {}; // a Payment Link's id → what it sells
-  for (const part of String(conf(env, 'ORG_PAYMENT_LINKS') || '').split(',')) { const m = /^\s*(base|seats|store\d{1,5})\s*=\s*(plink_[A-Za-z0-9]{6,250})\s*$/.exec(part); if (m) links[m[2]] = m[1]; }
+  for (const part of String(conf(env, 'ORG_PAYMENT_LINKS') || '').split(',')) { const m = /^\s*(base|seats|ent|store\d{1,5})\s*=\s*(plink_[A-Za-z0-9]{6,250})\s*$/.exec(part); if (m) links[m[2]] = m[1]; }
   const address = name => { const u = String(conf(env, name) || '').trim(); return /^https:\/\/[^/\s?#]+\/\S*$/.test(u) ? u : ''; };
-  const s = { links, base: address('ORG_BUY_URL'), seats: address('ORG_SEATS_URL'), key: String(conf(env, 'ORG_STRIPE_SECRET_KEY') || '').trim(), hook: String(conf(env, 'ORG_STRIPE_WEBHOOK_SECRET') || '').trim() };
+  const s = { links, base: address('ORG_BUY_URL'), seats: address('ORG_SEATS_URL'), ent: address('ORG_ENT_URL'), key: String(conf(env, 'ORG_STRIPE_SECRET_KEY') || '').trim(), hook: String(conf(env, 'ORG_STRIPE_WEBHOOK_SECRET') || '').trim() };
   for (const part of String(conf(env, 'ORG_STORAGE_URLS') || '').split(',')) { const m = /^\s*(store\d{1,5})\s*=\s*(\S+)\s*$/.exec(part); if (m && isAddon(m[1]) && /^https:\/\/[^/\s?#]+\/\S*$/.test(m[2])) s[m[1]] = m[2]; } // (idea 24: a link for each size of extra storage)
   s.sells = kind => !!(s[kind] && s.key && s.hook && Object.values(links).includes(kind));
   return s;
@@ -216,6 +218,19 @@ const live = (bill, id, s, t) => COUNTS.includes(s.status) && !s.free && t < lat
 // nothing (takeSession), so nobody is charged for seats that add nothing.
 const extraSeats = (bill, t, but = '') => Object.entries(bill.subs).reduce((n, [id, s]) => n + (id !== but && s.kind === 'seats' && live(bill, id, s, t) ? s.qty || 0 : 0), 0);
 const seatsMax = () => limit('extraSeatsMax');
+// The Enterprise subscription that counts ([id, sub], or null; `but`: leaving that one out), and whether a base counts.
+const entLive = (bill, t, but = '') => Object.entries(bill.subs).find(([id, s]) => id !== but && isEnt(s.kind) && live(bill, id, s, t)) || null;
+const baseLive = (bill, t) => Object.entries(bill.subs).some(([id, s]) => s.kind === 'base' && live(bill, id, s, t));
+// Enterprise's 30 days' grace (B6, A4): when no Enterprise subscription counts any more, what it adds carries on for
+// lateGrace() (30 days), counted from when the last one that was paid for stopped: the end of its last paid period, or
+// the moment it was cancelled, if sooner. A late payment is the same 30 days, not 30 more: lateEnd() above lets a
+// subscription whose renewal has not been paid count for exactly that long. One whose payment was undone (a refund in
+// full, a dispute) or that only ever had free invoices gives no grace. → the moment the grace ends, or 0 (never on it).
+const entGraceEnd = bill => Object.entries(bill.subs).reduce((end, [id, s]) => {
+  if (!isEnt(s.kind) || s.free || !((s.paid || 0) > 0) || struck(bill, id, s)) return end;
+  const from = OVER.includes(s.status) && s.endedAt ? Math.min(s.endedAt, s.paid) : s.paid;
+  return Math.max(end, dayAfter(from + lateGrace()));
+}, 0);
 // A base that is paying, or that can come back by a payment at Link (it is late or unpaid, or its payment is in
 // dispute), and that does not end with its period: no second base is sold beside it, and one that arrives all the
 // same pays for nothing. (A base whose payment went back to the buyer, refunded in full or a dispute lost, is not one
@@ -250,22 +265,34 @@ export function view(team, { admin = false } = {}) {
   const out = { state, trialEnds: state === 'trial' ? bill.trialEnds : null, paidUntil: paying ? top[1].paid || null : null, readonlySince, deleteOn, lateSince: state === 'late' ? bill.lateSince || t : null, seats, members: c.members, invitations: c.invitations };
   if (over) out.over = { since: over.since, readonlyOn: over.readonlyOn };
   out.storage = storageOf(bill, t); // extra storage, GiB (idea 24)
+  // Enterprise (B6): only while the base is paid for (or late), and an Enterprise subscription counts beside it.
+  const ent = paying ? entLive(bill, t) : null;
+  out.ent = !!ent;
+  // …and its 30 days' grace once it has stopped (A4): `entGrace`, the moment the grace ends, while it runs; `entEnded`,
+  // that moment, once it has passed. Neither on a team that is not paying (it is read-only: nothing Enterprise adds is
+  // of use) or that never had Enterprise.
+  if (paying && !ent) { const g = entGraceEnd(bill); if (g > t) out.entGrace = g; else if (g) out.entEnded = g; }
   if (admin) { // Stripe's ids only for the admin
     if (paying) { out.base = { sub: top[0], cancelAtEnd: !!top[1].cancelAtEnd }; if (lateEnd(top[1]) < Infinity) out.lateEnds = lateEnd(top[1]); } // (the day a payment that has not come stops counting)
     out.seatSubs = extra.map(([id, s]) => ({ sub: id, qty: s.qty, until: s.until }));
     out.storageSubs = subs.filter(([id, s]) => isAddon(s.kind) && live(bill, id, s, t)).map(([id, s]) => ({ sub: id, kind: s.kind, qty: s.qty, until: s.until }));
+    if (ent) out.entSub = { sub: ent[0], cancelAtEnd: !!ent[1].cancelAtEnd, until: ent[1].until };
   }
   return out;
 }
 export const billing = (team, { admin = false } = {}) => view(team, { admin });
+// Whether a team is on Enterprise now (B6). Every Enterprise-only route asks this and refuses `enterprise` when it is
+// false. True through the 30 days' grace after Enterprise stops (A4): only after it do promotions, and company sign-in,
+// domain and provisioning setup, stop; a policy that needs Enterprise is then paused, never rewritten (policy.mjs).
+export const isEnterprise = team => { const v = view(team); return !!v.ent || !!v.entGrace; };
 // What a device is shown (§12.5, §12.9), on every road it hears it by: one function, so no road shows more. Stripe's
 // ids only to an admin's device, and never in a Play or iPhone app; `sell` (a price and a Buy may be drawn) only on an
 // admin's device, only while something is on sale, and never in a store app.
 export function deviceBilling(team, { admin = false, store = false } = {}) {
   const out = view(team, { admin });
-  if (!admin || store) { delete out.base; delete out.seatSubs; delete out.storageSubs; }
+  if (!admin || store) { delete out.base; delete out.seatSubs; delete out.storageSubs; delete out.entSub; }
   out.sell = !!admin && !store && shop(team.env).sells('base');
-  if (out.sell) out.sellStorage = Object.keys(ADDON.sizes).filter(k => shop(team.env).sells(k)); // (idea 24)
+  if (out.sell) { out.sellStorage = Object.keys(ADDON.sizes).filter(k => shop(team.env).sells(k)); out.sellEnt = shop(team.env).sells(ENTERPRISE.kind); } // (idea 24; B6)
   return out;
 }
 // Read-only is the server's refusal (§12.7): a team that is not paid for and has no trial running takes no writes;
@@ -323,6 +350,7 @@ export async function change(team, fn) {
   const out = await fn(bill);
   held.set(team.object, bill);
   const v = follow(team, bill);
+  await entAlone(team, bill, v);
   let free = false; if ((v.state === 'paid' || v.state === 'late') && v.paidUntil && bill.trial && !bill.freed) { bill.freed = true; free = true; } // (a payment that has not cleared frees no trial's place)
   if (JSON.stringify(bill) === was) return out;
   save(team, bill);
@@ -351,6 +379,19 @@ async function subscription(env, id) {
     s.free = !s.paid_invoice && (data.length > 0 || (!!latest && latest.status === 'paid'));
   }
   return s;
+}
+// The Enterprise subscription never outlives the base (B6): once no base counts (it was cancelled, it ended, its payment
+// was undone or never came), each Enterprise subscription Stripe still runs is cancelled there, and what was paid for
+// time past now goes on the owner's list. Queued once (the cancellation queue makes it, outside the team's queue); a
+// failure to reach the Meter leaves it for the next change, never the change itself undone.
+async function entAlone(team, bill, v) {
+  if (v.state === 'paid' || v.state === 'late') return;
+  const t = team.now();
+  for (const [id, s] of Object.entries(bill.subs)) {
+    if (!isEnt(s.kind) || OVER.includes(s.status) || rows(team, 'SELECT 1 AS x FROM cancelq WHERE sub = ?', id).length) continue;
+    const owes = (s.paid || 0) > t && !!s.money && s.money.amount > 0 && !struck(bill, id, s);
+    try { await stop(team, id, 'base-ended', s.money, owes, true); } catch { console.error('org ent-alone ' + team.tid); }
+  }
 }
 // Ask Stripe what these subscriptions are now (outside the team's queue), and keep its answers (inside it).
 export async function ask(team, ids) {
@@ -568,11 +609,14 @@ export async function takeSession(team, bill, a) {
     // Seats past the most a team counts add nothing: a purchase that would take it past them pays for nothing.
     const past = good && kind === 'seats' && extraSeats(bill, clock(team), sub) + readSub(got[sub].s).qty > seatsMax();
     const room = good && isAddon(kind) && storageOf(bill, clock(team), sub, true) + ADDON.sizes[kind] * readSub(got[sub].s).qty > limit('storageAddGiB'); // (idea 24)
-    if (!good || second || past || room) {
-      const why = second ? 'second-base' : past ? 'seats-max' : room ? 'storage-max' : 'no-ticket';
+    // Enterprise (B6) is added to a team whose base counts, once: a second beside one that counts, or one that comes
+    // when no base does, pays for nothing.
+    const ent2 = good && isEnt(kind) && !!entLive(bill, clock(team), sub), lone = good && isEnt(kind) && !ent2 && !baseLive(bill, clock(team));
+    if (!good || second || past || room || ent2 || lone) {
+      const why = second ? 'second-base' : past ? 'seats-max' : room ? 'storage-max' : ent2 ? 'second-ent' : lone ? 'ent-alone' : 'no-ticket';
       console.warn('org webhook ' + why + ' ' + team.tid);
       await unpay(team, sub, got[sub].s, why);
-      if (second || past || room) team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'void:' + sub, ref.id); // its ticket is spent all the same
+      if (second || past || room || ent2 || lone) team.sql.exec('UPDATE tickets SET kind = ? WHERE id = ?', 'void:' + sub, ref.id); // its ticket is spent all the same
       return { ignored: why };
     }
   }
@@ -655,12 +699,13 @@ function noBase(team) {
 export const calls = {
   // POST /org/t/:t/buy { kind } → { url }: a purchase ticket, for the admin (§12.3).
   async buyTicket(team, b) {
-    const kind = b.kind; if (kind !== 'base' && kind !== 'seats' && !isAddon(kind)) refuse('bad-request');
+    const kind = b.kind; if (kind !== 'base' && kind !== 'seats' && !isAddon(kind) && !isEnt(kind)) refuse('bad-request');
     if (!shop(team.env).sells(kind)) refuse('not-ready');
     const v = view(team), paying = v.state === 'paid' || v.state === 'late', why = kind === 'base' ? noBase(team) : '';
     if (why) refuse('bad-request', { why });                                        // never a second subscription beside one that runs on, or that can still be paid for
-    if ((kind === 'seats' || isAddon(kind)) && !paying) refuse('bad-request', { why: 'base-first' }); // seats (and storage) are added to a team that is paid for
+    if ((kind === 'seats' || isAddon(kind) || isEnt(kind)) && !paying) refuse('bad-request', { why: 'base-first' }); // seats (and storage, and Enterprise) are added to a team that is paid for
     if (isAddon(kind)) addonMay(team, kind); // (idea 24)
+    if (isEnt(kind) && entLive(load(team), clock(team))) refuse('bad-request', { why: 'ent-held' }); // one Enterprise subscription at a time (B6)
     if (kind === 'seats' && extraSeats(load(team), clock(team)) >= seatsMax()) refuse('bad-request', { why: 'seats-max' }); // it counts all the extra seats it may
     // Each Add seats is a subscription of its own, and deleting the team cancels each: a team holds so many at most,
     // counting those it may still be paying for at Stripe's page (a ticket used, no payment yet) (review 24).
@@ -681,6 +726,7 @@ export const calls = {
     if (row && /^(paid|void):/.test(row.kind)) return { stop: 'done' };
     if (!row || row.kind !== 'buy:' + b.kind) refuse('not-found');
     const why = b.kind === 'base' ? noBase(team) : ''; if (why) return { stop: why };
+    if (isEnt(b.kind) && entLive(load(team), clock(team))) return { stop: 'ent' }; // (B6: Enterprise is paid for already)
     if (!row.used) { team.sql.exec('UPDATE tickets SET used = ?, exp = ? WHERE id = ?', t, t + TICKET_KEPT, id); await team.setAlarm(real(team, t + CLAIM_AFTER)); }
     return { email: (await team.adminAddress()) || '' };
   },
@@ -726,12 +772,12 @@ export const calls = {
 
 /* ------------------------------------------------------ routes ------------------------------------------------------ */
 const page = (status, title, words) => plainPage(status, title, `<h1>${title}</h1><p>${words}</p>`);
-// GET /org/price: both prices, with the total for the request's country where the law asks for it up front (§12.6).
+// GET /org/price: both prices (and Enterprise's, a month, while it is on sale: B6), with the total for the request's country where the law asks for it up front (§12.6).
 export async function price(request, env) {
   if (!shop(env).sells('base')) return no('not-ready');
   const country = /^[A-Z]{2}$/.test(String(request.cf && request.cf.country)) ? request.cf.country : '';
   const one = amount => ({ price: amount.toFixed(2), taxed: withTax(country, amount) });
-  return reply({ currency: BILLING.currency, country, base: one(BILLING.basePrice), seat: one(BILLING.seatPrice), storage: Object.fromEntries(Object.keys(ADDON.prices).filter(k => shop(env).sells(k)).map(k => [k, one(ADDON.prices[k])])) }, 200, { 'Cache-Control': 'private, max-age=300' }); // it differs by country: never kept by a cache between people
+  return reply({ currency: BILLING.currency, country, base: one(BILLING.basePrice), seat: one(BILLING.seatPrice), storage: Object.fromEntries(Object.keys(ADDON.prices).filter(k => shop(env).sells(k)).map(k => [k, one(ADDON.prices[k])])), ...(shop(env).sells(ENTERPRISE.kind) ? { ent: one(ENTERPRISE.price) } : {}) }, 200, { 'Cache-Control': 'private, max-age=300' }); // it differs by country: never kept by a cache between people
 }
 // POST /org/t/:t/buy. Never in the Play and iPhone apps (§12.9), whatever ORG_APPS says.
 export async function buyTicket(request, env, ctx, info) {
@@ -746,13 +792,14 @@ const STOPS = {
   done: ['This payment is done.', 'Nothing more was charged. Go back to Vdex and open Team.'],
   paid: ['This team is paid for', 'Nothing was charged: its subscription runs on. Go back to Vdex and open Team.'],
   link: ['This payment can still be completed', 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.'],
+  ent: ['This team is on Enterprise already', 'Nothing was charged: its Enterprise subscription runs on. Go back to Vdex and open Team.'],
 };
 export async function buy(request, env, ctx, info) {
   const s = shop(env);
   if (!s.sells('base') && !s.sells('seats')) return no('not-ready');
   const v = await readTicket(env, 'buy', info.url.searchParams.get('p') || '');
   const gone = () => page(404, 'This link does not work', 'Go back to Vdex, open Team and choose Buy again.');
-  if (!v || typeof v.t !== 'string' || typeof v.id !== 'string' || (v.k !== 'base' && v.k !== 'seats' && !isAddon(v.k)) || !Number.isFinite(v.until)) return gone();
+  if (!v || typeof v.t !== 'string' || typeof v.id !== 'string' || (v.k !== 'base' && v.k !== 'seats' && !isAddon(v.k) && !isEnt(v.k)) || !Number.isFinite(v.until)) return gone();
   if (!(now() < v.until)) return page(410, 'This link has run out', 'It worked for 10 minutes. Nothing was charged. Go back to Vdex, open Team and choose Buy again.');
   if (!s.sells(v.k) || (await mayCancel(env)) === 'no') return page(503, 'Not on sale just now', 'Nothing was charged. Try again later.');
   const r = await inTeam(env, v.t, 'hook', { x: { tid: v.t }, b: { id: v.id, kind: v.k }, p: { name: 'buyUse', auth: '' } });

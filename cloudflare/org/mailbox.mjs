@@ -135,7 +135,7 @@ export class Mailbox {
     if (!this.alive(m, b.iat)) return no(m.floorWhy === 'removed' ? 'removed' : 'unauthorised');
     if (!s || !Number.isSafeInteger(b.at) || !(b.at > (s.last || 0)) || !(await verifySig(s.sign, 'auth', { token: b.token, at: b.at }, b.sig))) return no('unauthorised');
     s.last = b.at; s.at = t; this.save(m);
-    return reply({ ok: true, kind: s.kind, iat: t });
+    return reply({ ok: true, kind: s.kind, iat: t, in: m.in || null }); // (in: the team whose session length caps the new token, B6 A3)
   }
   op_peek(b, t) {
     const m = this.load(); if (!this.alive(m, b.iat)) return no('unauthorised');
@@ -161,6 +161,13 @@ export class Mailbox {
     m.invitations = this.open(m, t).filter(i => i.tid !== b.tid);
     this.save(m);
     return reply({ ok: true, th: m.th || '' });
+  }
+  // The address's role in its team follows the log (B6: an admin made, unmade, or the primary stepping down): the
+  // Worker gives the primary admin's address to the team at each sign-in while this says `admin` (auth.mjs).
+  op_role(b) {
+    const m = this.load(); if (!m || !m.in || m.in.tid !== b.tid || !['admin', 'member'].includes(b.role)) return reply({ ok: true });
+    if (m.in.role !== b.role) { m.in.role = b.role; this.save(m); }
+    return reply({ ok: true });
   }
   // The team let this address go (it left, was removed, or the team ended). Removed: its tokens are void.
   op_release(b, t) {

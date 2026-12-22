@@ -12,10 +12,11 @@
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
 //   POST /_test/cpu    { entries, wraps }: reduce() over the entries and checkWrap() over the wraps, timed inside workerd
-//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, alarmFails, reset }: stands in for S2 through the same `hooks`
+//   POST /_test/hooks  { mayWrite, maySeat, seats, state, quota, ent, alarmFails, reset }: stands in for S2 through the same `hooks`
 //                      object S2 fills (cloudflare/org/index.mjs), so S1's read-only and seat rules can be met before
 //                      billing exists
 //   GET  /_test/bucket ?prefix=: the keys in the file bucket; POST ?key=: an object put there by hand
+//   POST /_test/token  { token } → { payload }: a token as the server reads it; { payload } → { token }: one signed with that payload
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
 //   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
@@ -31,7 +32,7 @@
 // As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
 // turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, trialName, thOf, ahOf, trialbox } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, trialName, thOf, ahOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
@@ -87,6 +88,11 @@ export class Team extends RealTeam {
       save(face, bill);
       return json({ ok: true, sub: s });
     }
+    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as Part B's route will (one with `ssoOnly`); → what policyFor gives inside the Worker, and the stored value
+      const b = await request.json().catch(() => ({}));
+      if (b.put !== undefined) this.put('policy', b.put);
+      return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
+    }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
       this.indexed = false;
@@ -98,7 +104,7 @@ export class Team extends RealTeam {
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
       return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, writes: this.mem ? this.mem.w || 0 : 0, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
-        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
+        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });
     }
@@ -142,6 +148,10 @@ async function test(url, request, env) {
     const keys = []; let cursor; do { const page = await env.ORG_FILES.list({ prefix: q.get('prefix') || '', cursor }); keys.push(...page.objects.map(o => o.key)); cursor = page.truncated ? page.cursor : undefined; } while (cursor);
     return json({ keys });
   }
+  if (p === '/_test/token') { // POST { token } → its payload (as the server reads it); { payload } → a token signed with it (B6 A3: a token from before `aat`)
+    const b = await request.json().catch(() => ({}));
+    return json(typeof b.token === 'string' ? { payload: await readToken(env, b.token) } : { token: await signToken(env, b.payload || {}) });
+  }
   if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
   if (p === '/_test/hooks') {
     const b = await request.json();
@@ -153,6 +163,7 @@ async function test(url, request, env) {
       if (b.seats || b.state) { const over = { ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) }; hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...over }); hooks.deviceBilling = (team, who) => ({ ...standIn.deviceBilling(team, who), ...over }); }
       if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
       if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
+      if (b.ent !== undefined) { hooks.isEnterprise = () => !!b.ent || Number(b.entGrace) > Date.now(); const as = was => (team, who) => { const o = { ...was(team, who), ent: !!b.ent }; delete o.entGrace; delete o.entEnded; return { ...o, ...(b.entGrace ? { entGrace: b.entGrace } : {}), ...(b.entEnded ? { entEnded: b.entEnded } : {}) }; }; hooks.deviceBilling = as(hooks.deviceBilling); } // (B6: a team on Enterprise, or not; A4: in its grace, `entGrace`, or after it, `entEnded`)
       if (b.alarmFails) hooks.onAlarm = () => { throw new Error('an alarm that fails (a test)'); };
     }
     return json({ ok: true });
@@ -165,6 +176,7 @@ async function test(url, request, env) {
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
   if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old', { method: 'POST' });
+  if (p === '/_test/policy') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_policy', { method: 'POST', body: await request.text() });
   if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;

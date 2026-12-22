@@ -15,9 +15,9 @@ import { css } from './where.js';
 const DAY = TIMES.day;
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 // Who is asked about a guest: the admin whose device signed the guest's invitation (or the change that made them a
-// guest). Only the admin's devices sign either (the log's rule 3), and a team has one admin, whose member id stays the
-// same through a recovery, so that is the team's admin. Should that member no longer be an admin, or be gone, every
-// admin is asked. → [mid]
+// guest). Only an admin's devices sign either (the log's rule 3): the primary admin, whose member id stays the same
+// through a recovery, is asked (B6: a team on Enterprise may have up to three admins). Should that member no longer be
+// an admin, or be gone, every admin is asked. → [mid]
 export function askedOf(state, mid) {
   if (!state || !has(state.members, mid)) return [];
   const isAdmin = k => has(state.members, k) && state.members[k].role === 'admin' && state.members[k].state === 'member';

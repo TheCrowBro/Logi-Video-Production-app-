@@ -63,7 +63,7 @@
 
   <h2 id="admin">3. The admin and the members</h2>
   <ul>
-    <li data-p="one-admin">Each team has one admin. The admin invites members by email address, chooses their pages, can remove them, and pays. The admin cannot leave the team; the admin can delete it.</li>
+    <li data-p="one-admin">Each team has one admin (a team on Enterprise can have up to 3: section 17). The admin invites members by email address, chooses their pages, can remove them, and pays. The admin cannot leave the team; the admin can delete it.</li>
     <li data-p="joining">An invited person joins by signing in with their address and a 6-digit code Vdex emails them. They are let in by any teammate's Vdex that is open, or at once with the join link the admin can send. The admin can choose to approve each new device themselves.</li>
     <li data-p="activity">The team's admin can see an activity log of what is done in the team: who did what, and when, as section 2 of the <a href="org-privacy.html#sealed">privacy notice</a> describes. Members who are not admins cannot see it, and Vdex's server cannot read it. Entries are kept as the admin chooses on the Team page, at most 3 years. The log is not complete for members' devices on an older Vdex: it names the records they created, edited or deleted, but not what they changed in them, the files they add to or remove from chats, or their archives.</li>
     <li data-p="-">The customer tells its members that their actions in the team are recorded in this log for its admins, and uses the log only as far as the law where it and its members are allows it.</li>
@@ -85,7 +85,9 @@
 
   <h2 id="price">6. Price, renewal, tax and buying</h2>
   <ul>
-    <li data-p="price-year">The base subscription is 1,000 US dollars a year, for the admin and 10 seats; each extra seat is 100 US dollars a year. Both renew each year until cancelled.</li>
+    <li data-p="price-year">The base subscription is 1,000 US dollars a year, for the admin and 10 seats; each extra seat is 100 US dollars a year. Each of these renews every year until it is cancelled.</li>
+    <li data-p="ent-price">Enterprise, which adds the features of section 17, is 200 US dollars a month, billed monthly, on top of the team plan, plus any tax where the buyer lives. It renews each month until it is cancelled. It can be added only to a team whose base subscription is paid for, and one team has one Enterprise subscription at most.</li>
+    <li data-p="ent-ends">Enterprise never runs on without the team plan. When the base subscription ends, or the team is deleted, its Enterprise subscription is cancelled at once, and what was paid for the rest of that month is listed for us to refund by hand. A second Enterprise subscription bought beside one that runs on pays for nothing: it is cancelled at once and refunded the same way.</li>
     <li data-p="tax">Tax is added where the buyer lives. Where the law asks for it, the price shown before buying includes the tax. No VAT number can be given, so no reverse charge is offered: the total shown is what is charged.</li>
     <li data-p="buy-where">The admin buys on the Team page, on the website or in the desktop app, which opens the website's checkout in the computer's browser. Payment is taken by Stripe; the seller named on the receipt (Link) handles it, and is where a subscription is changed or cancelled.</li>
     <li data-p="store-sentence">In the Google Play app and the iPhone app nothing about a team can be bought. Those apps say only:
@@ -168,6 +170,15 @@
   <p data-p="-">These terms are governed by the same law, and claims are brought in the same courts, as the Vdex terms of service say; a consumer also keeps the protection of the mandatory laws of the country where they live and can bring a claim there.</p>
   <p data-p="contact-terms">Email <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off--> about anything to do with a team. Where a law needs our postal address, it is available on request from that address. We send notices about a team to the admin's address and in Vdex.</p>
 
+  <h2 id="enterprise">17. Enterprise: company sign-in and provisioning</h2>
+  <ul>
+    <li data-p="ent-admins">A team on Enterprise can have up to 3 admins. The admin who started the team (or who took over from them) stays its primary admin, who alone holds the recovery key, can delete the team and agrees to new terms. Each admin after the first takes a seat.</li>
+    <li data-p="ent-lapse">When Enterprise ends while the team plan carries on, what it adds carries on for 30 days. After that no one more can be made an admin, and "company sign-in only" is paused, so everyone can sign in with an email code again; company sign-in itself keeps working, and the admins after the first stay (each still taking a seat) until they step down, which we ask them to do.</li>
+    <li data-p="ent-sso">On Enterprise, an admin can set up company sign-in through the customer's own identity provider, for addresses at domains the team has proven it controls, and provisioning (SCIM), which lets that provider tell us when people join or leave. Company sign-in does not give a device the team's keys: a new device is still let in by an admin's device.</li>
+    <li data-p="-">The customer is responsible for its identity provider: for who it lets sign in, for the accuracy of the addresses and other details it sends us, and for telling it promptly when someone leaves.</li>
+    <li data-p="ent-scim">A removal or deactivation the provider sends us takes effect when the provider tells us, not before. It locks that member out of the team at once; removing them from the team and changing the team's keys still need an admin's device. Admins are never locked out this way.</li>
+  </ul>
+
   <h2 id="dpa">Annex: data processing agreement</h2>
   <p data-p="-">This annex applies where the customer is responsible, under data protection law (such as the EU or UK GDPR), for personal data in its team, and we keep that data for it. The customer is the controller and we are its processor.</p>
   <h3>A. What is processed</h3>
@@ -189,6 +200,7 @@
   <h3>C. Sub-processors</h3>
   <ul>
     <li data-p="dpa-subs where-place">The customer agrees that we use: Cloudflare (the team server, its storage and its files, in Cloudflare's European Union jurisdiction) and Resend (sending Vdex's emails). Stripe and Link handle payments as their own controllers. Google Drive is the admin's own, used only when the admin archives there.</li>
+    <li data-p="dpa-subs-list">For a team on Enterprise, the customer also agrees to Google, for a team that uses Google Workspace as its company sign-in, and to Auth0 by Okta, for a team that uses SAML company sign-in. The full list, with what each processes, where and why, is on the <a href="org-subprocessors.html">sub-processor list</a>.</li>
     <li data-p="dpa-subs-change">We tell the admin by email at least 30 days before adding or replacing a sub-processor. If the customer objects and we cannot resolve it, the customer can delete the team and we refund the unused part of the year paid for.</li>
   </ul>
   <h3>D. Transfers</h3>

@@ -2050,6 +2050,17 @@ The same 6-digit code by email that the website's licence uses, with its own rec
   30 days, sent as `Authorization: Bearer`. The device renews it by signing a challenge (`/auth/refresh`), so a token
   copied off a device stops working when it runs out. A Mailbox keeps a floor: tokens issued before it are void
   (Delete my organisation sign-in, a removal).
+- **The session length (B6).** Every team asks everyone to sign in again with a code at least every 1, 7 or 30 days
+  (`SESSION`, 30 by default), counted from their last real sign-in, whatever they do in between. Any admin chooses it;
+  the server keeps it as a policy of the team (Team kv `policy`, `policy.mjs`), never as a log entry, with the signature
+  of the admin's device that set it (`SIGN.policy` over `{ t, policy, at }`), which every device checks against the log
+  before it says who set it. A token also carries `aat` (its last real sign-in) and `via` (`code` or `trusted`); a
+  renewal copies them and never moves `aat`, and every token ends at the earlier of its 30 days and `aat` + the session
+  (a token from before them counts its `iat` as `aat`). The team refuses a token past that at once (`unauthorised`, why
+  `session`), so a shorter session applies at once, and closes a socket past it (`bye` `closed`, why `session`). The
+  device renews in a token's last quarter (at most its last week), says "Vdex will ask you to sign in again tomorrow" a
+  day before (two hours before a day's session) with Sign in now, and past it signs in again as after any refusal,
+  keeping the team's copy and what waits to be sent.
 - The store reviewers' fixed address and code (`REVIEW_EMAIL`, `REVIEW_CODE`) work here as for the licence, with the
   same counted tries, so Apple and Google can join the owner's test team.
 
@@ -2988,6 +2999,29 @@ records' sizes by page, the chat messages' and the files' by room kind (the team
 from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
 in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
+
+### 12.11 Enterprise (B6, December 2026)
+
+A paid team's admin adds Enterprise (`ENTERPRISE` in `js/org/proto.js`: kind `ent`, 200 USD a month, up to 3 admins) as
+storage is added (§12.10): a Payment Link of its own (`ent=plink_…` in `ORG_PAYMENT_LINKS`, its address in `ORG_ENT_URL`;
+without both it is not sold), a ticket of its kind (`buy:ent`), read back from Stripe and counted once. It is sold only
+to a team whose base is paid for (`base-first`), and once (`ent-held`; a second that arrives all the same, or one with no
+base, pays for nothing: cancelled at once and owed). `view()` gives every device `ent` (true only while the base is paid
+or late and an Enterprise subscription counts), the admin `entSub`, and, where Buy may be drawn, `sellEnt`. It never
+outlives the base: once no base counts (cancelled, ended, undone), and when the team is deleted or wound down, it is
+cancelled at Stripe and what was paid past then goes on the owner's list (`entAlone()`, `endSubs()`). `isEnterprise(team)`
+is the hook every Enterprise-only route asks; without it they refuse `enterprise`. Team Budget counts it as a monthly
+running cost. The extra admins, company sign-in and provisioning it brings are built on top of it.
+
+When Enterprise stops (cancelled, its renewal unpaid, wound down with the base), what it adds carries on for 30 days
+(`lateGrace()`), counted from when the last paid Enterprise subscription stopped: the end of its paid period, or its
+cancellation if sooner. A late renewal is those same 30 days (it counts while Stripe retries), not 30 more; one whose
+payment was undone, or a team that is not paying, has none. `view()` gives `entGrace` (when the grace ends) while it
+runs and `entEnded` after it, and `isEnterprise()` is true through it. After it: no promotions (`enterprise`); the extra
+admins stay (the server cannot sign a demotion), take a seat as they always do, and are asked on the Team page to step
+down to one. A server-held policy that needs Enterprise is never rewritten: policy.mjs works out what applies beside the
+signed value (`effective`), so "company sign-in only" is paused (email codes work again) and the app shows it as "On,
+paused: Enterprise ended"; the session length is every team's and does not change.
 
 ## 13. Pages and permissions (decision 4)
 
@@ -5152,7 +5186,11 @@ consumer-law saving clauses where a customer is a consumer. The store apps: §12
 The flows show it with a tick box and record `ORG_TERMS_VERSION` (in the log for the admin; in the join request for a
 member).
 
-Both new pages carry `<meta name="robots" content="noindex">`, are linked from nowhere while `ORG` is unset, and are in
+`org-subprocessors.html` (B6, a draft): the sub-processors, each with what it processes, where and why, kept equal to
+the list in `cloudflare/org/subprocessors.mjs`, which names the file and the call behind each; the terms' annex and the
+privacy notice link to it. Its 30 days' notice of a change is the annex's.
+
+All three pages carry `<meta name="robots" content="noindex">`, are linked from nowhere while `ORG` is unset, and are in
 `ORG_SHELL`, not `SHELL`.
 
 ### 21.3 The pages that exist already
@@ -5668,7 +5706,11 @@ Where the notes did not say, this design decides. Each with its reason.
     (a `terms` entry) when a newer one exists, so an older desktop app is not locked out by a new version.
 25. **New classes and ids begin `org-`** (the switch is `#orgSwitch`), which is how spec 140 can prove none is drawn.
 26. **A join request rides in its socket frame**, and a repeat is no new request (SEC-02).
-27. **One admin, and no hand-over in the first version.** The recovery key is the answer to a lost admin device.
+27. **Up to three admins on Enterprise (B6), one otherwise.** The primary admin (the log's `admin`) keeps the recovery
+    key, ending the team, new terms and their own devices; the others are members whose role is `admin`, made and
+    unmade by the `admins` operation, and each takes a seat. The primary hands over by stepping down to another admin,
+    who accepts with a new recovery key in the same batch, so the old key opens nothing written after it. The recovery
+    key is still the answer to a lost admin device.
 28. **The owner beta leaves the released desktop app out**; the owner's own build is started with `VDEX_ORG=1`
     (DOC-4).
 29. **An admission needs the device's own signed request, and the server's record that the member's address asked**
@@ -5963,7 +6005,9 @@ signIn.kind                                           // 'web' | 'play' | 'ios' 
                                                       // and Capacitor's platform)
 signIn.start(email, purpose) → { left }
 signIn.verify(email, code, purpose, me?: Device) → { ...session, role, invitations }  // role: null when not in a team
-session() → { token, exp, ah, mid, tid } | null       signOut()
+session() → { token, exp, ah, mid, tid, aat?, days? } | null   signOut()   // aat, days: the last real sign-in and the team's session length (B6)
+sessionEnd(session) → ms | null                       renewWindow(session) → ms   // B6: when Vdex asks to sign in again; how long before a token's end it is renewed
+signedOutWhy() → '' | 'session'                       // B6: why the server last ended this device's sign-in, if it said
 held(name, fn) → { done: Promise, cancel() }          // §11.6: kept in meta.held; retried on `online`, a timer, next start
 held.names() → [ name ]                               // what is held, so whoever asked can give fn again at a start
 online() → boolean                                    on('online' | 'offline' | 'signed-out', fn) → off()
