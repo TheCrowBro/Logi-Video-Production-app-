@@ -95,6 +95,12 @@ const J = JSON.stringify, MIN = 60e3;
     r = await send('HEAD', '/Users'); ok('…HEAD too', r.status === 405, r.status);
     r = await post('/Users', '{"userName":'); ok('a body that is no JSON is a 400', isScim(r, 400), r);
 
+    /* ------------------------------------ switched off while a change is on its way ------------------------------------ */
+    await org.set({ slowSeal: 600 }); const late = O.send('POST', '/Users', { type: M.TYPE, body: { schemas: [M.URN.user], userName: 'late@uno.example' } }); await new Promise(s => setTimeout(s, 200)); const offNow = await O.revoke(); r = await late; await org.set({ slowSeal: 0 });
+    ok('a token switched off while a change is being sealed: nothing of it is written', offNow.status === 200 && isScim(r, 401) && (await O.people()).body.counts.all === 0, [offNow.status, r]);
+    await org.set({ fail: ['mailbox:ridGet'] }); r = await send('GET', '/Users', { rid: nobody, token: `vsc1.${nobody}.${rand()}` }); await org.set({ fail: [] });
+    ok('a number that cannot be looked up just now is a fault, not a wrong token', isScim(r, 500), r);
+
     /* -------------------------------------------- closed, off, and faults -------------------------------------------- */
     await org.set({ vars: { ORG: 'closed' } }); r = await send('GET', '/Users'); ok('closed for maintenance: asked to come back, in SCIM\'s form', r.status >= 500 && isScim(r, r.status) && Number(r.headers['retry-after']) > 0, r);
     await org.set({ vars: { ORG: 'off' } }); r = [await send('GET', '/Users'), await send('GET', '/Users', { rid: nobody }), await T.people()]; ok('with organisations off: the same dark answer as every other address', r.every(x => x.status === 503 && J(x.body) === J({ error: 'not-ready' })), r); await org.set({ vars: { ORG: null } });
