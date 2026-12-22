@@ -8,7 +8,7 @@
 import { h, sheet, toast, announce } from '../util.js';
 import * as U from '../util.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
-import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel } from './proto.js';
+import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel, ENTERPRISE } from './proto.js';
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
@@ -75,6 +75,10 @@ const SERVER_WORDS = {
   'busy-day': () => 'That is as often as this can be done in one day. Try again tomorrow.',
   'mail-cap': () => 'Vdex has sent all the emails it can for this just now. Try again tomorrow, or make a join link instead.',
   'digest-off': () => 'Vdex is not sending email summaries just now.',
+  enterprise: c => (c.admin && !storeApp() ? 'That needs Enterprise. Add it in Team → Team settings.' : 'That needs Enterprise. Ask your admin.'), // (B6)
+  'admins-max': () => `A team can have ${ENTERPRISE.admins} admins at most. Make one of them a member first.`,
+  'primary-only': () => 'Only the team’s primary admin can do that.',
+  handover: () => 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
   'feeds-off': () => 'The team’s admin has turned calendar links off for the whole team.',
   'links-full': () => 'There are as many live client links as there may be. Revoke one first.', // (B5a)
   clock: () => 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',
@@ -131,6 +135,9 @@ const LOG_WORDS = {
   ended: 'This team has been deleted.',
   format: 'Vdex could not do that. Close this and try again. If it happens again, use Report a problem in Settings.',
   'bad-wrap': 'A key could not be handed over. Try again. If it happens again, tell your admin.',
+  'admins-max': `A team can have ${ENTERPRISE.admins} admins at most. Make one of them a member first.`, // (B6)
+  'primary-only': 'Only the team’s primary admin can do that.',
+  handover: 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
 };
 const KEY_WORDS = 'A key could not be opened on this device. Close Vdex, open it again, and try once more. If it happens again, tell your admin.';
 // What a device refuses when it opens something another device wrote (REFUSED): it is not taken.
@@ -172,6 +179,7 @@ const BUY_WHY = {
   'base-first': 'Seats are added to a team that is paid for. Buy the subscription first.',
   'seat-subs': 'This team has bought seats as many times as it can. To change its seats, write to support.',
   'seats-max': 'This team has all the extra seats a team can have (200). Nothing was charged.',
+  'ent-held': 'This team is on Enterprise already: its subscription runs on. Nothing was charged.', // (B6)
 };
 
 /* ------------------------------------------------ out of the team ------------------------------------------------ */

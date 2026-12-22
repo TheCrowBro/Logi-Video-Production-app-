@@ -14,7 +14,7 @@
 // Several currencies are kept apart: an amount in a currency other than the team's (its documents' currency) counts in
 // a total only through an exchange rate an admin typed in (`tfin.fx`); otherwise it is listed apart, never guessed.
 import * as TR from './tax-regions.js';
-import { TBUDGET, BILLING, ADDON } from './proto.js';
+import { TBUDGET, BILLING, ADDON, ENTERPRISE } from './proto.js';
 import { personRate as cardRate } from './rates.js';
 import { calc } from '../money-doc.js';
 import { receipts, owed, clientOf, monthSpan, today, NOT_ADVICE } from '../budget-calc.js';
@@ -140,7 +140,7 @@ export function payIn(p, span, now = today(), start = '') {
   return r2(amount * (PER_YEAR[p.every] || 12) / 365 * (dayN(to) - dayN(from) + 1));
 }
 // The team's own Vdex subscription as running costs (list prices in US dollars, before any tax), from the billing the
-// server sends: the plan with its ten seats, each extra seat, each storage add-on. Only while it is paid for.
+// server sends: the plan with its ten seats, each extra seat, each storage add-on, Enterprise (a month). Only while it is paid for.
 export function planCosts(billing) {
   const b = isObj(billing) ? billing : null; if (!b || (b.state !== 'paid' && b.state !== 'late')) return [];
   const out = [{ id: 'plan', type: 'overhead', cat: 'Vdex for Organisations', name: `Vdex plan (admin and ${BILLING.baseSeats} seats)`, amount: BILLING.basePrice, every: 'year', currency: BILLING.currency, auto: true }];
@@ -150,6 +150,7 @@ export function planCosts(billing) {
     const n = (Array.isArray(b.storageSubs) ? b.storageSubs : []).filter(x => x && x.kind === k).reduce((s, x) => s + Math.max(1, Math.floor(num(x.qty)) || 1), 0);
     if (n) out.push({ id: 'store:' + k, type: 'overhead', cat: 'Vdex for Organisations', name: `${n > 1 ? n + ' × ' : ''}${gb} GB extra storage`, amount: n * ADDON.prices[k], every: 'year', currency: BILLING.currency, auto: true });
   }
+  if (b.ent === true) out.push({ id: 'ent', type: 'overhead', cat: 'Vdex for Organisations', name: 'Vdex Enterprise', amount: ENTERPRISE.price, every: ENTERPRISE.every, currency: BILLING.currency, auto: true }); // (B6)
   return out;
 }
 // Team overheads: the typed running costs and the plan's. → [{ ...record, yearly, monthly }]
