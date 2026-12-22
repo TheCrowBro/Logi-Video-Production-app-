@@ -20,6 +20,7 @@ import { send, codeMail, ssoPage, SITE } from './mail.mjs';
 import { cleanEmail } from '../worker.mjs';
 import { cleanTag, CONTACT } from './check.mjs';
 import { issue } from './auth.mjs';
+import { shareOf } from './meter.mjs';
 import { ssoDays } from './policy.mjs';
 import { holderOf } from './domainlock.mjs';
 import { teamOfRid } from './rid.mjs';
@@ -29,6 +30,7 @@ import * as ssoSetup from './ssosetup.mjs'; // (which setup is live, its secret,
 const TRIES = 5;          // wrong codes a mailed code takes
 const SENDS = 3;          // codes a hand-back may ask for
 const SENDS_DAY = 5;      // …and one person in a day
+const teamDay = env => Math.max(1, Math.floor(shareOf(env, 'code') / 2)); // …and one team: half of the day's emailed codes, which every team shares
 const FINISHES = 3;       // times one hand-back signs its device in (an answer can be lost on a phone)
 const START_MS = 300;     // no answer of start is quicker
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -90,7 +92,8 @@ export async function ssoCallback(request, env, ctx, params, who) {
 //   { link: 'code', email }    the first time: send `{ send: true }` for a code to that address ({ link: 'sent', email }),
 //                              then `{ code }`. Nothing is mailed until then, so a wrong account is seen first
 // Refusals: expired, forbidden (another device: nothing is spent), clock, not-invited, banned, other-team, code, tries,
-// mail-cap, sso-relink, sso-link (why: off, primary).
+// mail-cap, sso-relink, sso-link (why: off, primary). not-invited, other-team and sso-relink carry `email` too: the
+// company may have signed in another account than the person thinks, and the admin has to know which address to invite.
 export async function ssoFinish(request, env, ctx, who) {
   const b = await readJson(request), code = b.code === undefined ? undefined : String(b.code).replace(/\D/g, '');
   if (typeof b.h !== 'string' || typeof b.did !== 'string' || !DID.test(b.did) || !isInt(b.at) || typeof b.proof !== 'string' || !SIG.test(b.proof) || (b.send !== undefined && b.send !== true) || (code !== undefined && (b.send || code.length !== 6))) refuse('bad-request');
@@ -158,7 +161,7 @@ export const ssoOps = {
     const st = this.ssoTeam(), t = now(), live = this.ssoLive();
     if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || ls !== d.ls || !this.ssoProven(domainOf(d.email))) refuse('sso-link', { why: 'off' });
     const mid = Object.keys(st.members).find(k => { const m = st.members[k]; return m.ah === ah && !(m.until && m.until <= t) && (m.state === 'member' || (m.state === 'invited' && t <= m.exp)); });
-    if (!mid) refuse('not-invited');
+    if (!mid) refuse('not-invited', { email: d.email });
     // C: held goes here (a person the company's staff list has locked out), before anything is mailed.
     // The primary admin adds a device, and takes the team back, with an emailed code: whoever runs the company's
     // sign-in is not them (team.mjs op_join).
@@ -167,7 +170,7 @@ export const ssoOps = {
   },
   // One account at the provider is one address's, and one address has one account, in a set of links. → the link, or null.
   // Another account, or another's: refused, and the admins told once for each hand-back.
-  ssoLinked(h, k, ls, ah, mid) {
+  ssoLinked(h, k, ls, ah, mid, email) {
     const byK = this.one('SELECT * FROM sso_ids WHERE k = ? AND ls = ?', k, ls), byAh = this.one('SELECT * FROM sso_ids WHERE ls = ? AND ah = ?', ls, ah);
     if ((!byK || byK.ah === ah) && (!byAh || byAh.k === k)) return byK;
     const row = this.ssoRow(h);
@@ -176,7 +179,7 @@ export const ssoOps = {
       this.broadcast({ t: FRAMES.domainNotice, domain: (this.provenDomains()[0] || {}).domain || '', what: 'sso-relink', mid }, a => a.admin);
       this.actNote({ k: 'sso', w: 'relink', mid });
     }
-    return refuse('sso-relink');
+    return refuse('sso-relink', { email });
   },
   // { i, h, did, at, proof, send, code, it } → { signed: … } for issue(), { again: true }, or { link, email }.
   // The row's own columns change without a wait in between (a try is counted before its code is looked at), and after
@@ -197,7 +200,7 @@ export const ssoOps = {
     ({ rec, ls, k } = await look());
     row = this.ssoRow(h); const mid = this.ssoFor(d, ah, rec, ls);
 
-    const days = ssoDays(d.days, this.sessionDays()), linked = () => this.ssoLinked(h, k, ls, ah, mid), was = linked();
+    const days = ssoDays(d.days, this.sessionDays()), linked = () => this.ssoLinked(h, k, ls, ah, mid, d.email), was = linked();
     if (d.aat + days * DAY <= now()) { if (was) this.sql.exec('UPDATE sso_ids SET days = ? WHERE k = ? AND ls = ?', d.days, k, ls); return { again: true }; } // (kept, so that the next start asks for one recent enough)
     if (!was) {
       if (row.stage !== 'code') this.sql.exec("UPDATE ssoback SET stage = 'code', exp = ? WHERE h = ?", row.stage === 'new' ? now() + SSO.linkMin * 60e3 : row.exp, h); // (its 15 minutes are set once)
@@ -210,10 +213,10 @@ export const ssoOps = {
     }
     // The address's own object, last: only now is it known that whoever this is reads that address's mail, or did once.
     const box = await mailbox(this.env, ah, 'ssoIn', { ah, did: d.did, sign: d.sign, kind: d.kind, tid });
-    if (box.status !== 200) refuse(box.body.error === 'other-team' ? 'other-team' : 'server');
+    if (box.status !== 200) { if (box.body.error === 'other-team') refuse('other-team', { email: d.email }); refuse('server'); }
     ({ rec, ls, k } = await look());
     if (this.ssoRow(h).done >= FINISHES) refuse('expired');
-    if (this.ssoFor(d, ah, rec, ls) !== mid) refuse('not-invited');
+    if (this.ssoFor(d, ah, rec, ls) !== mid) refuse('not-invited', { email: d.email });
     const t = now(), link = linked();
     if (link) this.sql.exec('UPDATE sso_ids SET seen = ?, did = ?, days = ? WHERE k = ? AND ls = ?', t, d.did, d.days, k, ls);
     else if (was) refuse('expired'); // (an admin unlinked them this moment: they start again)
@@ -229,6 +232,7 @@ export const ssoOps = {
     const m = this.ssoToday(), mine = m.by[ah] || 0;
     if (this.ssoRow(h).sends >= SENDS) refuse('mail-cap', { why: 'sends' });
     if (mine >= limit('ssoCodesPersonDay', SENDS_DAY)) refuse('mail-cap', { why: 'day', retry: untilTomorrow() });
+    if (m.n >= limit('ssoCodesTeamDay', teamDay(this.env))) refuse('mail-cap', { why: 'day', retry: untilTomorrow() }); // (however many addresses it has, the other teams keep theirs)
     const count = n => { const c = this.ssoToday(); if (c.day === m.day) this.put('ssoMails', { ...c, n: Math.max(0, c.n + n), by: { ...c.by, [ah]: Math.max(0, (c.by[ah] || 0) + n) } }); this.sql.exec('UPDATE ssoback SET sends = MAX(0, sends + ?) WHERE h = ?', n, h); };
     count(1);
     const room = await meter(this.env, 'mail-take', { cls: 'code', teams: [this.tid] }).catch(() => null);
