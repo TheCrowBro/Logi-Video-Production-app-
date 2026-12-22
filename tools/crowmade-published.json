@@ -1,6 +1,6 @@
 {
-  "commit": "877696e9fc40fa1b162a4c63bf03f5d4a89fe95d",
-  "at": "2026-12-22T18:36:02.808Z",
+  "commit": "856c107bab4a90fab4c29a3b91380f8b07e2340e",
+  "at": "2026-12-22T18:46:15.917Z",
   "files": {
     "_redirects": "4901426eab1699939661c36735d9e72977ca4aed94661427d7a4736dd3fc1abe",
     "budget/f/01-safe-to-spend.jpg": "886402974ee7ece6bad2617feafe784d0b33eb105ee55d7fdbd7c5def9d7120f",
@@ -56,9 +56,11 @@
     "tourbook/f/10-yours-and-in-sync.jpg": "97620be12579624e212d091e2eb6b63e902bb3db733258bb73f550c1da9da962",
     "tourbook/f/11-merch.jpg": "99a66a3ed8fe3f19327e784a0e967bbae8ea07f88b4b6587ff92404277cec6ca",
     "tourbook/f/12-tickets.jpg": "5b23b7f6de857e73f1b3ab4a73ad54860c3a1c40a90ec1f8e9669c1970973fc3",
+    "tourbook/f/13-tours.jpg": "534c4ef3ad3b1ebc6e83ab8da8aa0d44ce0ddb45155d9bff6aa64defc9b3afe6",
+    "tourbook/f/14-stage-view.jpg": "c074fadbb2c8a3cf643eadda0c3e20b721eedb4eb51f005cb1672c1e456c79e0",
     "tourbook/icon.png": "a543c407d5300de7fcc023cab5ddfad2fa911a5ba23b4c68e04ca23b38cb3ac9",
     "tourbook/icon.svg": "7aa9b18a79ca7d4ffa10a8a66650334d9f97c8c1a72f6a1e3378d6fd0e50c4d2",
-    "tourbook/index.html": "e13692e819a5a54122f32b95fbe55d692fc04c968eee5358c8dd00af9ec9e205",
+    "tourbook/index.html": "8e2fcc2f459c2bf52a843d8f9247fdcacfb6c7dae451a8531b29b743ed3708a4",
     "tourbook/shot-backline.jpg": "2edfda9c12c4328634ea8cfb9714617eeaf9cfcb43b6ca84c429e23a7eac0190",
     "tourbook/shot-bookings.jpg": "b6ef9f88e039a1df8c07a7dd4baaf905973a487e98d0b31aeb157d15b3f255c7",
     "tourbook/shot-money.jpg": "05a637b7f3482fee448043b9ba305482c76378cc129781305cdb2a51bbcebfb4",
