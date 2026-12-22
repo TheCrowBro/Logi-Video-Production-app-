@@ -148,7 +148,7 @@ export const ssoOps = {
     // An admin's test: what came of it is noted, and nobody is signed in, linked or handed anything. (The same answer
     // brought twice is not noted: the first may still be on its way.)
     if (test && why === 'used') return { why };
-    if (test) { const bad = await this.ssoTested(b.state, person ? { email: person.email, days: person.days } : { why }); return why || bad ? { why: why || bad } : { test: true }; }
+    if (test) { const bad = await this.ssoTested(b.state, person ? { email: person.email, days: person.days, aat: person.aat } : { why }); return why || bad ? { why: why || bad } : { test: true }; }
     if (!person) { if (rec) await this.ssoBroken(rec, why); return { why }; }
     await this.ssoWorks(rec);
     const { flow } = person, i = randomId(16), h = await hashText(i), was = await ssoSetup.setupHash(rec), t = now();

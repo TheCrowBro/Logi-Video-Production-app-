@@ -126,7 +126,7 @@ export class Team extends RealTeam {
       if (b.answer) {
         const a = b.answer, { test, rec } = await this.ssoPick(a.state); let out = null, why = '';
         try { if (!rec) why = 'off'; else out = await finishFlow(this.env, { ...a, setup: rec, meta: rec.meta, secret: await this.ssoSecret(rec), once: () => true, cache: this.ssoKeys(), isProvenDomain: d => this.ssoProven(d) }); } catch (e) { if (!e.why) throw e; why = e.why; }
-        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
+        if (test) why = await this.ssoTested(a.state, out ? { email: out.email, days: out.days, aat: out.aat } : { why }); else if (rec) await (why ? this.ssoBroken(rec, why) : this.ssoWorks(rec));
         return json({ test, why, email: out ? out.email : null });
       }
       const rid = await this.rid(true); if (b.rid) return json({ rid });

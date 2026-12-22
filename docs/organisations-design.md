@@ -3047,8 +3047,10 @@ The policy is one signed value, `{ session, ssoOnly? }`: `POST /t/:t/policy { po
 the last, `conflict`. A value that leaves `ssoOnly` out while it is on comes from an older Vdex, whose admin only meant the
 length: `proto`, why `policy`. Turning it on needs Enterprise (`enterprise`), a live setup, a proven domain, and a company
 sign-in that worked on this admin's device in the last hour (`SSO.recentMin`): their test of exactly the live setup
-(`setupHash`), as whoever at the domain, or their own sign-in through its links (`linkSet`), by the server's records and not
-by when the company says they signed in; otherwise `sso-only`, why `setup`, `domain` or `signin`. Turning it off needs nothing
+(`setupHash`), as whoever at the domain, or the company sign-in through its links (`linkSet`) that they send this with, by
+the server's records and not by when the company says they signed in; otherwise `sso-only`, why `setup`, `domain` or
+`signin`. It does not count once the live setup has stopped working (`ssoFail`), until it works again, nor if a sign-in that
+long ago would not be taken with the length in the same value. Turning it off needs nothing
 but an admin's device, so the primary admin's emailed code is always enough for it. While it is signed on, in force or paused, `off` and
 `clear` of the setup are refused (`sso-only`, why `on`): the admin's device turns the switch off first.
 
@@ -3123,7 +3125,7 @@ goes into the signed text as its hash):
 | `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
 | `test { device, back, at, proof }` (a sign-in's own signature) | Enterprise | Where to go for a sign-in that lets nobody in |
 | `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
-| `off` | company sign-in only is off | The live setup becomes the draft, still tested; links stay |
+| `off` | company sign-in only is off | The live setup becomes the draft, still tested, unless it had stopped working; links stay |
 | `discard`, `clear`, `unlink { mid }` | nothing; for `clear`, as `off` | Drops the draft; drops everything but the routing number; drops one person's link |
 
 The live setup and the draft stand side by side, so a new secret or another provider is tried while people go on signing
@@ -3135,7 +3137,8 @@ app; any other change makes a new one. Google has one client, Vdex's own (`ORG_G
 `ORG_GOOGLE_CLIENT_SECRET`), and without it cannot be chosen. When the live setup's provider refuses Vdex's secret or does
 not answer, the admins are told at most once a day, also when it works in between; the next sign-in or test of it that
 works clears `ssoFail`. Nothing is turned off by itself. Every test is remembered by the hash of its state until it runs
-out (`tickets`, kind `ssotest`), so an answer to one that another test has replaced is never taken for a sign-in. The
+out (`tickets`, kind `ssotest`), so an answer to one that another test has replaced is never taken for a sign-in. A test
+passes only if a sign-in with the same answer would be taken: one from longer ago than a session is `auth-time-old`. The
 primary admin has an email when it is turned on or off: only the last word of those still waiting, and at most 3 a day
 (`ssoMailsTeamDay`), after which the last word goes the next day, so a team cannot use up the day's notices.
 

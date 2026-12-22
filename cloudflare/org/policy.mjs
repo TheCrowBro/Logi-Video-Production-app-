@@ -97,8 +97,9 @@ export const policyOps = {
   // none was set; if another has been set since, `conflict`. It is one value, so whoever changes the length says what becomes
   // of the switch: a value without `ssoOnly` while it is on is an older Vdex's, which does not know of it (`proto`, why `policy`).
   // Turning the switch on needs Enterprise (`enterprise`), and `sso-only` says what else is missing: why `setup` (none is
-  // live), `domain` (none stands), or `signin` (company sign-in has not worked on this admin's device in the last hour, so
-  // that nobody shuts the team in behind one that does not). Turning it off, and the length, need nothing but an admin.
+  // live), `domain` (none stands), or `signin` (company sign-in has not worked on this admin's device in the last hour, or
+  // would not be taken with the length being set, so that nobody shuts the team in behind one that does
+  // not). Turning it off, and the length, need nothing but an admin.
   async op_policy(b, x) {
     if (b.policy === undefined) { this.count(this.device(x)); return this.policyPub(); }
     const me = this.count(this.admin(x)), p = b.policy, was = b.was === null ? 0 : b.was;
@@ -107,7 +108,7 @@ export const policyOps = {
     if (!(await verifySig(me.sign, 'policy', { t: this.tid, policy: value, at: b.at }, b.sig))) refuse('forbidden');
     if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
     return this.serial(async () => {
-      const worked = value.ssoOnly === true && (await this.ssoRecent(this.admin(x))); // (from here nothing waits until it is written)
+      const worked = value.ssoOnly === true && (await this.ssoRecent(this.admin(x), x, value.session)); // (from here nothing waits until it is written)
       this.admin(x); const old = this.policy(), on = !!old && old.ssoOnly === true;
       if (was !== undefined && was !== (old && isInt(old.at) ? old.at : 0)) refuse('conflict');
       if (old && isInt(old.at) && !(b.at > old.at)) refuse('replay');

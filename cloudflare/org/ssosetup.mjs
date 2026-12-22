@@ -6,7 +6,8 @@
 //                 while the provider's own app is being made. `at`, `by`, `sig`: the last signed act on it. `used`: a test
 //                 with its `cfg` has passed once
 //   ssoTest       the last test of either: { s (the hash of its state), slot, v (setupHash of what was tested), mid, did,
-//                 exp, at?, email? (sealed), days?, why? }. It passed if it has `at` and no `why`
+//                 exp, at?, email? (sealed), days?, aat? (when that account signed in there), why? }.
+//                 It passed if it has `at` and no `why`
 //   ssoFail       why the live one stopped working: { at (since when), why }
 //   daily         (the day's counts, team.mjs) `ssoOn`: emails that it was turned on or off; `ssoFail`: the admins were told
 //                 today that it stopped working
@@ -25,18 +26,20 @@
 //   ssoSecret(rec)            the client secret of a setup, opened
 //   ssoAges(rec)              → { maxAge, oldest } in seconds, for startFlow()
 //   ssoPick(state)            the setup an answer is for: { test, slot, rec }; `rec` null: it is there no longer
-//   ssoTested(state, result)  a test's answer: { email, days } or { why } → '' or why it does not count
+//   ssoTested(state, result)  a test's answer: { email, days, aat } or { why } → '' or why it does not count
 //   ssoBroken(rec, why), ssoWorks(rec)   the live setup's provider refused Vdex or could not be reached; and answered well
-//   ssoRecent(me)             whether it worked on this admin's device in the last hour (policy.mjs asks)
+//   ssoRecent(me, x, days)    whether it worked on this admin's device in the last hour, and still does (policy.mjs asks)
 //   ssoKeys()                 the `cache` of finishFlow()       ssoFreshen()  its addresses read again once a day
 import { SESSION, FRAMES, SSO, TIMES } from '../../js/org/proto.js';
 import { b64u, canon, sha256, utf8, verify as verifySig } from '../../js/org/keys.js';
 import { now, DAY, conf, limit, untilTomorrow, refuse, linkSet, sealText, openText } from './secrets.mjs';
 import { cleanSetup, discover, newCfg, redirectUri, sealSecret, openSecret, secretOk, startFlow, jwksKey, SsoError } from './oidc.mjs';
 import { hooks } from './index.mjs';
+import { ssoDays, sessionEnd } from './policy.mjs';
 
 const TESTED_FOR = DAY, META_FOR = DAY; // a test counts for turning on this long; the provider's document is read again after this long
 const MAILS_DAY = 3; // emails a day that say it was turned on or off; the last word of a busier day goes the day after
+const BROKEN = ['client-refused', 'unreachable']; // what is wrong with the setup itself, and an admin can put right
 const SIG = /^[A-Za-z0-9_-]{86}$/;
 const isInt = v => Number.isSafeInteger(v), isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -199,11 +202,13 @@ export const ssoSetupOps = {
     this.sql.exec('DELETE FROM sso_ids WHERE ls != ?', ls); this.sql.exec("DELETE FROM kv WHERE k LIKE 'jwks:%' AND k != ?", keys); // (another provider's, or another app's: everybody links again)
     await this.ssoMailed('sso-on', { provider: n.provider, domains: this.ssoNames() });
   },
-  // Off, and ready to be turned on again: it takes the draft's place, still tested.
+  // Off, and ready to be turned on again: it takes the draft's place, still tested; but one that had stopped working is to
+  // be tested first, or off and on again would make it look sound.
   async sso_off(b, me) {
     this.ssoStays(); const live = this.kv('sso'); if (!live) return;
-    this.ssoDrop('ssoNext'); this.put('ssoNext', { ...live, at: b.at, by: me.did, sig: b.sig }); this.put('sso', null); this.put('ssoFail', null);
-    const test = this.kv('ssoTest'); if (test) this.put('ssoTest', { ...test, slot: 'ssoNext' });
+    const { testedAt, testedBy, ...rest } = live, failed = !!this.kv('ssoFail');
+    this.ssoDrop('ssoNext'); this.put('ssoNext', { ...rest, ...(failed ? {} : { testedAt, testedBy }), at: b.at, by: me.did, sig: b.sig }); this.put('sso', null); this.put('ssoFail', null);
+    const test = this.kv('ssoTest'); if (test) this.put('ssoTest', failed ? null : { ...test, slot: 'ssoNext' });
     await this.ssoMailed('sso-off', { provider: live.provider, domains: this.ssoNames() });
   },
   // Not while "company sign-in only" is signed on (policy.mjs): the admin's device turns that off first.
@@ -259,14 +264,15 @@ export const ssoSetupOps = {
     }
     const rec = this.kv(t.slot); return { test: true, slot: t.slot, rec: rec && rec.meta && (await setupHash(rec)) === t.v ? rec : null };
   },
-  // A test writes this and nothing else: no session, no link, nothing in any Mailbox. It counts only for what was tested.
-  async ssoTested(state, { email = '', days = null, why = '' } = {}) {
+  // A test writes this and nothing else: no session, no link, nothing in any Mailbox. It counts only for what was tested,
+  // and only if a sign-in with that answer would be taken (sso.mjs op_ssoFinish): one from longer ago than a session is not.
+  async ssoTested(state, { email = '', days = null, aat = 0, why = '' } = {}) {
     const s = await hash(String(state)), sealed = !why && email ? await sealText(this.env, email) : '';
     return this.serial(async () => {
       const st = this.log(), t = st && !st.ended && !this.kv('going') ? this.kv('ssoTest') : null; if (!t || t.s !== s) return 'off';
       if (t.at) return t.why || ''; // (its answer is in: the same one brought again changes nothing)
-      const at = now(), rec = this.kv(t.slot), fits = !!rec && (await setupHash(rec)) === t.v, bad = why || (fits ? '' : 'off');
-      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp']), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}) }) });
+      const at = now(), rec = this.kv(t.slot), fits = !!rec && (await setupHash(rec)) === t.v, old = sessionEnd(aat, ssoDays(days, this.sessionDays())) <= at, bad = why || (!fits ? 'off' : old ? 'auth-time-old' : '');
+      this.put('ssoTest', { ...pick(t, ['s', 'slot', 'v', 'mid', 'did', 'exp']), at, ...(bad ? { why: bad } : { ...(sealed ? { email: sealed } : {}), ...(days ? { days } : {}), aat }) });
       if (!bad) this.put(t.slot, { ...rec, testedAt: at, testedBy: t.did, used: 1 });
       if (!bad && t.slot === 'sso') this.put('ssoFail', null); // (it works again)
       return bad;
@@ -276,7 +282,7 @@ export const ssoSetupOps = {
   // Vdex and the activity log are told, and the primary admin gets an email, at most once a day,
   // also when it works in between. Nothing is turned off.
   async ssoBroken(rec, why) {
-    if (why !== 'client-refused' && why !== 'unreachable') return;
+    if (!BROKEN.includes(why)) return;
     const v = await setupHash(rec);
     await this.serial(async () => {
       const live = this.ssoLive(); if (!live || this.kv('going') || (await setupHash(live)) !== v) return;
@@ -291,15 +297,19 @@ export const ssoSetupOps = {
   },
   async ssoWorks(rec) { if (!this.kv('ssoFail')) return; const v = await setupHash(rec), live = this.ssoLive(); if (live && (await setupHash(live)) === v) this.put('ssoFail', null); },
   // Whether company sign-in, as the live setup has it, worked on this admin's device in the last hour: their test of exactly
-  // that setup, or their own sign-in through its links. By the server's clock and records, not by when the company says
-  // they signed in there, which may be hours ago; and it need not be their own address that was tried, as a founder may
-  // be at another domain.
-  async ssoRecent(me) {
+  // that setup, or the company sign-in that this request's own token (`x`) is from. By the server's clock and records, not
+  // by when the company says they signed in there, which may be hours ago; and it need not be their own address that was
+  // tried, as a founder may be at another domain. It does not count if the setup has stopped working since, nor if the same
+  // answer would not be taken in a team whose session is `days`, the length being set with the switch.
+  async ssoRecent(me, x, days) {
     const live = this.ssoLive(); if (!live) return false;
-    const v = await setupHash(live), ls = await linkSet(live), since = now() - SSO.recentMin * 60e3, t = this.kv('ssoTest');
-    if (t && t.did === me.did && t.v === v && !t.why && t.at >= since) return true;
-    const link = this.one('SELECT seen FROM sso_ids WHERE ls = ? AND ah = ? AND did = ?', ls, me.st.members[me.mid].ah, me.did);
-    return !!link && link.seen >= since;
+    const v = await setupHash(live), ls = await linkSet(live); // (from here nothing waits)
+    if (this.kv('ssoFail')) return false;
+    const t = this.kv('ssoTest'), since = now() - SSO.recentMin * 60e3, taken = (aat, cd) => sessionEnd(aat, ssoDays(cd, days)) > now();
+    if (t && t.did === me.did && t.v === v && !t.why && t.at >= since && taken(t.aat, t.days)) return true;
+    const link = x.via === 'sso' ? this.one('SELECT seen FROM sso_ids WHERE ls = ? AND ah = ? AND did = ?', ls, me.st.members[me.mid].ah, me.did) : null;
+    if (!link || link.seen < since || !taken(x.aat, x.cd)) return false;
+    return !(t && t.v === v && BROKEN.includes(t.why) && t.at >= link.seen); // (a test since then says otherwise)
   },
   ssoKeys() { return { get: k => this.kv(k), put: (k, v) => { if (this.exists() && !this.kv('going') && (this.kv('sso') || this.kv('ssoNext'))) this.put(k, v); } }; },
   // The live setup's provider may move an endpoint: its document is read again once it is a day old, after somebody has
