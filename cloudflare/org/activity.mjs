@@ -60,8 +60,8 @@ export const actOps = {
     this.actAdd(1, size); this.actTrim();
     return good;
   },
-  // The server's own event (billing.mjs change(); domains.mjs: a domain proven, lapsing or taken over): no content, only
-  // what the team's billing record, or its list of domains, holds.
+  // The server's own event (billing.mjs change(); domains.mjs: a domain proven, lapsing or taken over; sso.mjs; scimtell.mjs):
+  // no content, only what the team's billing record, its list of domains, its sign-in or its staff list holds.
   actNote(ev) {
     if (!this.exists() || !this.log()) return;
     const text = JSON.stringify(ev); this.actReady();
@@ -95,7 +95,8 @@ export const actOps = {
     if (b.keys !== undefined) return this.actKeys(me, b.keys);
     const before = /^\d{1,15}$/.test(String(p.before || '')) ? Number(p.before) : Number.MAX_SAFE_INTEGER;
     const n = /^\d{1,4}$/.test(String(p.limit === undefined ? '' : p.limit)) ? Math.min(LIMITS.activityPage, Number(p.limit)) : LIMITS.activityPage;
-    const rows = n ? this.all('SELECT seq, at, ok, ct, ev, by, its FROM act WHERE seq < ? ORDER BY seq DESC LIMIT ?', before, n + 1) : [];
+    // (An admin is not told here what the staff list says of them: scimtell.mjs. Everyone else sees it.)
+    const rows = n ? this.all('SELECT seq, at, ok, ct, ev, by, its FROM act WHERE seq < ? AND (ev IS NULL OR json_extract(ev, \'$.k\') IS NOT \'scim\' OR json_extract(ev, \'$.mid\') IS NOT ?) ORDER BY seq DESC LIMIT ?', before, me.mid, n + 1) : [];
     this.actPrune(me.st);
     const boxes = this.all('SELECT did, by, n, kc, ct, sig FROM actkeys');
     return {

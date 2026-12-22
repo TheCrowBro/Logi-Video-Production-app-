@@ -88,6 +88,7 @@ export const digestOps = {
       if (r.due > t) break;
       const m = st && st.members[r.mid];
       if (!m || m.state !== 'member') { this.sql.exec('DELETE FROM digest WHERE mid = ?', r.mid); continue; } // left or removed: their address goes
+      if (this.isHeld(r.mid)) { this.sql.exec('UPDATE digest SET due = ? WHERE mid = ?', t + DAY, r.mid); continue; } // locked out by the company's staff list (B6: scim.mjs): nothing is sent, and it goes on once they are let back in
       const c = this.digestCounts(m, r.mid, r.since), next = t + (DIGEST_HOW[r.how] || DAY);
       if (!c.msgs && !c.books && !c.files) { this.sql.exec('UPDATE digest SET due = ? WHERE mid = ?', next, r.mid); continue; } // nothing new: nothing sent
       const took = share ? await meter(this.env, 'mail-take', { cls: 'digest' }).catch(() => null) : null;

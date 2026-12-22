@@ -103,8 +103,8 @@ export async function ssoCallback(request, env, ctx, params, who) {
 //   { again: true }            signed in at the company too long ago for this team's sessions: start with `again: 'fresh'`
 //   { link: 'code', email }    the first time: send `{ send: true }` for a code to that address ({ link: 'sent', email }),
 //                              then `{ code }`. Nothing is mailed until then, so a wrong account is seen first
-// Refusals: expired, forbidden (another device: nothing is spent), clock, not-invited, banned, other-team, code, tries,
-// mail-cap, sso-relink, sso-link (why: off, primary). not-invited, other-team and sso-relink carry `email` too: the
+// Refusals: expired, forbidden (another device: nothing is spent), clock, not-invited, removed, banned, other-team, code, tries,
+// mail-cap, sso-relink, sso-link (why: off, primary). not-invited, other-team, sso-relink and removed (why: held, locked out by the company's staff list) carry `email` too: the
 // company may have signed in another account than the person thinks, and the admin has to know which address to invite.
 export async function ssoFinish(request, env, ctx, who) {
   const b = await readJson(request), code = b.code === undefined ? undefined : String(b.code).replace(/\D/g, '');
@@ -174,7 +174,9 @@ export const ssoOps = {
     if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || ls !== d.ls || !this.ssoProven(mailDomain(d.email))) refuse('sso-link', { why: 'off' });
     const mid = Object.keys(st.members).find(k => { const m = st.members[k]; return m.ah === ah && !(m.until && m.until <= t) && (m.state === 'member' || (m.state === 'invited' && t <= m.exp)); });
     if (!mid) refuse('not-invited', { email: d.email });
-    // C: held goes here (a person the company's staff list has locked out), before anything is mailed.
+    // Locked out by the company's staff list (scim.mjs): told so before anything is mailed, whatever else is so. They have
+    // signed in at the company, so it is theirs to know. (`removed`, as at the end of an emailed code: auth.mjs.)
+    if (this.isHeld(mid)) refuse('removed', { why: 'held', email: d.email });
     // The primary admin adds a device, and takes the team back, with an emailed code: whoever runs the company's
     // sign-in is not them (team.mjs op_join).
     if (mid === st.admin && memberOf(st, d.did) !== mid) refuse('sso-link', { why: 'primary', email: d.email });

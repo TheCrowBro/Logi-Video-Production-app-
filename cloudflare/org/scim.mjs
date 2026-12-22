@@ -24,13 +24,13 @@
 //
 // The token is made on an admin's device, which sends its hash alone, signed (SIGN.policy over { t, scim: { do, … }, at }).
 //
-// These are methods of the Team object. What the team's own files are to ask of them: isHeld(mid) at every door;
-// scimLeft(mid, ah, op) in the transaction that takes someone out; scimDemoted(mid) in the one that makes someone a plain
-// member; SCIM_TABLES with the team's indexes; scimForget() as the team ends.
-import { SCIM, LIMITS, TIMES, FRAMES } from '../../js/org/proto.js';
+// How the admins hear of what it did: scimtell.mjs. These are methods of the Team object. What the team's own files ask of them: isHeld(mid) at every door (policy.mjs
+// heldGate()); scimLeft(mid, ah, op, st) in the transaction that takes someone out; scimStaff(mid, tx, after) for whoever
+// becomes a plain member; scimInvited(mid, ah, st) as someone is invited; SCIM_TABLES with the team's indexes; scimForget()
+// as the team ends.
+import { SCIM, LIMITS, TIMES } from '../../js/org/proto.js';
 import { b64u, utf8, verify as verifySig } from '../../js/org/keys.js';
 import { cleanDomain } from '../../js/org/domain-name.js';
-import { roleOf } from '../../js/org/log.js';
 import { now, limit, ready, refuse, Refusal, randomId, ahOf, subOf, sealText, openText, team as inTeam } from './secrets.mjs';
 import { readText, logRefusal } from './router.mjs';
 import { teamOfRid } from './rid.mjs';
@@ -96,7 +96,7 @@ export const SCIM_TABLES = [
   'CREATE INDEX IF NOT EXISTS scim_at ON scim_users (at, id)', 'CREATE INDEX IF NOT EXISTS scim_xh ON scim_users (xh)',
   'CREATE INDEX IF NOT EXISTS scim_ah ON scim_users (ah)', 'CREATE INDEX IF NOT EXISTS scim_uh ON scim_users (uh)', 'CREATE INDEX IF NOT EXISTS scim_mid ON scim_users (mid)',
 ];
-const KV = ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'held', 'told'];
+const KV = ['scim', 'scimOff', 'scimAt', 'scimSet', 'scimMiss', 'scimSaid', 'held', 'told'];
 const AT = "mid = ? OR (ah = ? AND ah != '') OR (uh = ? AND uh != '')"; // rows of a member, by their id and (twice) their address's hash
 const SEALED_MAX = 4096; // a person, as JSON
 const alive = m => !!m && m.state !== 'gone';
@@ -146,7 +146,7 @@ export const scimOps = {
           if (!st || st.ended || this.kv('going') || !tokenCheck(this.kv('scim'), cred, this.kv('rid'), t)) refuse('unauthorised');
           out = fn(t, after);
         });
-      } catch (e) { this.heldNow = undefined; throw e; }
+      } catch (e) { this.heldNow = undefined; this.actU = null; throw e; } // (what is kept in memory of what was not written)
       for (const f of after) f();
       return out;
     });
@@ -185,7 +185,7 @@ export const scimOps = {
       remove: (was, f) => step((t, after) => {
         const row = byId(was.id); if (!row) return false;
         if (row.rev !== was.rev) return { no: 'changed' };
-        this.scimAct(row, [[row.ah, f.was], [row.uh, signsAs(was.u)]], f, t, after); this.sql.exec('DELETE FROM scim_users WHERE id = ?', row.id);
+        this.scimAct(row, [[row.ah, f.was], [row.uh, signsAs(was.u)]], f, t, after); this.sql.exec('DELETE FROM scim_users WHERE id = ?', row.id); after.push(() => this.scimDone());
         return true;
       }),
     };
@@ -218,12 +218,13 @@ export const scimOps = {
     if (who.length) { row.mid = who[0]; row.dom = had(who[0]) || (theirs(who[0]) ? '' : dom || ''); }
     if (f.change === 'on' || f.change === 'off') row.quiet = 0;
     for (const mid of who) {
-      if (f.change === 'on') this.scimTold(mid, null);
+      if (f.change === 'on') { if (this.isHeld(mid)) { this.scimNote('back', mid); this.scimLog('back', { mid }); } else this.scimUnnote(mid); this.scimTold(mid, null); after.push(() => this.scimDone()); }
       else if (f.change === 'off') {
         if (st.members[mid].role === 'member' && had(mid)) this.scimHold(mid, t, after);
-        else { this.scimTold(mid, { at: t, dom: had(mid) }); after.push(() => this.scimGone(mid)); }
+        else { this.scimTold(mid, { at: t, dom: had(mid) }); this.scimUnnote(mid); this.scimNote('told', mid); this.scimLog('told', { mid }); this.scimOwed(); after.push(() => this.scimGone(mid)); }
       }
     }
+    if (row.active && (row.rev === 1 || (f.change === 'on' && !who.length))) { this.scimAdded(); if (!who.length) this.scimNote('waiting'); }
     if (row.rev === 1 || f.change === 'on' || f.change === 'off' || f.moved) after.push(() => this.scimSay(...who));
   },
   // The proven domain an address is at, or ''. An international name counts in either spelling, its own letters or `xn--…`
@@ -238,49 +239,55 @@ export const scimOps = {
   // In a transaction; the sockets are closed straight after it (`removed`: the word on which every Vdex asks at once, and
   // is then told). One already held stays as it is, with its id.
   scimHold(mid, t, after) {
-    const all = this.kv('held') || {}; this.scimTold(mid, null); if (own(all, mid)) return;
+    const all = this.kv('held') || {}; this.scimTold(mid, null);
+    if (own(all, mid)) { if (this.scimUnnote(mid, 'back')) this.scimNote('held', mid); return; } // (put back there, and switched off again)
     all[mid] = { id: randomId(9), at: t }; this.scimPut('held', all);
-    this.sql.exec('DELETE FROM joins WHERE mid = ?', mid);
+    this.sql.exec('DELETE FROM joins WHERE mid = ?', mid); this.scimUnnote(mid); this.scimNote('held', mid); this.scimLog('held', { mid }); this.scimOwed();
     after.push(() => { this.bye(a => a.mid === mid, 'removed'); this.scimGone(mid); });
   },
   // The log takes someone out (`op`: remove, leave, uninvite, lapse), in its own transaction: nothing is left to finish.
   // An invitation that ran out leaves them waiting again; otherwise they wait only once the provider puts them back.
-  // A row that is of someone else in the team too stays theirs: they are still to be found by it.
-  scimLeft(mid, ah, op) {
+  // A row that is of someone else in the team too stays theirs: they are still to be found by it. `st`: the log's state after
+  // that entry. (this.log() is the one before its batch, which may take out both of a person's memberships.)
+  scimLeft(mid, ah, op, st = this.log()) {
+    if (!this.scimUsed()) return;
     const all = this.kv('held') || {}; if (own(all, mid)) { delete all[mid]; this.scimPut('held', all); }
     this.scimTold(mid, null);
-    const st = this.log();
     for (const r of this.scimRows(mid, ah)) if (!this.scimPeople(r, st, mid).length) this.sql.exec('UPDATE scim_users SET mid = ?, quiet = ? WHERE id = ?', mid, op === 'lapse' ? r.quiet : 1, r.id);
-    this.scimMakerGone(mid); this.scimSay(mid);
+    this.scimUnnote(mid); this.scimDone(st); this.scimMakerGone(mid); this.scimSay(mid);
   },
+  // Whether the team has ever had anything to do with a staff list: most never do, and are asked nothing more.
+  scimUsed() { return !!(this.kv('scimSet') || this.kv('scimAt')); },
+  // Someone is invited, in that entry's own transaction (`st`: the state after it). If the provider has them switched off,
+  // that is to be looked at anew, though it was dealt with when they last left: they show as `late`. Not refused: someone
+  // may be coming back before the provider has them on again.
+  scimInvited(mid, ah, st) {
+    if (!this.scimUsed()) return;
+    this.sql.exec("UPDATE scim_users SET quiet = 0 WHERE active = 0 AND quiet != 0 AND ((ah = ? AND ah != '') OR (uh = ? AND uh != ''))", ah, ah);
+    if (this.scimLate(mid, st)) { this.scimNote('told', mid); this.scimOwed(); }
+    this.scimSay(mid);
+  },
+  // Someone becomes a plain member (`tx`, `after`: the entry's, team.mjs verify()). Whom that locks out is off the team's
+  // sockets with the first of what follows, which waits on nothing.
+  scimStaff(mid, tx, after) { const then = []; tx.push(() => this.scimDemoted(mid, then)); after.push(() => { for (const f of then) f(); }); },
   // Someone is a plain member from now on (an admin made one again, a freelancer or guest given a member's role), in the
   // transaction that makes them so: one who was switched off before, and could not be locked out then, is now.
   // `after`: what is to be done once it is written.
   scimDemoted(mid, after = []) {
+    if (!this.scimUsed()) return after;
     this.scimMakerGone(mid);
     const told = (this.kv('told') || {})[mid]; if (told && told.dom && this.scimProven('x@' + told.dom)) this.scimHold(mid, now(), after);
-    else if (told && told.seen) this.scimTold(mid, { at: told.at, dom: told.dom }); // (still in, and an admin no more: to be looked at again)
+    else if (told && told.seen) { this.scimTold(mid, { at: told.at, dom: told.dom }); this.scimNote('told', mid); this.scimOwed(); } // (still in, and an admin no more: to be looked at again)
     this.scimSay(mid); return after;
   },
   // A token is only as good as the admin who made it: they may still have it.
   scimMakerGone(mid) {
     const rec = this.kv('scim'), r = revoked(rec, mid); if (r === rec) return;
-    this.put('scim', r); if (!r) this.put('scimOff', { why: 'maker', mid, at: now() });
+    this.put('scim', r); if (r) return;
+    this.put('scimOff', { why: 'maker', mid, at: now() }); this.scimNote('token'); this.scimLog('off'); this.scimStopped();
   },
   // The team ends.
   scimForget() { this.sql.exec('DELETE FROM scim_users'); for (const k of KV) this.put(k, null); this.heldNow = undefined; },
-
-  /* ---- the admins are told ---- */
-  scimGone(mid) { this.broadcast({ t: FRAMES.scimGone, mid }, a => a.admin && a.mid !== mid); },
-  // The list changed: read it again. A first sync is thousands of changes, so one frame stands for a second or two of
-  // them. An admin whom all of it is about is sent nothing. `who`: whom this change is about, none for anything else.
-  scimSay(...who) {
-    const one = who.join(); if (this.scimSoon) { this.scimSoon.add(one); return; }
-    const about = this.scimSoon = new Set([one]);
-    this.state.waitUntil(new Promise(r => setTimeout(r, limit('scimSayMs', 1500))).then(() => {
-      this.scimSoon = null; this.broadcast({ t: FRAMES.scimWaiting }, a => a.admin && ![...about].every(w => w.split(',').includes(a.mid)));
-    }));
-  },
 
   /* ---- the admins' side ---- */
   // GET  /t/:t/people?after=&id=, an admin's device → scimList(). POST: { do }, and with it exactly
@@ -297,69 +304,82 @@ export const scimOps = {
     const keys = { setup: ['provider'], make: ['hash', 'was', 'revokeNow', 'at', 'sig'], revoke: ['was', 'at', 'sig'], lift: ['mid', 'hold', 'at', 'sig'], hide: b.id !== undefined ? ['id', 'on'] : ['mid'] };
     const free = b.do === 'revoke' || b.do === 'lift' || b.do === 'hide', me = this.count(this.admin(x), free);
     if (typeof b.do !== 'string' || !own(keys, b.do) || Object.keys(b).length !== keys[b.do].length + 1 || keys[b.do].some(k => b[k] === undefined)) refuse('bad-request');
-    if (!free) this.notEnding();
-    await this['people_' + b.do](b, me);
+    // What waits comes first (its signature, the routing number); then, in the team's queue, what it goes by is read and it is
+    // written with nothing between: a batch of the log, which waits on other objects between its test and its writing, may be
+    // turning automatic admission on, or taking this admin out.
+    const write = await this['people_' + b.do](b, me);
+    await this.serial(() => { this.admin(x); if (!free) this.notEnding(); return write(); });
     this.scimSay(); return this.scimList(me, {});
   },
   async people_setup(b) {
     if (!SCIM.providers.includes(b.provider)) refuse('bad-request');
     if (!hooks.isEnterprise(this.face())) refuse('enterprise');
-    await this.rid(true); this.put('scimSet', { provider: b.provider });
+    this.notEnding(); await this.rid(true); return () => this.put('scimSet', { provider: b.provider });
   },
-  // The device's word, as policy.mjs's: its own, for this team, now; and still an admin's once that is checked.
+  // The device's word, as policy.mjs's: its own, for this team, now.
   async scimSigned(b, me, purpose, said) {
     if (!isInt(b.at) || typeof b.sig !== 'string' || !SIG.test(b.sig)) refuse('bad-request');
     if (!(await verifySig(me.sign, purpose, { t: this.tid, ...said, at: b.at }, b.sig))) refuse('forbidden');
     if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
-    if (roleOf(this.log(), me.did) !== 'admin') refuse('forbidden');
   },
   async people_make(b, me) {
     if (typeof b.hash !== 'string' || !HASH.test(b.hash) || !isInt(b.was) || typeof b.revokeNow !== 'boolean') refuse('bad-request');
-    await this.rid(true);
+    this.notEnding(); await this.rid(true);
     await this.scimSigned(b, me, 'policy', { scim: { do: 'make', hash: b.hash, was: b.was, revokeNow: b.revokeNow } });
-    const t = now(), rec = this.kv('scim'); if (rec && rec.hash === b.hash) return;
-    if (!hooks.isEnterprise(this.face())) refuse('enterprise');
-    // With automatic admission a mailbox made at the company would be let in with nobody looking.
-    if (this.log().admit !== 'strict') refuse('strict-needed');
-    if (!this.provenDomains().length) refuse('domain-proof', { why: 'none' });
-    if ((rec ? rec.at : 0) !== b.was) refuse('conflict', { why: 'token' });
-    if (!(b.at > (this.kv('scimAt') || 0))) refuse('replay'); // (one signed before the last, or before it was switched off, never comes back)
-    // Made twice before the first was ever pasted in: the new one takes its place, and the one in use goes on.
-    const spare = rec && !rec.used && rec.prev && t < rec.prevUntil && !b.revokeNow;
-    const next = spare ? { hash: b.hash, by: me.mid, at: b.at, last: rec.last, prev: rec.prev, prevBy: rec.prevBy, prevUntil: rec.prevUntil, ...(rec.oldAt ? { oldAt: rec.oldAt } : {}) } : tokenRotate(rec, { hash: b.hash, by: me.mid, at: b.at, revokeNow: b.revokeNow });
-    this.put('scim', { ...next, did: me.did, was: b.was, revokeNow: b.revokeNow, sig: b.sig, used: false });
-    this.put('scimAt', b.at); this.put('scimOff', null); this.put('scimMiss', null);
+    return () => {
+      const t = now(), rec = this.kv('scim'); if (rec && rec.hash === b.hash) return;
+      if (!hooks.isEnterprise(this.face())) refuse('enterprise');
+      // With automatic admission a mailbox made at the company would be let in with nobody looking.
+      if (this.log().admit !== 'strict') refuse('strict-needed');
+      if (!this.provenDomains().length) refuse('domain-proof', { why: 'none' });
+      if ((rec ? rec.at : 0) !== b.was) refuse('conflict', { why: 'token' });
+      if (!(b.at > (this.kv('scimAt') || 0))) refuse('replay'); // (one signed before the last, or before it was switched off, never comes back)
+      // Made twice before the first was ever pasted in: the new one takes its place, and the one in use goes on.
+      const spare = rec && !rec.used && rec.prev && t < rec.prevUntil && !b.revokeNow;
+      const next = spare ? { hash: b.hash, by: me.mid, at: b.at, last: rec.last, prev: rec.prev, prevBy: rec.prevBy, prevUntil: rec.prevUntil, ...(rec.oldAt ? { oldAt: rec.oldAt } : {}) } : tokenRotate(rec, { hash: b.hash, by: me.mid, at: b.at, revokeNow: b.revokeNow });
+      this.put('scim', { ...next, did: me.did, was: b.was, revokeNow: b.revokeNow, sig: b.sig, used: false });
+      this.put('scimAt', b.at); this.put('scimOff', null); this.put('scimMiss', null); this.scimLog('token', { by: me.mid });
+    };
   },
   async people_revoke(b, me) {
     if (!isInt(b.was)) refuse('bad-request');
     await this.scimSigned(b, me, 'policy', { scim: { do: 'revoke', was: b.was } });
-    const rec = this.kv('scim'); if (!rec) return;
-    if (rec.at !== b.was) refuse('conflict', { why: 'token' });
-    this.put('scim', null); this.put('scimOff', { why: 'hand', mid: me.mid, at: now() }); this.put('scimAt', Math.max(b.at, rec.at));
+    return () => {
+      const rec = this.kv('scim'); if (!rec) return;
+      if (rec.at !== b.was) refuse('conflict', { why: 'token' });
+      this.put('scim', null); this.put('scimOff', { why: 'hand', mid: me.mid, at: now() }); this.put('scimAt', Math.max(b.at, rec.at)); this.scimLog('off', { by: me.mid });
+    };
   },
   // Let back in. What the provider says again and again of them (`still-off`) then does nothing: only a new `off`, after an
   // `on`, locks them out again.
   async people_lift(b, me) {
     if (typeof b.mid !== 'string' || !MID.test(b.mid) || typeof b.hold !== 'string' || !HOLD.test(b.hold)) refuse('bad-request');
     await this.scimSigned(b, me, 'scimLift', { mid: b.mid, hold: b.hold });
-    const all = this.kv('held') || {}, m = this.log().members[b.mid]; if (!own(all, b.mid)) refuse('not-found');
-    if (all[b.mid].id !== b.hold) refuse('conflict', { why: 'hold' });
-    this.state.storage.transactionSync(() => {
-      delete all[b.mid]; this.scimPut('held', all);
-      this.sql.exec("UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (" + AT + ')', b.mid, m ? m.ah : '', m ? m.ah : '');
-    });
+    return () => {
+      const all = this.kv('held') || {}, m = this.log().members[b.mid]; if (!own(all, b.mid)) refuse('not-found');
+      if (all[b.mid].id !== b.hold) refuse('conflict', { why: 'hold' });
+      this.state.storage.transactionSync(() => {
+        delete all[b.mid]; this.scimPut('held', all);
+        this.sql.exec("UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (" + AT + ')', b.mid, m ? m.ah : '', m ? m.ah : '');
+      });
+      this.scimUnnote(b.mid); this.scimDone(); this.scimLog('lift', { mid: b.mid, by: me.mid });
+    };
   },
   people_hide(b, me) {
     if (b.id !== undefined) {
       if (typeof b.id !== 'string' || !UUID.test(b.id) || typeof b.on !== 'boolean') refuse('bad-request');
-      const row = this.one('SELECT mid, ah, uh FROM scim_users WHERE id = ?', b.id); if (!row || this.scimPeople(row).some(m => m === me.mid || this.isHeld(m))) refuse('not-found');
-      this.sql.exec('UPDATE scim_users SET quiet = ? WHERE id = ?', b.on ? 2 : 0, b.id); return;
+      return () => {
+        const row = this.one('SELECT mid, ah, uh FROM scim_users WHERE id = ?', b.id); if (!row || this.scimPeople(row).some(m => m === me.mid || this.isHeld(m))) refuse('not-found');
+        this.sql.exec('UPDATE scim_users SET quiet = ? WHERE id = ?', b.on ? 2 : 0, b.id);
+      };
     }
     if (typeof b.mid !== 'string' || !MID.test(b.mid)) refuse('bad-request');
     if (b.mid === me.mid) refuse('not-found');
-    const told = (this.kv('told') || {})[b.mid], m = this.log().members[b.mid]; if (!(told && !told.seen) && !this.scimLate(b.mid)) refuse('not-found');
-    if (told) this.scimTold(b.mid, alive(m) && m.role === 'admin' ? { ...told, seen: true } : null);
-    this.sql.exec('UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (' + AT + ')', b.mid, m ? m.ah : '', m ? m.ah : '');
+    return () => {
+      const told = (this.kv('told') || {})[b.mid], m = this.log().members[b.mid]; if (!(told && !told.seen) && !this.scimLate(b.mid)) refuse('not-found');
+      if (told) this.scimTold(b.mid, alive(m) && m.role === 'admin' ? { ...told, seen: true } : null);
+      this.sql.exec('UPDATE scim_users SET quiet = 1 WHERE active = 0 AND (' + AT + ')', b.mid, m ? m.ah : '', m ? m.ah : ''); this.scimUnnote(b.mid); this.scimDone();
+    };
   },
   // What an admin's device is shown:
   //   { provider, base, token, off, missed, ent, entUntil, strict, domains, counts, mailLeft, openLeft, floor, rows, next }
