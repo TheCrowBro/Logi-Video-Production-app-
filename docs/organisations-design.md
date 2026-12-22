@@ -5685,7 +5685,11 @@ Where the notes did not say, this design decides. Each with its reason.
     (a `terms` entry) when a newer one exists, so an older desktop app is not locked out by a new version.
 25. **New classes and ids begin `org-`** (the switch is `#orgSwitch`), which is how spec 140 can prove none is drawn.
 26. **A join request rides in its socket frame**, and a repeat is no new request (SEC-02).
-27. **One admin, and no hand-over in the first version.** The recovery key is the answer to a lost admin device.
+27. **Up to three admins on Enterprise (B6), one otherwise.** The primary admin (the log's `admin`) keeps the recovery
+    key, ending the team, new terms and their own devices; the others are members whose role is `admin`, made and
+    unmade by the `admins` operation, and each takes a seat. The primary hands over by stepping down to another admin,
+    who accepts with a new recovery key in the same batch, so the old key opens nothing written after it. The recovery
+    key is still the answer to a lost admin device.
 28. **The owner beta leaves the released desktop app out**; the owner's own build is started with `VDEX_ORG=1`
     (DOC-4).
 29. **An admission needs the device's own signed request, and the server's record that the member's address asked**
