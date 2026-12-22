@@ -62,6 +62,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     const own = ['unknown', 'off', 'primary', 'sso-relink', 'clock', 'link-expired', 'sso-only', 'port-taken', 'browser-late', 'no-window'];
     ok('there are words for every reason the server can give, and for no other', JSON.stringify(Object.keys(W.SSO_WORDS).sort()) === JSON.stringify([...new Set([...WHY, ...own])].sort()), Object.keys(W.SSO_WORDS).filter(k => ![...WHY, ...own].includes(k)));
     ok('…each in plain words with a way on, none of them its code name', Object.entries(W.SSO_WORDS).every(([k, w]) => /\.$/.test(w.text) && ['again', 'fresh', 'other', 'code', 'company', 'close'].includes(w.next) && !(k.includes('-') && w.text.includes(k))) && W.ssoSay('nothing-known') === null);
+    ok('…and a setup that has broken says how the one person who can still get in puts it right', /Only an admin can put this right: tell them\. If you are the team’s primary admin, use an email code to sign in and put it right\./.test(W.SSO_WORDS['client-refused'].text));
 
     /* -------------------------------------------- the emailed code as before -------------------------------------------- */
     await invite('out@other.example'); await invite('jo@acme.example');
@@ -69,6 +70,8 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     await address(out, 'out@other.example'); s = await is(out, 'Check your email');
     ok('an address whose domain has no company sign-in: one press, and the emailed code as before', s.title === 'Check your email' && srv.starts.length === 1 && !!(await org.codeFor('out@other.example', { after })), s);
     ok('…and asking kept nothing on the device: its keys are made when it signs in', await out.page.evaluate(async () => !(await (await import('./js/org/idb.js')).exists())));
+    let few = await answers(out, '/org/auth/start', [429, { error: 'busy', why: 'codes', retry: 6 * 3600e3 }]); await address(out, 'out@other.example'); r = await until(async () => { const v = await look(out); return v.said && v; }); await few.off();
+    ok('one internet connection that has had its day’s codes is told that, and to use another, not to wait a minute', !!r && /This internet connection has asked for all the codes it can in one day\. Try again on another connection, such as mobile data, or tomorrow\./.test(r.said), r);
     const jo = await phone(browser, srv);
     for (const [say, answer] of [['is not ready', r1 => r1.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not-ready"}' })], ['does not know the question', r1 => r1.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"not-found"}' })], ['breaks', r1 => r1.fulfill({ status: 500, contentType: 'text/html', body: 'x' })], ['never answers', () => {}], ['names an address that is not https', r1 => r1.fulfill({ status: 200, contentType: 'application/json', body: '{"sso":true,"url":"javascript:alert(1)","host":"acme.example"}' })]]) {
       const at = u => u.pathname === '/org/sso/start'; await jo.ctx.route(at, answer); after = Date.now();
@@ -408,14 +411,20 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     // The switch turned on while two devices wait that signed in with a code: one with its screen open, one with it closed.
     await srv.only(false); await address(tia, tia.email); await is(tia, COMPANY); await type(tia, await invited(tia)); await joinOurs(); await is(tia, WAIT);
     await address(tom, tom.email); await is(tom, COMPANY); await type(tom, await invited(tom)); await is(tom, 'You are invited'); await tap(tom, 'Join'); r = await is(tom, WAIT); await tap(tom, 'Close'); await is(tom, '');
-    tia.out.length = tom.out.length = 0; await srv.only(true); s = await is(tia, BAD);
-    ok('the team turns to the company’s sign-in only while a device waits: its screen says so, with the way on', s.title === BAD && s.main === COMPANY && joins(tia) === 1, [s, tia.out]);
+    tia.out.length = tom.out.length = 0; await srv.only(true); s = await is(tia, 'Sign in again');
+    ok('the team turns to the company’s sign-in only while a device waits: its screen says so and that the request is kept, with nothing about a code, and with the way on', s.title === 'Sign in again' && /The team you asked to join now uses your company’s sign-in\. Sign in with your company, so that you can be let in\.\s+Your request to join is kept\./.test(s.text) && !/code/.test(s.text) && s.main === COMPANY && joins(tia) === 1, [s, tia.out]);
     as('tia@acme.example'); s = await company(tia, WAIT);
     ok('…signed in so, it waits on', s.title === WAIT, s);
     s = await is(tom, 'Sign in again');
     ok('with the waiting screen closed, a screen of its own says it', r.title === WAIT && /now uses your company’s sign-in/.test(s.text) && s.main === 'Sign in again' && joins(tom) === 1, [r, s, tom.out]);
     as('tom@acme.example'); await tap(tom, 'Sign in again'); await is(tom, 'Join a team'); await tom.page.check('#org-agree'); await tap(tom, 'Continue'); await is(tom, COMPANY); await tap(tom, COMPANY); await is(tom, CODE); s = await firstCode(tom); await letIn(); r = [await inTeam(tom, tom.email), await inTeam(tia, tia.email)];
     ok('…and signed in from there, the same request is let in', !!r[0] && !!r[1], [s, await look(tom), await look(tia)]);
+    // Her second device waits, and there she asks to delete her sign-in: refused, as she is in a team.
+    const two = await phone(browser, srv); two.email = tia.email; as(tia.email); await address(two, two.email); await is(two, COMPANY); await tap(two, COMPANY); r = [(await is(two, WAIT)).title]; await tap(two, 'Close'); await is(two, '');
+    await two.page.evaluate(async () => { const e = document.createElement('div'); e.className = 'org-account'; document.body.append(e); await (await import('./js/org/account.js')).draw(e); }); await two.page.evaluate(() => [...document.querySelectorAll('.org-account button')].find(b => b.textContent === 'Delete my organisation sign-in').click());
+    await is(two, 'Delete my organisation sign-in'); await two.page.fill('#org-forget-email', two.email); after = Date.now(); await tap(two, 'Email me a code'); await two.page.waitForSelector('#org-forget-code'); await two.page.fill('#org-forget-code', await org.codeFor(two.email, { after }));
+    await tap(two, 'Delete my sign-in'); r.push(await until(async () => { const v = await look(two); return /in a team/.test(v.said || v.text) && (v.said || v.text); })); await two.page.keyboard.press('Escape'); s = await is(two, 'Sign in again');
+    ok('a device that waits, and is refused as it asks to delete its sign-in, is not left with one that is good for nothing else: it is asked to sign in again', r[0] === WAIT && !!r[1] && s.title === 'Sign in again' && /request to join is kept/.test(s.text), [r, s, await two.page.evaluate(async () => { const v = await (await import('./js/org/api.js')).session(); return !!v; })]);
     await srv.only(false);
 
     /* -------------------------------------------- the iPhone app -------------------------------------------- */

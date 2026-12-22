@@ -68,10 +68,10 @@ export function step(F, to, text = '') {
 }
 // The person typed an emailed code, and their team takes the company's sign-in only.
 export const only = F => failed(F, 'sso-only');
-// To the provider. The address is asked for at the press, so it has its whole life left; if it leads somewhere else than
+// To the provider (also from js/org/first-use.js, for a device that waits). The address is asked for at the press, so it has its whole life left; if it leads somewhere else than
 // was said, that is said first. `again` as js/org/api.js has it: with nothing
 // else said, what these screens were opened for (F.S.anew, js/org/first-use.js signInAgain).
-async function leave(F, again = F.S.anew || '') {
+export async function leave(F, again = F.S.anew || '') {
   const S = F.S, m = await load(), here = ['desktop', 'ios'].includes(wayBack()); m.api.signIn.kind = (await import('./where.js')).app();
   // (this sheet keeps what is typed in it; another that does is a form left open underneath)
   if (!here && document.querySelectorAll('.sheet-back[data-keeps]').length > 1) throw said('Save or close what you are writing first: Vdex leaves this page for a moment.');

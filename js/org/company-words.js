@@ -24,7 +24,7 @@ export const SSO_WORDS = Object.freeze(Object.fromEntries([
   // (the setup's own reasons are the admin's to put right, and said on their card)
   ...row('setup issuer provider-kind client tenant personal-tenant hd org discovery-issuer discovery-origin discovery-support', CHECK, 'again'),
   ...row('mix-up iss nonce', MIXED, 'again'),
-  ...row('client-refused', 'Your company’s sign-in no longer accepts Vdex. Only an admin can put this right: tell them.', 'close'),
+  ...row('client-refused', 'Your company’s sign-in no longer accepts Vdex. Only an admin can put this right: tell them. If you are the team’s primary admin, use an email code to sign in and put it right.', 'close'),
   ...row('auth-time-old', 'Your company signed you in too long ago. Sign in there again to carry on.', 'fresh', false),
   ...row('auth-time-missing auth-time-future', NO_TIME, 'close'),
   ...row('email email-unverified', NO_ADDRESS, 'close'),

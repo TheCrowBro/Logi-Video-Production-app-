@@ -182,8 +182,10 @@ async function askForget() {
     del.onclick = run(del, async () => {
       const typed = code.value.replace(/\D/g, '');
       if (typed.length !== 6) { code.focus(); throw no('Type the 6 digits from the email.'); }
-      await api.signIn.verify(address, typed, 'forget');
-      await api.request('authForget', { body: { code: typed } });
+      const s1 = await api.signIn.verify(address, typed, 'forget');
+      // (a sign-in good for deleting alone, where the team takes the company's: if nothing is deleted it is of no use, and
+      // kept it would leave a device that waits to be let in waiting without a word)
+      try { await api.request('authForget', { body: { code: typed } }); } catch (e) { if (s1.only) await api.signOut(); throw e; }
       await api.signOut();
       await (await import('./space.js')).remove();          // what this device kept of it (its sign-in and its keys) goes too
       s.close(); toast('Your organisation sign-in was deleted.');

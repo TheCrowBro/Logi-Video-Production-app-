@@ -10,7 +10,7 @@
 //   lastweek  the teams in their last 7 days before deletion: each is owed one of the day's notices
 //   owed    the subscriptions S2 cancelled whose buyer should have money back, and those Stripe would not let it
 //           cancel: the owner's list (S2's tools show it; the owner refunds or cancels in Stripe, by hand)
-import { EMAILS, BILLING, QUOTA } from '../../js/org/proto.js';
+import { EMAILS, BILLING, QUOTA, LIMITS } from '../../js/org/proto.js';
 import { now, dayOf, DAY, untilTomorrow, reply, no, planOf, numberOf, limit } from './secrets.mjs';
 import { meterTables, meterAlarm, METER_OPS } from './check.mjs'; // the weekly licence check's lists (§10.13)
 
@@ -59,7 +59,8 @@ export class Meter {
   op_code_ask(b, t) {
     const day = dayOf(t), cls = b.purpose === 'start' ? 'start' : 'code';
     const r = this.one('SELECT codes, starts FROM req WHERE tag = ? AND day = ?', b.tag, day) || { codes: 0, starts: 0 };
-    const maxCodes = limit('codesPerRequesterDay'), maxStarts = limit('startCodesPerRequesterDay');
+    // (a whole office may be one requester: with more email in the day it may ask for more, up to half of the codes' share)
+    const maxCodes = limit('codesPerRequesterDay', Math.max(LIMITS.codesPerRequesterDay, Math.min(LIMITS.codesPerOfficeDay, Math.floor(shareOf(this.env, 'code') / 2)))), maxStarts = limit('startCodesPerRequesterDay');
     if (r.codes >= maxCodes || (cls === 'start' && r.starts >= maxStarts)) return reply({ ok: false, retry: untilTomorrow(t) });
     r.codes++; if (cls === 'start') r.starts++;
     this.sql.exec('INSERT OR REPLACE INTO req VALUES (?, ?, ?, ?)', b.tag, day, r.codes, r.starts);

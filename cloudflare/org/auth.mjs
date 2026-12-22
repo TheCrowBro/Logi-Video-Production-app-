@@ -62,12 +62,13 @@ const endOf = (iat, aat, days) => Math.min(iat + LIMITS.tokenDays * DAY, aat + d
 //   email               the address itself: for the admin's notices, and in a company sign-in's answer (the device did not
 //                       type it, or typed another). The token carries its domain (`dom`), as "company sign-in only" goes
 //                       by it and the team knows addresses by their hash alone; it is on the device that knows the address
-// A company sign-in's answer says `own` when the length is the company's and not the team's.
+// The answer says `only` for a sign-in that is good for one thing (to delete itself), so that the device does not keep it.
+// A company sign-in's says `own` when the length is the company's and not the team's.
 export async function issue(env, ctx, { ah, did, kind, it = '', only = null, onlyWhy = '', iat, aat, at = null, via, tid, cd = null, days, email, invitations }) {
   const exp = endOf(iat, aat, days), sso = via === 'sso';
   // The admin's address is given to their team after each sign-in, for notices (§10.9); it is kept sealed there.
   if (at && at.role === 'admin') ctx.waitUntil(team(env, at.tid, 'adminMail', { x: { ah, tid: at.tid }, b: { email, via } }));
-  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only, ...(onlyWhy ? { onlyWhy } : {}) } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: mailDomain(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
+  return reply({ token: await signToken(env, { ah, did, kind, ...(it ? { it } : {}), ...(only ? { only, ...(onlyWhy ? { onlyWhy } : {}) } : {}), iat, exp, aat, via, ...(sso ? { tid } : {}), ...(sso && cd ? { cd } : {}), dom: mailDomain(email), jti: randomId(9) }), exp, aat, days, ...(sso && claimDays(cd) !== null ? { own: true } : {}), ...(only ? { only } : {}), ah, ...(at ? { in: { tid: at.tid, mid: at.mid, role: at.role } } : {}), invitations, ...(sso ? { email } : {}) });
 }
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const pass = r => reply(r.body, r.status);
@@ -119,7 +120,7 @@ export async function authStart(request, env, ctx, who) {
   // The requester's own count and the day's share come first, so neither says anything about the address.
   const ask = await meter(env, 'code-ask', { tag: await tagOf(env, who, dayOf()), purpose });
   if (ask.status !== 200) refuse('server');
-  if (!ask.body.ok) refuse('busy', { retry: ask.body.retry });
+  if (!ask.body.ok) refuse('busy', { retry: ask.body.retry, why: 'codes' }); // (this requester's own day, not the service's)
   if (!ask.body.room) refuse('mail-cap', { retry: untilTomorrow() });
   let left = ask.body.left;
   if (!reviewer(env, email)) { // that address is never emailed a code and nothing is stored for it
@@ -142,7 +143,7 @@ async function sendCode(env, email, ah, purpose, { teams, tid }, tag) {
   const made = await mailbox(env, ah, 'issue', { ah, purpose, tag, took: room.status === 200 && room.body.ok === true });
   if (made.status === 200 && made.body.code) await send(env, { to: email, ...(company ? ssoOnlyMail() : codeMail(made.body.code, purpose)) });
 }
-// POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, in?, invitations }.
+// POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, only?, in?, invitations }.
 // `proof` is the device's signature over 'vdex-org auth v1\n' + canon({ email, purpose, did, at }), with the email as sent.
 export async function authVerify(request, env, ctx) {
   const b = await readJson(request), email = cleanEmail(b.email), purpose = b.purpose, code = String(b.code || '').replace(/\D/g, ''), dev = b.device;

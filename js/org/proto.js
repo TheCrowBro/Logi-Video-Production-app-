@@ -380,7 +380,7 @@ export const FRAMES = freeze({
   join: 'join',     // { req, strict? } a device asks to be let in (strict: only an admin may, whatever `admit` says)
   bill: 'bill',     // { billing }
   handover: 'handover', // { mid }     the primary admin stepped down and asks this member to take over (B6)
-  domainNotice: 'domainNotice', // { domain, what }  to admins: something about a domain the team proved (B6: lapsing, or another team's proof; `sso-failing`, `sso-relink`: its company sign-in)
+  domainNotice: 'domainNotice', // { domain, what }  to admins: something about a domain the team proved (B6: lapsing, or another team's proof; `sso-failing`, `sso-relink`: its company sign-in; `policy`, `setup`: another admin changed it, which only an open card reads again)
   scimWaiting: 'scimWaiting', // {}   to admins: the staff list from the company's provider changed: read it again (B6, Part C)
   scimGone: 'scimGone', // { mid }     to admins: the company's provider says this member has left (B6, Part C)
   bye: 'bye',       // { code }        closed for a reason of ERR (removed, ended, closed, replaced…)
@@ -429,7 +429,7 @@ export const LIMITS = freeze({
   pushItems: 50, pushBytes: 8 * MiB, syncItems: 200, syncBytes: 4 * MiB, roomPage: 50, exportPage: 200, jsonBody: 64 * KiB,
   unreadCounted: 1000,              // a room's unread count is first made among its newest this many messages (then kept: §9.4)
   // sign-in
-  codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, startCodesPerRequesterDay: 3,
+  codeMinutes: 15, codeTries: 5, codesPerAddressHour: 5, codesPerAddressDay: 4, codesPerRequesterDay: 5, codesPerOfficeDay: 30, startCodesPerRequesterDay: 3, // (from 5 to 30, with the day's email: cloudflare/org/meter.mjs)
   tokenDays: 30, ticketSeconds: 30, buyTicketMinutes: 10, ticketKeptHours: 48, verifyAgainMinutes: 10,
   buyTicketsDay: 20,                // Buy tickets a team is given in a day (one unused of a kind at a time)
   seatSubsMax: 20,                  // seat subscriptions a team may hold (each Add seats is one; deleting the team cancels each)
