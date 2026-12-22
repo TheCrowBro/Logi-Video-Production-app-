@@ -378,6 +378,33 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     as('uma@acme.example'); await invite('uma@acme.example'); await tap(uma, COMPANY); await is(uma, CODE); ans = await answers(uma, FINISH, [429, { error: 'mail-cap', why: 'day' }]); await tap(uma, 'Send the code'); r = await until(async () => (await look(uma)).said); s = await look(uma); await ans.off();
     ok('no more first-time codes today, the whole team’s or this person’s: said without blaming them', /cannot send any more of these codes today/.test(s.said) && !/\byou(r)? have\b|used up/i.test(s.said), s);
 
+    /* -------------------------------------------- the same rule, met at Join and while waiting -------------------------------------------- */
+    const tia = await phone(browser, srv); as('tia@acme.example'); await invite('tia@acme.example');
+    const JOIN = u => u.pathname === '/org/join', refuse = (method, why) => { const f = q1 => (q1.request().method() === method ? (f.n++, q1.fulfill({ status: 401, contentType: 'application/json', body: JSON.stringify({ error: 'unauthorised', why }) })) : q1.fallback()); f.n = 0; return f; };
+    const byCode = async () => { after = Date.now(); await tap(tia, 'Email me a code instead'); await tia.page.waitForSelector('#org-code'); await tia.page.fill('#org-code', await org.codeFor('tia@acme.example', { after })); await tap(tia, 'Continue'); };
+    await address(tia, 'tia@acme.example'); await is(tia, COMPANY); await byCode(); await is(tia, 'You are invited');
+    let no = refuse('POST', 'sso'); await tia.ctx.route(JOIN, no); await tap(tia, 'Join'); s = await is(tia, BAD, 6000); await tia.ctx.unroute(JOIN, no);
+    ok('a good code, and the team it is for takes the company’s sign-in only: said at Join, with that as the way on', s.title === BAD && /That code cannot be used/.test(s.text) && s.main === COMPANY && !s.buttons.some(x => /code|Try again/.test(x)), s);
+    // (the way there was named before the code: pressed once)
+    await tap(tia, COMPANY); if ((await is(tia, CODE, 6000)).title !== CODE) { await tap(tia, COMPANY); await is(tia, CODE); }
+    after = Date.now(); await tap(tia, 'Send the code'); await tia.page.waitForSelector('#org-code'); await tia.page.fill('#org-code', await until(() => srv.codeFor('tia@acme.example', { after }))); await tap(tia, 'Continue'); s = await is(tia, 'Waiting for your admin');
+    ok('…and it leads on to the same team', s.title === 'Waiting for your admin', s);
+    no = refuse('GET', 'sso'); await tia.ctx.route(JOIN, no); s = await is(tia, BAD, 20000); await tia.ctx.unroute(JOIN, no);
+    ok('the team turns to the company’s sign-in only while a device waits: its screen says so, with the way on', s.title === BAD && s.main === COMPANY && no.n === 1, [s, no.n]);
+    await tap(tia, COMPANY); if ((await is(tia, 'Waiting for your admin', 8000)).title !== 'Waiting for your admin') { await tap(tia, COMPANY); } s = await is(tia, 'Waiting for your admin');
+    ok('…signed in so, it waits on', s.title === 'Waiting for your admin', s);
+    no = refuse('GET', 'session'); await tia.ctx.route(JOIN, no); s = await is(tia, 'Join a team', 20000); r = await until(async () => (await look(tia)).said); await tia.ctx.unroute(JOIN, no);
+    ok('a sign-in that runs out while a device waits: the step to sign in again, which says why and that the request is kept', s.title === 'Join a team' && /ran out while you waited.*request to join is kept/.test(r) && await tia.page.inputValue('#org-email') === 'tia@acme.example', [s, r]);
+    await go(tia); s = await is(tia, 'Sign in again', 8000);
+    ok('…closed there and opened again: Vdex says it, once, instead of nothing', s.title === 'Sign in again' && /waiting to be let in to a team, and its sign-in has run out/.test(s.text) && s.main === 'Sign in again' && s.buttons.includes('Not now') && !s.wide, s);
+    await tap(tia, 'Not now'); await is(tia, ''); await tia.page.evaluate(async () => { const e = document.createElement('div'); e.className = 'org-account'; document.body.append(e); await (await import('./js/org/account.js')).draw(e); }); r = await until(() => tia.page.evaluate(() => { const e = document.querySelector('.org-account'); return !!e && /its sign-in has ended/.test(e.textContent) && [...e.querySelectorAll('button')].map(b => b.textContent); }), 8000);
+    ok('…and Account says the same, with Sign in again and Cancel my request', !!r && r.includes('Sign in again') && r.includes('Cancel my request'), r);
+    await address(tia, 'tia@acme.example'); await is(tia, COMPANY); await tap(tia, COMPANY); s = await is(tia, 'Waiting for your admin'); await tap(tia, 'Close'); await is(tia, '');
+    no = refuse('GET', 'sso'); await tia.ctx.route(JOIN, no); s = await is(tia, 'Sign in again', 20000); await tia.ctx.unroute(JOIN, no);
+    ok('with the waiting screen closed, a screen of its own says it', /now uses your company’s sign-in/.test(s.text) && s.main === 'Sign in again', s);
+    await tap(tia, 'Sign in again'); await is(tia, 'Join a team'); await tia.page.check('#org-agree'); await tap(tia, 'Continue'); await is(tia, COMPANY); await tap(tia, COMPANY); s = await is(tia, 'Waiting for your admin'); await letIn(); r = await inTeam(tia, 'tia@acme.example');
+    ok('…and signed in from there, the same request is let in', !!r, [s, await look(tia)]);
+
     /* -------------------------------------------- the iPhone app -------------------------------------------- */
     // The website inside Capacitor (stand-in, as in spec 113). The server’s way back to it is answered for here: what is
     // held to is this side of it, the window, its answer and that Vdex stays where it is.
@@ -444,7 +471,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('a device in no team loads neither of the new files', !fresh.files.some(f => /js\/org\/company/.test(f)));
     ok('nothing went to an address of crowmade.app', srv.leaks.length === 0, srv.leaks);
     ok('no device asked for a hand-back that was not its own, and jo is the same member still', srv.finishes.length > 0 && before === 0 && await jo.page.evaluate(m => window.vdexTeam.team.me.mid === m, jomid));
-    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, uma, ivy, isa, dee, dan, xl, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
+    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, uma, tia, ivy, isa, dee, dan, xl, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close().catch(() => {});
   if (org) await org.stop();

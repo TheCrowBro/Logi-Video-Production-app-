@@ -2650,6 +2650,9 @@ and a repeat is no new request.
    - A **waiting join refused at a start** (`not-invited`, `expired`, `not-found`, `other-team`, `in-team`, `devices`,
      `terms`, `ended`) is cancelled and said in words: "This device was not let in to the team. Ask your admin." or
      "Your request to join the team has ended. …". A held start and a waiting join are both taken up at a start.
+   - A **waiting join whose own sign-in has ended** (its length ran out, or the team takes the company's sign-in only
+     since; B6) keeps its request, and the person is told to sign in again: on the screen that waits, or by a sheet
+     once a visit, and in Account (**Sign in again**, **Cancel my request**). The request goes on with the new sign-in.
    - Account offers, for a held start, **Finish starting it**, **Join a team** and **Discard this team** (which asks
      first: **Throw it away** or **Keep it**), §15.2. Throwing it away (`first-use.js discard()`, on the engine's
      `start.discard()`) stops the start on its way, deletes the sealed draft and, when the cache then holds no team and
