@@ -112,6 +112,7 @@ function rowsOfEntry(x, e, inner) {
     if (e.ok && Number.isInteger(a.i) && e.ok[a.i] !== '1') continue;   // the server did not take that record: nothing happened
     const title = String(a.t || ''), k = String(a.k || ''), row = { at: e.at, who, mid: inner.mid, did: inner.by, title, rid: a.i === undefined ? '' : k + ':' + a.r, key: inner.by + '|' + a.op + '|' + k + '|' + a.r + '|' + (a.op === 'edit' ? (a.f || []).join() + JSON.stringify(a.x || {}) : '') };
     if (a.op === 'files+' || a.op === 'files-') { const n = (a.x && a.x.n) || 0; Object.assign(row, { group: 'files', what: (a.op === 'files+' ? 'added ' : 'removed ') + n + (n === 1 ? ' file ' : ' files ') + (a.op === 'files+' ? 'to' : 'from') + ' the chat of', detail: a.x && Array.isArray(a.x.names) ? a.x.names.join(', ') : '' }); }
+    else if (a.op === 'policy') Object.assign(row, { group: 'settings', what: 'changed how often everyone signs in again', title: '', detail: a.x && [1, 7, 30].includes(a.x.session) ? (a.x.session === 1 ? 'every day' : 'every ' + a.x.session + ' days') : '' });   // (B6, A3)
     else if (a.op === 'keep') Object.assign(row, { group: 'keeping', what: 'changed how long the team keeps things', title: '', detail: a.x ? keepWords(a.x) : '' });
     else if (a.op === 'archive') Object.assign(row, { group: 'keeping', what: 'archived booking', detail: a.x && a.x.how === 'drive' ? 'copy to Google Drive' : 'copy saved on a device' });
     else {

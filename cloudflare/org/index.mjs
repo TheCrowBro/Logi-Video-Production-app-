@@ -122,6 +122,7 @@ const TEAM_OPS = {
   clinks: { op: 'clinks' }, // (B5a: clinks.mjs)
   lockword: { op: 'lockword' }, // (B5d: lockword.mjs)
   handover: { op: 'handover' }, // (B6: team.mjs)
+  policy: { op: 'policy' }, // (B6, A3: policy.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
@@ -150,7 +151,7 @@ async function live(request, env, params, url, who) {
   const v = await readTicket(env, 'live', url.searchParams.get('k') || '');
   if (!v || v.t !== params.t || typeof v.did !== 'string' || typeof v.id !== 'string') { openLimit(who); refuse('unauthorised'); }
   if (request.headers.get('Upgrade') !== 'websocket') refuse('unauthorised');
-  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '', geo: geoOf(request), ...(Number.isInteger(v.rd) ? { rd: v.rd } : {}) })); // the kind of the sign-in it was asked under
+  const headers = new Headers(request.headers); headers.set('x-org', JSON.stringify({ tid: params.t, did: v.did, id: v.id, kind: typeof v.kind === 'string' ? v.kind : '', geo: geoOf(request), ...(Number.isInteger(v.rd) ? { rd: v.rd } : {}), ...(Number.isInteger(v.aat) ? { aat: v.aat } : {}) })); // the kind of the sign-in it was asked under
   return stubOf(env, 'TEAM', params.t).fetch(new Request('https://object/live', { headers }));
 }
 

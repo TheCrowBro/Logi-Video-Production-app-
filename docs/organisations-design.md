@@ -2050,6 +2050,17 @@ The same 6-digit code by email that the website's licence uses, with its own rec
   30 days, sent as `Authorization: Bearer`. The device renews it by signing a challenge (`/auth/refresh`), so a token
   copied off a device stops working when it runs out. A Mailbox keeps a floor: tokens issued before it are void
   (Delete my organisation sign-in, a removal).
+- **The session length (B6).** Every team asks everyone to sign in again with a code at least every 1, 7 or 30 days
+  (`SESSION`, 30 by default), counted from their last real sign-in, whatever they do in between. Any admin chooses it;
+  the server keeps it as a policy of the team (Team kv `policy`, `policy.mjs`), never as a log entry, with the signature
+  of the admin's device that set it (`SIGN.policy` over `{ t, policy, at }`), which every device checks against the log
+  before it says who set it. A token also carries `aat` (its last real sign-in) and `via` (`code` or `trusted`); a
+  renewal copies them and never moves `aat`, and every token ends at the earlier of its 30 days and `aat` + the session
+  (a token from before them counts its `iat` as `aat`). The team refuses a token past that at once (`unauthorised`, why
+  `session`), so a shorter session applies at once, and closes a socket past it (`bye` `closed`, why `session`). The
+  device renews in a token's last quarter (at most its last week), says "Vdex will ask you to sign in again tomorrow" a
+  day before (two hours before a day's session) with Sign in now, and past it signs in again as after any refusal,
+  keeping the team's copy and what waits to be sent.
 - The store reviewers' fixed address and code (`REVIEW_EMAIL`, `REVIEW_CODE`) work here as for the licence, with the
   same counted tries, so Apple and Google can join the owner's test team.
 
@@ -5984,7 +5995,9 @@ signIn.kind                                           // 'web' | 'play' | 'ios' 
                                                       // and Capacitor's platform)
 signIn.start(email, purpose) → { left }
 signIn.verify(email, code, purpose, me?: Device) → { ...session, role, invitations }  // role: null when not in a team
-session() → { token, exp, ah, mid, tid } | null       signOut()
+session() → { token, exp, ah, mid, tid, aat?, days? } | null   signOut()   // aat, days: the last real sign-in and the team's session length (B6)
+sessionEnd(session) → ms | null                       renewWindow(session) → ms   // B6: when Vdex asks to sign in again; how long before a token's end it is renewed
+signedOutWhy() → '' | 'session'                       // B6: why the server last ended this device's sign-in, if it said
 held(name, fn) → { done: Promise, cancel() }          // §11.6: kept in meta.held; retried on `online`, a timer, next start
 held.names() → [ name ]                               // what is held, so whoever asked can give fn again at a start
 online() → boolean                                    on('online' | 'offline' | 'signed-out', fn) → off()

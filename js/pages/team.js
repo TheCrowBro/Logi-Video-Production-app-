@@ -247,6 +247,13 @@ function sendSlot(T, redraw) {
   return el;
 }
 
+// How often everyone signs in again (B6, A3: js/org/session-ui.js), fetched when Team settings draws.
+function sessionSlot(T) {
+  const el = h('div', { class: 'org-session-slot', 'data-part': 'session' });
+  import('../org/session-ui.js').then(m => m.card(el, T)).catch(e => console.warn('org:', e));
+  return el;
+}
+
 // Team settings, the admin's (§15.4 point 8).
 function settingsCard(T, redraw) {
   const nameBox = h('input', { id: 'org-team-name', type: 'text', maxLength: 80, value: T.name || '', autocomplete: 'off' });
@@ -268,6 +275,8 @@ function settingsCard(T, redraw) {
     levelRow(T, redraw),
     h('h3', null, 'Sending defaults'),
     sendSlot(T, redraw),
+    h('h3', null, 'Sign-in'),
+    sessionSlot(T),
     h('h3', null, 'Recovery key'),
     h('p', { class: 'muted small' }, 'The recovery key brings back the admin’s rights if every device you use the team on is lost. Make a new one if the old one may have been seen, or is lost.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => M.recoverySheet(T) }, 'Make a new recovery key')),
