@@ -2399,7 +2399,7 @@ it short.
 **What is noted.** At each request of a device (team.mjs `device()`), once an hour: the hour, the device and its
 coarse place (`request.cf` country and region, `GB-ENG`: never a town or the internet address) in `chk_seen`; for a
 desktop sign-in, its install tag (`b64u(SHA-256('vdex-seat|' + install id))`, the 12 characters worker.mjs `tagOf`
-gives; desktop/main.js sends the id only to `/org/auth/verify`, as `X-Vdex-Install`) in `chk_dev`, and in its token
+gives; desktop/main.js sends the id only to `/org/auth/verify` and `/org/sso/finish`, as `X-Vdex-Install`) in `chk_dev`, and in its token
 (`it`). The check deletes the week's hours when it runs; an install tag goes with its device.
 
 **When.** The team's alarm (`weekly()` in `tick()`): its first check falls at a random moment of the week after the
@@ -3039,6 +3039,20 @@ that no company sign-in made is refused `unauthorised`, why `sso`, at every door
 asks `device()`, a join request, a device that waits or was just let in, a join link's package and the entry that uses it.
 A socket is held to the same two rules (`cutOff`) when it opens, when it says something and before any frame goes to it: it
 is closed, `bye` `closed`, why `session` or `sso`.
+
+**On a member's device** (`js/org/company.js`, `company-words.js`; `signIn.company` in `js/org/api.js`). Somebody who joins, or
+signs in again, is asked for their address and nothing else: Vdex asks whether its domain signs in with a company, and any
+answer but a yes means an emailed code in the same press. Signing in again, it asks as the sheet opens. The company's
+page is opened only on a press, once its host has been shown. How it is opened and come back to is `signIn.company.way()`:
+
+| `back` | How |
+|---|---|
+| `web`, `android` | The page is left; the answer opens Vdex again (`#team=sso.…`), behind the PIN. What must outlast the trip is sealed in `ssoGoing` |
+| `desktop` (with `port`, beside the signed fields) | The person's web browser. `desktop/main.js` takes `?sso=…&n=…` on its local address and hands it to the page that waits; `n` is the first 22 characters of `b64u(SHA-256(state))`, so only the sign-in it waits for is taken, once. The window goes nowhere, and Vdex is never opened in the web browser by it |
+| `ios` | The phone's sign-in window, which ends on `vdex://signin?sso=…&n=…`; the page stays |
+
+An answer that comes while Vdex is locked waits for the PIN. A desktop app without `companySignIn` in its bridge uses emailed
+codes. A session whose length the company set is kept with `own: true`, and the team's length does not shorten it.
 
 **Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
 `proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
