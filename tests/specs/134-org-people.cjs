@@ -47,7 +47,7 @@ const top = page => page.evaluate(() => { const all = document.querySelectorAll(
 async function signIn(org, d, email) {
   const page = d.page, after = Date.now();
   await page.fill('#org-email', email); await page.check('#org-agree');
-  await tap(page, 'Email me a code'); await sheetIs(page, 'Check your email');
+  await tap(page, /^(Email me a code|Continue)$/); await sheetIs(page, 'Check your email');
   await page.fill('#org-code', (await org.codeFor(email, { after })) || '');
   await tap(page, 'Continue');
 }

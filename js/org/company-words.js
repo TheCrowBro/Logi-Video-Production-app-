@@ -3,7 +3,8 @@
 // (cloudflare/org/oidc.mjs WHY, and `off`), or the code of a refused finish. Nothing the provider wrote is ever shown.
 //
 // ssoSay(why, { email, typed, twice }) → { text, next, ref, copy } or null for a code this file has no words for:
-//   next   the main way on: 'again' | 'fresh' (sign in there anew) | 'other' (another account) | 'code' (an emailed code) | 'close'
+//   next   the main way on: 'again' | 'fresh' (sign in there anew) | 'other' (another account) | 'code' (an emailed code) |
+//          'company' (sign in with the company: no code will do) | 'close'
 //   ref    what the person can give their admin, so that a support person has something exact ('' for none)
 //   copy   an address worth copying
 // `email`: the address the company gave, where the server said it. `typed`: the one the person gave, where that is another. `twice`: a sign-in made anew was too old again.
@@ -35,6 +36,12 @@ export const SSO_WORDS = Object.freeze(Object.fromEntries([
   ...row('sso-relink', 'Your company account has changed since you last signed in, so Vdex has stopped to be safe. Ask an admin to unlink you: Team page, Company sign-in, People.', 'close', false),
   ...row('clock', 'This device’s clock is wrong. Set the date and time to automatic, then try again.', 'again', false),
   ...row('link-expired', 'That took longer than 15 minutes. Sign in with your company again.', 'again', false),
+  // …an emailed code where the team takes the company's sign-in only
+  ...row('sso-only', 'Your team now signs in with your company. That code cannot be used.', 'company', false),
+  // …and the desktop app's and the iPhone app's own: the person's web browser, and the phone's sign-in window
+  ...row('port-taken', 'Vdex can’t open company sign-in because another program on this computer is using the connection Vdex needs. Restart the computer, open Vdex first, and try again.', 'close', false),
+  ...row('browser-late', 'That took too long, so the sign-in has run out.', 'again', false),
+  ...row('no-window', 'The sign-in window could not be opened. Try again.', 'again', false),
 ]));
 // The company signed in another account than the person meant: which, why it cannot go on, and that they can choose.
 const OTHER = {
@@ -50,5 +57,6 @@ export function ssoSay(why, { email = '', typed = '', twice = false } = {}) {
   if (why === 'auth-time-old' && twice) return { text: CHECK, next: 'again', ref: why, copy: '' };
   return { text: w.text, next: w.next, ref: w.told ? why : '', copy: '' };
 }
-// The code of a first sign-in, said under its box (`sends`: no more for this sign-in).
-export const CODE_WORDS = Object.freeze({ code: 'That code is not right. Check the email and type it again.', tries: 'That was too many wrong codes. Send a new one.', sends: 'That was the last code for this sign-in. Check your spam folder, or sign in with your company again.' });
+// The code of a first sign-in, said under its box (`sends`: no more for this sign-in; `day`: no more today, whether the person's own or their whole team's).
+export const CODE_WORDS = Object.freeze({ code: 'That code is not right. Check the email and type it again.', tries: 'That was too many wrong codes. Send a new one.', sends: 'That was the last code for this sign-in. Check your spam folder, or sign in with your company again.',
+  day: 'Vdex cannot send any more of these codes today. Check your spam folder for one already sent, or try again tomorrow.' });

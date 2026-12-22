@@ -2399,7 +2399,7 @@ it short.
 **What is noted.** At each request of a device (team.mjs `device()`), once an hour: the hour, the device and its
 coarse place (`request.cf` country and region, `GB-ENG`: never a town or the internet address) in `chk_seen`; for a
 desktop sign-in, its install tag (`b64u(SHA-256('vdex-seat|' + install id))`, the 12 characters worker.mjs `tagOf`
-gives; desktop/main.js sends the id only to `/org/auth/verify`, as `X-Vdex-Install`) in `chk_dev`, and in its token
+gives; desktop/main.js sends the id only to `/org/auth/verify` and `/org/sso/finish`, as `X-Vdex-Install`) in `chk_dev`, and in its token
 (`it`). The check deletes the week's hours when it runs; an install tag goes with its device.
 
 **When.** The team's alarm (`weekly()` in `tick()`): its first check falls at a random moment of the week after the
@@ -2650,6 +2650,9 @@ and a repeat is no new request.
    - A **waiting join refused at a start** (`not-invited`, `expired`, `not-found`, `other-team`, `in-team`, `devices`,
      `terms`, `ended`) is cancelled and said in words: "This device was not let in to the team. Ask your admin." or
      "Your request to join the team has ended. …". A held start and a waiting join are both taken up at a start.
+   - A **waiting join whose own sign-in has ended** (its length ran out, or the team takes the company's sign-in only
+     since; B6) keeps its request, and the person is told to sign in again: on the screen that waits, or by a sheet
+     once a visit, and in Account (**Sign in again**, **Cancel my request**). The request goes on with the new sign-in.
    - Account offers, for a held start, **Finish starting it**, **Join a team** and **Discard this team** (which asks
      first: **Throw it away** or **Keep it**), §15.2. Throwing it away (`first-use.js discard()`, on the engine's
      `start.discard()`) stops the start on its way, deletes the sealed draft and, when the cache then holds no team and
@@ -3065,6 +3068,20 @@ with why `sso` or `session` does not count towards the 20 a day of a sign-in, or
 the good one after it. The primary admin's sign-in with a code is noted in the activity log (`{ k: 'sso', w: 'primary-code' }`);
 the email that the company's sign-in stopped working says that staff have no other way in; and an invitation to a
 covered address says to sign in with the company.
+
+**On a member's device** (`js/org/company.js`, `company-words.js`; `signIn.company` in `js/org/api.js`). Somebody who joins, or
+signs in again, is asked for their address and nothing else: Vdex asks whether its domain signs in with a company, and any
+answer but a yes means an emailed code in the same press. Signing in again, it asks as the sheet opens. The company's
+page is opened only on a press, once its host has been shown. How it is opened and come back to is `signIn.company.way()`:
+
+| `back` | How |
+|---|---|
+| `web`, `android` | The page is left; the answer opens Vdex again (`#team=sso.…`), behind the PIN. What must outlast the trip is sealed in `ssoGoing` |
+| `desktop` (with `port`, beside the signed fields) | The person's web browser. `desktop/main.js` takes `?sso=…&n=…` on its local address and hands it to the page that waits; `n` is the first 22 characters of `b64u(SHA-256(state))`, so only the sign-in it waits for is taken, once. The window goes nowhere, and Vdex is never opened in the web browser by it |
+| `ios` | The phone's sign-in window, which ends on `vdex://signin?sso=…&n=…`; the page stays |
+
+An answer that comes while Vdex is locked waits for the PIN. A desktop app without `companySignIn` in its bridge uses emailed
+codes. A session whose length the company set is kept with `own: true`, and the team's length does not shorten it.
 
 **Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
 `proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds

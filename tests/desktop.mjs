@@ -21,10 +21,11 @@ await win.waitForSelector('#rolodex .drum-btn', { timeout: 30000 });
 // start): the page is told so, and the app's server passes nothing on to the organisation's server. What the page gets
 // at /org/… is what any address without a file gets, the app itself, as before there was a way through.
 const orgOff = await win.evaluate(async () => { const r = await fetch('/org/status', { cache: 'no-store' }); // (not an answer the browser kept from a start with organisations on)
-  return { flag: window.vdexDesktop.org, status: r.status, type: r.headers.get('content-type') || '', app: /<title>/i.test(await r.text()) }; });
+  return { flag: window.vdexDesktop.org, sso: 'companySignIn' in window.vdexDesktop || 'cancelCompanySignIn' in window.vdexDesktop, status: r.status, type: r.headers.get('content-type') || '', app: /<title>/i.test(await r.text()) }; });
+orgOff.back = await (await fetch(new URL(win.url()).origin + '/?sso=x&n=y')).text().then(t => (/has expired|company/i.test(t.slice(0, 1500)) || !/id="app"/.test(t) ? 'a note' : 'the app')); // (a company sign-in's way back is not there either)
 orgOff.post = (await fetch(new URL(win.url()).origin + '/org/auth/start', { method: 'POST', headers: { Origin: new URL(win.url()).origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' }, body: '{}' })).status; // as the app's own page would send it
-const orgOffOk = orgOff.flag === false && orgOff.status === 200 && /^text\/html/.test(orgOff.type) && orgOff.app && orgOff.post === 405;
-console.log((orgOffOk ? 'PASS' : 'FAIL') + ' organisations are off in the desktop app until its own file switches them on: the page is told so, and nothing is passed on to the organisation\'s server —', JSON.stringify(orgOff));
+const orgOffOk = orgOff.flag === false && orgOff.sso === false && orgOff.status === 200 && /^text\/html/.test(orgOff.type) && orgOff.app && orgOff.back === 'the app' && orgOff.post === 405;
+console.log((orgOffOk ? 'PASS' : 'FAIL') + ' organisations are off in the desktop app until its own file switches them on: the page is told so, has no way to a company sign-in, and nothing is passed on to the organisation\'s server —', JSON.stringify(orgOff));
 const info = await win.evaluate(async () => ({ url: location.href, bridge: !!window.vdexDesktop, state: window.vdexDesktop && (await window.vdexDesktop.updateState()).status, serviceWorkers: (await navigator.serviceWorker.getRegistrations()).length, licence: window.vdexDesktop && window.vdexDesktop.licence && (await window.vdexDesktop.licence.state()) }));
 // Sign-ins open in the web browser and come back through the local server, only for sign-ins the app started.
 const base = new URL(info.url).origin;
@@ -160,7 +161,7 @@ const standIn = http.createServer((req, res) => {
   let body = ''; req.setEncoding('utf8'); req.on('data', c => { body += c; });
   req.on('end', () => {
     const p = new URL(req.url, 'http://x').pathname;
-    seen.push({ method: req.method, url: req.url, auth: req.headers.authorization || null, head: req.headers['x-org-head'] || null, cookie: req.headers.cookie || null, origin: req.headers.origin || null, type: req.headers['content-type'] || null, body });
+    seen.push({ method: req.method, url: req.url, auth: req.headers.authorization || null, head: req.headers['x-org-head'] || null, cookie: req.headers.cookie || null, origin: req.headers.origin || null, type: req.headers['content-type'] || null, install: req.headers['x-vdex-install'] || null, body });
     if (p === '/org/status') { res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'public, max-age=300' }); return res.end('{"mode":"on","apps":"join"}'); }
     if (p === '/org/t/x/push') { res.writeHead(429, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Retry-After': '7', 'Set-Cookie': 'k=v', 'X-Other': 'no' }); return res.end(JSON.stringify({ error: 'busy', retry: 7000 })); }
     if (p === '/org/buy') { res.writeHead(302, { Location: `http://127.0.0.1:${standIn.address().port}/elsewhere` }); return res.end(); }
@@ -238,9 +239,48 @@ org.refusesOthers = orgSeen() === before && sockets.length === socketsBefore
   && foreign.otherOrigin === '200 the app' && foreign.otherOriginPost === 405 && foreign.noOrigin === '200 the app' && foreign.noOriginPost === 405 && foreign.sameSiteOnly === 405
   && foreign.otherHost === 'HTTP/1.1 405 Method Not Allowed' && foreign.socket === 'HTTP/1.1 404 Not Found' && foreign.socketNoOrigin === 'HTTP/1.1 404 Not Found' && foreign.socketElsewhere === 'HTTP/1.1 404 Not Found'
   && foreign.page.ws === 'refused' && foreign.page.cors === 'failed';
+// Signing in to a team with the person's company: its page opens in the web browser, and the answer comes back through
+// the app's own server to the page that asked, once, by the short hash of the sign-in's state in the address.
+const sso = {}, refused = [];
+{
+const tagOf = state => cryptoN.createHash('sha256').update(state).digest('base64url').slice(0, 22), text = (path) => fetch(base2 + path).then(r => r.text());
+const BACK = encodeURIComponent('https://vdex.crowmade.app/org/sso/callback/0123456789abcdef'), page = (state, more = '') => `https://login.acme.example/authorize?client_id=c&redirect_uri=${BACK}&state=${state}${more}`;
+const lastOut = () => app2.evaluate(() => global.__vdexLastExternal || ''), ask = url => win2.evaluate(u => window.vdexDesktop.companySignIn(u), url);
+const go = (url, as) => win2.evaluate(([u, k]) => { (window.__sso = window.__sso || {})[k] = window.vdexDesktop.companySignIn(u); }, [url, as]).then(() => new Promise(r => setTimeout(r, 200))), got = as => win2.evaluate(k => Promise.race([window.__sso[k], new Promise(r => setTimeout(() => r('waits'), 400))]), as);
+await win2.evaluate(() => { window.__here = 1; }); const was = win2.url(), out0 = await lastOut();
+for (const url of [page('s').replace('https:', 'http:'), page('s').replace('vdex.crowmade.app', 'evil.example'), page('s').replace('vdex.crowmade.app', 'vdex.crowmade.app.evil.example'), page('s').replace('%2Forg%2Fsso%2Fcallback%2F', '%2Fother%2F'), page(''), 'https://login.acme.example/authorize?state=s', 'javascript:alert(1)', 'file:///etc/passwd', '']) refused.push((await ask(url)).error);
+sso.refusesOthers = refused.every(e => e === 'refused') && (await lastOut()) === out0;
+sso.refusesOtherFrames = (await app2.evaluate(async ({ ipcMain, webContents }, url) => { const f = ipcMain._invokeHandlers.get('sso:open'), main = webContents.getAllWebContents()[0]; return (await f({ sender: main, senderFrame: { url: 'https://evil.example/', parent: null } }, url)).error; }, page('s'))) === 'refused';
+await go(page('state-one'), 'one');
+sso.opens = (await lastOut()) === page('state-one') && (await got('one')) === 'waits';
+sso.wrong = /has expired/.test(await text(`/?sso=stolen.answer&n=${tagOf('another')}`)) && /has expired/.test(await text('/?sso=stolen.answer&n=')) && (await got('one')) === 'waits';
+sso.oddAnswer = /has expired/.test(await text(`/?sso=${encodeURIComponent('<b>x</b>')}&n=${tagOf('state-one')}`)) && (await got('one')) === 'waits';
+const done = await text(`/?sso=hand-back.key_1&n=${tagOf('state-one')}`);
+sso.comesBack = /Almost done/.test(done) && /it is finishing your sign-in/.test(done) && !/hand-back/.test(done) && !/id="app"/.test(done) && JSON.stringify(await got('one')) === '{"sso":"hand-back.key_1"}';
+const late = await text(`/?sso=hand-back.key_1&n=${tagOf('state-one')}`);
+sso.once = /has expired/.test(late) && /choose Sign in with your company again/.test(late) && !/id="app"/.test(late);
+await go(page('state-two'), 'two'); await go(page('state-three'), 'three');
+sso.newPressReplaces = JSON.stringify(await got('two')) === '{"error":"replaced"}' && (await got('three')) === 'waits' && /has expired/.test(await text(`/?sso=x.denied&n=${tagOf('state-two')}`));
+await win2.evaluate(() => window.vdexDesktop.cancelCompanySignIn());
+sso.cancels = JSON.stringify(await got('three')) === '{"error":"cancelled"}' && /has expired/.test(await text(`/?sso=late.one&n=${tagOf('state-three')}`));
+sso.windowStays = win2.url() === was && (await win2.evaluate(() => window.__here)) === 1;
+await win2.evaluate(async () => { for (const p of ['/org/sso/finish', '/org/sso/start', '/org/auth/verify']) await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); });
+const install = p => (seen.find(s => s.url === p) || {}).install; sso.installTag = !!install('/org/sso/finish') && install('/org/sso/finish') === install('/org/auth/verify') && install('/org/sso/start') === null;
+// A page that is reloaded waits for nothing any more: the answer to its trip is not taken.
+await go(page('state-five'), 'five'); const waited = (await got('five')) === 'waits'; await win2.reload(); await win2.waitForLoadState('domcontentloaded');
+sso.reloadEnds = waited && (await lastOut()) === page('state-five') && /has expired/.test(await text(`/?sso=late.two&n=${tagOf('state-five')}`));
 await app2.close(); standIn.close();
+// …and with another program on the address the server sends the browser to: said, and nothing is opened
+const squat = http.createServer((q, r) => r.end('another program')); await new Promise((res, rej) => { squat.once('error', rej); squat.listen(Number(new URL(base2).port), '127.0.0.1', res); });
+const app3 = await electron.launch({ args: ['desktop/main.js', '--no-sandbox'], cwd: repo, env: { ...process.env, NODE_OPTIONS: '', VDEX_TEST_NO_BROWSER: '1', VDEX_ORG: '1', VDEX_LICENCE_SITE: upstream }, timeout: 60000 });
+const win3 = await app3.firstWindow({ timeout: 60000 }); await win3.waitForLoadState('domcontentloaded');
+sso.addressTaken = (await win3.evaluate(u => window.vdexDesktop.companySignIn(u), page('state-four'))).error === 'address_taken' && !(await app3.evaluate(() => global.__vdexLastExternal || '')).includes('state-four');
+await app3.close(); squat.close();
+}
+const ssoOk = Object.values(sso).every(Boolean);
+console.log((ssoOk ? 'PASS' : 'FAIL') + ' a company sign-in opens in the web browser and comes back once, to the page that asked; the window goes nowhere —', JSON.stringify({ sso, refused }));
 const orgOk = Object.values(org).every(Boolean);
 console.log((orgOk ? 'PASS' : 'FAIL') + ' switched on, the desktop app passes its own page\'s /org/ requests and live connection to the organisation\'s server, and nothing else from anywhere —', JSON.stringify({ org, own, pushed, live, sockets, foreign, policy2 }));
-const ok = orgOffOk && orgOk && licenceOk && signinOk && priceOk && deletionOk && browserOk && oddOk && childOk && /^http:\/\/localhost:4783\d\/$/.test(info.url) && info.bridge && info.state === 'dev' && info.serviceWorkers === 0 && bad.length === 0;
+const ok = orgOffOk && orgOk && ssoOk && licenceOk && signinOk && priceOk && deletionOk && browserOk && oddOk && childOk && /^http:\/\/localhost:4783\d\/$/.test(info.url) && info.bridge && info.state === 'dev' && info.serviceWorkers === 0 && bad.length === 0;
 console.log((ok ? 'PASS' : 'FAIL') + ' desktop app launches, serves locally, exposes the update bridge, keeps no service worker, no errors —', JSON.stringify(info), bad.join(' | '));
 process.exit(ok ? 0 : 1);
