@@ -19,7 +19,11 @@ const KEY = /PRIVATE KEY/, PAGE = /<html[\s>]|<!doctype\s+html/i;
 // Text, or a file's bytes: UTF-8, or UTF-16 with its mark. A private key is refused before anything else is looked at.
 function textOf(v, bad) {
   let s = v;
-  if (ArrayBuffer.isView(v)) { const two = v[0] * 256 + v[1]; try { s = new TextDecoder(two === 0xfffe ? 'utf-16le' : two === 0xfeff ? 'utf-16be' : 'utf-8', { fatal: true }).decode(v); } catch { no(bad); } }
+  if (ArrayBuffer.isView(v)) {
+    const two = v[0] * 256 + v[1], as = two === 0xfffe ? 'utf-16le' : two === 0xfeff ? 'utf-16be' : 'utf-8';
+    if (KEY.test(new TextDecoder(as).decode(v))) no('saml-key'); // also in a file that is not whole text
+    try { s = new TextDecoder(as, { fatal: true }).decode(v); } catch { no(bad); }
+  }
   if (typeof s !== 'string') no(bad);
   if (KEY.test(s)) no('saml-key');
   if (s.length > SAML.metaBytes) no('saml-large');
@@ -44,14 +48,15 @@ const plain = v => (v === undefined ? v : v.replace(/&(?:(#x[0-9a-f]{1,6}|#\d{1,
   try { return String.fromCodePoint(/^#x/i.test(n) ? parseInt(n.slice(2), 16) : Number(n.slice(1))); } catch { return no('saml-xml'); }
 }));
 // Every element, in order, each with its parent, namespace, attributes and text. One pass, forward only; whatever is not
-// whole stops it at once. Comments are skipped, and what is in CDATA is text, never an element.
+// whole stops it at once. Comments are skipped, and what is in CDATA is text, never an element. Of the text only a
+// certificate's is ever used, so only there are references read (some writers end its lines with &#13;).
 function elements(s) {
   if (/<!(DOCTYPE|ENTITY)|[\0-\x08\x0b\x0c\x0e-\x1f]/i.test(s)) no('saml-xml');
   const all = [], word = /[^\s<>/="'&!?]+/y, gap = /\s*/y; let i = 0, top = null, depth = 0;
   const to = end => { const j = s.indexOf(end, i), t = s.slice(i, j); if (j < 0) no('saml-xml'); i = j + end.length; return t; };
   const run = re => { re.lastIndex = i; const m = re.exec(s); if (!m) no('saml-xml'); i += m[0].length; return m[0]; };
   while (i < s.length) {
-    if (s[i] !== '<') { const j = s.indexOf('<', i), t = s.slice(i, j < 0 ? s.length : j); i += t.length; if (top) top.text += t; else if (t.trim()) no('saml-xml'); }
+    if (s[i] !== '<') { const j = s.indexOf('<', i), t = s.slice(i, j < 0 ? s.length : j); i += t.length; if (top) top.text += top.name === 'X509Certificate' ? plain(t) : t; else if (t.trim()) no('saml-xml'); }
     else if (s.startsWith('<!--', i)) { i += 4; to('-->'); }
     else if (s.startsWith('<?', i)) { i += 2; to('?>'); }
     else if (s.startsWith('<![CDATA[', i)) { i += 9; const t = to(']]>'); if (!top) no('saml-xml'); top.text += t; }
@@ -85,13 +90,13 @@ export async function readMetadata(text, { ours = [], at = Date.now() } = {}) {
   if (idps.length > 1 || !is(idp.parent, MD, 'EntityDescriptor')) no('saml-xml');
   const entity = nameOf(plain(idp.parent.at.entityID)), doors = all.filter(e => is(e, MD, 'SingleSignOnService') && e.parent === idp);
   const way = w => doors.find(e => plain(e.at.Binding) === BIND + w), door = way('Redirect') || way('POST') || no('saml-xml');
-  const signIn = address(plain(door.at.Location), ours), found = new Set();
+  const signIn = address(plain(door.at.Location), ours), found = new Map(); // by its text without spaces, so that one given twice is one
   const signing = e => { for (let k = e.parent; k; k = k.parent) if (is(k, MD, 'KeyDescriptor')) return k.parent === idp && (k.at.use === undefined || k.at.use === 'signing'); return false; };
-  for (const e of all) if (is(e, DS, 'X509Certificate') && signing(e)) found.add(e.text.replace(/\s+/g, ''));
+  for (const e of all) if (is(e, DS, 'X509Certificate') && signing(e)) found.set(e.text.replace(/\s+/g, ''), e.text);
   if (found.size > 10) no('saml-xml');
   // One that cannot be used (an old, short key) does not stop the others; with none left, the first one's reason is given.
   const certs = new Map(); let why = 'saml-cert', bad = 0;
-  for (const t of found) try { const c = await readCert(t, { at }); certs.set(c.cert, c); } catch (e) { if (!(e instanceof SamlError)) throw e; if (!bad++) why = e.why; }
+  for (const t of found.values()) try { const c = await readCert(t, { at }); certs.set(c.cert, c); } catch (e) { if (!(e instanceof SamlError)) throw e; if (!bad++) why = e.why; }
   if (!certs.size) no(why);
   return { entity, signIn, bind: way('Redirect') ? 'redirect' : 'post', certs: [...certs.values()].sort((a, b) => b.ends - a.ends) };
 }
