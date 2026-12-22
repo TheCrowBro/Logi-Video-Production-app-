@@ -97,7 +97,9 @@ const copy = async (text, what) => { try { await navigator.clipboard.writeText(t
 let cards = 0;
 // The admin's part of the company sign-in screen. Draws nothing for anyone else. o.changed(got): the list as last read;
 // o.last(domain) → how many people lose company sign-in with this domain where it is the only way in, or 0.
-export function card(el, team, { changed = () => {}, last = () => 0 } = {}) {
+// o.adds(domain) → { n, me }: how many people must sign in with the company as soon as this domain is proven, where that is
+// the only way in, and whether this admin is one of them. They are signed out then, so it is said, and asked, first.
+export function card(el, team, { changed = () => {}, last = () => 0, adds = () => ({ n: 0 }) } = {}) {
   let on = true, got = null, failed = '', busy = false, sure = '';
   const pre = 'org-dom' + (++cards) + '-', said = new Map(), typed = new Map(); // (kept over a redraw: a line about each domain, and what is being typed)
   const who = mid => { const m = team.member(mid) || {}; return mid === team.me.mid ? 'you' : m.name || m.email || 'an admin'; };
@@ -114,9 +116,12 @@ export function card(el, team, { changed = () => {}, last = () => 0 } = {}) {
   const value = (label, k, text) => h('div', { class: 'org-dom-value' }, h('span', { class: 'muted small' }, label), h('code', { class: 'org-dom-text' }, text), btn('Copy', k, () => copy(text, label), { name: `Copy the ${label.toLowerCase()}`, data: 'copy' }));
 
   const one = (r, i) => {
-    const d = r.domain, may = got.ent || !!r.proven, kd = 'code' + i, kb = 'box' + i, isDns = r.stands && r.how === 'dns' && !r.failing;
+    const d = r.domain, may = got.ent || !!r.proven, kd = 'code' + i, kb = 'box' + i, isDns = r.stands && r.how === 'dns' && !r.failing, more = r.stands ? { n: 0 } : adds(d), its = more.n === 1 ? 'its one person signs' : `its ${more.n} people sign`;
+    // (`k`: which of the two ways to prove it is asked about)
+    const prove = (k, b, go) => (sure === k + ' ' + d ? [h('span', { class: 'small' }, `Go on? Once ${d} is proven, those at it who used an email code are signed out.`), btn('Go on', 'go' + k + i, go, { cls: 'primary', data: k + '-yes' }), btn('Not now', 'not' + k + i, () => { sure = ''; draw(k + i); }, { data: k + '-no' })] : b(more.n ? () => { sure = k + ' ' + d; draw('go' + k + i); } : go));
+    const now = more.n ? ` From now on ${its} in with your company.` : '';
     const sendCode = () => run(d, d, () => mail(team, d, typed.get(kb) || DOMAIN.mailBoxes[0]), () => `A code is on its way to ${typed.get(kb) || DOMAIN.mailBoxes[0]}@${d}. It works for 15 minutes.`);
-    const useCode = () => run(d, d, async () => { const g = await code(team, d, String(typed.get(kd) || '').replace(/\D/g, '')); typed.delete(kd); return g; }, () => `${d} is proven.`);
+    const useCode = () => run(d, d, async () => { const g = await code(team, d, String(typed.get(kd) || '').replace(/\D/g, '')); typed.delete(kd); return g; }, () => `${d} is proven.${now}`);
     const dns = h('div', { class: 'stack' },
       h('p', { class: 'small' }, 'Add this TXT record where your company’s domain is managed (your DNS provider), then press Check.'),
       value('Record name', 'n' + i, r.record.name), value('Record value', 'v' + i, r.record.text),
@@ -127,12 +132,13 @@ export function card(el, team, { changed = () => {}, last = () => 0 } = {}) {
         h('div', { class: 'field' }, h('label', { for: pre + kb }, 'Send the code to'), h('select', { id: pre + kb, disabled: busy, onchange: e => typed.set(kb, e.target.value) }, DOMAIN.mailBoxes.map(b => h('option', { value: b, selected: b === (typed.get(kb) || (r.code && r.code.box) || DOMAIN.mailBoxes[0]) }, `${b}@${d}`)))),
         h('div', { class: 'actions' }, btn(r.code ? 'Send a new code' : 'Send the code', 'send' + i, sendCode, { data: 'send' })),
         r.code ? input(kd, 'The 6-digit code', { inputmode: 'numeric', maxlength: '9', 'data-dom': 'code' }, `Sent to ${r.code.box}@${d}.`) : null,
-        r.code ? h('div', { class: 'actions' }, btn('Use the code', 'use' + i, useCode, { cls: 'primary', data: 'use' })) : null));
+        r.code ? h('div', { class: 'actions' }, prove('use', go => btn('Use the code', 'use' + i, go, { cls: 'primary', data: 'use' }), useCode)) : null));
     return h('li', { class: 'card org-dom', 'data-domain': d, 'data-state': r.taking ? 'taking' : r.stands ? (r.failing ? 'failing' : r.how) : r.pending ? 'pending' : r.lapsed ? 'lapsed' : 'new' },
       h('h4', null, d), h('p', { class: r.failing || r.taking || (r.lapsed && !r.stands && !r.pending) ? 'small warn' : 'small', 'data-dom-state': '' }, stateWords(r)),
       h('p', { class: 'muted small' }, r.addedBy ? `Added by ${who(r.addedBy)}. ` : 'Vdex could not check who added this. ', `Only addresses ending in @${d} count, not those at a name under it.`),
+      more.n ? h('p', { class: 'small warn', 'data-dom-adds': '' }, `Company sign-in only is on. As soon as ${d} is proven, ${its} in with your company, and can no longer use an email code.${more.me ? ' You are one of them.' : ''} Check first that they are given Vdex at your provider.`) : null,
       isDns ? h('details', null, h('summary', null, 'Show the DNS record'), dns) : may ? dns : h('p', { class: 'small' }, 'The team needs Enterprise to prove a domain.'),
-      h('div', { class: 'actions' }, may ? btn('Check', 'check' + i, () => run(d, d, () => check(team, d), n => (n && n.stands && n.how === 'dns' ? `${d} is proven by its DNS record.` : '')), { cls: isDns ? 'ghost' : 'primary', name: `Check the DNS record of ${d}`, data: 'check' }) : null,
+      h('div', { class: 'actions' }, may ? prove('check', go => btn('Check', 'check' + i, go, { cls: isDns ? 'ghost' : 'primary', name: `Check the DNS record of ${d}`, data: 'check' }), () => run(d, d, () => check(team, d), n => (n && n.stands && n.how === 'dns' ? `${d} is proven by its DNS record.${now}` : ''))) : null,
         sure === d ? [h('span', { class: 'small' }, last(d) ? `Remove ${d}? Company sign-in for its ${last(d) === 1 ? 'one person' : last(d) + ' people'} stops at once, and they sign in with an email code.` : `Remove ${d}? Company sign-in for its addresses stops at once.`), btn('Remove it', 'yes' + i, () => run('', d, () => remove(team, d), () => `${d} is removed.`), { cls: 'danger', data: 'remove-yes' }), btn('Keep it', 'no' + i, () => { sure = ''; draw(); }, { data: 'remove-no' })]
           : btn('Remove', 'rm' + i, () => { sure = d; draw('yes' + i); }, { name: `Remove ${d}`, data: 'remove' })),
       line(d), may && !isDns && !r.taking ? byMail : null); // (a new code would not keep a domain another team has proven by DNS)
@@ -161,6 +167,8 @@ export function card(el, team, { changed = () => {}, last = () => 0 } = {}) {
   };
   const fetchNow = () => { if (team.can('admin')) read(team).then(g => { if (!on || busy) return; got = g; failed = ''; draw(); changed(g); }, e => { if (!on || got) return; failed = e && e.code === 'offline' ? 'The domains could not be fetched. Check the connection.' : domainSay(e, '', team); draw(); }); };
   draw(); fetchNow();
-  const offs = [live.on('domainNotice', f => { const s = said.get(f.domain); if (!busy && s && !s.bad) said.delete(f.domain); fetchNow(); }), team.on('change', () => { if (on && !team.can('admin')) draw(); })];
+  const ent = () => String((team.billing || {}).ent); let was = ent();
+  const offs = [live.on('domainNotice', f => { const s = said.get(f.domain); if (!busy && s && !s.bad) said.delete(f.domain); fetchNow(); }), team.on('change', () => { if (on && !team.can('admin')) draw(); }),
+    team.on('billing', () => { if (ent() !== was) { was = ent(); fetchNow(); } })];   // (Enterprise has ended, or is back: what may be done here)
   return () => { on = false; for (const f of offs) try { f(); } catch { /* gone */ } };
 }
