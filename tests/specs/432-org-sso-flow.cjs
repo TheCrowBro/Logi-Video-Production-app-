@@ -73,6 +73,8 @@ const q = url => new URL(url).searchParams;
     r = await S.finish(bea, h1, { at: org.now() - 3600e3 }); ok('…a proof signed an hour ago is refused (clock)', r.body.error === 'clock' && J(await hers()) === J(was), J(r));
     r = []; for (let i = 0; i < 4; i++) r.push(await S.finish(bea, h1));
     ok('its own device can, and again if the answer was lost, three times in all', J(r.map(a => a.status)) === J([200, 200, 200, 410]) && r[3].body.error === 'expired' && new Set(r.slice(0, 3).map(a => a.body.token)).size === 3, J(r.map(a => [a.status, a.body.error])));
+    const phone = await S.person(bea.email, { kind: 'play' }), there = await S.arrive(phone, { back: 'android' }), onPhone = await S.finish(phone, phone.h), itsOwn = await S.payload(onPhone.body.token || '');
+    ok('the Google Play app starts, comes back to the same page of Vdex and is signed in, as the kind of device it is', there.status === 303 && there.to.startsWith('https://vdex.crowmade.app/index.html#team=sso.v1.') && onPhone.status === 200 && itsOwn.kind === 'play' && itsOwn.did === phone.did && itsOwn.via === 'sso' && itsOwn.tid === ada.tid, J([there.to, onPhone, itsOwn]));
     const h2 = (await S.arrive(bea)).h; await go(299e3); const near = await S.finish(bea, h2), h3 = (await S.arrive(bea)).h; await go(301e3); r = await S.finish(bea, h3);
     ok('a hand-back is good for five minutes', near.status === 200 && r.status === 410 && r.body.error === 'expired', J([near.status, r]));
     const parts = h3.split('.'); r = [await S.finish(bea, parts[0] + '.' + parts[1] + '.' + 'A'.repeat(43)), await S.finish(bea, 'sso')]; const asked = await calls(); r.push(await S.finish(bea, 'v1.' + Buffer.from(J({ r: idp.rid, i: 'x' })).toString('base64url') + '.' + 'B'.repeat(43)));
@@ -109,6 +111,21 @@ const q = url => new URL(url).searchParams;
     ok('…and one that failed says why, to the admin alone', b2.why === 'provider-error' && k2.ssoTest.why === 'provider-error' && k2.ssoFail === null, J([b2.to, k2.ssoTest]));
     const away = await started(cat), hb = (await S.arrive(cat)).h; r = await act('off'); const off1 = await S.callback(cat, away), off2 = await S.finish(cat, hb), off3 = await S.start(cat);
     ok('turned off while somebody was away: `off` on the way back, refused at finish (sso-link, why off), and no new start', r.status === 200 && off1.why === 'off' && off2.status === 409 && off2.body.error === 'sso-link' && off2.body.why === 'off' && off3.body.sso === false, J([r.status, off1.to, off2, off3]));
+    // Turned off while the provider is being asked: from inside its token address, as the team waits for the answer.
+    await S.turnOn(ada, 'okta', { idp }); const rows0 = (await S.row(ada)).length, handle = idp.handle; let during = null;
+    idp.handle = async request => { if (request.url === idp.at.token && !during) during = await act('off'); return handle(request); };
+    r = await S.arrive(cat); idp.handle = handle; ok('…and turned off while the provider was answering: `off`, and no hand-back is left', during && during.status === 200 && r.why === 'off' && (await S.row(ada)).length === rows0, J([during, r.to]));
+
+    /* ------------------------------------------------ a team that is ending ------------------------------------------------ */
+    // Its files are deleted first, which can take a while: until the rest goes too, the setup and the hand-backs are still there.
+    {
+      const { ada: eva, bea: ned } = teams.entra, where = await started(ned), h = (await S.arrive(ned)).h, asked = Date.now();
+      await org.fetch('/org/auth/start', { method: 'POST', ip: eva.ip, body: { email: eva.email, purpose: 'forget' } }); const code = await org.codeFor(eva.email, { after: asked }); await eva.sync(); const entry = await eva.entry('end', {});
+      await S.test('set', { r2Wait: 5000 }); const ends = eva.api('POST', '/t/' + eva.tid + '/end', { entry, code }); let p = null; for (let i = 0; i < 100 && !(p && p.going); i++) p = await org.peek({ team: eva.tid });
+      r = [await S.callback(ned, where), await S.finish(ned, h), await S.start(ned)]; p = await org.peek({ team: eva.tid }); await S.test('set', { r2Wait: 0 }); const end = await ends;
+      ok('a team that is being ended signs nobody in: `off` on the way back, the hand-back run out, and an emailed code for who starts', r[0].why === 'off' && r[1].body.error === 'expired' && J(r[2].body) === J({ sso: false }) && !!p.going && !!p.sso && p.ssoback.length > 0 && end.status === 200, J([r[0].to, r[1], r[2].body, p.going, p.ssoback, end]));
+      r = [await S.callback(ned, where), await S.finish(ned, h), await S.start(ned)]; ok('…nor does one that has ended', r[0].why === 'off' && r[1].body.error === 'expired' && J(r[2].body) === J({ sso: false }), J([r[0].to, r[1], r[2].body]));
+    }
 
     /* --------------------------------------------------- the limits --------------------------------------------------- */
     const O = teams.oidc, other = await S.person('new@other.example'); await go(MIN);
@@ -122,6 +139,11 @@ const q = url => new URL(url).searchParams;
     ok('150 people behind one internet address sign in on one morning, and emailed codes still go from there', inside === 150 && usual.status === 200, J([inside, r, usual.status]));
     r = []; for (let i = 0; i < 31; i++) r.push(await org.fetch('/org/sso/finish', { method: 'POST', ip: '10.78.0.1', body: { h: 'v1.x.y', did: other.did, at: org.now(), proof: 'x'.repeat(86) } }));
     ok('…while hand-backs that are made up are counted as any open request: 30 a minute', J(r.map(a => a.status)) === J([...Array(30).fill(410), 429]), J(r.map(a => a.status)));
+    const minute = () => go(MIN - org.now() % MIN + 100), proofless = { ...(await S.body(other)), proof: 'x'.repeat(86) }; r = [];
+    await minute(); proofless.at = org.now(); for (let i = 0; i < 31; i++) r.push(await org.fetch('/org/sso/start', { method: 'POST', ip: '10.78.0.2', body: proofless }));
+    ok('…so are starts whose proof does not check', J(r.map(a => a.status)) === J([...Array(30).fill(400), 429]), J(r.map(a => a.status)));
+    await minute(); const real = (await S.arrive(O.bea)).h; r = []; for (let i = 0; i < 31; i++) r.push(await S.finish(other, real, { ip: '10.78.0.3' })); const hersStill = await S.finish(O.bea, real);
+    ok('…and a real hand-back that another device tries to finish; its own still can', J(r.map(a => a.status)) === J([...Array(30).fill(403), 429]) && hersStill.status === 200, J([r.map(a => a.status), hersStill.status]));
 
     /* ------------------------------------------------- what is nowhere ------------------------------------------------- */
     const all = J([]) + JSON.stringify(org.logs), secrets = [...ended, ...[...Object.values(teams)].map(t => t.idp.secret), state.slice(40, 90)].filter(Boolean);
