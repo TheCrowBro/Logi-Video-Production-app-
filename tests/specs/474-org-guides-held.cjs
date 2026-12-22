@@ -48,6 +48,9 @@ const count = (list, f) => list.filter(x => x === f).length;
   const isOrgOf = f => new RegExp((/const isOrg = p => \/(.*)\/\.test\(p\);/.exec(read(f)) || [])[1] || '^$');
   const stampRule = isOrgOf('tools/stamp-build.mjs'), stageRule = isOrgOf('tools/stage-site.mjs');
   ok('every page whose name begins with org- is one of the organisation\'s for the deploy\'s two tools, by one and the same rule, and no other page is', String(stampRule) === String(stageRule) && [...roots, ...HELD, ...Object.values(PAGE_OF), 'org-security.html'].every(f => stampRule.test(f) === /^org-/.test(f)) && !['org.html', 'js/org-x.html', 'js/organise.js', 'org-x.html.js'].some(f => stampRule.test(f)), String(stampRule));
+  // The developer guide tells whoever adds a page the same: which pages are the organisation's, and that one not ready goes in HELD.
+  const guide = (/^- \*\*Two offline lists\.\*\*.*$/m.exec(read('docs/developers.md')) || [''])[0];
+  ok('docs/developers.md says the same: every org-….html page is left out of SHELL (none picked out by name), and a new page goes in PAGES, or in HELD while it is not to be published', /every top-level page named `org-….html`/.test(guide) && !roots.some(f => /^org-/.test(f) && guide.includes(f)) && /a new top-level page goes into `PAGES` in `tools\/site-files\.mjs`, or into `HELD` there while it is not to be published/.test(guide), guide.slice(0, 80) || 'the paragraph is gone');
   const badHeld = HELD.flatMap(f => heldPage(read(f)).map(w => `${f}: ${w}`));
   ok('each held page says it is not published yet and is marked noindex', !badHeld.length, badHeld.join(', '));
   const badOut = guidePages.flatMap(f => publishedPage(read(f)).map(w => `${f}: ${w}`));
