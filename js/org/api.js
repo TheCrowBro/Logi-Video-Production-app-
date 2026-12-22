@@ -47,20 +47,22 @@ const read = async () => {
   }
   return kept;
 };
-const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null, tid: s.tid || null, ...(Number.isSafeInteger(s.aat) ? { aat: s.aat, days: s.days } : {}) } : null);
+const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null, tid: s.tid || null, ...(Number.isSafeInteger(s.aat) ? { aat: s.aat, days: s.days, ...(s.own ? { own: true } : {}) } : {}) } : null);
 // B6, A3: the team's session length. A sign-in lasts `days` from the last real one (`aat`), whatever is done in between;
 // sessionEnd(s) → when Vdex will ask to sign in again (null for a session kept before B6, whose token's end says it).
 export const sessionEnd = s => (s && Number.isSafeInteger(s.aat) && Number.isSafeInteger(s.days) ? s.aat + s.days * TIMES.day : null);
-// Why the server last ended this device's sign-in, if it said (`session`: the team's session length ran out); cleared
-// at the next sign-in.
+// Why the server last ended this device's sign-in, if it said (`session`: the session's length ran out; `sso`: the team
+// takes the company's sign-in only, and this was an emailed code's); cleared at the next sign-in.
 let outWhy = '';
+const heardWhy = e => { const w = e.code === 'unauthorised' && e.body && e.body.why; if (w !== 'session' && w !== 'sso') return false; outWhy = w; return true; };
 export const signedOutWhy = () => outWhy;
 export async function session() { return pub(await read()); }
 // The team's session length as the team holds it now (B6, A3: GET policy), kept with this sign-in, so its end, the notice
 // and the renewal window follow an admin's change at once rather than at the next renewal (the server applies it at once).
+// Not where the person's company sent a length of its own with the sign-in (`own`): the team's does not reach that one.
 export async function followDays(days, tid) {
   const s = await read();
-  if (!s || !Number.isSafeInteger(s.aat) || !SESSION.days.includes(days) || s.days === days || (tid && s.tid !== tid)) return false;
+  if (!s || s.own || !Number.isSafeInteger(s.aat) || !SESSION.days.includes(days) || s.days === days || (tid && s.tid !== tid)) return false;
   kept = { ...s, days }; await meta('session', kept);
   return true;
 }
@@ -77,10 +79,10 @@ let chan = null;
 try {
   if (typeof BroadcastChannel === 'function') {
     chan = new BroadcastChannel('vdex-org-session');
-    chan.onmessage = e => { const t = e && e.data && e.data.t; if (t !== 'signed-out' && t !== 'signed-in') return; kept = undefined; gen++; if (t === 'signed-out') { me = undefined; emit('signed-out'); } };
+    chan.onmessage = e => { const t = e && e.data && e.data.t; if (t !== 'signed-out' && t !== 'signed-in') return; kept = undefined; gen++; outWhy = ['session', 'sso'].includes(e.data.why) ? e.data.why : ''; if (t === 'signed-out') { me = undefined; emit('signed-out'); } };
   }
 } catch { chan = null; }
-const tabs = t => { try { if (chan) chan.postMessage({ t }); } catch { /* the channel is closed */ } };
+const tabs = t => { try { if (chan) chan.postMessage({ t, why: outWhy }); } catch { /* the channel is closed */ } };
 // This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
 let me, spare = null;   // (spare: keys made to ask whether an address signs in with its company, kept only once it does)
 async function device(make) {
@@ -111,7 +113,7 @@ async function fresh() {
       // `removed`: this sign-in was ended (the member left or was removed). Anything else, a refusal included (another
       // tab may have renewed the token a moment ago): the cache is read again and the token in hand is tried as it is.
       if (e instanceof ApiError && e.code === 'removed') await signOut();
-      else if (e instanceof ApiError && e.code === 'unauthorised' && e.body && e.body.why === 'session') { outWhy = 'session'; await signOut(); }   // (the team's session length ran out: sign in again, B6 A3)
+      else if (e instanceof ApiError && heardWhy(e)) await signOut();   // (the session's length ran out: sign in again, B6 A3)
       else kept = undefined;
     }
   })().finally(() => { renewing = null; });
@@ -176,7 +178,7 @@ export async function request(name, o = {}) {
       if (e.code === 'busy' && e.retry > 0 && Date.now() - began + e.retry <= TIMES.busyWaitMs) { await sleep(e.retry + 20, o.signal); continue; }
       // A token the server no longer takes: this device is signed out (its team's copy stays as it is).
       if (e.code === 'unauthorised' && !free && s) {
-        if (e.body && e.body.why === 'session') outWhy = 'session';   // (the team's session length ran out, B6 A3)
+        heardWhy(e);
         kept = undefined; const now = await read();                    // (another tab of this browser may hold a newer token)
         if (now && now.token !== s.token && !reread) { reread = true; continue; }
         if (now && now.token === s.token) await signOut();
@@ -200,26 +202,34 @@ export async function status({ fresh: again = false } = {}) {
 // signIn.verify(email, code, purpose, me?) → the session, with `role` and the address's `invitations`. `me`: a Device to
 // sign in as; without one, this device's own keys are used, and made at its first sign-in.
 // signIn.kind: which app this is ('web' | 'play' | 'ios' | 'desktop'), set by the shell before the first sign-in.
-// signIn.company: signing in with the person's company (B6, docs/organisations-design.md §12.11), on the web and Android:
+// signIn.company: signing in with the person's company (B6, docs/organisations-design.md §12.11):
+// .way() → { back, port? }: how this app opens the company's page and is come back to, as the server is told: `web` and
+//   `android` leave the page and are opened again, `desktop` has the person's own web browser come back to the app's local
+//   address (`port`), `ios` has the phone's sign-in window. null: this app cannot.
 // .start(email, { again, ms }) → { url, host } to open, or null: that address's domain has no company sign-in (or this app
-//   cannot do it yet). `again`: 'fresh' (sign in there anew) | 'other' (choose another account). No answer in `ms`: `timeout`.
+//   cannot do it). `again`: 'fresh' (sign in there anew) | 'other' (choose another account). No answer in `ms`: `timeout`.
 //   A device that has no keys yet keeps none for asking.
 // .finish(h, { send, code }) → the hand-back, by the device that started it: { again: true } (signed in there too long ago),
 //   { link: 'code' | 'sent', email } (a first time: a code is needed, or has been mailed), or { email, tid, mid, role,
 //   invitations, keep() }: nothing is signed in here until keep() → as verify gives it.
 const keepSession = async (r, email, did) => {
-  kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days } : {}) }; gen++; outWhy = '';
+  kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days, ...(r.own === true ? { own: true } : {}) } : {}) }; gen++; outWhy = '';
   await meta('session', kept); tabs('signed-in');
   return { ...pub(kept), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
 };
-const BACK = { web: 'web', play: 'android' };
 const company = {
+  way() {
+    const w = typeof window === 'undefined' ? {} : window, cap = w.Capacitor;
+    if (w.vdexDesktop) return w.vdexDesktop.companySignIn ? { back: 'desktop', port: Number(location.port) } : null;
+    if (cap && cap.getPlatform && cap.getPlatform() === 'ios') return { back: 'ios' };
+    return { back: kindOf() === 'play' ? 'android' : 'web' };
+  },
   async start(email, { again = '', ms = 5000 } = {}) {
-    const kind = kindOf(), back = BACK[kind]; if (!back) return null;
+    const kind = kindOf(), way = company.way(); if (!way) return null;
     let dev = await device(false); if (!dev) { spare = spare || (await newDevice()); dev = await openDevice(spare.jwk, spare.pub); }
-    const at = Date.now(), proof = await dev.sign('sso', { email, did: dev.did, at, back, kind, again });
+    const at = Date.now(), proof = await dev.sign('sso', { email, did: dev.did, at, back: way.back, kind, again });
     const stop = new AbortController(), timer = setTimeout(() => stop.abort(), ms); let r;
-    try { r = await request('ssoStart', { body: { email, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind }, back, terms: ORG_TERMS_VERSION, ...(again ? { again } : {}), at, proof }, signal: stop.signal }); }
+    try { r = await request('ssoStart', { body: { email, device: { did: dev.did, sign: dev.pub.sign, dh: dev.pub.dh, kind }, ...way, terms: ORG_TERMS_VERSION, ...(again ? { again } : {}), at, proof }, signal: stop.signal }); }
     catch (e) { throw stop.signal.aborted ? new ApiError('timeout') : e; } finally { clearTimeout(timer); }
     let to = null; try { to = r.sso === true ? new URL(r.url) : null; } catch { /* no address: as none */ }
     if (!to || to.protocol !== 'https:') return null;

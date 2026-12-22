@@ -121,7 +121,7 @@ function standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test })
       if (!m) { for (const [k, x] of links) if (x === row.email) links.delete(k); return no('not-invited', 0, { email: row.email }); }   // (a member who is removed is no longer linked)
       const ah = m.ah;
       if (mid === s.admin && !m.dids.includes(row.did)) return no('sso-link', 0, { why: 'primary' });
-      const own = (await test('ask', { tid: srv.tid, op: 'policyFor', body: {} })).body.session || 30, days = row.days ? Math.min(row.days, own) : own;
+      const own = (await test('ask', { tid: srv.tid, op: 'policyFor', body: {} })).body.session || 30, days = row.days || own;   // (the company's own length, where it sends one)
       if (row.aat + days * DAY <= t) return yes({ again: true });
       const linked = [...links].find(([, x]) => x === row.email);
       if (links.has(row.k) ? links.get(row.k) !== row.email : linked) return no('sso-relink', 0, { email: row.email });
@@ -136,7 +136,7 @@ function standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test })
       links.set(row.k, row.email); row.done++;
       const iat = box.body.iat, exp = Math.min(iat + 30 * DAY, row.aat + days * DAY), inn = box.body.in;
       const { token } = (await test('token', { payload: { ah, did: row.did, kind: row.kind, iat, exp, aat: row.aat, via: 'sso', tid: srv.tid, ...(row.days ? { cd: row.days } : {}), jti: rnd(9) } })).body;
-      return yes({ token, exp, aat: row.aat, days, ah, ...(inn ? { in: { tid: inn.tid, mid: inn.mid, role: inn.role } } : {}), invitations: box.body.invitations, email: row.email });
+      return yes({ token, exp, aat: row.aat, days, ...(row.days ? { own: true } : {}), ah, ...(inn ? { in: { tid: inn.tid, mid: inn.mid, role: inn.role } } : {}), invitations: box.body.invitations, email: row.email });
     },
   };
 }
