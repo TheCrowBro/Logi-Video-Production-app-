@@ -61,10 +61,14 @@ const teamPage = d => d.page.evaluate(async () => { await (await import('./js/or
     ok('…the admin\'s grid says the member is busy those days, with the kind and the note', !!ga && /Unavailable, “TEAM-SECRET family visit”/.test(ga.cells[2]) && /Unavailable/.test(ga.cells[3]), ga);
     const gc = await until(() => grid(c));
     ok('…another member\'s grid says only busy, never the note', !!gc && /Busy/.test(gc.cells[2]) && !/family|Unavailable/.test(gc.cells.join()), gc);
-    // the next week: a day they are on a team booking
+    // a day they are on a team booking (Friday of this week: D.d4), then the next week
+    const heads = () => a.page.evaluate(() => [...document.querySelectorAll('.org-av-grid thead th')].map(x => x.textContent).join('|'));
+    const onIt = await until(async () => { const g = await grid(a); return g && /on 1 booking \(TEAM-SECRET Harbour\)/.test(g.cells[4] || '') ? g : null; });
+    ok('a day a person is on a team booking says so (by the crew card with their address)', !!onIt, { g: await grid(a), D });
+    const thisWeek = await heads();
     await a.page.click('.org-avail [aria-label="Next week"]');
-    const next = await until(async () => { const g = await grid(a); return g && g.cells.some(x => /on 1 booking \(TEAM-SECRET Harbour\)/.test(x)) ? g : null; });
-    ok('a day a person is on a team booking says so (by the crew card with their address)', !!next, next);
+    const next = await until(async () => { const h = await heads(), g = await grid(a); return h !== thisWeek && g && g.cells.length === 7 && !g.cells.some(x => /Harbour/.test(x)) ? h : null; });
+    ok('…Next week shows the seven days after, without that booking', !!next, { thisWeek, now: await heads() });
     await a.page.click('.org-avail [aria-pressed="false"]');   // Month
     const month = await until(() => a.page.evaluate(() => { const n = document.querySelectorAll('.org-av-grid thead th').length; return n >= 29 ? n : null; }));
     ok('Month shows every day of the month', month >= 29 && month <= 32, month);
@@ -74,9 +78,9 @@ const teamPage = d => d.page.evaluate(async () => { await (await import('./js/or
     await a.page.selectOption('#org-av-role', '');
 
     /* ---- an admin marks a member's days for them ---- */
-    const cellBtn = await a.page.$$('.org-av-grid tbody tr:last-child .org-av-btn');
+    // (found again as it is clicked: the grid may be drawn again meanwhile)
     const who = await a.page.evaluate(() => document.querySelector('.org-av-grid tbody tr:last-child th').textContent);
-    await cellBtn[0].click();
+    await a.page.locator('.org-av-grid tbody tr:last-child .org-av-btn').first().click();
     const title = await until(() => a.page.evaluate(() => { const t = document.querySelector('.sheet h2, .sheet .sheet-title'); return t ? t.textContent : null; }));
     ok('an admin taps someone\'s day: the sheet is for marking their days for them', !!title && /^Days of /.test(title), [title, who]);
     await a.page.click('[data-av-add]'); await a.page.selectOption('#org-av-kind', 'hold'); await a.page.click('[data-av-done]'); await a.page.click('[data-av-save]');
