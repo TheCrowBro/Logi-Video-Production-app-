@@ -16,10 +16,10 @@ const PIN = '246813', DAY = 86400e3;
 
 let n = 0;
 // A person's device, on Vdex and nothing more.
-async function phone(browser, srv, { width = 360 } = {}) {
+async function phone(browser, srv, { width = 360, tour = 'done' } = {}) {
   const ip = '10.37.0.' + (++n), ctx = await browser.newContext({ viewport: { width, height: 780 }, extraHTTPHeaders: { 'X-Test-IP': ip } }), d = { ctx, ip, errors: [], asked: [] };
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
-  await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
+  if (tour) await ctx.addInitScript(t => { try { localStorage.setItem('logi-tour', t); } catch (e) {} }, tour);
   await ctx.addInitScript(acceptTerms());
   ctx.on('request', q => { const u = new URL(q.url()); if (u.pathname.startsWith('/org/')) d.asked.push(u.pathname); });
   if (srv) await srv.browser(d);
@@ -31,6 +31,10 @@ const look = d => d.page.evaluate(() => { const all = document.querySelectorAll(
 const is = async (d, title, ms = 20000) => { const end = Date.now() + ms; let s; for (;;) { try { s = await look(d); } catch { s = {}; } if (s.title === title || Date.now() > end) return s; await sleep(60); } };
 const tap = (d, label) => d.page.locator('.sheet').last().locator('.sheet-body button', { hasText: label }).first().click();
 const note = d => d.page.evaluate(async () => { const idb = await import('./js/org/idb.js'); return (await idb.exists()) ? (await (await idb.open()).get('meta', 'ssoGoing')) || null : null; });
+const setNote = (d, more) => d.page.evaluate(async m => { const db = await (await import('./js/org/idb.js')).open(), g = await db.get('meta', 'ssoGoing'), now = Date.now(); await db.put('meta', 'ssoGoing', { ...g, ...m, ...(m.until ? { until: now + m.until } : {}), ...(m.back ? { back: now + m.back } : {}) }); }, more);
+// The server's (or the way to it) answers on one path, one after another; the last one stays. → a way to take it off.
+const answers = async (d, what, ...list) => { const at = u => u.pathname === what, f = q => { const a = list.length > 1 ? list.shift() : list[0]; f.n++; return a === 'cut' ? q.abort() : a === 'hold' ? undefined : a === 'pass' ? q.fallback() : q.fulfill({ status: a[0], contentType: typeof a[1] === 'string' ? 'text/html' : 'application/json', body: typeof a[1] === 'string' ? a[1] : JSON.stringify(a[1]) }); }; f.n = 0; await d.ctx.route(at, f); return { off: () => d.ctx.unroute(at, f), n: () => f.n }; };
+const START = '/org/sso/start', FINISH = '/org/sso/finish';
 const inTeam = (d, email) => until(() => d.page.evaluate(e => { const t = localStorage.getItem('logi-space') && window.vdexTeam && window.vdexTeam.team; return !!t && (!e || t.member(t.me.mid).email === e); }, email), 25000);
 const COMPANY = 'Sign in with your company', CODE = 'Check your email, just this once', BAD = 'Your sign-in did not finish';
 // The address step, filled in and pressed.
@@ -44,6 +48,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     browser = await chromium.launch();
     const ada = await B.device(browser, '7'); await B.startTeam(org, ada, 'ada@acme.example');
     const srv = await companySignIn({ org, admin: ada, idp, dns, domain: 'acme.example' }), host = new URL(idp.at.authorize).host;
+    await org.hooks({ ent: true, seats: 60 });
     console.log('(the server’s routes: ' + (srv.real ? 'its own' : 'a stand-in') + ')');
     const invite = (email, more = {}) => ada.page.evaluate(a => O.team.admin.invite(a), { email, name: email.split('@')[0], pages: ['bookings'], mail: false, ...more });
     const letIn = () => until(() => ada.page.evaluate(async () => { try { await O.sync.pull(O.team, { why: 'test' }); } catch { /* again */ } const w = [...O.team._.waiting.values()]; for (const req of w) await O.team.admin.admit(req); await O.settle(); return w.length; }), 20000);
@@ -189,7 +194,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
 
     /* -------------------------------------------- what goes wrong -------------------------------------------- */
     const zoe = await phone(browser, srv); await invite('zoe@acme.example');
-    const trip = async () => { await address(zoe, 'zoe@acme.example'); await is(zoe, COMPANY); await tap(zoe, COMPANY); };
+    const trip = async (email = 'zoe@acme.example') => { await address(zoe, email); await is(zoe, COMPANY); await tap(zoe, COMPANY); };
     as('zoe@acme.example'); idp.hostile = { error: 'access_denied' }; await trip(); s = await is(zoe, BAD);
     ok('refused at the company: said, with a way on and the emailed code; the provider’s own words are nowhere', s.title === BAD && /it was cancelled, or your company has not given you Vdex/.test(s.text) && s.main === 'Try again' && s.buttons.includes('Email me a code instead') && s.buttons.includes('Close') && !/words of its own/.test(await zoe.page.content()) && !s.wide, s);
     idp.hostile = {}; await tap(zoe, 'Try again'); s = await is(zoe, CODE);
@@ -200,11 +205,21 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('three codes for one sign-in and no more: said, with the box still there for the last one', !!r && s && /That was the last code for this sign-in/.test(s.said) && await zoe.page.isVisible('#org-code'), s);
     as('zoe@gmail.example'); await trip(); s = await is(zoe, BAD);
     ok('an account at another domain: Use another account first, and a word for the admin', s.main === 'Use another account' && /work address/.test(s.text) && /Tell your admin: domain/.test(s.text), s);
-    as('nobody@acme.example'); await trip(); await is(zoe, BAD); s = await look(zoe);
+    as('nobody@acme.example'); await trip(); s = await is(zoe, BAD);
+    ok('the company still has somebody else signed in, whom nobody invited: who is who, and another account first; Try again, which would only bring them back, is not there', /signed you in as nobody@acme\.example, not zoe@acme\.example\. nobody@acme\.example is not invited to a team on Vdex yet/.test(s.text) && s.main === 'Use another account' && s.buttons.includes('Copy the address') && !s.buttons.includes('Try again') && !s.wide, s);
+    as('zoe@acme.example'); await tap(zoe, 'Use another account'); s = await is(zoe, CODE);
+    ok('…and that goes to the company with the choice of an account, and on as the right person', s.title === CODE && srv.away.at(-1).searchParams.get('prompt') === 'login', [s, String(srv.away.at(-1))]);
+    as('nobody@acme.example'); await trip('nobody@acme.example'); s = await is(zoe, BAD);
     ok('an address nobody invited: which one, and Copy the address', /nobody@acme\.example is not invited to a team on Vdex yet/.test(s.text) && s.buttons.includes('Copy the address') && s.main === 'Close', s);
     as('ada@acme.example'); await trip(); s = await is(zoe, BAD);
-    ok('the primary admin’s new device: an emailed code instead', /You are your team’s primary admin/.test(s.text) && s.main === 'Email me a code instead', s);
+    ok('the primary admin’s company account on somebody’s device: said, with another account and the emailed code there', /primary admin/.test(s.text) && s.buttons.includes('Use another account') && s.buttons.includes('Email me a code instead'), s);
+    await trip('ada@acme.example'); s = await is(zoe, BAD);
+    ok('the primary admin’s own new device: an emailed code instead', /You are your team’s primary admin/.test(s.text) && s.main === 'Email me a code instead', s);
+    let ans = await answers(zoe, FINISH, [409, { error: 'sso-link', why: 'primary', email: 'ada@acme.example' }]); await trip(); s = await is(zoe, BAD); await ans.off();
+    ok('…where the server says whose account it was, that is said too', /signed you in as ada@acme\.example, not zoe@acme\.example/.test(s.text) && s.main === 'Use another account', s);
     as('jo@acme.example', 'a-different-account'); await trip(); s = await is(zoe, BAD);
+    ok('somebody else’s address with another company account: who is who', /signed you in as jo@acme\.example, not zoe@acme\.example/.test(s.text) && s.main === 'Use another account', s);
+    await trip('jo@acme.example'); s = await is(zoe, BAD);
     ok('another company account than the one linked to that address: stopped, and who can unlink it', /Your company account has changed/.test(s.text) && /Ask an admin to unlink you/.test(s.text), s);
     as('zoe@acme.example'); await address(zoe, 'zoe@acme.example'); await is(zoe, COMPANY); await srv.off(); await tap(zoe, COMPANY); s = await is(zoe, BAD);
     ok('company sign-in turned off meanwhile: said, and the emailed code first', /not using company sign-in just now/.test(s.text) && s.main === 'Email me a code instead', s);
@@ -218,12 +233,89 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('no connection: said, and the step stays', !!r && /could not reach its server/.test((await look(zoe)).said), await look(zoe));
     await zoe.ctx.unroute(down, cut);
 
+    /* -------------------------------------------- a sign-in that waits, and what comes meanwhile -------------------------------------------- */
+    const ana = await phone(browser, srv); as('ana@acme.example'); await invite('ana@acme.example');
+    const out1 = async (d = ana, email = 'ana@acme.example') => { srv.stay = true; await address(d, email); await is(d, COMPANY); await tap(d, COMPANY); await d.page.waitForFunction(() => document.title === 'Company'); srv.stay = false; };
+    const answer = async (d = ana) => { await d.page.goto('about:blank'); await d.page.goto(String(srv.away.at(-1))); };
+    await address(ana, 'ana@acme.example'); await is(ana, COMPANY); const gone = srv.away.length;
+    ans = await answers(ana, START, [200, { sso: true, url: 'https://elsewhere.example/authorize?x=1', host: 'elsewhere.example' }]); await tap(ana, COMPANY); s = await until(async () => { const v = await look(ana); return /has moved/.test(v.text) && v; }); await ans.off();
+    ok('the company’s sign-in is at another address by the time of the press: that is said first, and nothing is opened', s && s.text.includes('elsewhere.example') && srv.away.length === gone && ana.page.url().startsWith(URL0), s || ana.page.url());
+    ans = await answers(ana, FINISH, [500, 'x'], [429, { error: 'busy' }], [503, { error: 'not-ready' }], [200, '<h1>Sign in to the wifi</h1>'], 'pass'); await tap(ana, COMPANY); await until(async () => (await look(ana)).text.includes(host)); await tap(ana, COMPANY);   // (it is back where it was, which is said again)
+    await is(ana, 'Signing you in'); await sleep(8300); s = await look(ana);
+    ok('the server breaking, busy or not ready, or a page from something in between: Vdex goes on trying, says so after a while, and offers an emailed code', s.title === 'Signing you in' && /taking longer than usual\. Vdex is still trying\./.test(s.text) && s.buttons.includes('Email me a code instead') && s.buttons.includes('Close'), s);
+    s = await is(ana, CODE); await ans.off();
+    ok('…and gets there, on the same trip', s.title === CODE && ans.n() === 5, [s, ans.n()]);
+    ans = await answers(ana, FINISH, 'cut'); await address(ana, 'ana@acme.example'); await is(ana, COMPANY); await tap(ana, COMPANY); await is(ana, 'Signing you in'); await sleep(8300);
+    const noCode = await answers(ana, '/org/auth/start', 'cut'); await tap(ana, 'Email me a code instead'); r = await until(async () => /could not reach its server/.test((await look(ana)).said)); const n1 = ans.n(); r = r && await until(() => ans.n() > n1, 8000); await noCode.off();
+    ok('…an emailed code that cannot be sent then is said, and the trying goes on', !!r, await look(ana));
+    await until(async () => (await look(ana)).buttons.includes('Email me a code instead'), 10000); await tap(ana, 'Email me a code instead'); s = await is(ana, 'Check your email'); const n2 = ans.n(); await sleep(3500);
+    ok('…and one that is sent ends it', s.title === 'Check your email' && ans.n() <= n2 + 1 && (await note(ana)) === null && (await look(ana)).title === 'Check your email', [n2, ans.n()]); await ans.off();
+
+    ans = await answers(ana, FINISH, 'hold'); await address(ana, 'ana@acme.example'); await is(ana, COMPANY); await tap(ana, COMPANY); await is(ana, 'Signing you in'); await until(() => ans.n() === 1); await ans.off(); await go(ana); s = await is(ana, CODE);
+    ok('Vdex opened again while it was signing in: it carries on with the answer it had', s.title === CODE, s);
+    after = Date.now(); await tap(ana, 'Send the code'); await ana.page.waitForSelector('#org-code'); s = await look(ana);
+    ok('the step says from when its 15 minutes count', /within 15 minutes of signing in with your company/.test(s.text), s);
+    const acode = await until(() => srv.codeFor('ana@acme.example', { after })), kept = (await note(ana)).h;
+    for (const [what, at, asks] of [['the same answer again', 'x.used', 0], ['any other failure', 'x.off', 0], ['the end of somebody’s test', 't', 0], ['a hand-back that is nobody’s', 'junk', 1]]) {
+      sent = srv.finishes.length; await go(ana, 'index.html#team=sso.' + at); await ana.page.waitForSelector('#org-code', { timeout: 15000 }).catch(() => {}); s = await look(ana);
+      ok(`at the code step, ${what} in the address ends nothing: the box is still there`, s.title === CODE && await ana.page.isVisible('#org-code') && ((await note(ana)) || {}).h === kept && srv.finishes.length === sent + asks, [s, srv.finishes.length - sent]);
+    }
+    await ana.page.fill('#org-code', acode); await tap(ana, 'Continue'); s = await is(ana, 'Waiting for your admin');
+    ok('…and the code that was mailed still signs in', s.title === 'Waiting for your admin', s);
+    await tap(ana, 'Cancel my request'); await is(ana, '');
+
+    const bo = await phone(browser, srv); as('bo@acme.example'); await invite('bo@acme.example');
+    for (const [what, at, says] of [['a failure', 'x.off', /not using company sign-in just now/], ['a hand-back that is nobody’s', 'junk', /took too long/]]) {
+      await out1(bo, 'bo@acme.example'); await go(bo, 'index.html#team=sso.' + at); s = await is(bo, BAD); await answer(bo); r = await is(bo, CODE);
+      ok(`while the person is at the company, ${what} opened from anywhere is said, and the true answer still counts`, says.test(s.text) && r.title === CODE, [s, r]);
+    }
+    await out1(bo, 'bo@acme.example'); await bo.page.goto(URL0); await is(bo, COMPANY); await setNote(bo, { until: -1000 }); sent = srv.finishes.length; await answer(bo); s = await is(bo, BAD);
+    ok('an answer that comes when the trip’s 15 minutes are over: said, and nothing is asked of the server', /took too long/.test(s.text) && srv.finishes.length === sent && (await note(bo)) === null, [s, srv.finishes.length - sent]);
+    await out1(bo, 'bo@acme.example'); await bo.page.goto(URL0); await is(bo, COMPANY); await setNote(bo, { until: -1000, h: 'x', back: -1000 }); await go(bo); await bo.page.waitForSelector('#rolodex .drum-btn'); await until(async () => (await note(bo)) === null); sent = srv.finishes.length; await sleep(1500);
+    ok('…and one that was left till then is let go of at the next start, without a word', (await look(bo)).title === '' && (await note(bo)) === null && srv.finishes.length === sent, await look(bo));
+    await out1(bo, 'bo@acme.example'); await bo.page.goto(URL0); await is(bo, COMPANY); await setNote(bo, { h: 'x', back: -292e3 }); ans = await answers(bo, FINISH, 'cut'); await go(bo); r = await is(bo, 'Signing you in'); s = await is(bo, BAD, 25000); const n3 = ans.n(); await sleep(3500);
+    ok('a hand-back whose 5 minutes run out while there is no reaching the server: said, and no longer asked for', r.title === 'Signing you in' && /took too long/.test(s.text) && n3 >= 1 && ans.n() === n3, [r, s, n3, ans.n()]); await ans.off();
+    await out1(bo, 'bo@acme.example'); await bo.page.goto(URL0); await is(bo, COMPANY); await setNote(bo, { purpose: 'test' }); sent = srv.finishes.length; await go(bo, 'index.html#team=sso.t'); await bo.page.waitForSelector('#rolodex .drum-btn'); await until(async () => (await note(bo)) === null); await sleep(500);
+    ok('back from an admin’s test: nobody is signed in, and its note is gone', srv.finishes.length === sent && (await note(bo)) === null && (await look(bo)).title === '', [srv.finishes.length - sent, await look(bo)]);
+
+    /* -------------------------------------------- a member who was removed -------------------------------------------- */
+    as('lee@acme.example'); await pat.page.goto('about:blank'); await go(pat); await pat.page.waitForFunction(() => window.vdexTeam && window.vdexTeam.team); await signOut(pat);
+    const gone1 = await pat.page.evaluate(() => window.vdexTeam.team.me.mid), away = () => pat.page.evaluate(async () => !(await (await import('./js/org/api.js')).session()));
+    await ada.page.evaluate(async m => { await O.team.admin.remove(m); await O.settle(); }, gone1);
+    await again(pat); await is(pat, COMPANY); await tap(pat, COMPANY); s = await until(async () => { const v = await look(pat); return /^You are no longer in/.test(v.title) && v; }, 20000) || await look(pat);
+    ok('signing in again as a member who has been removed: told that, with the way to take the team off this device', /^You are no longer in/.test(s.title) && /lee@acme\.example is no longer in/.test(s.text) && s.buttons.some(x => /^Remove .* from this device$/.test(x)) && await away(), s);
+    await invite('lee@acme.example'); await tap(pat, 'Not now'); await again(pat); await is(pat, COMPANY); await tap(pat, COMPANY); await is(pat, CODE);
+    after = Date.now(); await tap(pat, 'Send the code'); await pat.page.waitForSelector('#org-code'); await pat.page.fill('#org-code', await until(() => srv.codeFor('lee@acme.example', { after }))); await tap(pat, 'Continue'); s = await until(async () => { const v = await look(pat); return /has an invitation waiting/.test(v.text) && v; }, 20000) || await look(pat);
+    ok('…invited again since: that is said, and the sign-in, which is not this device’s member’s, is not kept', /^You are no longer in/.test(s.title) && /has an invitation waiting/.test(s.text) && await away(), s);
+
+    /* -------------------------------------------- a new device, with its set-up walkthrough to come -------------------------------------------- */
+    const eve = await phone(browser, srv, { tour: '' }); as('eve@acme.example'); await invite('eve@acme.example');
+    const tour = () => eve.page.evaluate(() => !!document.querySelector('.tour-card'));
+    await out1(eve, 'eve@acme.example'); await go(eve); s = await is(eve, COMPANY); await sleep(3500);
+    ok('a new device, back with nothing: told so, and the walkthrough does not come over it', /You came back before/.test(s.text) && !(await tour()) && (await look(eve)).focus, s);
+    await answer(eve); await is(eve, CODE); await tap(eve, 'Send the code'); await eve.page.waitForSelector('#org-code'); await go(eve); s = await is(eve, CODE); await sleep(3500); r = await look(eve);
+    ok('…nor over the code step after a reload, which keeps the focus', s.title === CODE && await eve.page.isVisible('#org-code') && !(await tour()) && r.focus, [r, await tour()]);
+    await eve.page.keyboard.press('Escape'); r = await until(tour, 6000);
+    ok('…it comes when the step is closed', r === true);
+
+    /* -------------------------------------------- while teams are in their beta -------------------------------------------- */
+    await org.set({ vars: { ORG: 'beta' } }); const bea = await phone(browser, srv), mark = () => bea.page.evaluate(() => { const v = JSON.parse(localStorage.getItem('vdex-org-status')); return v && v.mode; }); as('bea@acme.example'); await invite('bea@acme.example');
+    await address(bea, 'bea@acme.example'); await is(bea, COMPANY); r = await mark(); await tap(bea, COMPANY); await is(bea, CODE); await tap(bea, 'Send the code'); await bea.page.waitForSelector('#org-code'); await go(bea); s = await is(bea, CODE);
+    ok('in the beta, a new device opened again at the code step carries on there too', r === null && s.title === CODE && await bea.page.isVisible('#org-code').catch(() => false), [r, s]);
+    after = Date.now(); if (s.title === CODE) { await tap(bea, 'Email me a code instead'); s = await is(bea, 'Check your email'); await until(async () => (await note(bea)) === null); }
+    ok('…a trip given up takes along what it kept of the switch', (await mark()) === null && (await note(bea)) === null, [await mark(), s]);
+    await out1(bea, 'bea@acme.example'); ans = await answers(bea, '/org/status', 'cut'); await answer(bea); s = await is(bea, CODE); await ans.off();
+    ok('…and an answer that comes while the server cannot say whether teams are on is not lost', s.title === CODE, s);
+    if (s.title === CODE) { after = Date.now(); await tap(bea, 'Send the code'); await bea.page.waitForSelector('#org-code'); await bea.page.fill('#org-code', await until(() => srv.codeFor('bea@acme.example', { after }))); await tap(bea, 'Continue'); s = await is(bea, 'Waiting for your admin'); }
+    ok('…signed in, the device keeps the switch', s.title === 'Waiting for your admin' && (await mark()) === 'beta', [s, await mark()]);
+    await org.set({ vars: { ORG: 'on' } });
+
     /* -------------------------------------------- what it costs, and what it leaves -------------------------------------------- */
     const fresh = await phone(browser, null); fresh.files = []; fresh.ctx.on('request', q2 => fresh.files.push(new URL(q2.url()).pathname)); await go(fresh); await fresh.page.waitForSelector('#rolodex .drum-btn'); await sleep(800);
     ok('a device in no team loads neither of the new files', !fresh.files.some(f => /js\/org\/company/.test(f)));
     ok('nothing went to an address of crowmade.app', srv.leaks.length === 0, srv.leaks);
     ok('no device asked for a hand-back that was not its own, and jo is the same member still', srv.finishes.length > 0 && before === 0 && await jo.page.evaluate(m => window.vdexTeam.team.me.mid === m, jomid));
-    const errors = [ada, out, jo, kim, pat, max, zoe, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
+    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close().catch(() => {});
   if (org) await org.stop();

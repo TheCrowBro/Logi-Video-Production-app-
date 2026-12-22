@@ -118,7 +118,7 @@ function standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test })
       if (row.done >= 3) return no('expired');
       if (!srv.live) return no('sso-link', 0, { why: 'off' });
       const s = await team(), [mid, m] = Object.entries(s.members).find(([, x]) => x.email === row.email && (x.state === 'member' || (x.state === 'invited' && x.exp > t))) || [];
-      if (!m) return no('not-invited', 0, { email: row.email });
+      if (!m) { for (const [k, x] of links) if (x === row.email) links.delete(k); return no('not-invited', 0, { email: row.email }); }   // (a member who is removed is no longer linked)
       const ah = m.ah;
       if (mid === s.admin && !m.dids.includes(row.did)) return no('sso-link', 0, { why: 'primary' });
       const own = (await test('ask', { tid: srv.tid, op: 'policyFor', body: {} })).body.session || 30, days = row.days ? Math.min(row.days, own) : own;
