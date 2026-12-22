@@ -460,6 +460,8 @@ Workspace. If an admin asks you:
 - **Company sign-in only** makes staff at the proven domains use it. The primary admin never has to, so they can always sign in
   with an emailed code and turn it off. That is the way out when a company's sign-in stops working; you cannot turn it off for
   them.
+- While it is on, proving another domain takes in the staff at that domain at once: those signed in with an emailed code are
+  signed out. The card says how many before the admin goes on.
 - When Enterprise ends, company sign-in only is paused (everyone can use a code), and is on again by itself if the team
   comes back to Enterprise.
 
