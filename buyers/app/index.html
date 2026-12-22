@@ -71,6 +71,7 @@
 
   <!-- Make a licence -->
   <section id="make" class="panel narrow" hidden>
+    <p class="back-top"><button class="close back" type="button">← Back to the list</button></p>
     <h1>Make a licence</h1>
     <label>Name <input id="m-name" maxlength="64" autocomplete="off"></label>
     <label>Email <input id="m-email" type="email" maxlength="64" autocomplete="off"></label>
@@ -78,29 +79,33 @@
     <label>Devices <input id="m-seats" type="number" min="1" max="10" value="3"></label>
     <label>Ends on (leave empty for never) <input id="m-expires" type="date"></label>
     <label>Note (only you see it) <input id="m-note" maxlength="500" autocomplete="off"></label>
-    <p><button id="m-go" class="primary" type="button">Make and email</button> <button id="m-only" type="button">Make only</button> <button class="close" type="button">Back</button></p>
-    <p id="m-out" class="steps-out"></p>
+    <p><button id="m-go" class="primary" type="button">Make and email</button> <button id="m-only" type="button">Make only</button></p>
+    <p id="m-out" class="steps-out" role="alert"></p>
+    <p><button class="close back" type="button">← Back to the list</button></p>
   </section>
 
   <!-- Import result -->
   <section id="report" class="panel narrow" hidden>
+    <p class="back-top"><button class="close back" type="button">← Back to the list</button></p>
     <h1 id="r-title">Imported</h1>
     <ul id="r-lines"></ul>
-    <p><button id="r-match" class="primary" type="button" hidden>Match with the shop</button> <button class="close" type="button">Back to the book</button></p>
+    <p><button id="r-match" class="primary" type="button" hidden>Match with the shop</button> <button class="close back" type="button">← Back to the list</button></p>
   </section>
 
   <!-- Export -->
   <section id="export" class="panel narrow" hidden>
+    <p class="back-top"><button class="close back" type="button">← Back to the list</button></p>
     <h1>Export</h1>
     <p class="warn">A CSV file is not encrypted: keep it private and delete it when you are done with it.</p>
     <p><button id="e-csv" class="primary" type="button">Export to a spreadsheet (CSV)</button></p>
     <p><button id="e-ledger" type="button">Export as a generator ledger (codes only, for the old generator page)</button></p>
     <p id="e-out" class="muted"></p>
-    <p><button class="close" type="button">Back</button></p>
+    <p><button class="close back" type="button">← Back to the list</button></p>
   </section>
 
   <!-- About -->
   <section id="about" class="panel narrow" hidden>
+    <p class="back-top"><button class="close back" type="button">← Back to the list</button></p>
     <h1>About your book</h1>
     <p>Your book is the file <b id="a-path"></b>. <button id="a-show" type="button">Show it in the folder</button></p>
     <p class="warn">It holds your buyers' personal data. It is encrypted with your passphrase. Keep the folder out of OneDrive and other programs that copy it online, back it up to a USB drive you keep safe, never email the file, and don't share it.</p>
@@ -109,7 +114,7 @@
     <ul id="a-backups"></ul>
     <p class="muted">App Store buyers (iPhone) are not in this book. Google Play's reports never hold buyers' names or email addresses.</p>
     <p class="muted" id="a-version"></p>
-    <p><button class="close" type="button">Back</button></p>
+    <p><button class="close back" type="button">← Back to the list</button></p>
   </section>
 </main>
 
