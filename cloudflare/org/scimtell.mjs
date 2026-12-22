@@ -50,8 +50,8 @@ export const scimTellOps = {
     if (JSON.stringify(left) === JSON.stringify(notes)) return false;
     this.put('notes', left.length ? left : null); return notes.some(is);
   },
-  // An admin's own notes: none that is of them alone (op_sync).
-  scimNotesFor(mid) { return (this.kv('notes') || []).filter(n => scimShows(n, mid)).map(({ about, ...n }) => n); }, // eslint-disable-line no-unused-vars
+  // The notes as an admin is given them (op_sync): none of the staff list's that is of them alone.
+  scimNotesFor(notes, mid) { return notes.filter(n => scimShows(n, mid)).map(({ about, ...n }) => n); }, // eslint-disable-line no-unused-vars
 
   /* ---- the activity log: { k: 'scim', w, mid?, by?, n? } ---- */
   // `w`: held, told, back, lift (`by` an admin), token (made, by), off (the token: by an admin, or with nobody named as its
@@ -93,12 +93,12 @@ export const scimTellOps = {
   // The alarm's part. → when it is to look again, or null
   async scimTick(t) {
     const said = this.scimSaid(), mails = []; if (!said.due && !said.lost) return null;
-    const known = !!this.kv('admin'), waits = kind => !!this.one('SELECT id FROM mailq WHERE kind = ?', kind); // (a primary admin who has only just taken over may have no address here yet: it is tried each day)
+    const known = !!this.kv('admin'); // (a primary admin who has only just taken over may have no address here yet: it is tried each day)
     if (said.due && t >= said.due) {
       const p = this.scimPending(); said.due = t + DAY;
-      if (!p.held && !p.told) { delete said.due; delete said.n; } else if (known && !waits('scim-left')) { mails.push('scim-left'); said.n = (said.n || 0) + 1; if (said.n >= MAILS) delete said.due; }
+      if (!p.held && !p.told) { delete said.due; delete said.n; } else if (known) { mails.push('scim-left'); said.n = (said.n || 0) + 1; if (said.n >= MAILS) delete said.due; }
     }
-    if (said.lost && t >= said.lost) { if (known || this.kv('scim')) delete said.lost; else said.lost = t + DAY; if (known && !this.kv('scim')) mails.push('scim-token'); }
+    if (said.lost && t >= said.lost) { if (known) { delete said.lost; mails.push('scim-token'); } else said.lost = t + DAY; } // (not sent if there is a new token by then: scimMail)
     this.put('scimSaid', said); // (before anything waits)
     for (const kind of mails) await this.mailAdmin(kind);
     return Math.min(said.due || Infinity, said.lost || Infinity);
@@ -107,7 +107,9 @@ export const scimTellOps = {
   scimMail(kind) {
     const provider = (this.kv('scimSet') || {}).provider;
     if (kind === 'scim-token') return this.kv('scim') ? null : scimNoticeMail(kind, { provider });
-    const p = this.scimPending(); return p.held || p.told ? scimNoticeMail(kind, { provider, ...p }) : null;
+    const p = this.scimPending(), said = this.scimSaid(); if (!p.held && !p.told) return null;
+    if (said.due) this.put('scimSaid', { ...said, due: now() + DAY }); // (one that waits for a day with room for it, asked for anew each day: the next is a day after it goes)
+    return scimNoticeMail(kind, { provider, ...p });
   },
 
   /* ---- the open Vdex of each admin ---- */
