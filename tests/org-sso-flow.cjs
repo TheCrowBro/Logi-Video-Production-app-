@@ -3,11 +3,12 @@
 //
 //   const { ssoOrg } = require('../org-sso-flow.cjs');
 //   const S = await ssoOrg({ limits });        S.org: org-harness.cjs's; its clock is the providers' too
+//   const S = await ssoOn(org)                 the same, on an org startOrg() made already (org-harness.cjs ssoTeam)
 //   ada = await S.team('ada@acme.example', { domain: 'acme.example' })   a team on Enterprise, each device let in by an admin, its domain proven
 //   idp = await S.turnOn(ada, 'okta')          its company sign-in, live (put in place by the test seam). { idp }: one made before
 //   bea = await S.member(ada, 'bea@acme.example')                        somebody in the team, let in by hand
 //   S.start(p, { again, email, back, … })      → the answer of /org/sso/start (at, terms, proof, device: put over the body's)
-//   S.back(p, url)                             opens it as a browser would, up to Vdex → { status, h?, why?, test?, to (Location), page, sent (the callback's address) }
+//   S.back(p, url)                             opens it as a browser would, up to Vdex → { status, h?, why?, test?, n? (the desktop's), to (Location), page, sent (the callback's address) }
 //   S.finish(p, h, { send, code, at, proof })  → the answer of /org/sso/finish; p keeps the token
 //   S.trip(p, o)                               start, back and finish; with S.link(p, o) also the first link's code → the last answer (h in p.h)
 //   S.code(email, after)                       the newest first-link code sent there, or null
@@ -22,17 +23,12 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
 const J = v => String(JSON.stringify(v)).slice(0, 900), sleep = ms => new Promise(r => setTimeout(r, ms));
 
 async function ssoOrg({ limits = {}, vars = {} } = {}) {
-  const idps = [], dns = new Map();
-  const outbound = async request => {
-    const u = new URL(request.url);
-    if (u.hostname === 'cloudflare-dns.com') { const name = u.searchParams.get('name'), text = dns.get(name); return new Response(JSON.stringify(text ? { Status: 0, Answer: [{ name, type: 16, TTL: 300, data: JSON.stringify(text) }] } : { Status: 3 }), { headers: { 'Content-Type': 'application/dns-json' } }); }
-    for (const idp of idps) { const r = await idp.handle(request.clone()); if (r) return r; }
-    return undefined;
-  };
-  const org = await startOrg({ root: ROOT, outbound, vars: { ...VARS, ...vars }, limits: { ...ROOMY, ...limits } });
+  return ssoOn(await startOrg({ root: ROOT, vars: { ...VARS, ...vars }, limits: { ...ROOMY, ...limits } }));
+}
+async function ssoOn(org) {
   await org.hooks({ ent: true });
-  const O = await import(path.join(ROOT, 'cloudflare/org/oidc.mjs')), { proto } = org.K;
-  const S = { org, O, dns, idps, outbound };
+  const O = await import(path.join(ROOT, 'cloudflare/org/oidc.mjs')), { proto } = org.K, { idps, dns } = org;
+  const S = { org, O, dns, idps };
   S.test = (p, body) => org.fetch('/_test/' + p, { method: 'POST', body });
   S.person = async (email, o) => { const p = await org.person(email, o); p.reads = proto.ADMINS_READS; return p; };
   const domains = async (p, what, domain) => { const at = org.now(); return p.api('POST', '/t/' + p.tid + '/domains', { do: what, domain, at, sig: await p.dev.sign('policy', { t: p.tid, domains: { do: what, domain }, at }) }); };
@@ -66,8 +62,8 @@ async function ssoOrg({ limits = {}, vars = {} } = {}) {
   };
   S.start = async (p, o) => org.fetch('/org/sso/start', { method: 'POST', ip: p.ip, body: await S.body(p, o) });
   S.callback = async (p, where) => {
-    const r = await org.fetch(where, { ip: p.ip, raw: true }), to = r.headers.get('location'), page = r.body.toString(), m = /#team=sso\.(?:(t)$|x\.([a-z-]+)$|(v1\..+)$)/.exec(to || '');
-    return { status: r.status, headers: r.headers, to, page, sent: where, ...(m && m[1] ? { test: true } : m && m[2] ? { why: m[2] } : m ? { h: m[3] } : {}) };
+    const r = await org.fetch(where, { ip: p.ip, raw: true }), to = r.headers.get('location'), page = r.body.toString(), m = /(?:#team=sso\.|^http:\/\/127\.0\.0\.1:\d+\/\?sso=|^vdex:\/\/signin\?sso=)(?:(t)|x\.([a-z-]+)|(v1\.[^&]+))(?:&n=([A-Za-z0-9_-]{22}))?$/.exec(to || ''), n = m && m[4] ? { n: m[4] } : {};
+    return { status: r.status, headers: r.headers, to, page, sent: where, ...n, ...(m && m[1] ? { test: true } : m && m[2] ? { why: m[2] } : m ? { h: m[3] } : {}) };
   };
   S.visit = async url => { const v = await visit(url, idps); if (v.refused) throw new Error('the provider refused ' + J(v)); const u = new URL(v.at); return u.pathname + u.search; };
   S.back = async (p, url) => S.callback(p, await S.visit(url));
@@ -85,4 +81,4 @@ async function ssoOrg({ limits = {}, vars = {} } = {}) {
   S.payload = async token => (await S.test('token', { token })).body.payload;
   return S;
 }
-module.exports = { ssoOrg, ROOMY, VARS };
+module.exports = { ssoOrg, ssoOn, ROOMY, VARS };

@@ -78,7 +78,8 @@ export class Mailbox {
     if (a.room && !a.known) { m.code = this.phantom(b, t); m.sent = [...a.sent, t]; }
     this.save(m);
     await this.tidyLater(t);
-    return reply({ send, left, teams: send ? [...(m.in ? [m.in.tid] : []), ...this.open(m, t).map(i => i.tid)] : [] });
+    // (inside the Worker only: `teams`, whose share of the day the email counts in, and `in`, which of them it is a member of)
+    return reply({ send, left, in: m.in ? m.in.tid : null, teams: send ? [...(m.in ? [m.in.tid] : []), ...this.open(m, t).map(i => i.tid)] : [] });
   }
   // The email's share of the day has been taken (`b.took`): now the code is made and recorded, in place of the one
   // before it, and counted against what this address is sent in an hour and a day. It was not: the ask spends nothing

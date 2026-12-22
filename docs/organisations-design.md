@@ -3028,6 +3028,44 @@ down to one. A server-held policy that needs Enterprise is never rewritten: poli
 signed value (`effective`), so "company sign-in only" is paused (email codes work again) and the app shows it as "On,
 paused: Enterprise ended"; the session length is every team's and does not change.
 
+**Company sign-in only** (`policy.mjs`; `ssoOnly` in the team's signed policy). While it is on, staff at the team's proven
+domains are let in by a company sign-in alone. Covered (`covered()`): members and admins whose address is at a domain that
+stands now, but not the primary admin, who must be able to put a broken setup right with an emailed code; never a
+freelancer or a guest. The address's domain is compared as it is written (`mailDomain`), as company sign-in itself does, so
+an address with an international domain in its own letters, which no company sign-in could let in, keeps codes; a token
+too old to say its domain (`dom`) counts as covered. It is worked out at every request and kept nowhere, so another role, a step-down or a lost domain holds from the next one. It holds only while the team is on
+Enterprise, a setup is live and a domain stands: `effective` then says `ssoOnly: true`, and otherwise `false` with `paused`
+naming the first that is missing (`enterprise`, `setup`, `domain`); the signed value stays as it is. A covered person's token
+that no company sign-in made is refused `unauthorised`, why `sso`, at every door (`ssoGate`, after `sessionGate`): whatever
+asks `device()`, a join request, a device that waits or was just let in, a join link's package and the entry that uses it.
+A socket is held to the same two rules (`cutOff`) when it opens, when it says something and before any frame goes to it: it
+is closed, `bye` `closed`, why `session` or `sso`; when it is turned on, or the length is shortened, those it cuts off are
+closed at once.
+
+The policy is one signed value, `{ session, ssoOnly? }`: `POST /t/:t/policy { policy, at, sig, was?, act? }`, signed over
+`{ t, policy, at }` as sent. `was` is the `at` of the value it was made from (null where none was set); if that is no longer
+the last, `conflict`. A value that leaves `ssoOnly` out while it is on comes from an older Vdex, whose admin only meant the
+length: `proto`, why `policy`. Turning it on needs Enterprise (`enterprise`), a live setup, a proven domain, and a company
+sign-in that worked on this admin's device in the last hour (`SSO.recentMin`): their test of exactly the live setup
+(`setupHash`), as whoever at the domain, or the company sign-in through its links (`linkSet`) that they send this with, by
+the server's records and not by when the company says they signed in; otherwise `sso-only`, why `setup`, `domain` or
+`signin`. It does not count once the live setup has stopped working (`ssoFail`), until it works again, nor if a sign-in that
+long ago would not be taken with the length in the same value. Turning it off needs nothing
+but an admin's device, so the primary admin's emailed code is always enough for it. While it is signed on, in force or paused, `off` and
+`clear` of the setup are refused (`sso-only`, why `on`): the admin's device turns the switch off first.
+
+Emailed codes while it is on (`auth.mjs companyOnly()`): the team refuses a covered person's token itself, so what follows is
+for the words. Somebody covered who asks for a code to sign in is sent one fixed email instead (`ssoOnlyMail`), which says to
+sign in with the company. It goes after the answer, takes its place in the same counts, and the address's `Mailbox` holds a
+code nobody knows, so neither the answer, its timing nor what a typed code is told says that the address is covered. Once a
+code was right (one from before it was turned on), sign-in answers `sso-only`. Purpose `forget` still gets a code, for a
+sign-in that deletes and nothing else (`only: 'forget'`, `onlyWhy: 'sso'`; `sso-only` anywhere else). An address in no team
+counts as covered only if every team that invites it covers it, and never when it asks to start a team. A refusal `unauthorised`
+with why `sso` or `session` does not count towards the 20 a day of a sign-in, or a tab left open would use up the day of
+the good one after it. The primary admin's sign-in with a code is noted in the activity log (`{ k: 'sso', w: 'primary-code' }`);
+the email that the company's sign-in stopped working says that staff have no other way in; and an invitation to a
+covered address says to sign in with the company.
+
 **Company email domains** (`domains.mjs`, `domainlock.mjs`, `js/org/domains.js`, `js/org/domain-name.js`; `DOMAIN` in
 `proto.js`). Company sign-in is only for addresses at a domain the team has proven. An admin of a team on Enterprise adds
 a domain (`GET`/`POST /t/:t/domains`, signed `SIGN.policy` over `{ t, domains: { do, domain }, at }`), at most 10 a team,
@@ -3067,6 +3105,13 @@ first-link codes take at most half of the day's share for codes, so no team can 
 | `GET /sso/callback/:cfg` | the person's browser | The provider's answer. `cfg` names the setup, so an answer meant for another is refused before its code is sent anywhere. Answered with a page, never JSON |
 | `POST /sso/finish` | the device that started | It signs, and has its token. A person's first time also needs a code sent to their address |
 
+A sign-in, or an admin's test, comes back where the device that started it asked (`back`, `backOk()`), which travels sealed
+in the state: `https://vdex.crowmade.app/index.html#team=sso.<word>` for the web and Android;
+`http://127.0.0.1:<port>/?sso=<word>&n=<n>` for the desktop app, which opens the sign-in in the person's own web browser and
+listens on that port (1024 or over, sent with `start`); `vdex://signin?sso=<word>` for the iPhone app, whose sign-in window it
+ends. The word is the hand-back's ticket, `x.<why>`, or `t` for a test. `n` is the first 22 characters of the SHA-256 (base64url)
+of the state, which the desktop app has from the address it opened: an answer without the right one is not for it.
+
 The three open routes are counted by requester apart from the others (`ssoLimit`), as a whole office signs in from one
 address on one morning; what does not check there counts as any open request too (`openLimit`). The part of an address
 after the `?` is left out of Cloudflare's logs (`redact_query_string`), since a callback's holds the code.
@@ -3080,8 +3125,8 @@ goes into the signed text as its hash):
 | `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
 | `test { device, back, at, proof }` (a sign-in's own signature) | Enterprise | Where to go for a sign-in that lets nobody in |
 | `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
-| `off` | nothing | The live setup becomes the draft, still tested; links stay |
-| `discard`, `clear`, `unlink { mid }` | nothing | Drops the draft; drops everything but the routing number; drops one person's link |
+| `off` | company sign-in only is off | The live setup becomes the draft, still tested, unless it had stopped working; links stay |
+| `discard`, `clear`, `unlink { mid }` | nothing; for `clear`, as `off` | Drops the draft; drops everything but the routing number; drops one person's link |
 
 The live setup and the draft stand side by side, so a new secret or another provider is tried while people go on signing
 in. "Exactly this draft" is `setupHash`: everything that decides where people go and what is taken from there, not the
@@ -3092,7 +3137,8 @@ app; any other change makes a new one. Google has one client, Vdex's own (`ORG_G
 `ORG_GOOGLE_CLIENT_SECRET`), and without it cannot be chosen. When the live setup's provider refuses Vdex's secret or does
 not answer, the admins are told at most once a day, also when it works in between; the next sign-in or test of it that
 works clears `ssoFail`. Nothing is turned off by itself. Every test is remembered by the hash of its state until it runs
-out (`tickets`, kind `ssotest`), so an answer to one that another test has replaced is never taken for a sign-in. The
+out (`tickets`, kind `ssotest`), so an answer to one that another test has replaced is never taken for a sign-in. A test
+passes only if a sign-in with the same answer would be taken: one from longer ago than a session is `auth-time-old`. The
 primary admin has an email when it is turned on or off: only the last word of those still waiting, and at most 3 a day
 (`ssoMailsTeamDay`), after which the last word goes the next day, so a team cannot use up the day's notices.
 
@@ -3106,10 +3152,12 @@ addresses given to a provider carry the team's routing number (`rid`, 32 random 
 is a `Mailbox` object named `r:` and the number.
 
 A company's token has `via: 'sso'`, the one team it is good for (`tid`) and, if the company sent one, a session length
-(`cd`). It is held to that team twice: by the Worker before any handler (`ownRoute`: a route that names no team is closed
+(`cd`); every token has the domain of its address (`dom`), since the team knows addresses by their hash alone. It is held to that team twice: by the Worker before any handler (`ownRoute`: a route that names no team is closed
 to it, but for `/me` and `/join`, which then tell only of that team), and by the team's object before any operation (the
-token's own team goes along as `home`, `forTeam`). A renewal keeps all three, and ends if the address is in another team
-by then. A session is the shorter of the company's and the team's (`ssoDays`).
+token's own team goes along as `home`, `forTeam`). A renewal keeps all of it, and ends if the address is in another team
+by then. A session is as long as the company says, longer or shorter than the team's, or the team's when it says nothing
+(`ssoDays`, `daysOf`); finish then answers `own: true`. A socket's ticket and the socket carry `via`, `dom` and `cd` on
+(`madeBy`), so they end when the token would.
 
 What a company's word is not enough for: each new device is still let in by an admin, so company sign-in needs the team's
 `admit` to be `strict`, and `strict` cannot be left while it is on (`sso-strict`). The rule is the request's own too: one
