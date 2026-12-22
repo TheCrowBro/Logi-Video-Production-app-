@@ -591,22 +591,25 @@ async function askOut() {
   if (!signedOut()) return;
   await css('shell');
   const n = name(), waits = team.pending().n, s = sheet('Sign in again', h('div', { class: 'stack' },
-    h('p', null, api.signedOutWhy() === 'session' ? `${n} asks everyone to sign in again from time to time, and it is time. Until you sign in again, nothing goes to the team or comes from it.` : `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
+    h('p', null, byCompany() ? BY_COMPANY(n) : api.signedOutWhy() === 'session' ? `${n} asks everyone to sign in again from time to time, and it is time. Until you sign in again, nothing goes to the team or comes from it.` : `This device is signed out of ${n}: its sign-in ran out, or was ended on Vdex’s server. Until you sign in again, nothing goes to the team or comes from it.`),
     // (in the person's own Vdex nothing of theirs waits for the team: only what was made in the team, if anything)
     h('p', null, shown() ? (waits ? `${plural(waits, 'change')} made here ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : 'Anything you change here waits on this device until you sign in again.')
       : 'Your own Vdex is not affected.' + (waits ? ` ${plural(waits, 'change')} made in ${n} ${waits === 1 ? 'waits' : 'wait'} on this device until you sign in again.` : '')),
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); signInAgain(); } }, 'Sign in again'),
       h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Not now')),
-    noCode(), h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
+    byCompany() ? null : noCode(), h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { s.close(); removeAsk(); } }, `Remove ${n} from this device`))));
 }
+// The team takes the company's sign-in only, and this device had signed in with an emailed code (B6).
+const byCompany = () => api.signedOutWhy() === 'sso';
+const BY_COMPANY = n => `${n} now uses your company’s sign-in. Until you sign in with your company, nothing goes to the team or comes from it. What you changed is kept.`;
 // A member who was removed, who left from another device, or whose team was deleted while this device was away is
 // signed out too, and the device cannot tell (it hears no more from the team): signing in again cannot bring it back,
 // and no code comes unless the address was invited again, so the way out that needs none is offered beside Sign in again.
 export const noCodeText = n => `If you are no longer in ${n}, or it was deleted, signing in again cannot work, and a code may not come: you can remove its copy from this device. Your own Vdex is not touched.`;
 const noCode = () => h('p', { class: 'muted small' }, noCodeText(name()));
-// signInAgain(): the screens of js/org/first-use.js; signedIn() when they are done.
-export function signInAgain() { if (!team) return; const t = team; import('./first-use.js').then(m => m.signInAgain(t), () => toast('Signing in ' + MISSING)); }
+// signInAgain({ again }): the screens of js/org/first-use.js; signedIn() when they are done. again: 'fresh': as it has it.
+export function signInAgain(o) { if (!team) return; const t = team; import('./first-use.js').then(m => m.signInAgain(t, o), () => toast('Signing in ' + MISSING)); }
 // signedIn(t): this device is signed in again: what waited is sent, the team is pulled, the live connection made again.
 export function signedIn(t) {
   if (!t || team !== t) return;
@@ -642,8 +645,8 @@ const waitList = items => h('ul', null, items.map(i => h('li', null, h('strong',
 // outNote() → what Account and the sheet below show while this device is out of its team; null while it is in.
 export function outNote() {
   if (signedOut()) return h('div', { class: 'org-out stack' }, h('p', { class: 'org-out-title' }, h('strong', null, `This device is signed out of ${name()}.`)),
-    h('p', null, 'Until you sign in again, nothing goes to the team or comes from it. ' + (shown() ? 'What you change here waits on this device.' : 'Your own Vdex is not affected.')),
-    noCode(),
+    h('p', null, byCompany() ? BY_COMPANY(name()) : 'Until you sign in again, nothing goes to the team or comes from it. ' + (shown() ? 'What you change here waits on this device.' : 'Your own Vdex is not affected.')),
+    byCompany() ? null : noCode(),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signInAgain() }, 'Sign in again'), h('button', { class: 'btn ghost', type: 'button', onclick: removeAsk }, `Remove ${name()} from this device`)));
   const why = goneWhy(); if (!why || !team) return null;
   const t = team, [title, text] = OUT[why](name()), waiting = unsent();
@@ -709,6 +712,7 @@ export async function open(t, { front = false } = {}) {
     try { if (localStorage.getItem('vdex-org-clinks:' + t.tid) === '1') t._.clinkKeep(); } catch { /* no storage */ }
     billing().then(() => { if (team === t) paint(); }, () => {});
     offs.push(api.on('signed-out', () => lookOut(t)));
+    offs.push(live.on('domainNotice', f => { if (team === t && t.can('admin')) import('./domains.js').then(m => { if (m.notice) m.notice(f); }).catch(e => console.warn('org:', e)); }));   // (to admins, wherever they are in Vdex: a domain, or the company sign-in, needs looking at; B6)
     import('./session-ui.js').then(m => { if (team === t) offs.push(m.watch(t, signInAgain)); }, () => {});   // (a day before the team's session length runs out, said once: B6 A3)
     // Signed in again in another tab of this browser: this tab hears it from the team (the tab that leads is told to
     // send what waits, the others that something came in) and takes it up: its line goes, and if it leads it connects
@@ -745,11 +749,14 @@ export async function bring(t) {
   if (!app || app.inert || tourActive()) return false;
   return show('team');
 }
+// The screens of a company sign-in that came back are closed: a sign-in that ends later in this visit is asked for as any.
+export const returned = () => { askedOut = false; };
 // A company sign-in this device started and never finished (js/org/company.js): taken up, or said once, at the next start.
 async function halfWay(t) {
   if (!(await (await openCache()).get('meta', 'ssoGoing'))) return;
   askedOut = true; await clear();
-  if (team !== t || (await (await import('./company.js')).unfinished(t))) return;
+  if (team !== t) return;
+  const up = await (await import('./company.js')).unfinished(t); if (up) { up.closed.then(returned); return; }
   askedOut = false; if (unsigned) { askedOut = true; askOut(); }
 }
 // resume(): at a start on a device that is in a team. From the cache alone, never the network. A copy that cannot

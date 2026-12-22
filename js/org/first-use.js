@@ -36,12 +36,15 @@ const WORDS = {
   'read-only': 'This team is read-only. Ask your admin.',
   'not-ready': 'Teams are switched off for now. Try again later.', closed: 'Teams are switched off for now. Try again later.',
   unauthorised: 'Your sign-in has run out. Close this and start again.',
+  'sso-only': 'Your team now signs in with your company. That code cannot be used.',
   'sso-link': 'You are your team’s primary admin. To add a new device, use an email code.',   // (B6: at a join, the one reason there is; js/org/company-words.js has the rest)
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
   banned: 'Vdex’s weekly licence check has stopped this sign-in, after finding it shared four weeks in a row. If that is wrong, reply to support@crowmade.app: a person reads every reply and can lift it.',
 };
+// companyOnly(e): the team takes the company's sign-in alone, and this was an emailed code (at the code, or a request made with it).
+const companyOnly = e => !!e && e.name === 'ApiError' && (e.code === 'sso-only' || (e.code === 'unauthorised' && !!e.body && e.body.why === 'sso'));
 // Why something failed, in words with a next step; never a code name alone.
-export const why = e => (e && e.name === 'ApiError' && WORDS[e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
+export const why = e => (e && e.name === 'ApiError' && WORDS[companyOnly(e) ? 'sso-only' : e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
 const NO_CODES = 'That was the last code for today. A code can take a few minutes: check your spam folder. You can ask again tomorrow.';
 const FIRST = 'Vdex needs a connection the first time you set up a team.';
 
@@ -102,25 +105,27 @@ function choose(F, apps) {
 }
 
 /* ------------------------------------------------ signing in ------------------------------------------------ */
+const OR_COMPANY = 'Vdex emails you a 6-digit code to check it is yours. If your team signs in with your company, Vdex takes you there instead.';
+const NO_CODE_WORKS = 'If the email says to use company sign-in, no code will work for this address.';
 // The address, the organisation terms, and a 6-digit code by email. `purpose`: 'start' | 'join'.
 function signin(F, purpose) {
   const S = F.S; S.purpose = purpose;
   const email = h('input', { id: 'org-email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: false, value: S.email || '', maxlength: 254 });
   const agree = h('input', { id: 'org-agree', type: 'checkbox' });
-  const send = act(F, 'Email me a code', async () => {
+  const join = purpose === 'join', send = act(F, join ? 'Continue' : 'Email me a code', async () => {   // (a company's sign-in never starts a team)
     const to = email.value.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
     if (!agree.checked) { agree.focus(); throw said('Tick the box to agree to the terms first.'); }
     let m; try { m = await load(); } catch { throw said(FIRST + ' ' + CONNECT); }
     m.api.signIn.kind = app();
-    if (purpose === 'join' && await byCompany(F, to)) return;
+    if (join && await byCompany(F, to)) return;
     await sendCode(F, to);
   });
   onEnter(email, send);
   F.step(purpose === 'start' ? 'Start a team' : 'Join a team',
     h('p', null, purpose === 'start' ? 'First, your email address. Vdex emails you a 6-digit code to check it is yours. You will be the team’s admin.'
-      : S.link ? 'Type the email address this link was sent to. Vdex emails you a 6-digit code to check it is yours.'
-        : 'Type the email address your admin invited. Vdex emails you a 6-digit code to check it is yours.'),
+      : S.link ? 'Type the email address this link was sent to. ' + OR_COMPANY
+        : 'Type the email address your admin invited. ' + OR_COMPANY),
     field('org-email', 'Your email address', email),
     h('label', { class: 'check org-agree' }, agree, h('span', null, 'I agree to the ', h('a', { href: 'org-terms.html', target: '_blank', rel: 'noopener' }, 'Vdex for Organisations terms'), ' and have read its ', h('a', { href: 'org-privacy.html', target: '_blank', rel: 'noopener' }, 'privacy notice'), '.')),
     h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
@@ -133,10 +138,10 @@ async function sendCode(F, to) {
   code(F);
 }
 // The same press asks first whether that address signs in with its company (B6): then js/org/company.js goes on → true.
-// Anything but a yes, or a connection that is down, goes on to the emailed code.
-async function byCompany(F, to) {
-  const m = await load(); let r = null, c = null;
-  try { r = await m.api.signIn.company.start(to); if (r) c = await import('./company.js'); } catch (e) { if (e && e.code === 'offline') throw e; }
+// Anything but a yes, or a connection that is down, goes on to the emailed code. `asked`: the answer, where it is known.
+async function byCompany(F, to, asked) {
+  const m = await load(); let r = asked || null, c = null;
+  try { if (asked === undefined) r = await m.api.signIn.company.start(to); if (r) c = await import('./company.js'); } catch (e) { if (e && e.code === 'offline') throw e; }
   if (c) { F.S.email = to; c.step(F, r); }
   return !!c;
 }
@@ -146,18 +151,20 @@ function code(F) {
     const typed = box.value.replace(/\D/g, '');
     if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
     const m = await load();
-    S.session = await m.api.signIn.verify(S.email, typed, S.purpose);
-    await signedIn(F);
+    try { S.session = await m.api.signIn.verify(S.email, typed, S.purpose); await signedIn(F); } catch (e) { await noCodeHere(F, e); }
   });
   const again = act(F, 'Send a new code', async () => { const m = await load(); const r = await m.api.signIn.start(S.email, S.purpose); S.left = r.left; code(F); F.say(r.left > 0 ? 'A new code is on its way.' : NO_CODES); }, 'btn ghost');
   onEnter(box, go);
   F.step('Check your email',
     h('p', null, `Vdex sent a 6-digit code to ${S.email}. It can take a few minutes: check your spam folder too.`),
-    S.purpose === 'join' ? h('p', { class: 'muted small' }, 'If no email comes, there may be no invitation for this address: ask your admin to check the address they typed.') : null,
+    S.purpose === 'join' ? h('p', { class: 'muted small' }, 'If no email comes, there may be no invitation for this address: ask your admin to check the address they typed. ' + NO_CODE_WORKS) : null,
     S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
     field('org-code', 'The 6-digit code', box),
     h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address')));
 }
+
+// A code where only the company's sign-in will do: said, with the way there. Any other failure is thrown on.
+async function noCodeHere(F, e) { if (!companyOnly(e)) throw e; (await import('./company.js')).only(F); }
 
 // S.session is this device's sign-in now: on to the team.
 async function signedIn(F) {
@@ -374,35 +381,46 @@ function recover(F, tid) {
 // signInAgain(t): this device's sign-in to its team was refused by the server (it ran out, or was ended there): the
 // member signs in again with their address, as a second device of theirs would, and this device carries on as it was,
 // with what waited to be sent (js/org/shell.js signedIn). An address that is not this device's member in this team
-// is signed out again at once, and said.
-export async function signInAgain(t) {
+// is signed out again at once, and said. again: 'fresh': a company is asked for a real sign-in, not the one it remembers
+// (the notice a day before the session ends: js/org/session-ui.js).
+export async function signInAgain(t, { again = '' } = {}) {
   if (!t) return undefined;
   if (flow && flow.alive && flow.S.again) return flow.closed;
   const F = begin('Sign in again');
-  againSteps(F, t).address();
+  F.S.anew = again; againSteps(F, t).address('', true);
   return F.closed;
 }
 // The steps of it, for its own screens and those of a company sign-in (js/org/company.js): { mine: the address this device
-// is in the team with, address(), send(to): a code, noLonger(s) }.
+// is in the team with, address(), send(to): a code, noLonger(s) }, also in F.S.steps.
 function againSteps(F, t) {
   Object.assign(F.S, { again: true, purpose: 'join', team: t });
   const mine = (() => { try { const m = t.member(t.me.mid); return (m && m.email) || ''; } catch { return ''; } })();
   const n = t.name || 'your team';
-  const address = (text = '') => {
+  // `ask`: the member's own address is asked about as this opens, so that somebody whose company signs them in has that
+  // step before they have pressed anything. Not under a press, nor once another address is being typed.
+  const address = (text = '', ask = false) => {
+    const own = mine.trim().toLowerCase(); let early = null;
     const email = h('input', { id: 'org-email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: false, value: F.S.email || mine, maxlength: 254 });
-    const send = act(F, 'Email me a code', async () => {
+    const send = act(F, 'Continue', async () => {
       const to = email.value.trim().toLowerCase();
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
       const m = await load(); m.api.signIn.kind = app();
-      if (!(await byCompany(F, to))) await sendTo(to);
+      if (!(await byCompany(F, to, early && to === own ? await early : undefined))) await sendTo(to);
     });
     onEnter(email, send);
     F.step('Sign in again',
-      h('p', null, `Sign in to ${n} again with your email address. Vdex emails you a 6-digit code to check it is yours.`),
+      h('p', null, `Sign in to ${n} again with your email address. ` + OR_COMPANY),
       h('p', { class: 'muted small' }, 'What you changed on this device is kept, and goes to the team once you have signed in.'),
       field('org-email', 'Your email address', email),
       h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
     if (text) F.say(text);
+    if (!ask || !own) return;
+    early = load().then(m => { m.api.signIn.kind = app(); return m.api.signIn.company.start(own, { ms: 2000 }); }).catch(() => undefined);   // (no answer: asked again at the press)
+    early.then(async r => {
+      const c = r && (await import('./company.js'));
+      if (!c || !F.alive || !send.isConnected || send.disabled || send === document.activeElement || send.matches(':active') || email.value.trim().toLowerCase() !== own) return;
+      F.S.email = own; c.step(F, r);
+    }).catch(() => {});
   };
   const sendTo = async to => { const m = await load(); m.api.signIn.kind = app(); const r = await m.api.signIn.start(to, 'join'); F.S.email = to; F.S.left = r.left; code(); };
   const code = () => {
@@ -410,7 +428,7 @@ function againSteps(F, t) {
     const go = act(F, 'Continue', async () => {
       const typed = box.value.replace(/\D/g, '');
       if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
-      const m = await load(), s = await m.api.signIn.verify(F.S.email, typed, 'join');
+      const m = await load(); let s; try { s = await m.api.signIn.verify(F.S.email, typed, 'join'); } catch (e) { return noCodeHere(F, e); }
       if (s.tid !== t.tid || s.mid !== t.me.mid) {
         // (signed in as somebody else, or as an address that is not in this team: that sign-in is not kept)
         await m.api.signOut();
@@ -432,7 +450,7 @@ function againSteps(F, t) {
       field('org-code', 'The 6-digit code', box),
       h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')),
       // (a removed member, or one whose team was deleted, gets no code unless invited again: the way out that needs none)
-      h('p', { class: 'muted small' }, `If no email comes, you may no longer be in ${n}, or it may have been deleted.`),
+      h('p', { class: 'muted small' }, `If no email comes, you may no longer be in ${n}, or it may have been deleted. ` + NO_CODE_WORKS),
       h('div', { class: 'actions' }, removeBtn()));
   };
   const removeBtn = () => h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`);
@@ -449,7 +467,7 @@ function againSteps(F, t) {
       h('p', { class: 'muted small' }, 'Your own Vdex is not touched.'),
       h('div', { class: 'actions' }, removeBtn(), closeBtn(F, 'Not now')));
   };
-  return { mine, address, send: sendTo, noLonger };
+  return (F.S.steps = { mine, address, send: sendTo, noLonger });
 }
 // What js/org/company.js draws its screens with.
 export const kit = { begin, act, said, field, onEnter, closeBtn, load, sendCode, signin, signedIn, againSteps };
