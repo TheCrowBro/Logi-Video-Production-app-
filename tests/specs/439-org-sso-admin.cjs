@@ -18,7 +18,6 @@ const I = k => '#org-sso-' + k;
   let org = null, browser = null;
   try {
     org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: { ...B.LIMITS, policyCacheMs: 0, ssoStartMs: 0, domainCheckMs: 0, ssoAskMs: 0, ssoPerMinute: 5000 } });
-    const { mails: _m } = org; void _m;
     const idps = Object.fromEntries(['okta', 'entra', 'google', 'oidc'].map(p => [p, mockIdp({ provider: p, domain: DOM, now: () => org.now() })])); org.idps.push(...Object.values(idps));
     const okta = idps.okta; okta.redirects = [];
     browser = await chromium.launch();
@@ -79,7 +78,7 @@ const I = k => '#org-sso-' + k;
     ok('next is the provider, opened by itself; new devices are still let in by anyone, which is said with a way to change it', s.open.join() === 'provider' && /needs an admin to let each new device in/.test(s.text) && (await ada.page.locator(I('strict')).count()) === 1, s);
     await ada.page.click(I('strict')); s = await is(ada, v => !v.none && !/needs an admin to let/.test(v.text));
     ok('…turned on from here', (await ada.page.evaluate(() => window.vdexTeam.team.state.admit)) === 'strict', s.said);
-    ok('Google is there but cannot be chosen while Vdex has no client there', await ada.page.locator(I('p-google')).isDisabled() && /Not available yet/.test(s.text), s.text);
+    ok('Google is there but cannot be chosen while Vdex has no client there', await ada.page.locator(I('p-google')).isDisabled() && /Google Workspace, not available yet/.test(s.text), s.text);
     const seen = {};
     for (const p of ['okta', 'entra', 'oidc']) { await ada.page.check(I('p-' + p)); s = await is(ada, v => /\/org\/sso\/callback\//.test(v.address) && v.address !== (seen.last || {}).address, 8000); seen[p] = seen.last = s; }
     ok('each provider has its numbered steps with a redirect address of its own, before the boxes', ['okta', 'entra', 'oidc'].every(p => seen[p].address.startsWith(SITE + '/org/sso/callback/')) && new Set(['okta', 'entra', 'oidc'].map(p => seen[p].address)).size === 3 && /Okta Admin Console/.test(seen.okta.text) && /Certificates & secrets/.test(seen.entra.text) && /PKCE/.test(seen.oidc.text)
@@ -193,8 +192,7 @@ const I = k => '#org-sso-' + k;
 
     /* ------------------------------------------------ words elsewhere: the notice, the Notices card, the log ------------------------------------------------ */
     await bea.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); });
-    await ada.page.evaluate(() => window.logiGo('bookings')); const before = await ada.page.evaluate(() => performance.getEntriesByType('resource').some(e => /org\/domains\.js/.test(e.name))); void before;
-    okta.hostile = { claims: {}, status: { token: 401 } }; void okta;
+    await ada.page.evaluate(() => window.logiGo('bookings')); 
     await ada.page.evaluate(async m => { const D = await import('./js/org/domains.js'); D.notice({ t: 'domainNotice', what: 'sso-relink', mid: m }); }, beaMid); await until(async () => (await sheet(ada)).title === 'Company sign-in'); r = await sheet(ada);
     ok('on another page an admin is told whose company account has changed', /TEAM-SECRET bea’s company account has changed, so Vdex has stopped their sign-in\. If you know why, unlink them in Company sign-in, People\./.test(r.text), r);
     await tap(ada, 'Open Company sign-in'); s = await is(ada, v => v.open && v.open.includes('people') && v.focus === 'org-sso-s-people');

@@ -225,7 +225,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     if (got.live) kids.push(h('p', { class: 'small', 'data-sso-live': '' }, `In use now: ${nameOf(got.live.provider)}, ${hostOf(got.live)}.`, saved(got.next) ? ' The settings below are not in use until you have tried them and turned them on.' : ''));
     if (!may()) return kids;
     kids.push(h('fieldset', { class: 'org-sso-which' }, h('legend', null, 'Which sign-in does your company use?'), Object.entries(PROVIDERS).map(([k, v]) => h('label', { class: 'check' },
-      h('input', { type: 'radio', name: id('p'), id: id('p-' + k), value: k, checked: k === p, disabled: k === 'google' && !got.google, onchange: () => choose(k) }), h('span', null, v.name, k === 'google' && !got.google ? h('em', null, 'Not available yet') : null)))));
+      h('input', { type: 'radio', name: id('p'), id: id('p-' + k), value: k, checked: k === p, disabled: k === 'google' && !got.google, onchange: () => choose(k) }), h('span', null, v.name, k === 'google' && !got.google ? h('span', { class: 'muted' }, ', not available yet') : null)))));
     if (!P0) return [...kids, line('provider')];
     kids.push(h('div', { class: 'actions' }, btn('Send these steps to someone', 'send', () => sendSteps(P0, address))),
       h('p', { class: 'muted small' }, 'You can do this on a phone, but copying between Vdex and your provider is easier on a computer. What you type is kept on this device, but not the secret.'));
@@ -352,7 +352,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   };
 
   /* ---- off, and gone ---- */
-  const more = () => [got.live ? btn('Turn it off', 'off', () => away(false)) : null, got.live || got.next || isOn() ? btn('Remove company sign-in', 'remove', () => away(true), 'danger') : null];
+  const more = () => [got.live ? btn('Turn it off', 'off', () => away(false)) : null, got.live || saved(got.next) || isOn() ? btn('Remove company sign-in', 'remove', () => away(true), 'danger') : null];
   // Turns it off, or removes it: "company sign-in only" first, if that is on, and then what is left. If the second does not go
   // through, the first stands, and is said.
   const away = gone => {
