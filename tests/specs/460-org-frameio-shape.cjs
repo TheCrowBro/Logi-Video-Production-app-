@@ -66,6 +66,26 @@ const load = f => import(path.join(ROOT, 'js/org', f + '.js'));
       const T = { me: { mid: 'm', role: 'admin' }, can: () => true, db, plansReady: true };
       return { events: (ics.match(/BEGIN:VEVENT/g) || []).length, ics, items, clink: C.snapshotOf(b, { parts: [...P.CLINK.parts], money: true, crew: () => db.crew[0], team: 'T' }), tpls: P.TEMPLATE_KINDS.map(w => M.make(T, b, w, { people: true, money: true })), crew: L.crewSnapshot(b, Object.fromEntries(L.PARTS.map(p => [p[0], true]))), feed: P.FEED.fields, parts: P.CLINK.parts };
     }, b);
+    /* ---- a booking saved from its form while it changed elsewhere (js/org/form-merge.js) ---- */
+    const t = await page.evaluate(async () => {
+      const S = await import('./js/store.js'), { takeIn } = await import('./js/org/form-merge.js'), out = {};
+      S.update(d => { d.crew.push({ id: 'k1', name: 'Ann' }, { id: 'k2', name: 'Bo' }, { id: 'k3', name: 'Cy' }); });
+      const was = { id: 'fm', title: 'Film', date: '2030-01-02', crew: ['k2', 'k1', 'far'], gear: ['g9'], gearQty: { g9: 3 }, notes: 'Old ' };
+      // (what the form answers untouched: the crew it can name, in the list's order; empty boxes; no gear it cannot name)
+      const opened = { ...was, crew: ['k1', 'k2'], gear: [], gearQty: {}, notes: 'Old', client: '', kits: [] };
+      const run = (now, v, form = { vals: was, opened, notes: [] }) => { S.upsert('bookings', { ...now, id: 'fm' }); const got = structuredClone(v), from = takeIn(was, form, got); return { got, from, notes: form.notes }; };
+      out.them = run({ ...was, crew: ['k2', 'k1', 'far', 'k3'], client: 'Theirs', notes: 'Old, theirs', frameio: [{ id: 'l', url: 'https://f.io/x' }] }, { ...opened, title: 'Mine' });
+      out.crew = run({ ...was, crew: ['k2', 'k1', 'far', 'k3'] }, { ...opened, crew: ['k1'] });
+      out.gone = run((({ notes, ...rest }) => rest)(was), { ...opened, client: 'Mine' });
+      // (open again after a question: what the first Save held is still this person's change)
+      const first = run(was, { ...opened, notes: 'Mine' }); out.again = run({ ...was, title: 'Theirs' }, { ...opened, notes: 'Mine', title: 'Film' }, { vals: first.got, opened: { ...opened, notes: 'Mine' }, notes: first.notes });
+      S.remove('bookings', 'fm'); out.none = takeIn(was, { vals: was, opened, notes: [] }, { ...opened });
+      return out;
+    });
+    ok('a booking\'s form left as it was takes every change made elsewhere meanwhile, however the form writes an empty box or orders a list', t.them.got.title === 'Mine' && t.them.got.client === 'Theirs' && t.them.got.notes === 'Old, theirs' && t.them.got.crew.join() === 'k2,k1,far,k3' && t.them.got.frameio.length === 1 && t.them.got.gear.join() === 'g9' && t.them.got.gearQty.g9 === 3 && !t.them.notes.length, t.them);
+    ok('…a list both changed is this form\'s, with the ids it cannot name kept and theirs noted', t.crew.got.crew.join() === 'k1,far' && JSON.stringify(t.crew.notes.map(n => [n.path.join(), n.theirs.join()])) === '[["crew","k2,k1,far,k3"]]', t.crew);
+    ok('…what was emptied elsewhere stays empty, and a box filled in here is kept', !t.gone.got.notes && t.gone.got.client === 'Mine' && !t.gone.notes.length, t.gone);
+    ok('…a form open again after a question still holds what was changed the first time; a booking deleted meanwhile is left to the engine', t.again.got.notes === 'Mine' && t.again.got.title === 'Theirs' && t.again.from.title === 'Theirs' && t.none === null, [t.again, t.none]);
     ok('no calendar feed carries them, with every field ticked', r.events > 0 && /Bring lights/.test(r.ics) && !has(r.ics) && !has(r.items) && !r.feed.includes('frameio'), r.ics);
     ok('…nor a client link, with every part ticked', /Bring lights/.test(JSON.stringify(r.clink)) && !has(r.clink) && !r.parts.includes('frameio'), r.clink);
     ok('…nor a team template of any kind', r.tpls.length === proto.TEMPLATE_KINDS.length && !has(r.tpls), r.tpls);

@@ -795,7 +795,9 @@ async function barGroup(browser, org, admin) {
 // booking's form and page, its client, stakeholders, crew teams and the crew-only Crew list; a template's Usual crew lists crew, not clients).
 // + 31 bookings.js for a fix where 1.8.0 met B3b (the editor's Save takes the Contacts step, the company or client the Client box
 // offered, only once the booking is saved: after the double-booking question, never when it is changed or given up).
-const BASE = { 'js/pages/bookings.js': 39393, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41160, 'js/workflow.js': 47670 };
+// + 333 bookings.js for B6 (the booking's form saved on top of what changed elsewhere while it was open: one call,
+// window.logiHook('booking-form'), which only a team's shell answers).
+const BASE = { 'js/pages/bookings.js': 39726, 'js/pages/gear.js': 20889, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41160, 'js/workflow.js': 47670 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);
