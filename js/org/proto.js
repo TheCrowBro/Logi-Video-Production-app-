@@ -587,6 +587,9 @@ export const isAddon = kind => Object.prototype.hasOwnProperty.call(ADDON.sizes,
 // team may have on it (the primary admin and two more, each of the two taking a seat).
 export const ENTERPRISE = freeze({ kind: 'ent', price: 200, every: 'month', admins: 3 });
 export const isEnt = kind => kind === ENTERPRISE.kind;
+// B6, Part C: a company's identity provider (Okta, Entra) keeping the team's list of people (SCIM 2.0,
+// cloudflare/org/scim-proto.mjs), on Enterprise: its requests a minute, counted by the team, and the people it may list.
+export const SCIM = freeze({ perMin: 600, users: 5000 });
 // The room for files with the extra storage a team counts (`storage`, GiB, as the server's billing answer gives it).
 export const filesQuotaWith = (state, extraSeats, storage) => filesQuota(state, extraSeats) + (state === 'trial' || state === 'unpaid' ? 0 : Math.max(0, Math.floor(Number(storage)) || 0) * GiB);
 
