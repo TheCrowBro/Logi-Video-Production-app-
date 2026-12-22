@@ -5,6 +5,7 @@ const ls = k => { try { return localStorage.getItem(k); } catch { return undefin
 const kept = () => { try { return JSON.parse(ls('vdex-org-status')); } catch { return null; } };
 const on = s => !!s && (s.mode === 'on' || s.mode === 'beta');
 const wait = ms => new Promise(r => setTimeout(r, ms));
+const twice = f => f().catch(() => wait(1000).then(f)); // a file did not come
 // GET /org/status, three seconds at most. null: no answer.
 async function ask() {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 3000);
@@ -47,7 +48,7 @@ async function start(at) {
   const shell = window.logiShell;
   if (ls('logi-space')) {                                    // 1. in a team: its cache is opened, never the network waited for
     told();
-    await (await import('./shell.js')).resume(at);
+    await (await twice(() => import('./shell.js'))).resume(at);
     return {};
   }
   let st = kept();
@@ -56,7 +57,7 @@ async function start(at) {
   if (!on(st)) return {};
   told();                                                    // 3. told that teams are on: Settings draws Account
   // A team that was being started, or a join that was waiting, when Vdex was last closed: carried on beside the start.
-  const flow = cached().then(there => there && import('./first-use.js').then(m => m.carryOn(at))).catch(() => {});
+  const flow = cached().then(there => there && twice(() => import('./first-use.js')).then(m => m.carryOn(at))).catch(() => {});
   // The first-use question: once per device, on its first start, before the set-up walkthrough where js/app.js still
   // holds that back, and when the walkthrough has ended where it had begun already.
   if (!at && ls('vdex-org-asked') === null && ls('logi-tour') === null) {
@@ -70,7 +71,7 @@ async function fromLink(at) {
   const a = await ask(), st = kept(), now = a || (on(st) ? st : null);
   if (!on(now)) return;
   await clear();
-  try { await (await import('./first-use.js')).open(at, { mode: now.mode, apps: now.apps }); } catch { (await import('../util.js')).toast('Vdex needs a connection the first time you set up a team.'); }
+  try { await twice(async () => (await import('./first-use.js')).open(at, { mode: now.mode, apps: now.apps })); } catch { (await import('../util.js')).toast('Vdex needs a connection the first time you set up a team.'); }
 }
 
 let once = null;
