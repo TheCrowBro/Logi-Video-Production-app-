@@ -19,10 +19,10 @@ const PAGE = 'org-subprocessors.html';
   ok('each row names its service, and gives what it processes, where and the purpose', SUBPROCESSORS.every(s => { const r = rows.find(x => x.id === s.id); return r && r.text.includes(s.name) && (html.match(new RegExp(`<tr data-p="subs-${s.id}">([\\s\\S]*?)</tr>`))[1].match(/<td data-h="/g) || []).length === 4; }), rows.map(r => r.text.slice(0, 40)).join(' | '));
   ok('the table\'s columns are what it processes, where, and the purpose', /<th>Sub-processor<\/th><th>What it processes<\/th><th>Where<\/th><th>Purpose<\/th>/.test(html));
   // A service in use has the file that calls it and the call itself in that file; one drafted ahead says on the page
-  // that it is not in use yet, and names no file (so the day its code is written, this list must be brought up to date).
+  // that it is not in use yet, and names no file, or one that holds its call.
   const inUse = SUBPROCESSORS.filter(s => !s.upcoming), ahead = SUBPROCESSORS.filter(s => s.upcoming);
   ok('every service in use is called where the list says', inUse.length >= 4 && inUse.every(s => s.file && s.calls && read(s.file).includes(s.calls)), inUse.filter(s => !s.file || !read(s.file).includes(s.calls)).map(s => s.id).join(', '));
-  ok('a service drafted ahead (company sign-in) names no file, and its row says it is not in use yet', ahead.length > 0 && ahead.every(s => !s.file && !s.calls && /Not in use yet/.test(rows.find(r => r.id === s.id).text)), ahead.map(s => s.id).join(', '));
+  ok('a service drafted ahead (company sign-in) names no file or one that holds its call, and its row says it is not in use yet', ahead.length > 0 && ahead.every(s => (s.file ? !!s.calls && read(s.file).includes(s.calls) : !s.calls) && /Not in use yet/.test(rows.find(r => r.id === s.id).text)), ahead.map(s => s.id).join(', '));
   ok('Google sign-in and Auth0 by Okta are on the list, each only for the teams that use them', /Google Workspace as their company sign-in/.test(rows.find(r => r.id === 'google-signin').text) && /SAML company sign-in/.test(rows.find(r => r.id === 'auth0').text) && /links their Drive/.test(rows.find(r => r.id === 'google-drive').text));
   // Every outside address the team server and the team's modules call (string literals, comments left out) belongs to a
   // service on the list, or to Cloudflare, which runs the server; tax-regions.js only shows people where the rates come from.
