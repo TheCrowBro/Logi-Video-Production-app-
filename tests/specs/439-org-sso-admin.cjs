@@ -1,0 +1,284 @@
+// Vdex for Organisations, company sign-in as an admin sets it up (B6; js/org/sso.js, js/org/domains.js, js/org/session-ui.js):
+// the card on the Team page from nothing to "the only way in": the domain, each provider's steps and settings, a test that
+// goes to the provider and back, turning it on, the people linked, and "company sign-in only" with every state its words
+// have; then changing it, turning it off and removing it, what the Notices card, the activity log and the frame say, and
+// who sees none of it. Real pages against the organisation Worker in workerd, with a stand-in for the providers
+// (tests/org-mock-idp.cjs). What is said here is what an admin reads, so the words are held to it.
+const { chromium } = require('playwright');
+const path = require('path');
+const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO, URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
+const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const B = require(path.join(REPO, 'tests/org-browser.cjs')), { mockIdp } = require(path.join(REPO, 'tests/org-mock-idp.cjs'));
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1500) : ''));
+const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch { v = false; } if (v || Date.now() > end) return v; await sleep(80); } };
+const PIN = '246813', DAY = 86400e3, SITE = 'https://vdex.crowmade.app', DOM = 'acme.example', COLOURS = ['dark', 'light'];
+const I = k => '#org-sso-' + k;
+
+(async () => {
+  let org = null, browser = null;
+  try {
+    org = await startOrg({ root: ROOT, publish: true, vars: B.VARS, limits: { ...B.LIMITS, policyCacheMs: 0, ssoStartMs: 0, domainCheckMs: 0, ssoAskMs: 0, ssoPerMinute: 5000 } });
+    const { mails: _m } = org; void _m;
+    const idps = Object.fromEntries(['okta', 'entra', 'google', 'oidc'].map(p => [p, mockIdp({ provider: p, domain: DOM, now: () => org.now() })])); org.idps.push(...Object.values(idps));
+    const okta = idps.okta; okta.redirects = [];
+    browser = await chromium.launch();
+    const leaks = [], away = []; let stay = false;
+    // The provider's page, and the way back from it to this server (as tests/org-sso.cjs does it).
+    const provider = async d => {
+      await d.ctx.route(u => /(^|\.)crowmade\.app$/.test(u.hostname), r => { leaks.push(r.request().url()); return r.abort(); });
+      for (const idp of Object.values(idps)) await d.ctx.route(u => u.href.startsWith(idp.at.authorize), async r => {
+        const page = (to = '') => r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><title>Company</title><h1>The company’s sign-in</h1>${to ? `<script>location.replace(${JSON.stringify(to)})</script>` : ''}` });
+        away.push(new URL(r.request().url())); if (stay) return page();
+        const res = await idp.handle(new Request(r.request().url())); if (res.status !== 302) return page();
+        const back = new URL(res.headers.get('location')), a = await org.fetch(back.pathname + back.search, { raw: true, ip: d.ip }), to = a.headers.get('location') || '';
+        return page(to.startsWith(SITE + '/') ? new URL(to.slice(SITE.length + 1), URL0).href : '');
+      });
+    };
+    const ada = await B.device(browser, '7'), bea = await B.device(browser, '7'), cal = await B.device(browser, '7'), dan = await B.device(browser, '7'), eve = await B.device(browser, '7');
+    const all = [ada, bea, cal, dan, eve]; for (const d of all) await d.page.setViewportSize({ width: 390, height: 844 });
+    await provider(ada); await provider(bea);
+    await org.hooks({ seats: 20 });
+    await B.startTeam(org, ada, 'ada@' + DOM); const tid = await ada.page.evaluate(() => O.team.tid);
+    const beaMid = await B.joinTeam(org, ada, bea, 'bea@' + DOM, ['bookings', 'crew']); await B.joinTeam(org, ada, cal, 'cal@' + DOM, ['bookings']); await B.joinTeam(org, ada, dan, 'dan@other.example', ['bookings']);
+    const pull = d => d.page.evaluate(async () => { const t = window.vdexTeam ? window.vdexTeam.team : O.team; const S = await import('./js/org/sync.js'); await S.pull(t, { why: 'test' }); await t._.run(() => {}); });
+    // The Team page, in the shell, as it opens; the same again after a page load, behind the PIN once there is one.
+    const page = async d => { await d.page.evaluate(async () => { const Sh = await import('./js/org/shell.js'); if (window.O) await Sh.open(O.team, { front: true }); await window.logiGo('team'); }); };
+    const reload = async (d, pin = true) => { await d.page.goto('about:blank'); await d.page.goto(URL0); await unlock(d, pin); await until(() => d.page.evaluate(() => !!(window.vdexTeam && window.vdexTeam.team)), 20000); await d.page.evaluate(() => window.logiGo('team')); };
+    const unlock = async (d, pin = true) => { if (!pin) return; await d.page.waitForSelector('.lock'); await d.page.keyboard.type(PIN); await d.page.waitForFunction(() => !document.querySelector('.lock')); };
+    const away2 = d => d.page.evaluate(() => window.logiGo(window.logiPage() === 'team' ? 'settings' : 'team'));
+    const look = d => d.page.evaluate(() => {
+      const r = document.querySelector('.org-sso'), t = q => (r && r.querySelector(q) ? r.querySelector(q).innerText.trim() : ''); if (!r) return { none: true };
+      return { state: t('[data-sso-state]'), text: r.innerText, open: [...r.querySelectorAll('details[data-sso]')].filter(x => x.open).map(x => x.dataset.sso), heads: [...r.querySelectorAll('details[data-sso] > summary')].filter(x => !x.parentNode.hidden).map(x => x.textContent), said: [...r.querySelectorAll('[data-sso-said]')].map(x => x.textContent).filter(Boolean).join(' '),
+        only: t('[data-sso-only]'), onlyAt: r.querySelector('[data-sso-only]') ? r.querySelector('[data-sso-only]').dataset.ssoOnly : '', box: r.querySelector('#org-sso-only') ? { checked: r.querySelector('#org-sso-only').checked, disabled: r.querySelector('#org-sso-only').disabled } : null, result: t('.org-sso-result'), focus: document.activeElement ? document.activeElement.id : '', busy: r.getAttribute('aria-busy'), wide: document.documentElement.scrollWidth > innerWidth + 1, address: t('#org-sso-address'),
+        bad: Object.fromEntries([...r.querySelectorAll('[aria-invalid]')].map(i => [i.id.slice(8), i.getAttribute('aria-describedby').split(' ').map(k => document.getElementById(k).textContent).join(' ')])) };
+    });
+    const is = async (d, fn, ms) => { let s = null; await until(async () => { s = await look(d); return !s.none && !s.busy && fn(s); }, ms); return s || {}; };
+    const sheet = d => d.page.evaluate(() => { const a = document.querySelectorAll('.sheet'), s = a[a.length - 1]; return s ? { title: s.getAttribute('aria-label'), text: s.querySelector('.sheet-body').innerText, focus: s.contains(document.activeElement) } : { title: '', text: '' }; });
+    const tap = (d, label) => d.page.locator('.sheet').last().locator('.sheet-body button', { hasText: label }).first().click();
+    const pin = async (d, code = PIN) => { const f = d.page.locator('.sheet[aria-label="Your PIN"] form'); await f.locator('input').fill(code); await f.locator('button[type=submit]').click(); };
+    const notices = d => d.page.evaluate(() => [...document.querySelectorAll('[data-part="notices"] .org-notice')].map(l => l.dataset.kind + ': ' + l.querySelector('p').innerText));
+    const store = async (d, more) => { await d.page.evaluate(m => { if (m) localStorage.setItem('vdex-licence', JSON.stringify({ play: true })); else localStorage.removeItem('vdex-licence'); }, more); await away2(d); await away2(d); await sleep(700); };
+    let r, s;
+
+    /* ------------------------------------------------ without Enterprise ------------------------------------------------ */
+    await page(ada); s = await is(ada, v => /Enterprise/.test(v.text || ''));
+    ok('a team without Enterprise: one line that says what it is and where to get it, and nothing to press', /Okta, Microsoft Entra, Google Workspace or another\. It comes with Enterprise: see Team settings, Subscription\./.test(s.text) && (await ada.page.locator('.org-sso button').count()) === 0, s);
+    await store(ada, true); s = await look(ada); ok('…in a store app nothing of it is shown', s.none === true, s); await store(ada, false);
+    ok('…it stands straight after Team settings', await ada.page.evaluate(() => { const p = document.querySelector('.org-sso-slot'); return p.previousElementSibling.dataset.part === 'settings'; }));
+
+    /* ------------------------------------------------ the first part, the domain ------------------------------------------------ */
+    await org.hooks({ ent: true }); await reload(ada, false); s = await is(ada, v => v.state === 'Not set up');
+    ok('on Enterprise: not set up, with the first part open and no other', s.state === 'Not set up' && s.open.join() === 'domains' && /prove a domain first/.test(s.heads[0]) && s.heads.length === 3, s);
+    await ada.page.fill('.org-domains input[data-dom="new"]', DOM); await ada.page.click('.org-domains [data-dom="add"]');
+    const rec = await until(() => ada.page.evaluate(() => { const v = document.querySelectorAll('.org-dom-text'); return v.length > 1 && { name: v[0].textContent, text: v[1].textContent }; }));
+    org.dns.set(rec.name, rec.text); await ada.page.click('.org-domains [data-dom="check"]'); s = await is(ada, v => /is proven$/.test(v.heads && v.heads[0]));
+    ok('the domain proven, its summary says so', s.heads[0] === 'Your email domains, acme.example is proven', s.heads);
+
+    /* ------------------------------------------------ each provider's settings ------------------------------------------------ */
+    await reload(ada, false); s = await is(ada, v => v.open && v.open.join() === 'provider');
+    ok('next is the provider, opened by itself; new devices are still let in by anyone, which is said with a way to change it', s.open.join() === 'provider' && /needs an admin to let each new device in/.test(s.text) && (await ada.page.locator(I('strict')).count()) === 1, s);
+    await ada.page.click(I('strict')); s = await is(ada, v => !v.none && !/needs an admin to let/.test(v.text));
+    ok('…turned on from here', (await ada.page.evaluate(() => window.vdexTeam.team.state.admit)) === 'strict', s.said);
+    ok('Google is there but cannot be chosen while Vdex has no client there', await ada.page.locator(I('p-google')).isDisabled() && /Not available yet/.test(s.text), s.text);
+    const seen = {};
+    for (const p of ['okta', 'entra', 'oidc']) { await ada.page.check(I('p-' + p)); s = await is(ada, v => /\/org\/sso\/callback\//.test(v.address) && v.address !== (seen.last || {}).address, 8000); seen[p] = seen.last = s; }
+    ok('each provider has its numbered steps with a redirect address of its own, before the boxes', ['okta', 'entra', 'oidc'].every(p => seen[p].address.startsWith(SITE + '/org/sso/callback/')) && new Set(['okta', 'entra', 'oidc'].map(p => seen[p].address)).size === 3 && /Okta Admin Console/.test(seen.okta.text) && /Certificates & secrets/.test(seen.entra.text) && /PKCE/.test(seen.oidc.text)
+      && await ada.page.evaluate(a => { const c = document.getElementById('org-sso-address'), i = document.getElementById(a); return !!(c.compareDocumentPosition(i) & 4); }, 'org-sso-clientId'), seen);
+    ok('…and the page is no wider than the phone in any of them', !seen.okta.wide && !seen.entra.wide && !seen.oidc.wide);
+    await ada.page.check(I('p-okta')); s = await is(ada, v => /Okta Admin Console/.test(v.text) && /callback/.test(v.address) && v.address !== seen.oidc.address, 8000);
+    await ada.page.click(I('save')); s = await is(ada, v => Object.keys(v.bad).length > 0);
+    ok('Save with nothing typed: every box says what it wants, tied to it, and the focus goes to the first', s.focus === 'org-sso-issuer' && /Type your Okta address/.test(s.bad.issuer) && /Type the client ID/.test(s.bad.clientId) && /Type the client secret/.test(s.bad.secret), s);
+    // Typed text outlasts the page's own redraws and a reload; the secret only the redraws.
+    await ada.page.fill(I('issuer'), new URL(okta.issuer).host); await ada.page.fill(I('clientId'), 'half-typed'); await ada.page.fill(I('secret'), 'not-kept-anywhere');
+    await ada.page.evaluate(() => { const t = window.vdexTeam.team; for (const fn of t._.listeners.billing) fn({}); }); await sleep(300);
+    r = await ada.page.evaluate(() => ['issuer', 'clientId', 'secret'].map(k => document.getElementById('org-sso-' + k).value));
+    ok('a billing answer that redraws Team settings leaves what is typed here', r[1] === 'half-typed' && r[2] === 'not-kept-anywhere', r); await sleep(500);
+    await ada.page.focus(I('secret')); await ada.page.evaluate(async () => { document.querySelector('[data-part="settings"]').dataset.old = '1'; (await import('./js/store.js')).touch(); }); await until(() => ada.page.evaluate(() => !document.querySelector('[data-part="settings"][data-old]')));
+    r = await ada.page.evaluate(() => [document.getElementById('org-sso-secret').value, document.activeElement.id, document.querySelector('details[data-sso=provider]').open]);
+    ok('…and so does the whole page drawn again, as when a colleague’s change arrives: the secret, the open part and the focus', r[0] === 'not-kept-anywhere' && r[1] === 'org-sso-secret' && r[2], r); await sleep(500);
+    const raw = await ada.page.evaluate(async () => { const out = []; for (const { name } of await indexedDB.databases()) { const db = await new Promise(res => { const q = indexedDB.open(name); q.onsuccess = () => res(q.result); }); for (const st of db.objectStoreNames) { const l = await new Promise(res => { const q = db.transaction(st).objectStore(st).getAll(); q.onsuccess = () => res(q.result); }); for (const v of l) { const f = o => { if (typeof o === 'string') out.push(o); else if (o instanceof ArrayBuffer || ArrayBuffer.isView(o)) out.push(new TextDecoder('latin1').decode(o)); else if (o && typeof o === 'object' && !(o instanceof CryptoKey)) Object.values(o).forEach(f); }; f(v); } } db.close(); } return out.join('\n') + JSON.stringify({ ...localStorage }) + JSON.stringify({ ...sessionStorage }); });
+    ok('…and it is nowhere on the device in the clear, nor the secret anywhere at all', raw.length > 1000 && !raw.includes('half-typed') && !raw.includes('not-kept-anywhere'));
+    await reload(ada, false); await is(ada, v => v.open && v.open.join() === 'provider' && /callback/.test(v.address));
+    r = await ada.page.evaluate(() => ['issuer', 'clientId', 'secret'].map(k => document.getElementById('org-sso-' + k).value));
+    ok('after the page is opened again the address and the client ID are still there, and the secret is not', r[0] === new URL(okta.issuer).host && r[1] === 'half-typed' && r[2] === '', r);
+    // Refusals, each under its box.
+    await ada.page.fill(I('issuer'), 'nobody.example'); await ada.page.fill(I('secret'), okta.secret); await ada.page.click(I('save')); s = await is(ada, v => !!v.bad.issuer);
+    ok('an address with no sign-in at it is refused under its box, with what was typed kept', /did not answer|no sign-in at that address/.test(s.bad.issuer) && s.focus === 'org-sso-issuer' && (await ada.page.inputValue(I('secret'))) === okta.secret, s);
+    // The good one.
+    await ada.page.fill(I('issuer'), new URL(okta.issuer).host); await ada.page.fill(I('clientId'), okta.clientId); okta.redirects = [s.address];
+    await ada.page.click(I('save')); s = await is(ada, v => v.state === 'Set up, not tested yet');
+    ok('saved: the provider answered, the next part opens with the focus on it, and nobody can use it yet', s.state === 'Set up, not tested yet' && s.open.join() === 'try' && s.focus === 'org-sso-s-try' && /Your provider, Okta, done/.test(s.heads[1]) && /Now try it/.test(s.said), s);
+    ok('…the secret is not shown again: the box says one is saved', (await ada.page.inputValue(I('secret'))) === '' && /A secret is saved\. Type a new one to replace it\./.test(await ada.page.textContent(I('secret-hint'))));
+
+    /* ------------------------------------------------ the test, there and back ------------------------------------------------ */
+    await ada.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN);
+    okta.hostile = { error: 'access_denied' }; await ada.page.click(I('test')); await unlock(ada); s = await is(ada, v => /did not work/i.test(v.result || '') && v.focus === 'org-sso-result', 25000);
+    ok('a test the provider refused: back behind the PIN on the Team page, with the cause for an admin and the focus on it', /It did not work, so nothing has changed\./i.test(s.result) && /Check that you are given the Vdex app there/.test(s.result) && s.focus === 'org-sso-result' && s.open.join() === 'try', s);
+    okta.hostile = {}; okta.person = { sub: 'x1', email: 'ada@elsewhere.example', authTime: Date.now() - 60e3, claims: {} }; await ada.page.click(I('test')); await unlock(ada); s = await is(ada, v => /not at a domain/.test(v.result || ''), 25000);
+    ok('…an address at a domain the team has not proven', /not at a domain your team has proven/.test(s.result), s);
+    stay = true; await ada.page.click(I('test')); await ada.page.waitForFunction(() => document.title === 'Company'); await ada.page.goto(URL0); await unlock(ada); await until(() => ada.page.evaluate(() => !!(window.vdexTeam && window.vdexTeam.team)), 20000); await ada.page.evaluate(() => window.logiGo('team')); s = await is(ada, v => /came back before it finished/.test(v.result || ''), 15000); stay = false;
+    ok('…and somebody who came back with nothing is told so', /You came back before it finished/.test(s.result), s);
+    okta.person = { sub: 'ada', email: 'ada@' + DOM, authTime: Date.now() - 60e3, claims: { vdex_session_days: 14 } }; const token0 = await ada.page.evaluate(async () => (await (await import('./js/org/api.js')).session()).token);
+    await ada.page.click(I('test')); await unlock(ada); s = await is(ada, v => /It works/i.test(v.result || '') && v.focus === 'org-sso-result', 25000);
+    ok('a test that works says who signed in, that the domain is proven, and the company’s own length', /It works\./i.test(s.result) && s.result.includes('ada@' + DOM) && /acme\.example is proven/.test(s.result) && /every 14 days/.test(s.result) && s.focus === 'org-sso-result' && s.state === 'Tested, not on yet', s);
+    ok('…it asked the provider for the admin’s own address, and signed nobody in: this device’s own sign-in is as it was', away.at(-1).searchParams.get('login_hint') === 'ada@' + DOM && (await ada.page.evaluate(async () => (await (await import('./js/org/api.js')).session()).token)) === token0);
+    ok('…a page went nowhere it should not', leaks.length === 0, leaks);
+
+    /* ------------------------------------------------ on ------------------------------------------------ */
+    await ada.page.click(I('on')); s = await is(ada, v => /^On\./.test(v.state || ''));
+    ok('turned on: who can use it is said', s.state === 'On. People at acme.example can use it.' && /Tell your team/.test(s.text), s);
+    r = await until(async () => { r = await ada.page.evaluate(() => { const b = document.getElementById('org-strict'), t = document.querySelector('.org-settings'); return { on: b.checked, held: b.disabled, hint: document.getElementById('org-strict-hint').textContent, session: t.querySelector('.org-session').textContent }; }); return r.held && /14 days/.test(r.session) && r; }) || r;
+    ok('Approve each device myself is ticked and out of reach, with the reason; the session card speaks of the company’s sign-in and its own length', r.on && r.held && /^Company sign-in needs this\./.test(r.hint) && /with your company’s sign-in or an email code/.test(r.session) && /says every 14 days, so that is used/.test(r.session), r);
+
+    /* ------------------------------------------------ people ------------------------------------------------ */
+    r = await ada.page.evaluate(async () => { const S = await import('./js/org/sso.js'), t = window.vdexTeam.team, w = S.whom(t, ['acme.example']), n = l => l.map(m => m.email).sort().join(); return { covered: n(w.covered), primary: w.primary.email, elsewhere: n(w.elsewhere), here: n(w.here), under: n(S.whom(t, ['mail.acme.example']).covered) }; });
+    ok('who is covered: staff at the proven domain, never the primary admin, nor another domain or a name under it', r.covered === 'bea@acme.example,cal@acme.example' && r.primary === 'ada@acme.example' && r.elsewhere === 'dan@other.example' && r.here.split(',').length === 3 && r.under === '', r);
+    // Bea signs in with the company for the first time (through the Worker's own routes, from her own device).
+    const link = async (d, email) => {
+      Object.assign(okta.person, { sub: 'sub-' + email, email, authTime: Date.now() - 60e3 }); const after = Date.now();
+      const to = await d.page.evaluate(e => O.api.signIn.company.start(e), email), res = await okta.handle(new Request(to.url)), back = new URL(res.headers.get('location')), a = await org.fetch(back.pathname + back.search, { raw: true, ip: d.ip }), h = decodeURIComponent((a.headers.get('location') || '').split('#team=sso.')[1] || '');
+      await d.page.evaluate(x => O.api.signIn.company.finish(x, { send: true }), h); const code = await until(() => { const m = org.mail.filter(x => x.to === email && x.at >= after && /^Your Vdex code: \d{6}$/.test(x.subject)).at(-1); return m && m.subject.slice(-6); });
+      return d.page.evaluate(async ([x, c]) => { const f = await O.api.signIn.company.finish(x, { code: c }); await f.keep(); return f.email; }, [h, code]);
+    };
+    ok('(Bea signs in with the company)', (await link(bea, 'bea@' + DOM)) === 'bea@' + DOM);
+    await reload(ada); s = await is(ada, v => /1 of 3/.test((v.heads || []).join()));
+    await ada.page.click(I('s-people')); r = await ada.page.evaluate(() => document.querySelector('details[data-sso=people]').innerText);
+    ok('People: how many have used it, and who has, since when', /1 of 3 people at acme\.example has used company sign-in\./.test(r) && /TEAM-SECRET bea, since /.test(r), r);
+    await ada.page.click('details[data-sso=people] details summary'); r = await ada.page.evaluate(() => document.querySelector('details[data-sso=people] details').innerText);
+    ok('…and who has not', /cal/.test(r) && !/bea/.test(r) && !/dan/.test(r), r);
+
+    /* ------------------------------------------------ company sign-in only ------------------------------------------------ */
+    s = await look(ada);
+    ok('the switch is there, off, and may be turned on after the test an hour ago at most', s.box && !s.box.checked && !s.box.disabled && /Staff at your proven domains must use company sign-in\. The primary admin \(You\), freelancers, guests and people at other domains keep email codes\./.test(s.text), s.box);
+    await ada.page.click(I('only')); await until(async () => (await sheet(ada)).title === 'Only company sign-in?'); r = await sheet(ada);
+    ok('it opens a sheet first: who has to, who is signed out, who keeps codes, who has never used it', /2 people at acme\.example sign in with your company from now on/.test(r.text) && /signed in with an email code are signed out now/.test(r.text) && /These keep email codes: .*\(primary admin\); TEAM-SECRET dan, whose address is not at a proven domain\./.test(r.text)
+      && /1 of the 2 has not used company sign-in yet: TEAM-SECRET cal\./.test(r.text) && /older Vdex has to update/.test(r.text) && r.text.includes('ada@' + DOM + ' can still sign in with an email code and turn this off') && !/You are one of them/.test(r.text) && r.focus, r);
+    ok('…and nothing is changed yet', !(await look(ada)).box.checked);
+    await tap(ada, 'Not now'); s = await look(ada); ok('Not now leaves it off, with the focus back on the box', !s.box.checked && s.focus === 'org-sso-only', s.focus);
+    await ada.page.click(I('only')); await until(async () => (await sheet(ada)).title === 'Only company sign-in?'); await tap(ada, 'Turn it on'); await pin(ada); s = await is(ada, v => v.onlyAt === 'on', 15000);
+    ok('Turn it on asks for the PIN, and then it is on, with who last set it and when', s.onlyAt === 'on' && s.box.checked && /^On\. The sign-in settings were last changed by you on /.test(s.only) && s.state === 'On, and the only way in for staff' && (await sheet(ada)).title === '', s);
+    const policy = async () => (await org.fetch('/_test/ask', { method: 'POST', body: { tid, op: 'policyFor', body: {} } })).body;
+    ok('…the server holds it', (await policy()).ssoOnly === true, await policy());
+    r = await bea.page.evaluate(async () => { const S = await import('./js/org/session-ui.js'); return S.read(O.team); });
+    ok('another device checks the signature on it', r.ssoOnly === true && r.checked === true && !r.paused, r);
+    // The length and the switch are one signed value: a change of one keeps the other, also when both are made at once.
+    await ada.page.locator('.org-settings [data-session="7"]').check(); await until(async () => (await policy()).session === 7);
+    ok('a new session length leaves the switch on', (await policy()).ssoOnly === true && (await policy()).session === 7, await policy());
+    r = await ada.page.evaluate(async () => { const S = await import('./js/org/session-ui.js'), t = window.vdexTeam.team, x = { ...t._, req: async (n, o) => { const g = await t._.req(n, o); if (!o || !o.body) { await S.set(t, { session: 30 }); } return g; } }; try { await S.set({ ...t, _: x }, { session: 1 }); return 'set'; } catch (e) { return e.code + ': ' + S.setSay(e); } });
+    ok('…and of two admins at once the second is told, and undoes nothing', r === 'conflict: Another admin has just changed this. Look again, then choose.' && (await policy()).session === 30 && (await policy()).ssoOnly === true, [r, await policy()]);
+    // Every state in words.
+    const redraw = async () => { await pull(ada); await away2(ada); await away2(ada); };
+    await org.hooks({ ent: false, entEnded: Date.now() - DAY }); await redraw(); s = await is(ada, v => v.onlyAt === 'enterprise');
+    ok('Enterprise ended: on, paused, in words; the settings cannot be changed, turning off and removing can', /^On, paused: Enterprise ended\. Everyone can sign in with an email code until the team is on Enterprise again\.$/.test(s.only) && /these settings cannot be changed\. Company sign-in still works\./.test(s.text) && (await ada.page.locator(I('save')).count()) === 0 && (await ada.page.locator(I('test')).count()) === 0 && (await ada.page.locator(I('off')).count()) === 1 && (await ada.page.locator(I('remove')).count()) === 1 && s.box.checked && !s.box.disabled, s);
+    await store(ada, true); s = await is(ada, v => v.onlyAt === 'enterprise'); ok('…in a store app its state is still said, with no word on buying', /Enterprise has ended/.test(s.text) && !/Subscription|comes with|Buy|buy/.test(s.text), s.text); await store(ada, false);
+    await org.hooks({ ent: false, entEnded: null, entGrace: Date.now() + 9 * DAY }); await redraw(); s = await is(ada, v => /carries on/.test(v.text || ''));
+    ok('in the 30 days after it: carries on, until when', /Enterprise has ended\. Company sign-in carries on, and its settings can be changed until \d+ \w+ \d{4}\./.test(s.text), [s.text]);
+    await org.hooks({ entGrace: null, ent: true }); await redraw(); s = await is(ada, v => v.onlyAt === 'on');
+    ok('Enterprise again: on again, from the same signed value', s.onlyAt === 'on', s);
+    r = await ada.page.evaluate(async () => { // the card for answers the server could give, drawn aside
+      const S = await import('./js/org/sso.js'), t = window.vdexTeam.team, el = document.createElement('div'), out = {}; document.body.append(el); const wait = async f => { for (let i = 0; i < 100 && !f(); i++) await new Promise(q => setTimeout(q, 50)); };
+      const draw = async (k, pol, sso, sel) => { const x = { ...t._, req: async (n, o) => { const g = await t._.req(n, o); return n === 'policy' ? pol(g) : n === 'sso' ? sso(g) : g; } }; const off = S.card(el, { ...t, _: x }); await wait(() => el.querySelector(sel)); const e = el.querySelector(sel); out[k] = [e ? e.textContent : '', el.querySelector('[data-sso-state]').textContent, (el.querySelector('#org-sso-only') || {}).checked, [...el.querySelectorAll('.org-sso > .stack p')].map(p => p.textContent).join(' ')]; off(); el.replaceChildren(); };
+      const same = g => g, eff = p => g => ({ ...g, effective: { ...g.effective, ssoOnly: false, paused: p } });
+      await draw('domain', eff('domain'), g => ({ ...g, domains: [] }), '[data-sso-only=domain]'); await draw('setup', eff('setup'), g => ({ ...g, live: null, links: [] }), '[data-sso-only=setup]');
+      await draw('forged', g => ({ ...g, policy: { ...g.policy, session: 1 }, session: 1 }), same, '[data-sso-only=unsure]');
+      await draw('untested', g => ({ ...g, policy: null, effective: { session: 30 } }), g => ({ ...g, test: { ...g.test, at: Date.now() - 61 * 60e3 }, links: [] }), '[data-sso-only=untested]');
+      await draw('failing', same, g => ({ ...g, fail: { at: Date.now(), why: 'client-refused' } }), '[data-sso-only=on]'); el.remove(); return out; });
+    ok('paused for want of a domain, or of a setup, each in its words', r.domain[0] === 'On, paused: no email domain is proven. Everyone can sign in with an email code.' && r.domain[1] === 'Off: no proven domain' && r.setup[0] === 'On, paused: company sign-in is not set up. Everyone can sign in with an email code.' && r.setup[2] === true, r);
+    ok('a value changed on the server: “could not check who set this”, never shown as anyone’s', r.forged[0] === 'Vdex could not check who set this. Set it again to be sure.', r.forged);
+    ok('no test in the last hour: it says to try first', /^Try company sign-in first \(it must have worked in the last hour\)\./.test(r.untested[0]) && r.untested[2] === false, r.untested);
+    ok('a provider that refuses Vdex: something needs the admin, and what', r.failing[1] === 'On, but something needs you' && /no longer accepts Vdex’s client secret/.test(r.failing[3]), r.failing);
+    r = await ada.page.evaluate(async () => { const S = await import('./js/org/session-ui.js'), t = window.vdexTeam.team, x = { ...t._, req: async (n, o) => { const g = await t._.req(n, o); return { ...g, policy: { ...g.policy, session: 1 }, session: 1 }; } }; try { await S.set({ ...t, _: x }, { session: 7 }); return 'set'; } catch (e) { return e.code + ': ' + S.setSay(e); } });
+    ok('…and a new length does not sign a switch nobody vouches for', /^unsure: Vdex could not check who set Company sign-in only\. Set that again first/.test(r), r);
+    ok('the last proven domain asks before it is removed, with how many it is about', await (async () => { await ada.page.evaluate(() => { document.querySelector('details[data-sso=domains]').open = true; }); await ada.page.click('.org-domains [data-dom="remove"]'); const t = await ada.page.textContent('.org-domains'); await ada.page.click('.org-domains [data-dom="remove-no"]'); return t.includes('Remove acme.example? Company sign-in for its 2 people stops at once, and they sign in with an email code.'); })());
+
+    /* ------------------------------------------------ words elsewhere: the notice, the Notices card, the log ------------------------------------------------ */
+    await bea.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); });
+    await ada.page.evaluate(() => window.logiGo('bookings')); const before = await ada.page.evaluate(() => performance.getEntriesByType('resource').some(e => /org\/domains\.js/.test(e.name))); void before;
+    okta.hostile = { claims: {}, status: { token: 401 } }; void okta;
+    await ada.page.evaluate(async m => { const D = await import('./js/org/domains.js'); D.notice({ t: 'domainNotice', what: 'sso-relink', mid: m }); }, beaMid); await until(async () => (await sheet(ada)).title === 'Company sign-in'); r = await sheet(ada);
+    ok('on another page an admin is told whose company account has changed', /TEAM-SECRET bea’s company account has changed, so Vdex has stopped their sign-in\. If you know why, unlink them in Company sign-in, People\./.test(r.text), r);
+    await tap(ada, 'Open Company sign-in'); s = await is(ada, v => v.open && v.open.includes('people') && v.focus === 'org-sso-s-people');
+    ok('…and taken there', s.focus === 'org-sso-s-people', s);
+    okta.hostile = {};
+    r = await ada.page.evaluate(async () => { const D = await import('./js/org/domains.js'), out = []; const t = window.vdexTeam.team; for (const [w, d] of [['failing', 'a.example'], ['taking', 'a.example'], ['lapsed', 'a.example'], ['yours', 'a.example'], ['proven', 'a.example']]) out.push(D.noticeWords(w, d)); D.notice({ what: 'sso-failing' }, { ...t, can: () => false }); return { out, sheets: document.querySelectorAll('.sheet').length }; });
+    ok('…each notice has its words, what only redraws has none, and somebody who is no admin is told nothing', r.out.slice(0, 4).every(Boolean) && r.out[4] === '' && r.sheets === 0, r);
+    r = await ada.page.evaluate(async () => { const S = await import('./js/org/sso.js'), t = window.vdexTeam.team, n = Date.now(), DAY = 86400e3, el = document.createElement('div'); document.body.append(el); let rows = [];
+      const sso = g => ({ ...g, fail: { at: n, why: 'unreachable' }, live: { ...g.live, secretEnds: n + 6 * DAY } }), d = o => ({ at: 1, by: 'd', record: { name: 'n', text: 't' }, ...o });
+      const dom = g => ({ ...g, domains: { 'a.example': d({ stands: true, how: 'dns', failing: n, lapse: n + 14 * DAY }), 'b.example': d({ stands: true, how: 'mail', until: n + 9 * DAY }), 'c.example': d({ stands: true, how: 'mail', until: n + 99 * DAY, taking: { from: n + 7 * DAY } }), 'd.example': d({ lapsed: { why: 'dns' } }), 'e.example': d({ stands: true, how: 'mail', until: n + 99 * DAY }) } });
+      const T2 = { ...t, _: { ...t._, req: async (k, o) => { const g = await t._.req(k, o); return k === 'sso' ? sso(g) : k === 'domains' ? dom(g) : g; } } }; const off = S.card(el, T2); for (let i = 0; i < 100 && rows.length < 6; i++) { await new Promise(q => setTimeout(q, 50)); rows = S.rows(T2); } off(); el.remove(); return rows.map(l => l.dataset.kind + ': ' + l.querySelector('p').textContent); });
+    ok('the Notices card has a row for each thing an admin has to look at, with its day, and for nothing else', r.length === 6 && ['sso-fail: Company sign-in stopped working at', 'sso-secret: The client secret for company sign-in runs out on', 'dom-failing: Vdex can no longer find the DNS record for a.example. Put it back by', 'dom-ending: The proof of b.example runs out on', 'dom-taking: Another team has proven c.example by a DNS record. It becomes theirs on', 'dom-lapsed: d.example is no longer proven'].every(w => r.some(x => x.startsWith(w))), r);
+
+    /* ------------------------------------------------ new settings beside the live ones ------------------------------------------------ */
+    await ada.page.evaluate(() => { document.querySelector('details[data-sso=provider]').open = true; }); await ada.page.fill(I('clientId'), 'client-2'); await ada.page.fill(I('secret'), 'another-secret-22'); const was = (await look(ada)).address;
+    await ada.page.click(I('save')); await is(ada, v => /redirect address of its own/.test(v.said || '')); await ada.page.click(I('s-provider')); s = await is(ada, v => /callback/.test(v.address));
+    ok('another app at the same provider: a new address, which is said; what is in use stays in use', s.address !== was && s.state === 'On, and the only way in for staff' && /In use now: Okta/.test(s.text) && /not in use until you have tried them/.test(s.text), s);
+    ok('…and it is not offered to be turned on untested', (await ada.page.locator(I('on')).count()) === 0);
+    await ada.page.click(I('discard')); s = await is(ada, v => /What was in use is still in use/.test(v.said || ''));
+    ok('…Forget these changes goes back to what is in use', s.address === was && (await ada.page.inputValue(I('clientId'))) === okta.clientId, s);
+
+    /* ------------------------------------------------ off, unlink, and gone ------------------------------------------------ */
+    await ada.page.evaluate(() => { document.querySelector('details[data-sso=people]').open = true; }); await ada.page.click(`[data-sso-link="${beaMid}"] button`); await until(async () => /^Unlink/.test((await sheet(ada)).title)); r = await sheet(ada); await tap(ada, 'Unlink'); s = await is(ada, v => /0 of 3/.test((v.heads || []).join()));
+    ok('Unlink asks first, and says what happens', /They stay signed in; next time they do the first sign-in again, with an emailed code\./.test(r.text) && /0 of 3/.test(s.heads.join()), [r, s.heads]);
+    await ada.page.click(I('only')); await pin(ada, '111111'); await sleep(400); ok('a wrong PIN turns nothing off', (await policy()).ssoOnly === true && (await look(ada)).box.checked);
+    await ada.page.click(I('only')); await pin(ada); s = await is(ada, v => v.box && !v.box.checked);
+    ok('with the right one the switch is off: everyone can use a code again', !(await policy()).ssoOnly && /Everyone can use an email code again\./.test(s.said), s);
+    await ada.page.click(I('only')); await tap(ada, 'Turn it on'); await pin(ada); await is(ada, v => v.onlyAt === 'on');
+    await ada.page.click(I('remove')); r = await sheet(ada); await ada.ctx.route(u => /\/sso$/.test(u.pathname), q => (q.request().method() === 'POST' ? q.abort() : q.fallback())); await tap(ada, 'Remove it'); await pin(ada);
+    await until(async () => /only is off now/.test((await sheet(ada)).text), 20000); s = await sheet(ada);
+    ok('Remove says everything it does; if only its first half goes through, that is said', /links to company accounts are forgotten/.test(r.text) && /Company sign-in only is turned off too\./.test(r.text) && /Company sign-in only is off now, but the rest did not go through\./.test(s.text) && !(await policy()).ssoOnly, [r, s]);
+    await ada.ctx.unroute(u => /\/sso$/.test(u.pathname)).catch(() => {}); await ada.ctx.unrouteAll({ behavior: 'ignoreErrors' }); await provider(ada);
+    await tap(ada, 'Remove it'); await pin(ada); s = await is(ada, v => v.state === 'Not set up', 15000); r = (await org.peek({ team: tid })); const kv = JSON.stringify(r);
+    ok('…and pressed again it is all gone, the links too', s.state === 'Not set up' && !kv.includes(okta.clientId) && (r.ssoIds || []).length === 0 && !s.box, [s, (r.ssoIds || []).length]);
+    r = await until(() => ada.page.evaluate(() => { const b = document.getElementById('org-strict'); return !b.disabled && b.checked; })); ok('Approve each device myself is the admin’s to change again', !!r);
+    r = await ada.page.evaluate(async () => { const A = await import('./js/org/activity.js'); await A.upkeep(window.vdexTeam.team); const g = await A.read(window.vdexTeam.team); return g.rows.filter(x => x.group === 'settings').map(x => A.line(x)); });
+    const has = w => r.some(x => x.includes(w));
+    ok('the activity log has each of these, by whom, and no secret or address of the provider’s', has('set up company sign-in with Okta') && has('turned on company sign-in with Okta') && has('turned on company sign-in only') && has('turned off company sign-in only') && has('changed the company sign-in settings') && has('removed company sign-in') && has('unlinked the company account of “TEAM-SECRET bea”') && !JSON.stringify(r).includes('idp.example'), r);
+    r = await ada.page.evaluate(async t => { const A = await import('./js/org/activity.js'), team = window.vdexTeam.team, x = { ...team._, req: async () => ({ entries: ['failing', 'relink', 'primary-code', 'newer'].map((w, i) => ({ seq: 90 + i, at: 5, ev: { k: 'sso', w, ...(w === 'relink' ? { mid: t } : {}) } })), mine: [], held: [] }) }; return (await A.page({ ...team, _: x })).rows.map(x1 => A.line(x1)); }, beaMid);
+    ok('…and what the server saw, in words', /^Company sign-in stopped working/.test(r[0]) && /^TEAM-SECRET bea signed in with another company account/.test(r[1]) && r[2] === 'The primary admin signed in with an email code while company sign-in only was on' && r[3] === 'Company sign-in changed', r);
+
+    /* ------------------------------------------------ Entra and Google, whole ------------------------------------------------ */
+    await org.set({ vars: { ORG_GOOGLE_CLIENT_ID: idps.google.clientId, ORG_GOOGLE_CLIENT_SECRET: idps.google.secret } });
+    const whole = async (p, fill) => {
+      await reload(ada); await is(ada, v => v.state === 'Not set up'); await ada.page.evaluate(() => { document.querySelector('details[data-sso=provider]').open = true; }); await ada.page.check(I('p-' + p));
+      if (p !== 'google') await is(ada, v => /callback/.test(v.address)); await fill(); await ada.page.click(I('save')); let v = await is(ada, q => q.state === 'Set up, not tested yet'); if (v.state !== 'Set up, not tested yet') return v;
+      idps[p].person = { sub: 'ada', email: 'ada@' + DOM, authTime: Date.now() - 60e3, claims: {} }; await ada.page.click(I('test')); await unlock(ada); await is(ada, q => /It works/i.test(q.result || ''), 25000); await ada.page.click(I('on')); v = await is(ada, q => /^On\./.test(q.state || '')); return v;
+    };
+    s = await whole('entra', async () => { await ada.page.fill(I('tenant'), 'not-a-guid'); await ada.page.fill(I('clientId'), idps.entra.clientId); await ada.page.fill(I('secret'), idps.entra.secret); await ada.page.click(I('save')); const v = await is(ada, q => !!q.bad.tenant); ok('Entra: a wrong directory ID is said under its box', /It looks like 1234abcd-/.test(v.bad.tenant), v.bad); await ada.page.fill(I('tenant'), idps.entra.tenant); await ada.page.fill(I('ends'), new Date(Date.now() + 20 * DAY).toISOString().slice(0, 10)); });
+    ok('Entra goes the whole way; the day its secret runs out is on the Notices card', /^On\./.test(s.state) && !s.wide && (await until(async () => (await notices(ada)).some(x => /sso-secret: The client secret for company sign-in runs out on .* Make a new one at Microsoft Entra/.test(x)))), [s, await notices(ada)]);
+    await ada.page.click(I('off')); await tap(ada, 'Turn it off'); await pin(ada); s = await is(ada, v => v.state === 'Tested, not on yet');
+    ok('Turn it off keeps the settings, still tested, ready to be turned on again', s.state === 'Tested, not on yet' && (await ada.page.locator(I('on')).count()) === 1, s);
+    await ada.page.click(I('remove')); r = await sheet(ada); await tap(ada, 'Remove it'); await pin(ada); await is(ada, v => v.state === 'Not set up');
+    ok('…settings that are not in use are removed with words of their own', /The settings you saved are deleted\. Nobody signs in with them now\./.test(r.text), r);
+    s = await whole('google', async () => { ok('Google: nothing to set up there, only the domain to choose', /Nothing to set up at Google/.test((await look(ada)).text) && (await ada.page.locator(I('secret')).count()) === 0 && (await ada.page.locator(I('address')).count()) === 0); await ada.page.selectOption(I('hd'), DOM); });
+    ok('Google goes the whole way', /^On\./.test(s.state), s);
+
+    /* ------------------------------------------------ reading and reach ------------------------------------------------ */
+    const contrast = d => d.page.evaluate(() => {
+      const lum = c => { const [q, w, e] = c.map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * q + .7152 * w + .0722 * e; }, rgb = s2 => { const m = s2.match(/[\d.]+/g).map(Number); return m.length > 3 && m[3] < 1 ? null : m.slice(0, 3); };
+      const bg = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c) return c; } return [255, 255, 255]; }, out = [];
+      for (const e of document.querySelectorAll('.org-sso *')) { if (!e.offsetParent || ![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || e.disabled || e.matches('.btn.primary') || e.closest('label:has(input:disabled)')) continue; const a = lum(rgb(getComputedStyle(e).color)), b = lum(bg(e)), k = (Math.max(a, b) + .05) / (Math.min(a, b) + .05); if (k < 4.5) out.push([e.textContent.slice(0, 40), Math.round(k * 10) / 10, getComputedStyle(e).color, bg(e).join()]); }
+      return out; });
+    await ada.page.evaluate(() => { document.documentElement.dataset.text = 'xlarge'; for (const d of document.querySelectorAll('.org-sso details')) d.open = true; }); await ada.page.setViewportSize({ width: 320, height: 700 }); await sleep(400);
+    r = await ada.page.evaluate(() => { const root = document.querySelector('.org-sso'); return { wide: document.documentElement.scrollWidth > innerWidth + 1, out: [...root.querySelectorAll('*')].filter(e => e.offsetParent && e.getBoundingClientRect().right > innerWidth + 1).map(e => e.tagName + ':' + e.textContent.slice(0, 30)), small: [...root.querySelectorAll('button, summary, .check, select, input:not([type=radio]):not([type=checkbox])')].filter(e => e.offsetParent && e.getBoundingClientRect().height < 43.5).map(e => e.tagName + ':' + (e.id || e.textContent.slice(0, 30))), unnamed: [...root.querySelectorAll('input, select')].filter(i => !(i.labels && i.labels.length)).length, legend: !!root.querySelector('fieldset > legend') }; });
+    ok('320 px in Extra large: nothing runs off the side, everything to press is 44 px high, every box has its label', !r.wide && r.out.length === 0 && r.small.length === 0 && r.unnamed === 0 && r.legend, r);
+    for (const c of COLOURS) { await ada.page.evaluate(v => { document.documentElement.dataset.scheme = v; }, c); await sleep(900); r = await contrast(ada); ok(`every word stands out enough in the ${c} colours (4.5 to 1)`, r.length === 0, r); }
+    // By the keyboard alone: from the summary into the boxes.
+    await ada.page.evaluate(() => { for (const d of document.querySelectorAll('.org-sso details')) d.open = false; document.getElementById('org-sso-s-provider').focus(); }); await ada.page.keyboard.press('Enter'); await ada.page.keyboard.press('Tab'); r = await ada.page.evaluate(() => [document.querySelector('details[data-sso=provider]').open, document.activeElement.type, document.activeElement.name]);
+    ok('the keyboard opens a part and goes on into it', r[0] && r[1] === 'radio' && r[2] === 'org-sso-p', r);
+
+    /* ------------------------------------------------ who sees none of it ------------------------------------------------ */
+    await pull(bea).catch(() => {}); await page(bea); await sleep(800); s = await look(bea);
+    ok('a member sees no card', s.none === true && (await bea.page.evaluate(() => !!document.querySelector('.org-sso-slot') && !performance.getEntriesByType('resource').some(e => /org\/sso\.js/.test(e.name)))), s);
+    for (const [d, email, more] of [[eve, 'eve@' + DOM, { role: 'freelancer' }]]) {
+      const inv = await ada.page.evaluate(([e, m]) => window.vdexTeam.team.admin.invite({ email: e, name: 'Eve', pages: [], mail: false, ...m }).catch(x => ({ bad: x.code })), [email, more]);
+      if (inv.bad) { console.log('(a freelancer cannot be invited here yet: ' + inv.bad + ')'); continue; } void d;
+      r = await ada.page.evaluate(async () => { const S = await import('./js/org/sso.js'), t = window.vdexTeam.team, l = [...t.members(), { mid: 'f', role: 'freelancer', state: 'member', email: 'f@acme.example' }, { mid: 'g', role: 'guest', state: 'member', email: 'g@acme.example' }, { mid: 'i', role: 'member', state: 'invited', email: 'i@acme.example' }], w = S.whom({ ...t, members: () => l }, ['acme.example']); return [w.covered.map(m => m.mid), w.outside.map(m => m.mid)]; });
+      ok('freelancers and guests are never covered, wherever their address is, nor somebody only invited', !r[0].some(m => ['f', 'g', 'i'].includes(m)) && r[1].join() === 'f,g', r);
+    }
+    await ada.page.evaluate(() => { document.documentElement.dataset.text = ''; }); r = await ada.page.evaluate(async () => { const S = await import('./js/org/sso.js'), t = window.vdexTeam.team, el = document.createElement('div'); document.body.append(el); const off = S.card(el, t, { out: () => 'Signed out, say.' }); await new Promise(q => setTimeout(q, 600)); const v = [el.innerText, el.querySelectorAll('button, input').length]; off(); el.remove(); return v; });
+    ok('on a device that is signed out or out of its team: a line that says so, and nothing to press', /Signed out, say\./.test(r[0]) && r[1] === 0, r);
+    const errors = all.flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
+  } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
+  if (browser) await browser.close().catch(() => {});
+  if (org) await org.stop();
+})();

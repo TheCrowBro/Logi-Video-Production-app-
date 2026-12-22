@@ -63,3 +63,16 @@
 .org-dom-value .muted { flex: 1 0 100%; }
 .org-dom-text { flex: 1 1 12rem; min-width: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; user-select: all; -webkit-user-select: all; }
 .org-dom summary { min-height: var(--hit); display: list-item; align-content: center; cursor: pointer; }
+/* Company sign-in (js/org/sso.js, B6). */
+.org-sso, .org-sso .stack { min-width: 0; overflow-wrap: anywhere; }
+.org-sso-part { border-top: 1px solid var(--line); }
+.org-sso-part > summary { min-height: var(--hit); display: list-item; align-content: center; cursor: pointer; font-weight: 600; }
+.org-sso-part > summary .muted { font-weight: 400; }
+.org-sso-part .org-sso-part { border-top: 0; }
+.org-sso-which { display: grid; min-width: 0; }
+.org-sso-which .check span { min-width: 0; }
+.org-sso-steps { margin: 0; padding-inline-start: 1.4em; display: grid; gap: 8px; }
+.org-sso [data-sso-said]:empty { display: none; }
+.org-sso-result { padding: 10px 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; }
+.org-sso-result h3 { margin-top: 0; }
+.org-sso h3, .org-sso h4, .org-sso legend { color: var(--text); }
