@@ -28,7 +28,7 @@ import * as live from './live.js';
 import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOREIGN, LIMITS, TIMES, ORG_TERMS_VERSION, scopeOfKind, scopesFor, cleanPages, mayWriteKind, textQuota, filesQuota, seatsOf, archiveRule, filesQuotaWith, SEND, sendDefaults } from './proto.js';
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
-import { PLAN_READS, VALUE_READS, BUDGET_READS, TB_READS, TB } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
+import { PLAN_READS, VALUE_READS, BUDGET_READS, TB_READS, TB, ADMINS_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
 import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
@@ -438,9 +438,9 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: BUDGET_READS, updatedAt: Date.now(), ...lockKept(x) }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...lockKept(x) }); return true; },
       // This device's sealed word on its own lock (B5d, js/org/devlock-admin.js), or null to take it away.
-      async lockReport(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: BUDGET_READS, updatedAt: Date.now(), ...(box ? { lock: box } : {}) }); return true; },
+      async lockReport(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...(box ? { lock: box } : {}) }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -834,7 +834,7 @@ function reads(t) {
 async function settle(t, { name, email } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
-  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: BUDGET_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
+  if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: ADMINS_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
   if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }

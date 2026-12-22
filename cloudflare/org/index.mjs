@@ -121,6 +121,7 @@ const TEAM_OPS = {
   feed: { op: 'feed' }, // (B4c: feeds.mjs)
   clinks: { op: 'clinks' }, // (B5a: clinks.mjs)
   lockword: { op: 'lockword' }, // (B5d: lockword.mjs)
+  handover: { op: 'handover' }, // (B6: team.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');
@@ -196,6 +197,7 @@ export async function handleOrg(request, env, ctx) {
       auth = await bearer(request, env);
       if (!auth) { openLimit(who); return refusal('unauthorised'); }
       info.auth = auth;
+      { const rd = request.headers.get('X-Org-Reads'); if (rd !== null && /^\d{1,2}$/.test(rd)) auth.reads = Number(rd); } // (what its Vdex reads, on every road to the team, its billing and joining too: B6, the admins gate)
       if (auth.only === 'forget' && name !== 'authForget') return refusal('banned', { contact: 'support@crowmade.app' }); // a banned person's sign-in to delete it (auth.mjs)
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);
