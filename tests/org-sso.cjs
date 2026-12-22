@@ -11,17 +11,17 @@
 //   const srv = await companySignIn({ org, admin, idp, dns, domain })    `admin`: a device of tests/org-browser.cjs with its team open;
 //                           the domain is proven by DNS and the setup put in place as the live one
 //   await srv.browser(d)    the way to the provider and back, for one device's pages
-//   srv.real                whether the Worker's own routes answered. Where they are not built yet, a stand-in answers start,
-//                           callback and finish in Node, by the same rules (below), with the Worker's own tokens and mailbox
+//   srv.walk(url, { ip })   that way in Node, for the apps that do not leave the page (a phone's sign-in window, the web browser
+//                           beside the desktop app): → the address the Worker sends the person to, '' if it sends them nowhere
+//   srv.only(on)            "company sign-in only", as the admin's own Vdex sets it, after a test of the setup from there
 //   srv.stay                true: the provider's page stays open, as when a person looks at it and does nothing
 //   srv.codeFor(email, { after })   the newest first-time code mailed to that address
 //   srv.starts, .finishes   what the pages asked: the bodies, in order        srv.away   the authorize addresses opened, as URL
-//   srv.off(), .on()        company sign-in turned off and on again           srv.forget(email)   that address's link deleted
+//   srv.off(), .on(idp)     company sign-in turned off and on again (another provider's, if one is given)
 //   srv.last                the last address the callback sent a person to    srv.leaks
-const path = require('path'), crypto = require('crypto');
+const path = require('path');
 const REPO = path.resolve(__dirname, '..'), ROOT = process.env.VDEX_ROOT || REPO, URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
-const SITE = 'https://vdex.crowmade.app', MIN = 60e3, DAY = 86400e3;
-const rnd = n => crypto.randomBytes(n).toString('base64url');
+const SITE = 'https://vdex.crowmade.app';
 
 // Cloudflare's DNS over HTTPS, for one kind of record: dns.set(name, text).
 function resolver() {
@@ -34,24 +34,36 @@ function resolver() {
 }
 
 async function companySignIn({ org, admin, idp, dns, domain }) {
-  const O = await import(path.join(ROOT, 'cloudflare/org/oidc.mjs')), S = await import(path.join(ROOT, 'cloudflare/org/secrets.mjs')), { proto } = org.K, isProvenDomain = async d => d === domain;
-  const fetcher = (u, i) => idp.handle(new Request(u, i)), test = (p, body) => org.fetch('/_test/' + p, { method: 'POST', body });
+  const O = await import(path.join(ROOT, 'cloudflare/org/oidc.mjs'));
+  const test = (p, body) => org.fetch('/_test/' + p, { method: 'POST', body });
   // The team: Enterprise, each new device an admin's to let in, and the domain proven.
   await org.hooks({ ent: true });
   const tid = await admin.page.evaluate(async () => { await O.team.admin.settings({ admit: 'strict' }); await O.settle(); return O.team.tid; });
   const rec = await admin.page.evaluate(async d => { const D = await import('./js/org/domains.js'); const r = await D.add(O.team, d); return r.list.find(x => x.domain === d).record; }, domain);
   dns.set(rec.name, rec.text);
   await admin.page.evaluate(async d => (await import('./js/org/domains.js')).check(O.team, d), domain);
-  const setup = await O.cleanSetup(idp.setup, { isProvenDomain }), meta = await O.discover(setup, { fetcher });
-  const srv = { tid, idp, domain, stay: false, starts: [], finishes: [], away: [], leaks: [], last: '', lose: 0, live: null };
-  srv.on = async () => { const r = await test('sso', { tid, setup, meta, secret: idp.secret }); srv.live = { ...setup, cfg: r.body.cfg }; srv.rid = r.body.rid; };
-  srv.off = async () => { await test('sso', { tid, clear: true }); srv.live = null; };
+  const srv = { tid, idp, domain, stay: false, starts: [], finishes: [], away: [], leaks: [], last: '', lose: 0 };
+  const setups = async p => { const setup = await O.cleanSetup(p.setup, { isProvenDomain: async d => d === domain }); return { setup, meta: await O.discover(setup, { fetcher: (u, i) => p.handle(new Request(u, i)) }), secret: p.secret }; };
+  srv.on = async (p = idp) => { const r = await test('sso', { tid, ...(await setups(p)) }); if (r.status !== 200) throw new Error('company sign-in not on: ' + JSON.stringify(r.body)); };
+  srv.off = () => test('sso', { tid, clear: true });
   await srv.on();
-  const probe = await org.fetch('/org/sso/start', { method: 'POST', body: {} });
-  srv.real = !(probe.status === 503 && probe.body.error === 'not-ready');
-  const stand = srv.real ? null : standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test });
-  srv.codeFor = async (email, { after = 0 } = {}) => { if (stand) return stand.codeFor(email, { after }); const m = org.mail.filter(x => x.to === email && x.at >= after && /^Your Vdex code: \d{6}$/.test(x.subject)).at(-1); return m ? m.subject.slice(-6) : null; };
-  srv.links = stand ? stand.links : null;
+  srv.codeFor = async (email, { after = 0 } = {}) => { const m = org.mail.filter(x => x.to === email && x.at >= after && /^Your Vdex code: \d{6}$/.test(x.subject)).at(-1); return m ? m.subject.slice(-6) : null; };
+  srv.walk = async (url, { ip } = {}) => {
+    const res = await idp.handle(new Request(url)); if (res.status !== 302) return '';
+    const back = new URL(res.headers.get('location')); if (back.origin !== SITE) throw new Error('sent elsewhere: ' + back.origin);
+    const a = await org.fetch(back.pathname + back.search, { raw: true, ip }); return a.headers.get('location') || '';
+  };
+  srv.only = async on => {
+    if (on) {
+      const url = await admin.page.evaluate(async () => {
+        const { way } = (await import('./js/org/api.js')).signIn.company, t = O.team, x = t._, d = x.state.members[t.me.mid].devices[x.me.did], at = Date.now(), back = way().back;
+        return (await x.req('sso', { body: { do: 'test', live: true, device: { did: x.me.did, sign: d.sign, dh: d.dh, kind: 'web' }, back, at, proof: await x.me.sign('sso', { email: '', did: x.me.did, at, back, kind: 'web', again: '' }) } })).url;
+      });
+      const was = [idp.person, idp.hostile]; idp.person = { sub: 'the-admin', email: 'the-admin@' + domain, authTime: org.now() - 1e3, claims: {} }; idp.hostile = {};
+      const to = await srv.walk(url); [idp.person, idp.hostile] = was; if (!to.endsWith('#team=sso.t')) throw new Error('the test failed: ' + to);
+    }
+    return admin.page.evaluate(async v => { const S = await import('./js/org/session-ui.js'); return S.set(O.team, { ssoOnly: v }); }, on);
+  };
 
   srv.browser = async d => {
     await d.ctx.route(u => /(^|\.)crowmade\.app$/.test(u.hostname), r => { srv.leaks.push(r.request().url()); return r.abort(); });
@@ -60,84 +72,19 @@ async function companySignIn({ org, admin, idp, dns, domain }) {
         const body = r.request().postDataJSON(); (what === 'start' ? srv.starts : srv.finishes).push(body);
         // (srv.lose: that many answers are lost on their way back, after the server has done its part)
         const lost = what === 'finish' && srv.lose > 0; if (lost) srv.lose--;
-        if (!stand) { if (!lost) return r.continue(); await r.fetch().catch(() => {}); return r.abort(); }
-        const a = await stand[what](body);
-        return lost ? r.abort() : r.fulfill({ status: a.status, contentType: 'application/json', body: JSON.stringify(a.body) });
+        if (!lost) return r.continue(); await r.fetch().catch(() => {}); return r.abort();
       });
     }
     await d.ctx.route(u => u.href.startsWith(idp.at.authorize), async r => {
       const at = r.request().url(); srv.away.push(new URL(at));
       const page = (to = '') => r.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><title>Company</title><h1>The company’s sign-in</h1>${to ? `<script>location.replace(${JSON.stringify(to)})</script>` : ''}` });
       if (srv.stay) return page();
-      const res = await idp.handle(new Request(at)); if (res.status !== 302) return page();
-      const back = new URL(res.headers.get('location')); if (back.origin !== SITE) throw new Error('sent elsewhere: ' + back.origin);
-      srv.last = stand ? await stand.callback(back) : await (async () => { const a = await org.fetch(back.pathname + back.search, { raw: true, ip: d.ip }); return (a.headers.get ? a.headers.get('location') : a.headers.location) || ''; })();
-      if (!srv.last.startsWith(SITE + '/')) return page();
-      return page(new URL(srv.last.slice(SITE.length + 1), URL0).href);
+      const to = await srv.walk(at, { ip: d.ip }); if (to) srv.last = to;
+      if (!to.startsWith(SITE + '/')) return page();
+      return page(new URL(to.slice(SITE.length + 1), URL0).href);
     });
   };
   return srv;
 }
 
-// The Worker's three routes for one team, in Node, until they are built: what they take, give and refuse, in that order,
-// and nothing of how they keep it. A page cannot tell the two apart.
-function standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test }) {
-  const env = { ORG_SECRET: crypto.randomBytes(32).toString('base64'), ORG_TOKEN_SECRET: crypto.randomBytes(32).toString('base64') };
-  const clock = () => { S.testing.skew = org.now() - Date.now(); };
-  const { keys, proto } = org.K, rows = new Map(), used = new Set(), links = new Map(), mail = [], cache = new Map();
-  const no = (error, status, more = {}) => ({ status: status || proto.ERR[error] || 400, body: { error, ...more } }), yes = body => ({ status: 200, body });
-  const team = () => admin.page.evaluate(async () => { try { await O.sync.pull(O.team, { why: 'test' }); } catch { /* as it is */ } const s = O.team.state; return { admin: s.admin, members: Object.fromEntries(Object.entries(s.members).map(([mid, m]) => [mid, { ah: m.ah, email: (O.team.member(mid) || {}).email || '', state: m.state, role: m.role, exp: m.exp, dids: Object.keys(m.devices || {}) }])) }; });
-  return {
-    links,
-    async codeFor(email, { after = 0 } = {}) { const m = mail.filter(x => x.to === email && x.at >= after).at(-1); return m ? m.code : null; },
-    async start(b) {
-      clock(); const { email, device: d, back, terms, at, proof } = b, again = b.again || '';
-      if (typeof email !== 'string' || !d || !['web', 'android'].includes(back) || !Number.isSafeInteger(at) || !proto.DEVICE_KINDS.includes(d.kind) || (await keys.didOf({ sign: d.sign, dh: d.dh })) !== d.did || !(await keys.verify(d.sign, 'sso', { email, did: d.did, at, back, kind: d.kind, again }, proof))) return no('bad-request');
-      if (terms !== proto.ORG_TERMS_VERSION) return no('terms');
-      if (Math.abs(at - org.now()) > proto.TIMES.clockSkewMs) return no('clock');
-      if (!srv.live || email.split('@')[1] !== srv.domain) return yes({ sso: false });
-      const google = srv.live.provider === 'google', prompt = again === 'fresh' ? (google ? 'select_account' : 'login') : again === 'other' ? (['google', 'entra'].includes(srv.live.provider) ? 'select_account' : 'login') : '';
-      const f = await O.startFlow(env, { rid: srv.rid, setup: srv.live, meta, device: d, back, email, maxAge: google ? null : 15 * 86400, oldest: 30 * 86400, prompt });
-      return yes({ sso: true, url: f.url, host: new URL(f.url).host });
-    },
-    async callback(u) {
-      clock();
-      const g = k => (u.searchParams.has(k) ? u.searchParams.get(k) : undefined), to = x => SITE + '/index.html#team=sso.' + x;
-      try {
-        if (!srv.live) return to('x.off');
-        const p = await O.finishFlow(env, { state: g('state'), path: u.pathname.split('/').pop(), code: g('code'), iss: g('iss'), error: g('error'), setup: srv.live, meta, secret: srv.idp.secret, once: id => !used.has(id) && !!used.add(id), cache: { get: async k => cache.get(k), put: async (k, v) => { cache.set(k, v); } }, isProvenDomain, fetcher });
-        const h = rnd(60) + '.' + rnd(32);
-        rows.set(h, { exp: org.now() + proto.SSO.handbackSec * 1e3, did: p.flow.did, sign: p.flow.sign, kind: p.flow.kind, email: p.email, k: p.iss + '|' + p.sub, aat: p.aat, days: p.days, done: 0, tries: 0, sends: 0, code: '' });
-        return to(h);
-      } catch (e) { if (!(e instanceof O.SsoError)) throw e; return to('x.' + e.why); }
-    },
-    async finish(b) {
-      const row = rows.get(b.h), t = org.now(); if (!row || t > row.exp) return no('expired');
-      if (b.did !== row.did || !(await keys.verify(row.sign, 'ssoFinish', { h: b.h, did: b.did, at: b.at }, b.proof))) return no('forbidden');
-      if (Math.abs(b.at - t) > proto.TIMES.clockSkewMs) return no('clock');
-      if (row.done >= 3) return no('expired');
-      if (!srv.live) return no('sso-link', 0, { why: 'off' });
-      const s = await team(), [mid, m] = Object.entries(s.members).find(([, x]) => x.email === row.email && (x.state === 'member' || (x.state === 'invited' && x.exp > t))) || [];
-      if (!m) { for (const [k, x] of links) if (x === row.email) links.delete(k); return no('not-invited', 0, { email: row.email }); }   // (a member who is removed is no longer linked)
-      const ah = m.ah;
-      if (mid === s.admin && !m.dids.includes(row.did)) return no('sso-link', 0, { why: 'primary' });
-      const own = (await test('ask', { tid: srv.tid, op: 'policyFor', body: {} })).body.session || 30, days = row.days || own;   // (the company's own length, where it sends one)
-      if (row.aat + days * DAY <= t) return yes({ again: true });
-      const linked = [...links].find(([, x]) => x === row.email);
-      if (links.has(row.k) ? links.get(row.k) !== row.email : linked) return no('sso-relink', 0, { email: row.email });
-      if (!links.has(row.k)) {
-        if (b.send) { if (row.sends >= 3) return no('mail-cap', 0, { why: 'sends' }); row.sends++; row.tries = 0; row.code = String(crypto.randomInt(1e6)).padStart(6, '0'); mail.push({ to: row.email, code: row.code, at: Date.now() }); return yes({ link: 'sent', email: row.email }); }
-        if (b.code === undefined) { row.exp = t + proto.SSO.linkMin * MIN; return yes({ link: 'code', email: row.email }); }
-        if (++row.tries > 5) return no('tries');
-        if (!row.code || b.code !== row.code) return no('code');
-      }
-      const box = await test('ask', { ah, op: 'ssoIn', body: { ah, did: row.did, sign: row.sign, kind: row.kind, tid: srv.tid } });
-      if (box.status !== 200) return no(box.body.error, box.status, { email: row.email });
-      links.set(row.k, row.email); row.done++;
-      const iat = box.body.iat, exp = Math.min(iat + 30 * DAY, row.aat + days * DAY), inn = box.body.in;
-      const { token } = (await test('token', { payload: { ah, did: row.did, kind: row.kind, iat, exp, aat: row.aat, via: 'sso', tid: srv.tid, ...(row.days ? { cd: row.days } : {}), jti: rnd(9) } })).body;
-      return yes({ token, exp, aat: row.aat, days, ...(row.days ? { own: true } : {}), ah, ...(inn ? { in: { tid: inn.tid, mid: inn.mid, role: inn.role } } : {}), invitations: box.body.invitations, email: row.email });
-    },
-  };
-}
 module.exports = { resolver, companySignIn };
