@@ -34,7 +34,14 @@ const PAGE = 'org-subprocessors.html';
   }
   const ours = h => h === 'vdex.crowmade.app' || h === 'object' || /(^|\.)cloudflare\.com$/.test(h);
   const covered = h => SUBPROCESSORS.some(s => s.calls && s.calls.includes('https://' + h));
-  const stray = hosts.filter(([, h]) => !ours(h) && !covered(h));
+  // Company sign-in (cloudflare/org/oidc.mjs) names the hosts of two providers. Microsoft's belong to the customer's own
+  // directory, which is never our sub-processor. Google's are the google-signin entry's: that entry may stay `upcoming`
+  // only while nothing on the server uses the module.
+  const OIDC = 'cloudflare/org/oidc.mjs', google = SUBPROCESSORS.find(s => s.id === 'google-signin');
+  const users = fs.readdirSync(path.join(ROOT, 'cloudflare/org')).filter(f => f !== 'oidc.mjs' && /['"]\.\/oidc\.mjs['"]/.test(read('cloudflare/org/' + f)));
+  const signIn = (f, h) => f === OIDC && ['login.microsoftonline.com', 'sts.windows.net', 'accounts.google.com', 'oauth2.googleapis.com', 'www.googleapis.com'].includes(h);
+  ok('Google sign-in is "not in use yet" only while nothing on the server uses the company sign-in module', !google.upcoming || users.length === 0, users.join(', '));
+  const stray = hosts.filter(([f, h]) => !ours(h) && !covered(h) && !signIn(f, h));
   ok('every outside service the code calls is on the list', hosts.length > 0 && stray.length === 0, stray.map(x => x.join(': ')).join(', '));
   ok('the page says the customer\'s own identity provider is not our sub-processor, and Frame.io is not one', /identity provider[^<]*is the customer's own choice and the customer's own service, not our sub-processor/.test(html) && /Frame\.io is not a sub-processor/.test(html));
   ok('…and gives 30 days\' notice of a change, with the customer\'s right to object, as the annex does', /at least 30 days before adding or replacing a sub-processor/.test(html) && /If the customer objects/.test(html) && /at least 30 days/.test(read('org-terms.html')));
