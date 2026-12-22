@@ -246,7 +246,7 @@ function handler(req, res) {
     }
   }
   // A team's company sign-in coming back in the web browser: its answer goes to the page that waits for it, and the tab can close.
-  if (req.method === 'GET' && u.pathname === '/' && u.searchParams.has('sso') && u.searchParams.has('n')) {
+  if (ORG_ON && req.method === 'GET' && u.pathname === '/' && u.searchParams.has('sso') && u.searchParams.has('n')) {
     const got = u.searchParams.get('sso'), w = ssoWaiting;
     if (!w || u.searchParams.get('n') !== w.n || !/^[A-Za-z0-9._-]{1,4096}$/.test(got)) return note(res, 'This sign-in has expired', 'Go back to Vdex and choose Sign in with your company again. You can close this tab.');
     w.done({ sso: got }); bringBack();

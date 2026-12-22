@@ -22,8 +22,9 @@ await win.waitForSelector('#rolodex .drum-btn', { timeout: 30000 });
 // at /org/… is what any address without a file gets, the app itself, as before there was a way through.
 const orgOff = await win.evaluate(async () => { const r = await fetch('/org/status', { cache: 'no-store' }); // (not an answer the browser kept from a start with organisations on)
   return { flag: window.vdexDesktop.org, sso: 'companySignIn' in window.vdexDesktop || 'cancelCompanySignIn' in window.vdexDesktop, status: r.status, type: r.headers.get('content-type') || '', app: /<title>/i.test(await r.text()) }; });
+orgOff.back = await (await fetch(new URL(win.url()).origin + '/?sso=x&n=y')).text().then(t => (/has expired|company/i.test(t.slice(0, 1500)) || !/id="app"/.test(t) ? 'a note' : 'the app')); // (a company sign-in's way back is not there either)
 orgOff.post = (await fetch(new URL(win.url()).origin + '/org/auth/start', { method: 'POST', headers: { Origin: new URL(win.url()).origin, 'Sec-Fetch-Site': 'same-origin', 'Content-Type': 'application/json' }, body: '{}' })).status; // as the app's own page would send it
-const orgOffOk = orgOff.flag === false && orgOff.sso === false && orgOff.status === 200 && /^text\/html/.test(orgOff.type) && orgOff.app && orgOff.post === 405;
+const orgOffOk = orgOff.flag === false && orgOff.sso === false && orgOff.status === 200 && /^text\/html/.test(orgOff.type) && orgOff.app && orgOff.back === 'the app' && orgOff.post === 405;
 console.log((orgOffOk ? 'PASS' : 'FAIL') + ' organisations are off in the desktop app until its own file switches them on: the page is told so, has no way to a company sign-in, and nothing is passed on to the organisation\'s server —', JSON.stringify(orgOff));
 const info = await win.evaluate(async () => ({ url: location.href, bridge: !!window.vdexDesktop, state: window.vdexDesktop && (await window.vdexDesktop.updateState()).status, serviceWorkers: (await navigator.serviceWorker.getRegistrations()).length, licence: window.vdexDesktop && window.vdexDesktop.licence && (await window.vdexDesktop.licence.state()) }));
 // Sign-ins open in the web browser and come back through the local server, only for sign-ins the app started.
@@ -265,6 +266,9 @@ sso.cancels = JSON.stringify(await got('three')) === '{"error":"cancelled"}' && 
 sso.windowStays = win2.url() === was && (await win2.evaluate(() => window.__here)) === 1;
 await win2.evaluate(async () => { for (const p of ['/org/sso/finish', '/org/sso/start', '/org/auth/verify']) await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); });
 const install = p => (seen.find(s => s.url === p) || {}).install; sso.installTag = !!install('/org/sso/finish') && install('/org/sso/finish') === install('/org/auth/verify') && install('/org/sso/start') === null;
+// A page that is reloaded waits for nothing any more: the answer to its trip is not taken.
+await go(page('state-five'), 'five'); const waited = (await got('five')) === 'waits'; await win2.reload(); await win2.waitForLoadState('domcontentloaded');
+sso.reloadEnds = waited && (await lastOut()) === page('state-five') && /has expired/.test(await text(`/?sso=late.two&n=${tagOf('state-five')}`));
 await app2.close(); standIn.close();
 // …and with another program on the address the server sends the browser to: said, and nothing is opened
 const squat = http.createServer((q, r) => r.end('another program')); await new Promise((res, rej) => { squat.once('error', rej); squat.listen(Number(new URL(base2).port), '127.0.0.1', res); });
