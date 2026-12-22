@@ -1421,6 +1421,12 @@ const same = (b, e) => !!b && b.state === e.state && b.seats === e.seats && b.pa
       ok('an address with no team is said to have none; "Allow one more start" asks first, then says it can', /no team has this address as its admin/.test(o5) && /not used/.test(o5) && asked.some(a => /nobody@nowhere\.example/.test(a)) && /can start one more team with a free trial/.test(m6), o5 + ' | ' + m6);
       const m7 = await press('#teamtotals'), o7 = await out();
       ok('"Totals for all teams" shows counts: trials, the day\'s emails, teams by state, what is on sale', /Totals fetched/.test(m7) && /free trials? running/.test(o7) && /notice \d+ of \d+/.test(o7) && /On sale: the team licence yes, extra seats yes/.test(o7), o7);
+      { // SAML company sign-in, through Auth0 (B6): how many places are taken, what is stuck there, and the one address the owner registers.
+        const saml = { ORG_AUTH0_DOMAIN: 'vdex-test.eu.auth0.com', ORG_AUTH0_CLIENT_ID: 'c1', ORG_AUTH0_CLIENT_SECRET: 's-one', ORG_AUTH0_MGMT_CLIENT_ID: 'm1', ORG_AUTH0_MGMT_CLIENT_SECRET: 's-two', ORG_AUTH0_MAX: '3' }, ask = (op, body) => org.fetch('/_test/ask', { method: 'POST', body: { meter: true, op, body } }), name = 'vdex-0123456789abcdef';
+        await org.set({ vars: saml }); await ask('auth0-take', { tid: t.tid, name, max: 3 }); await press('#teamtotals'); const o8 = await out();
+        const { newCfg } = await import(require('url').pathToFileURL(path.join(ROOT, 'cloudflare/org/oidc.mjs')).href), at = 'https://vdex.crowmade.app/org/sso/callback/' + (await newCfg('auth0', 'c1'));
+        ok('…and once SAML sign-in is set up at Auth0, the places taken there, and the one callback address to register, whole; before that nothing of it', !/SAML/.test(o7) && o8.includes('SAML company sign-in (Auth0): 1 of 3 places taken, 0 being deleted.') && o8.includes(at) && !/s-one|s-two/.test(o8), o8);
+        await ask('auth0-keep', { tid: t.tid, names: [] }); await org.set({ vars: Object.fromEntries(Object.keys(saml).map(k => [k, null])) }); }
       // The owner's list: what pays for nothing, cancelled, with its money to give back; taken off once seen to.
       const mineOwed = (await owedList()).find(x => x.tid === t.tid && x.why === 'no-ticket') || { sub: 'sub_notonthelist', none: true };
       await page.fill('#teamemail', t.admin.email); await press('#teamlook'); const o10 = await out();

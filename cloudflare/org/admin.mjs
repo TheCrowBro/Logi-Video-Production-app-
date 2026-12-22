@@ -14,7 +14,9 @@
 //   owed-done      take one subscription off that list (it has been seen to)
 //   trial-days     give that team's trial more days (1 to 90). The same note sent twice gives them once
 //   allow-start    clear an address's trial mark, so it can start one more team with a free trial
-//   totals         the Meter's totals: trials, the day's emails, what teams hold, the brakes; and what is on sale, and
+//   totals         the Meter's totals: trials, the day's emails, what teams hold, the brakes; what SAML company sign-in has at
+//                  Auth0 (`saml`: whether it is set up, places used and allowed, what is being deleted, what is stuck, and
+//                  the one address to register there); and what is on sale, and
 //                  whether the Stripe key may cancel (`cancels`: yes, no, unknown)
 //   wind-down      end every team, for the service's wind-down (docs/organisations.md "Winding the service down"):
 //                  the note must say `confirm: 'end every team'`. It walks the teams in batches (`n`, 1 to 100, 25 by
@@ -55,6 +57,8 @@ import { load, view, quota, change, shop, dayAfter, mayCancel } from './billing.
 import { ownerChecks } from './check.mjs';
 import { cannot } from './domains.mjs';
 import { domBox, holderOf } from './domainlock.mjs';
+import { auth0 } from './auth0.mjs';
+import { newCfg, redirectUri } from './oidc.mjs';
 
 const MIN = 60e3;
 // The owner's page is a local file, so these answers (and no others under /org) may be read from another origin.
@@ -74,8 +78,8 @@ export async function admin(request, env) {
   const list = await meter(env, 'owed-list', {}), owed = list.status === 200 ? list.body.owed : null;
   if (v.op === 'owed' || v.op === 'owed-done') return owed ? out({ ok: true, owed }) : out({ error: 'server' }, ERR.server);
   if (v.op === 'totals') {
-    const r = await meter(env, 'totals', {}), s = shop(env);
-    return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') }, cancels: await mayCancel(env) }) : out({ error: 'server' }, ERR.server);
+    const r = await meter(env, 'totals', {}), s = shop(env), a = auth0(env), saml = await meter(env, 'auth0-totals', {});
+    return r.status === 200 ? out({ ok: true, ...r.body, sells: { base: s.sells('base'), seats: s.sells('seats') }, cancels: await mayCancel(env), ...(saml.status === 200 ? { saml: { ...saml.body, set: !!a, max: a ? a.max : 0, callback: a ? redirectUri(await newCfg('auth0', a.clientId)) : null } } : {}) }) : out({ error: 'server' }, ERR.server);
   }
   if (v.op === 'checks' || v.op === 'decide' || v.op === 'lift') { const r = await ownerChecks(env, v); return out(r.body, r.status); } // the weekly licence check (check.mjs)
   if (v.op === 'wind-down') {

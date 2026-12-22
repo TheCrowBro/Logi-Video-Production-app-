@@ -498,6 +498,7 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
 | `cloudflare/org/oidc.mjs` | Company sign-in's protocol: OpenID Connect, and nothing of Vdex's own (§12.11) |
 | `cloudflare/org/ssosetup.mjs`, `cloudflare/org/sso.mjs` | Company sign-in: its setup by an admin; start, callback and finish, and who is linked (§12.11) |
+| `cloudflare/org/saml.mjs`, `cloudflare/org/auth0.mjs`, `cloudflare/org/samlmeter.mjs` | SAML company sign-in: its setup by an admin; what is made, changed and deleted at Auth0; the list of what exists there and the deleting, in the Meter (§12.11) |
 | `cloudflare/org/rid.mjs` | A team's routing number, which the addresses given to its company's provider carry (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
@@ -3141,6 +3142,9 @@ goes into the signed text as its hash):
 |---|---|---|
 | `draft { provider }` | Enterprise | Starts a draft, whose redirect address the admin gives the provider |
 | `save { issuer, clientId, secret, tenant, hd, auth, secretEnds }` | Enterprise, `admit: strict`, a proven domain | Checks it, reads the provider's document and keeps it as the draft, untested |
+| `save { saml }` | as `save`, and a draft of provider `auth0` | SAML's details: `{ url, pick? }`, a metadata address the server reads itself (`pick`: the mark of one of its certificates), or `{ signIn, cert, entity?, bind? }`. `cert` goes into the signed text as its hash. The connection is made at Auth0 |
+| `renew { saml? }` | a live SAML setup; Enterprise, unless `url` is the one in use and names the same provider | Other details in place of the live ones. Answers `same: true` if they are those in use. Without `saml`: gives Auth0 again what it has not said it has |
+| `back` | details from before the last change, at most 7 days old | Puts those back |
 | `test { device, back, port?, at, proof, email?, again?, live? }` (a sign-in's own signature, over `email`, `did`, `at`, `back`, `kind` and `again`) | Enterprise | Where to go for a sign-in that lets nobody in. `port`: the desktop app's, with `back: 'desktop'`. `again`: `fresh` for a sign-in made now, `other` for another account. It tries the draft, if one is saved; `live: true` tries the settings in use all the same, as the switch's own **Test it** does |
 | `on { v }` | as `save`, and a test of exactly this draft in the last 24 hours | The draft becomes the live setup; links of another issuer or app go. `v` is `next.v` as the admin's device was shown it: if the draft is another by now, `conflict` |
 | `off` | company sign-in only is off | The live setup becomes the draft, still tested, unless it had stopped working; links stay |
@@ -3159,6 +3163,31 @@ out (`tickets`, kind `ssotest`), so an answer to one that another test has repla
 passes only if a sign-in with the same answer would be taken: one from longer ago than a session is `auth-time-old`. The
 primary admin has an email when it is turned on or off: only the last word of those still waiting, and at most 3 a day
 (`ssoMailsTeamDay`), after which the last word goes the next day, so a team cannot use up the day's notices.
+
+**SAML** (`saml.mjs`, `auth0.mjs`, `samlmeter.mjs`; `js/org/saml.js` reads a company's metadata, on the device and again on the
+server). To Vdex such a setup is a company sign-in like the others, whose provider (`auth0`) is Auth0 by Okta, in the
+European Union: Auth0 speaks SAML with the company, and OpenID Connect with Vdex. Each setup has one connection and one organization
+there, both under one made-up name (`vdex-` and 16 hex digits), chosen with the draft, so the two addresses the company's provider asks for can be
+shown before anything is made. Auth0 is given the sign-in address, the certificate and nothing else of the company; neither
+a metadata address nor the document.
+
+- **A certificate is who the company is.** Whoever holds its key can sign in as anyone there. So the people linked are linked
+  to the details too: `saml.key`, random and new with every other certificate, sign-in address or provider's name, is part of `linkSet`, and after
+  a change everyone needs a code by email once. Only when the new certificate was read from the very address in use, with the
+  same name and sign-in address, does the key stay: the company put it there itself. An address is kept only
+  together with a new key, never when the details it shows are those in use.
+- **Order.** The Meter is asked for a place and writes the name down (`auth0-take`) before anything is made; the ids follow each step, and a
+  save that broke off is taken up where it stopped. A change of the live details writes the record, with its new key, before Auth0 is asked; putting
+  the old ones back asks Auth0 first. So whatever Auth0 has when an answer is lost, no link counts with a certificate it
+  was not made for. `open` says that Auth0 has not said yes; `fresh` that nobody has signed in since the change, during
+  which "company sign-in only" is paused. Nothing of this waits in the team's queue, so a slow Auth0 holds up no one else; the work at Auth0
+  itself is done one act after another.
+- **Removal.** A team tells the Meter which names it has (`auth0-keep`), after every change and once a day; what is no longer
+  among them the Meter deletes, again and again until it is gone. A saved draft that was never turned on goes after 14 days (`SAML.draftDays`).
+- **People.** Auth0 notes everyone who passes. `samlSeen` has the Meter delete them there `SAML.forgetMin` minutes after each sign-in,
+  successful or not, and an admin's test at once.
+- **The certificate's end.** The primary admin has an email 30, 7 and 1 days before (`saml-ends`; one only, if several are due).
+- **Limits.** `ORG_AUTH0_MAX` connections at once for everyone, three new setups a day for one team.
 
 **On the Team page** (`js/org/sso.js`, for admins, after Team settings): the domains' card, the provider's settings, the test,
 the people linked and "company sign-in only", one part open at a time. The page is drawn again with every change that

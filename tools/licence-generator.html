@@ -466,10 +466,15 @@ const SITE = 'https://vdex.crowmade.app';
     if (!mine.length) return tid ? '' : 'Nothing to give back, and no subscription left running.';
     return (tid ? ' On your list for this team: ' : '') + mine.map(x => x.why === 'uncancelled' ? `${x.sub} (team ${x.tid}): Stripe would not let the server cancel it, so it is still being charged: cancel it in Stripe` : `${x.sub} (team ${x.tid}): cancelled ${day(x.at)} because ${WHY[x.why] || x.why}; ${money(x)}: refund it in Stripe if you choose`).join('; ') + '.';
   }
+  // SAML company sign-in, through Auth0: nothing until it is set up there, or while something is left there.
+  function samlWords(s) {
+    if (!s || !(s.set || s.used || s.going)) return '';
+    return ` SAML company sign-in (Auth0): ${s.set ? `${s.used} of ${s.max} places taken` : `not set up here, ${many(s.used, 'place', 'places')} taken`}, ${s.going} being deleted${s.stuck && s.stuck.length ? `; stuck for a week, delete by hand at Auth0: ${s.stuck.join(', ')}` : ''}.${s.callback ? ` The one callback address to register at Auth0: ${s.callback}` : ''}`;
+  }
   function totalWords(b) {
     const mail = Object.keys(b.mail || {}).map(k => `${k} ${b.mail[k].used} of ${b.mail[k].share}`).join(', '), teams = (b.teams || []).map(x => `${x.n} ${x.kind} (${mb(x.txt)} text, ${mb(x.files)} files, ${many(x.reqs, 'request', 'requests')} today)`).join('; ');
     const brakes = Object.keys(b.brake || {}).filter(k => b.brake[k]);
-    return `${b.day}: ${many(b.trials.running, 'free trial', 'free trials')} running, ${b.trials.last30} started in the last 30 days. Emails today: ${mail}. Teams: ${teams || 'none yet'}. Cloudflare plan set: ${b.plan}. ${brakes.length ? 'Brakes on for teams that have not paid: ' + brakes.join(', ') + '.' : 'No brake is on.'} On sale: the team licence ${b.sells && b.sells.base ? 'yes' : 'no'}, extra seats ${b.sells && b.sells.seats ? 'yes' : 'no'}.`;
+    return `${b.day}: ${many(b.trials.running, 'free trial', 'free trials')} running, ${b.trials.last30} started in the last 30 days. Emails today: ${mail}. Teams: ${teams || 'none yet'}. Cloudflare plan set: ${b.plan}. ${brakes.length ? 'Brakes on for teams that have not paid: ' + brakes.join(', ') + '.' : 'No brake is on.'} On sale: the team licence ${b.sells && b.sells.base ? 'yes' : 'no'}, extra seats ${b.sells && b.sells.seats ? 'yes' : 'no'}.${samlWords(b.saml)}`;
   }
   async function teamAsk(op) {
     try {
