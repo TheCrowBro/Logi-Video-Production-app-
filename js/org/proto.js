@@ -76,6 +76,7 @@ export const ROUTES = freeze({
   cal: '/cal/:t/:k',                    // GET   a member's calendar feed, for a calendar app: text the member's own device wrote, by its secret address (B4c)
   handover: '/t/:t/handover',           // GET   admins: the primary admin's signed step-down waiting for the heir (B6); POST primary admin: { entry } | { entry: null }
   policy: '/t/:t/policy',               // GET   the team's server-held policy, as an admin's device signed it (B6: the session length); POST admin, signed: sets it
+  domains: '/t/:t/domains',             // admins, Enterprise: GET the team's email domains and how each is proven; POST { do: 'add' | 'remove', domain, at, sig } signed, { do: 'check' | 'mail' | 'code', domain … } (B6: company sign-in)
   lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)
@@ -375,6 +376,7 @@ export const FRAMES = freeze({
   join: 'join',     // { req }         a device asks to be let in
   bill: 'bill',     // { billing }
   handover: 'handover', // { mid }     the primary admin stepped down and asks this member to take over (B6)
+  domainNotice: 'domainNotice', // { domain, what }  to admins: something about a domain the team proved (B6: lapsing, or another team's proof)
   bye: 'bye',       // { code }        closed for a reason of ERR (removed, ended, closed, replaced…)
   // device → server
   mark: 'mark',     // { room, seq }
@@ -519,6 +521,8 @@ export const ERR = freeze({
   'admins-max': 409, // B6: the team has as many admins as Enterprise allows (ENTERPRISE.admins)
   'primary-only': 403, // B6: only the primary admin may do that (recovery words, ending the team, new terms, the primary's devices)
   handover: 409, // B6: a step-down is waiting for the new primary admin's recovery words: nothing else is taken until then
+  'domain-held': 409, // B6: another team has proven that domain (`how`: its proof's kind, never which team)
+  'domain-proof': 409, // B6: that domain cannot be proven, or is not yet (`why`)
 });
 // Refusals a device meets when it opens something another device wrote (never sent by the server).
 // `hole`: a message names one before it that this device should hold and does not: fetch that part again, then `chain`.
@@ -646,6 +650,11 @@ export const ADMINS_READS = 10;
 // `claim`, `claimMax`: the company's own session length in its sign-in (Part B).
 export const SESSION = freeze({ days: [1, 7, 30], dflt: 30, claim: 'vdex_session_days', claimMax: 30 });
 export const sessionDays = v => (SESSION.days.includes(v) ? v : SESSION.dflt);
+// A company's email domains (B6: company sign-in). A team on Enterprise proves each by a DNS record or by a code mailed to
+// one of `mailBoxes` at it; one team has a domain. A DNS proof is looked at again every `recheckDays` and lapses after
+// `lapseDays` without it; a mailed one is good for `mailYears`. A DNS proof takes a domain from a team that holds it by a
+// mailed code only, `displaceDays` after that team is told (cloudflare/org/domains.mjs, domainlock.mjs).
+export const DOMAIN = freeze({ recheckDays: 7, lapseDays: 14, mailYears: 1, displaceDays: 7, mailBoxes: ['admin', 'administrator', 'hostmaster', 'postmaster', 'webmaster', 'it'], perTeam: 10, mailsDay: 3, mailsTeamDay: 10, warnDays: [30, 7, 1] });
 export const LOCK = freeze({ max: [0, 1, 5, 15, 60], maxDefault: 5, pin: [4, 6, 8, 10, 12], pinDefault: 6, bio: ['any', 'bound', 'off'], bioDefault: 'any', feeds: ['keep', 'stop'], feedsDefault: 'keep', graceMs: 24 * HOUR, key: 'vdex-org-lock', boxes: 60, wordChars: 1024, wordsDay: 24 });
 // (wordChars, wordsDay: a freelancer's or guest's word on their lock, kept by the server (cloudflare/org/lockword.mjs): the
 // longest sealed box, and how many words a person may give in a day, all their devices together.)

@@ -123,6 +123,7 @@ const TEAM_OPS = {
   lockword: { op: 'lockword' }, // (B5d: lockword.mjs)
   handover: { op: 'handover' }, // (B6: team.mjs)
   policy: { op: 'policy' }, // (B6, A3: policy.mjs)
+  domains: { op: 'domains' }, // (B6, B1: domains.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = { ...auth, tid: params.t }, head = request.headers.get('X-Org-Head');

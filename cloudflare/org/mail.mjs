@@ -35,6 +35,17 @@ export function codeMail(code, purpose) {
     html: `<p>Your code to ${what} is</p><p style="font:28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;font-weight:700">${code}</p><p>${life}</p>`,
   };
 }
+// To one of a company domain's own mailboxes (B6: domains.mjs): the code that proves the team controls the domain. The
+// domain is a plain domain name the server checked; no name of a person or a team is in it.
+export function domainMail(code, domain) {
+  const what = `A team on Vdex asked to use ${domain} for its company sign-in. To prove that your company controls ${domain}, type this code in Vdex:`;
+  const life = `It works for ${LIMITS.codeMinutes} minutes. If nobody at your company asked for it, ignore this email and pass the code to no one: without it nothing changes.`;
+  return {
+    subject: `${code} proves ${domain} on Vdex`,
+    text: `${what} ${code}\n\n${life}\n`,
+    html: `<p>${esc(what)}</p><p style="font:28px/1.2 ui-monospace,Menlo,Consolas,monospace;letter-spacing:4px;font-weight:700">${code}</p><p>${esc(life)}</p>`,
+  };
+}
 const dateOf = t => new Date(t).toISOString().slice(0, 10);
 // An invitation names the admin's verified sign-in address and nothing else about the team: no team name and no
 // person's name (the server knows neither). `stop` is the signed link behind "Don't invite this address again".
