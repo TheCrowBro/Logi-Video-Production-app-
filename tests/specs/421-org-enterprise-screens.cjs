@@ -145,7 +145,7 @@ async function entHeld() {
 
     // window.vdexTeam.enterprise() follows the billing the device was last given.
     const src = require('fs').readFileSync(path.join(ROOT, 'js/org/shell.js'), 'utf8');
-    ok('the shell says whether the team is on Enterprise (window.vdexTeam.enterprise(), from the billing the server last sent)', /enterprise: \(\) => !!\(team\.billing && team\.billing\.ent === true\)/.test(src));
+    ok('the shell says whether the team is on Enterprise (window.vdexTeam.enterprise(), from the billing the server last sent, its 30 days\' grace included: B6 A4)', /enterprise: \(\) => !!\(team\.billing && \(team\.billing\.ent === true \|\| Number\(team\.billing\.entGrace\) > Date\.now\(\)\)\)/.test(src));
     ok('no script error on the page', errors.length === 0, errors);
     await ctx.close();
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
