@@ -143,10 +143,10 @@ export async function authStart(request, env, ctx, who) {
 // nobody then has: everything else,
 // the counts, the tries and what a wrong code is answered, is as for anyone, and the code sent before it stops working.
 async function sendCode(env, email, ah, purpose, { teams, tid }, tag) {
-  const stands = purpose !== 'forget' ? await standing(env, { ah, email, tid, invited: teams, purpose }) : '';
+  const stands = purpose !== 'forget' ? await standing(env, { ah, email, tid, invited: teams, purpose }) : '', company = stands === 'sso';
   const room = await meter(env, 'mail-take', { cls: purpose === 'start' ? 'start' : 'code', teams: purpose === 'start' ? [] : teams });
   const made = await mailbox(env, ah, 'issue', { ah, purpose, tag, took: room.status === 200 && room.body.ok === true });
-  if (made.status === 200 && made.body.code) await send(env, { to: email, ...(stands === 'held' ? heldMail() : stands === 'sso' ? ssoOnlyMail() : codeMail(made.body.code, purpose)) });
+  if (made.status === 200 && made.body.code) await send(env, { to: email, ...(stands === 'held' ? heldMail() : company ? ssoOnlyMail() : codeMail(made.body.code, purpose)) });
 }
 // POST /org/auth/verify { email, code, purpose, device: { did, sign, dh, kind }, at, proof } → { token, exp, ah, only?, in?, invitations }.
 // `proof` is the device's signature over 'vdex-org auth v1\n' + canon({ email, purpose, did, at }), with the email as sent.
