@@ -513,9 +513,10 @@ if (require.main === module) (async () => {
   ok('…and no module outside js/org/ imports the Team page statically', teamPage.length === 0, teamPage.join(', '));
   const html = read('index.html');
   ok('index.html preloads and loads nothing from js/org/', !/js\/org\//.test(html));
-  const mine = ['keys', 'log', 'envelope', 'merge3', 'split', 'shape'], allowed = ['proto', ...mine].map(m => './' + m + '.js');
+  const mine = ['keys', 'log', 'envelope', 'merge3', 'split', 'shape'], allowed = ['proto', 'frameio', ...mine].map(m => './' + m + '.js');
   const strays = mine.flatMap(m => imports(read(`js/org/${m}.js`)).filter(i => !allowed.includes(i)).map(i => m + ' → ' + i));
-  ok('keys, log, envelope, merge3, split and shape import proto.js and each other, and nothing else', strays.length === 0, strays.join(', '));
+  ok('keys, log, envelope, merge3, split and shape import proto.js, frameio.js (what a Frame.io link is) and each other, and nothing else', strays.length === 0, strays.join(', '));
+  ok('…and frameio.js imports nothing at all', imports(read('js/org/frameio.js')).length === 0, imports(read('js/org/frameio.js')).join(', '));
   const nodeOnly = mine.filter(m => /\bBuffer\b|\brequire\(|node:|\bprocess\.|\bwindow\b|\bdocument\b|localStorage|indexedDB|Date\.now\(|Math\.random\(/.test(read(`js/org/${m}.js`).replace(/\/\/.*$/gm, '')));
   ok('…and use no Node-only name, no DOM, no storage, no clock and no Math.random', nodeOnly.length === 0, nodeOnly.join(', '));
   ok('log.js is pure: no randomness and no crypto of its own (it signs and checks through keys.js)', !/getRandomValues|crypto\.subtle|subtle\(\)/.test(read('js/org/log.js')));
