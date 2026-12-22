@@ -79,7 +79,8 @@ export function watch(team, signInAgain) {
   // The team's session length, read again every hour (and as the team opens): an admin's change applies at once on the
   // server, so this device follows it (api.followDays) and says the notice by the new end.
   const follow = async () => {
-    if (Date.now() - asked < HOUR) return;
+    const x = team._;   // (asked by the tab that leads only, and never of a team this device is out of, or that is closed on it)
+    if (Date.now() - asked < HOUR || !x || !x.leader || x.gone || x.stopped || x.shut || x.locked) return;
     asked = Date.now();
     try { const got = await team._.req('policy', { quiet: true }); if (!stopped && got) await api.followDays(sessionDays(got.session), team.tid); } catch { /* asked again in an hour */ }
   };
@@ -91,7 +92,7 @@ export function watch(team, signInAgain) {
       h('p', null, text), h('p', { class: 'muted small' }, `Your team asks everyone to sign in again ${daysWords(s.days)}. Signing in now starts the time again; what you change on this device is kept either way.`),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => { sh.close(); signInAgain(); } }, 'Sign in now'), h('button', { class: 'btn ghost', type: 'button', onclick: () => sh.close() }, 'Later'))));
   }, () => {});
-  const timer = setInterval(look, Math.min(TIMES.pollMs * 5, 10 * 60e3));
+  const timer = setInterval(look, Math.min(TIMES.pollMs * 5, 10 * 60e3)), off = typeof team.on === 'function' ? team.on('sync', () => { look(); }) : () => {};   // (and at each pull: the session's own end is read from this device; the team's length at most hourly)
   look();
-  return () => { stopped = true; clearInterval(timer); };
+  return () => { stopped = true; clearInterval(timer); off(); };
 }
