@@ -339,6 +339,7 @@ function hook(what, ...a) {
       root.append(h('div', { class: 'org-booking' }, line, proj, tpl, clk, room && h('button', { class: 'btn ghost org-chat-btn', type: 'button', 'aria-label': u.n ? `Chat, ${u.n} unread` : 'Chat', onclick: () => V.openChat({ room, title: b.title || 'Booking' }) }, 'Chat', h('span', { class: 'chip-n', 'aria-hidden': 'true' }, u.n ? String(u.n) : '')), dep));
       unitOn(root.querySelector('.org-booking'), b);   // (each shoot day's chat: B5b)
       clashOn(root, b);
+      if (team.can('bookings')) import('./frameio-ui.js').then(M => { if (team === T0) (root.querySelector('.bk-group-delivery') || root.querySelector('.org-booking')).append(M.section(T0, b)); }, () => {});   // (its Frame.io links: B6)
       if (team.can('money')) import('./tbudget-ui.js').then(M => { if (team !== T0 || !root.isConnected) return; const el = M.bookingCard(T0, b); if (el) { const at = root.querySelector('#bk-budget'); if (at) at.after(el); else root.append(el); } }, () => {});   // (the shoot's budget: Team Budget, §15.17)
       if (apprOn()) { const T = team, slot = h('div', { class: 'org-appr-slot' }); root.querySelector('.org-booking').append(slot); apprMod().then(m => m.refresh(T).then(() => { if (team === T) slot.replaceChildren(m.line(T, b) || ''); })).catch(() => {}); }   // (waiting for approval: B4b)
     } else if (what === 'gear') {

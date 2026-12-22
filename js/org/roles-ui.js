@@ -75,6 +75,8 @@ export function roleSheet(team, mid, after = () => {}) {
 
 // A shared booking's shoot days' chats, those that are theirs (B5b, idea 12: js/org/unit-ui.js), fetched when there are some.
 const unitSlot = (team, b) => { if (!Array.isArray(b.days) || !b.days.length) return null; const el = h('div', { class: 'org-unit-slot' }); import('./unit-ui.js').then(m => el.replaceChildren(m.dayList(team, b) || ''), () => {}); return el; };
+// Its Frame.io links, to open (B6: js/org/frameio-ui.js), fetched when it has some.
+const frameioSlot = b => { if (!Array.isArray(b.frameio) || !b.frameio.length) return null; const el = h('div'); import('./frameio-ui.js').then(m => el.replaceChildren(m.shared(b) || ''), () => {}); return el; };
 // A freelancer's or guest's Team page: the bookings shared with them. → off()
 export function sharedCard(el, team) {
   css('people');
@@ -92,7 +94,7 @@ export function sharedCard(el, team) {
         b.crew && b.crew.length ? h('p', { class: 'small' }, 'Crew: ' + b.crew.map(c => c.name + (c.role ? ' (' + c.role + ')' : '') + (c.call ? ' ' + c.call : '')).join(', ')) : null,
         b.gear && b.gear.length ? h('p', { class: 'small muted' }, 'Gear: ' + b.gear.join(', ')) : null,
         Array.isArray(b.held) && b.held.length ? h('p', { class: 'small org-shared-held' }, 'Checked out to you: ' + b.held.map(g => String(g.name || '') + (g.due ? ' (due back ' + g.due + ')' : '')).join(', ')) : null, // (B3a)
-        b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null, chatBtn(b), unitSlot(team, b))))
+        b.notes ? h('p', { class: 'small org-shared-notes' }, String(b.notes).slice(0, 2000)) : null, frameioSlot(b), chatBtn(b), unitSlot(team, b))))
         : h('p', { class: 'muted' }, 'Nothing is shared with you yet.')));
   };
   draw();
