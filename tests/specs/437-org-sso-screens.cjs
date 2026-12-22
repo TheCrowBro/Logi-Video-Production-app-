@@ -16,8 +16,8 @@ const PIN = '246813', DAY = 86400e3;
 
 let n = 0;
 // A person's device, on Vdex and nothing more.
-async function phone(browser, srv, { width = 360, tour = 'done' } = {}) {
-  const ip = '10.37.0.' + (++n), ctx = await browser.newContext({ viewport: { width, height: 780 }, extraHTTPHeaders: { 'X-Test-IP': ip } }), d = { ctx, ip, errors: [], asked: [], starts: [], out: [] };   // (starts: what it sent to start a company sign-in; out: where its own sign-in was refused)
+async function phone(browser, srv, { width = 360, tour = 'done', sw = 'allow' } = {}) {
+  const ip = '10.37.0.' + (++n), ctx = await browser.newContext({ viewport: { width, height: 780 }, serviceWorkers: sw, extraHTTPHeaders: { 'X-Test-IP': ip } }), d = { ctx, ip, errors: [], asked: [], starts: [], out: [] };   // (starts: what it sent to start a company sign-in; out: where its own sign-in was refused)
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   if (tour) await ctx.addInitScript(t => { try { localStorage.setItem('logi-tour', t); } catch (e) {} }, tour);
   await ctx.addInitScript(acceptTerms());
@@ -282,6 +282,14 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     await out1(bo, 'bo@acme.example'); await bo.page.goto(URL0); await is(bo, COMPANY); await setNote(bo, { purpose: 'test' }); sent = srv.finishes.length; await go(bo, 'index.html#team=sso.t'); await bo.page.waitForSelector('#rolodex .drum-btn'); await until(async () => (await note(bo)) === null); await sleep(500);
     ok('back from an admin’s test: nobody is signed in, and its note is gone', srv.finishes.length === sent && (await note(bo)) === null && (await look(bo)).title === '', [srv.finishes.length - sent, await look(bo)]);
 
+    // (the browser can let go of a page's files while they load: they are dropped here, once, by hand)
+    const lia = await phone(browser, srv, { sw: 'block' }); as('lia@acme.example'); await invite('lia@acme.example');
+    for (const [what, file] of [['a team’s file', '/js/org/company.js'], ['the first of the team’s files', '/js/org/boot.js'], ['one of the app’s own files', '/js/terms.js']]) {
+      await out1(lia, 'lia@acme.example'); let dropped = 0; const at = u => u.pathname === file, drop = q1 => (dropped++ ? q1.fallback() : q1.abort()); await lia.ctx.route(at, drop);
+      await go(lia, 'index.html#team=sso.x.off'); s = await is(lia, BAD); await lia.ctx.unroute(at, drop);
+      ok(`back from the company, ${what} does not come the first time: it is asked for again, and the answer is shown`, s.title === BAD && dropped > 1, [s, dropped]);
+    }
+
     /* -------------------------------------------- a member who was removed -------------------------------------------- */
     as('lee@acme.example'); await pat.page.goto('about:blank'); await go(pat); await pat.page.waitForFunction(() => window.vdexTeam && window.vdexTeam.team); await signOut(pat);
     const gone1 = await pat.page.evaluate(() => window.vdexTeam.team.me.mid), away = () => pat.page.evaluate(async () => !(await (await import('./js/org/api.js')).session()));
@@ -496,7 +504,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('a device in no team loads neither of the new files', !fresh.files.some(f => /js\/org\/company/.test(f)));
     ok('nothing went to an address of crowmade.app', srv.leaks.length === 0, srv.leaks);
     ok('no device asked for a hand-back that was not its own, and jo is the same member still', srv.finishes.length > 0 && before === 0 && await jo.page.evaluate(m => window.vdexTeam.team.me.mid === m, jomid));
-    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, uma, tia, tom, ivy, isa, dee, dan, xl, fresh].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
+    const errors = [ada, out, jo, kim, pat, max, zoe, ana, bo, eve, bea, uma, tia, tom, ivy, isa, dee, dan, xl, fresh, lia].flatMap(d => d.errors); ok('no page errors', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close().catch(() => {});
   if (org) await org.stop();
