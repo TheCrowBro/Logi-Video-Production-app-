@@ -60,6 +60,10 @@ const bea = { userName: 'bea@studio.example', givenName: 'Bea', familyName: 'Sto
   const odd = await post('{"USERNAME":"dee","urn:ietf:params:scim:schemas:core:2.0:User:externalId":"x1","Active":"TRUE","__proto__":{"active":false},"constructor":1,"emails":[{"value":"home@x.example","type":"home"},{"value":"Dee@X.example","type":"Work"},{"value":null}],"name":{"GivenName":"Dée","toString":"x"}}');
   ok('names of attributes are read in any casing, with or without their schema before them; the rest is left alone', odd.status === 201 && odd.body.userName === 'dee' && odd.body.externalId === 'x1' && odd.body.active === true && odd.body.emails.length === 2 && J(odd.body.name) === J({ givenName: 'Dée' }), J(odd));
   ok('…and with no primary address, the work one is the person\'s', w.last().address === 'dee@x.example', J(w.last()));
+  await post({ userName: 'main', emails: [{ value: 'w@x.example', type: 'work' }, { value: 'H@x.example', type: 'home', primary: true }] });
+  ok('…but a primary one comes before it, whatever its type', w.last().address === 'h@x.example', J(w.last()));
+  await post({ userName: 'main2', emails: [{ value: 'nowhere', type: 'home', primary: true }, { value: 'o@x.example', type: 'other' }, { value: 'w2@x.example', type: 'work' }] });
+  ok('…unless it is no address: then the work one', w.last().address === 'w2@x.example', J(w.last()));
   await post({ userName: 'no-address', emails: [{ value: 'not an address', primary: true }] });
   ok('someone with nothing that is an address is taken, with none', w.last().do === 'create' && w.last().address === '', J(w.last()));
   await post({ userName: 'gone@x.example', active: false });
@@ -68,9 +72,9 @@ const bea = { userName: 'bea@studio.example', givenName: 'Bea', familyName: 'Sto
 
   /* ---- filters and pages ---- */
   const f = world(); for (let i = 1; i <= 7; i++) await f.req('POST', '/Users', { userName: `p${i}+crew@x.example`, externalId: i < 3 ? 'same' : 'e' + i });
-  await f.req('POST', '/Users', { userName: 'quo"te\\', externalId: 'E7' });
+  await f.req('POST', '/Users', { userName: 'quo"te\\' }); // (with no externalId: `externalId eq ""` is not a way to find them)
   const get = q => f.req('GET', '/Users' + q), names = r => (r.body.Resources || []).map(u => u.userName), by = s => get('?filter=' + encodeURIComponent(s));
-  const finds = [['userName eq "P3+crew@x.example"', 1], ['USERNAME EQ "p3+crew@x.example"', 1], ['  userName   eq "p3+crew@x.example"  ', 1], [URN.user + ':userName eq "p3+crew@x.example"', 1], ['externalId eq "same"', 2], ['externalId eq "SAME"', 0], ['externalId eq "e7"', 1], ['externalId eq "same" and userName eq "p2+crew@x.example"', 1], ['externalId eq "same" AND userName eq "p3+crew@x.example"', 0], ['userName eq "p1+crew@x.example" and userName eq "p2+crew@x.example"', 0], ['userName eq "quo\\"te\\\\"', 1], ['userName eq "x and y"', 0], ['userName eq ""', 0]];
+  const finds = [['userName eq "P3+crew@x.example"', 1], ['USERNAME EQ "p3+crew@x.example"', 1], ['  userName   eq "p3+crew@x.example"  ', 1], [URN.user + ':userName eq "p3+crew@x.example"', 1], ['externalId eq "same"', 2], ['externalId eq "SAME"', 0], ['externalId eq "e7"', 1], ['externalId eq "same" and userName eq "p2+crew@x.example"', 1], ['externalId eq "same" AND userName eq "p3+crew@x.example"', 0], ['userName eq "p1+crew@x.example" and userName eq "p2+crew@x.example"', 0], ['userName eq "quo\\"te\\\\"', 1], ['userName eq "x and y"', 0], ['userName eq ""', 0], ['externalId eq ""', 0], ['externalId eq "  "', 0]];
   for (const [s, n] of finds) { const r = await by(s); ok(`filter ${s.replace(URN.user, 'urn:…:User')} finds ${n}`, r.status === 200 && r.body.totalResults === n && r.body.Resources.length === n, J(r)); }
   const plus = await get('?filter=userName%20eq%20%22p4+crew@x.example%22'), form = await get('?filter=userName+eq+%22p4%2Bcrew%40x.example%22');
   ok('a + in an address is itself, whichever way the query is written', plus.body.totalResults === 1 && form.body.totalResults === 1, J([plus, form]));
@@ -80,8 +84,9 @@ const bea = { userName: 'bea@studio.example', givenName: 'Bea', familyName: 'Sto
   ok('pages: whole numbers from 1, together the whole list in one order', all.body.totalResults === 8 && J([p1, p2, p3].flatMap(names)) === J(names(all)) && p2.body.startIndex === 4 && p2.body.itemsPerPage === 3 && p3.body.itemsPerPage === 2 && p3.body.totalResults === 8, J([p1.body.itemsPerPage, p2.body.startIndex]));
   ok('…past the end is empty, and count=0 only counts', past.status === 200 && past.body.Resources.length === 0 && past.body.totalResults === 8 && (await get('?count=0')).body.totalResults === 8 && (await get('?count=0')).body.Resources.length === 0);
   ok('…less than 1 is 1, less than none is none, and what is no number is refused', (await get('?startIndex=-5&count=1')).body.startIndex === 1 && (await get('?count=-1')).body.itemsPerPage === 0 && isErr(await get('?count=ten'), 400, 'invalidValue') && isErr(await get('?startIndex=1.5'), 400, 'invalidValue'));
-  let took = 0; await M.scim({ method: 'GET', path: '/Users', search: '?count=100000', base: 'https://x', type: '', body: '' }, { find: async o => { took = o.take; return { total: 0, rows: [] }; } });
-  ok('…and no page is more than the most Vdex says (200)', took === 200, took);
+  const took = []; for (const n of ['100000', '2147483647', '9'.repeat(400)]) await M.scim({ method: 'GET', path: '/Users', search: '?count=' + n, base: 'https://x', type: '', body: '' }, { find: async o => { took.push(o.take); return { total: 0, rows: [] }; } });
+  ok('…and no page is more than the most Vdex says (200), however many are asked for', J(took) === J([200, 200, 200]), J(took));
+  const far = await get('?startIndex=2147483647'); ok('…nor is a start far past the end refused', far.status === 200 && far.body.totalResults === 8 && far.body.Resources.length === 0, J(far));
   ok('Okta\'s import of everyone, three at a time, brings each once', new Set((await okta(f.send).importAll(3)).map(u => u.id)).size === 8);
 
   /* ---- PUT ---- */
@@ -128,11 +133,50 @@ const bea = { userName: 'bea@studio.example', givenName: 'Bea', familyName: 'Sto
     ['invalidPath', { op: 'replace', path: 'emails[type eq "work"', value: 'x' }], ['invalidPath', { op: 'replace', path: 'emails[type sw "w"].value', value: 'x' }], ['invalidPath', { op: 'replace', path: 'active.value', value: true }], ['invalidPath', { op: 'replace', path: 7, value: true }], ['invalidPath', { op: 'replace', path: 'name[type eq "x"].givenName', value: 'x' }],
     ['mutability', { op: 'replace', path: 'id', value: 'x' }], ['mutability', { op: 'remove', path: 'userName' }], ['mutability', { op: 'Remove', path: 'active' }],
     ['invalidValue', { op: 'replace', path: 'active', value: 'maybe' }], ['invalidValue', { op: 'replace', path: 'active' }], ['invalidValue', { op: 'replace', value: 'x' }], ['invalidValue', { op: 'replace', path: 'userName', value: '' }], ['invalidValue', { op: 'replace', path: 'emails[type eq "work"]', value: 'x@x.example' }],
-    ['invalidSyntax', { op: 'move', path: 'active', value: true }], ['invalidSyntax', 'active'],
+    ['invalidSyntax', { op: 'move', path: 'active', value: true }], ['invalidSyntax', 'active'], ['invalidSyntax', { op: { toString: 1, valueOf: 1 }, path: 'active', value: false }], ['invalidSyntax', { op: ['replace'], path: 'active', value: false }],
+    ['invalidSyntax', { op: 'replace', value: { active: false, Active: true } }], ['invalidSyntax', { op: 'replace', value: { active: false, ' active': true } }], ['invalidSyntax', { op: 'replace', value: { 'name.givenName': 'A', [URN.user + ':NAME.givenname']: 'B' } }],
   ];
   for (const [type, op] of bads) { const r = await patch({ op: 'replace', path: 'active', value: false }, op); ok(`PATCH refused as ${type}: ${J(op).slice(0, 70)}, and none of its operations is done`, isErr(r, 400, type) && J(kept()) === before && p.store.log.length === wrote, J(r)); }
   ok('…as are no operations, too many, and another schema', isErr(await patch(), 400, 'invalidSyntax') && isErr(await patch(...Array(101).fill({ op: 'replace', path: 'active', value: true })), 400, 'invalidSyntax') && isErr(await p.req('PATCH', at, { schemas: [URN.user], Operations: [{ op: 'replace', path: 'active', value: false }] }), 400, 'invalidSyntax'));
   ok('PATCH to a userName someone else has is a 409', isErr(await patch({ op: 'replace', path: 'userName', value: 'Fay@x.example' }), 409, 'uniqueness'));
+
+  /* ---- an address added again, and which of several ---- */
+  const q = world(), someone = async b => { const { id } = (await q.req('POST', '/Users', { schemas: [URN.user], ...b })).body; return { id, kept: () => q.store.rows.get(id).u, patch: (...Operations) => q.req('PATCH', '/Users/' + id, { schemas: [URN.patch], Operations }) }; };
+  const gil = await someone({ userName: 'gil', emails: [{ value: 'gil@home.example', type: 'home', primary: true }, { value: 'gil@x.example', type: 'work' }] });
+  const gil0 = J(gil.kept()), gilLog = q.store.log.length, again = await gil.patch({ op: 'add', path: 'emails', value: [{ value: 'GIL@home.example', type: 'Home' }] });
+  ok('PATCH: Add of the primary address again, not saying primary, leaves it primary and writes nothing', again.status === 200 && J(gil.kept()) === gil0 && q.store.log.length === gilLog, J([gil.kept(), q.last()]));
+  await gil.patch({ op: 'add', path: 'emails', value: [{ value: 'gil@x.example', type: 'work', primary: true }] });
+  ok('…saying primary, it is made the one, and there are still two', gil.kept().emails.length === 2 && gil.kept().emails[1].primary === true && gil.kept().emails[0].primary === false && q.last().moved === true && q.last().address === 'gil@x.example', J([gil.kept(), q.last()]));
+  await gil.patch({ op: 'add', path: 'emails', value: [{ value: 'gil@x.example', type: 'other' }] });
+  ok('…and the same address of another type is an entry of its own', J(gil.kept().emails.map(e => e.type)) === J(['home', 'work', 'other']) && gil.kept().emails[1].primary === true, J(gil.kept()));
+  ok('PATCH of emails.value is refused when there are several (invalidPath)', isErr(await gil.patch({ op: 'replace', path: 'emails.value', value: 'z@x.example' }), 400, 'invalidPath'));
+
+  /* ---- a whole name that was sent ---- */
+  const hal = await someone({ userName: 'hal', name: { formatted: 'Hal Old', givenName: 'Hal', familyName: 'Old' } }), whole = () => hal.kept().name.formatted;
+  await hal.patch({ op: 'Replace', path: 'name.formatted', value: 'Reed, Ada' }, { op: 'Replace', path: 'name.givenName', value: 'Ada' }, { op: 'Replace', path: 'name.familyName', value: 'Reed' });
+  ok('PATCH: a whole name is kept as sent, though its parts are changed after it', whole() === 'Reed, Ada' && hal.kept().name.familyName === 'Reed', J(hal.kept()));
+  await hal.patch({ op: 'replace', value: { 'name.formatted': 'Stone, B', 'name.familyName': 'Stone' } });
+  ok('…also with no path', whole() === 'Stone, B', J(hal.kept()));
+  await hal.patch({ op: 'replace', path: 'name', value: { formatted: 'Lund, C', familyName: 'Lund' } });
+  ok('…and in a name sent as an object', whole() === 'Lund, C', J(hal.kept()));
+  await hal.patch({ op: 'replace', path: 'name.givenName', value: 'Cy' }, { op: 'replace', path: 'name.familyName', value: 'Lunde' });
+  ok('…and made from its parts again when only they are sent', whole() === 'Cy Lunde', J(hal.kept()));
+
+  /* ---- whom a switching off is of ---- */
+  const was = { userName: 'ada', emails: [{ value: 'Ada@x.example', primary: true }] }, bob = [{ value: 'bob@x.example', primary: true }], told = () => { const { address, was: w0, change, moved } = q.last(); return J({ address, was: w0, change, moved }); };
+  const p1of = await someone(was); await p1of.patch({ op: 'replace', value: { active: false, emails: bob } });
+  ok('switched off and given another address in one PATCH: the store is told the address they had', told() === J({ address: 'bob@x.example', was: 'ada@x.example', change: 'off', moved: true }), told());
+  const p2of = await someone({ ...was, userName: 'ada2' }), off2 = b => q.req('PUT', '/Users/' + p2of.id, { userName: 'ada2', active: false, emails: b }); await off2(bob);
+  ok('…and in one PUT', told() === J({ address: 'bob@x.example', was: 'ada@x.example', change: 'off', moved: true }), told());
+  await off2(bob);
+  ok('PUT that says off again of someone who is off tells the store so', told() === J({ address: 'bob@x.example', was: 'bob@x.example', change: 'still-off', moved: false }), told());
+  const p3of = await someone({ ...was, userName: 'ada3' }); ok('someone just made had no address before', q.last().was === '' && q.last().address === 'ada@x.example', told());
+  await q.req('DELETE', '/Users/' + p3of.id);
+  ok('removed while active, they are switched off, by the address they had', q.last().do === 'remove' && told() === J({ address: '', was: 'ada@x.example', change: 'off', moved: false }), told());
+  await q.req('DELETE', '/Users/' + p2of.id); ok('…and removed when already off, there is nothing more to act on', q.last().do === 'remove' && q.last().change === '', told());
+  const p4of = await someone({ ...was, userName: 'ada4', active: false });
+  await Promise.all([p4of.patch({ op: 'replace', value: { active: true } }), q.req('DELETE', '/Users/' + p4of.id)]);
+  ok('…and removed as they are switched on, they are told of as someone active', !q.store.rows.has(p4of.id) && q.store.log.filter(l => l.id === p4of.id).map(l => l.do + l.change).join() === 'createoff,saveon,removeoff', J(q.store.log.filter(l => l.id === p4of.id)));
 
   /* ---- two at once ---- */
   const both = await Promise.all([patch({ op: 'replace', path: 'active', value: false }), patch({ op: 'replace', path: 'name.givenName', value: 'Eve' }), patch({ op: 'replace', path: 'externalId', value: 'E2' })]);
@@ -141,6 +185,9 @@ const bea = { userName: 'bea@studio.example', givenName: 'Bea', familyName: 'Sto
   ok('…and one person asked for three times at once is made once', J(twins.map(r => r.status).sort()) === J([201, 409, 409]), J(twins.map(r => r.status)));
   const stuck = await M.scim({ method: 'PUT', path: at, search: '', base: 'https://x', type: TYPE, body: JSON.stringify(full) }, { ...p.store, save: async () => ({ no: 'changed' }) });
   ok('…and one that never gets through is told to come back (503)', stuck.status === 503 && stuck.headers['Retry-After'] === '1' && stuck.body.status === '503', J(stuck));
+  const gone = { ...p.store, save: async () => ({ no: 'gone' }), remove: async () => false }, late = (method, b) => { let reads = 0; return M.scim({ method, path: at, search: '', base: 'https://x', type: TYPE, body: b ? JSON.stringify(b) : '' }, { ...gone, get: async id => { if (reads++) throw new Error('read again'); return p.store.get(id); } }).catch(e => ({ status: String(e.message), body: { schemas: [] } })); };
+  const lates = [await late('PUT', full), await late('PATCH', { Operations: [{ op: 'replace', path: 'externalId', value: 'E3' }] }), await late('DELETE')];
+  ok('…and one of someone removed meanwhile is a 404 at once', lates.every(r => isErr(r, 404)), J(lates));
   ok('a fault in the store is not hidden as a refusal of the provider\'s', await M.scim({ method: 'GET', path: '/Users', search: '', base: 'https://x', type: '', body: '' }, { find: async () => { throw new Error('storage'); } }).then(() => false, e => e.message === 'storage'));
 
   /* ---- what Vdex supports ---- */
@@ -156,6 +203,6 @@ const bea = { userName: 'bea@studio.example', givenName: 'Bea', familyName: 'Sto
   ok('…and writing one is a 501', g.every(r => isErr(r, 501)), J(g));
   ok('so are /Bulk, /Me and a search by POST', isErr(await w.req('POST', '/Bulk', {}), 501) && isErr(await w.req('GET', '/Me'), 501) && isErr(await w.req('POST', '/Users/.search', {}), 501) && isErr(await w.req('POST', '/.search', {}), 501));
   const m405 = await w.req('DELETE', '/Users');
-  ok('another method is a 405 that says which are taken, another address a 404', isErr(m405, 405) && m405.headers.allow === 'GET, POST' && isErr(await w.req('GET', '/'), 404) && isErr(await w.req('GET', '/Users/a/b'), 404) && isErr(await w.req('GET', '/Printers'), 404));
+  ok('another method is a 405 that says which are taken, another address a 404', isErr(m405, 405) && m405.headers.allow === 'GET, POST' && isErr(await w.req('GET', '/'), 404) && isErr(await w.req('GET', '/Users/a/b'), 404) && isErr(await w.req('GET', `/Users/${one.id}/x`), 404) && (await w.req('GET', '/Users/' + one.id)).status === 200 && isErr(await w.req('GET', '/Printers'), 404));
   ok('a base address given with a slash at its end works (a double slash)', (await w.req('GET', '//Users')).status === 200);
 })().catch(e => { ok('the spec ran', false, String(e && e.stack || e)); });

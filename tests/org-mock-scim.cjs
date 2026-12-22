@@ -35,7 +35,12 @@ function memoryStore({ max = 5000, clock = { t: Date.UTC(2026, 11, 22, 9) } } = 
       if (taken(f.key, row.id)) return { no: 'exists' };
       Object.assign(row, { u: copy({ u }).u, key: f.key, rev: row.rev + 1, upd: clock.t += 1000 }); log.push({ do: 'save', id: row.id, ...f }); return copy(row);
     },
-    async remove(was) { await later(); if (!rows.delete(was.id)) return false; log.push({ do: 'remove', id: was.id }); return true; },
+    async remove(was, f) {
+      await later();
+      const row = rows.get(was.id); if (!row) return false;
+      if (row.rev !== was.rev) return { no: 'changed' };
+      rows.delete(row.id); log.push({ do: 'remove', id: row.id, ...f }); return true;
+    },
   };
 }
 // Through JSON both ways, as the network does. `trace` keeps every exchange.

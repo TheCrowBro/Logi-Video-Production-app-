@@ -4,21 +4,27 @@
 //
 //   scim(request, store)   one request, its token already checked → { status, headers, body }
 //   toResponse, refusalOf  that answer, or a refusal of the server's own (js/org/proto.js ERR), as a Response in SCIM's form
-//   token*                 the bearer token: made, read, checked, rotated, revoked
+//   readBearer, token*     the bearer token: made, read, checked, rotated, revoked
 //
 // The store (every method may be async; `u` is a whole person as readUser() gives them):
 //   get(id)                        → row | null                    row: { id, u, rev, at, upd }   (rev: any value that
 //   find({ key, ext, skip, take }) → { total, rows }                changes at each save; at, upd: ms)
 //   create(u, facts)               → row | { no: 'exists' | 'full' }
 //   save(row, u, facts)            → row | { no: 'exists' | 'changed' | 'gone' }   'changed': row.rev is not the stored one
-//   remove(row)                    → true | false (it was not there)
-// `facts` is { key, address, change, moved }:
+//   remove(row, facts)             → true | false (it was not there) | { no: 'changed' }
+// `facts` is { key, address, was, change, moved }:
 //   key      the userName as it is compared (one row a key: the store must look and write in one step, or two requests
 //            at once make two rows)
-//   address  the person's email address, lower-cased, or '' when none of what was sent is one
+//   address  the person's email address, lower-cased, or '' when none of what was sent is one (or the row is going)
+//   was      the address the row had before this, '' when it had none or there was no row
 //   change   'off' the provider switched the person off, 'on' switched them on again, 'still-off' said off again of one
 //            who is off, '' none of these. The store acts on it in the same step as the write, so a lock-out is never
-//            lost between the two. Removing a row of someone who is active is a switching off too
+//            lost between the two. Removing a row of someone who is active is 'off' too
+//            Whom it acts on, in save() and remove(): the member tied to the row, or with none tied the one at `was`;
+//            never the one at `address`, who may be someone else (one request can switch a person off and change their
+//            address). Neither: nobody. Only in create(), where there was no row, is it the one at `address`
+//            Acting on someone ties them to the row: at the next request `was` is the new address, and an 'on' or a
+//            'still-off' is still of the one who was switched off
 //   moved    the address is not the one the row had
 // find()'s order must not change between pages (by `at`, then id); `key` and `ext` are given only when asked for, and
 // both must match. People switched off are still found and read: Entra needs that. A removed person is not.
@@ -76,19 +82,23 @@ export async function newToken(rid) {
   const token = 'vsc1.' + rid + '.' + b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
   return { token, hash: await tokenHash(token) };
 }
-// The Authorization header → { rid, token }, or null for anything that is not one of these tokens (none, Basic, a cut one).
-export function readBearer(header) {
+// The Authorization header → { rid, hash }, or null for anything that is not one of these tokens (none, Basic, a cut one).
+export async function readBearer(header) {
   const m = /^Bearer +(\S{1,200}) *$/i.exec(String(header || '')), t = m && TOKEN.exec(m[1]);
-  return t ? { rid: t[1], token: m[1] } : null;
+  return t ? { rid: t[1], hash: await tokenHash(m[1]) } : null;
 }
-// Which of the record's tokens this is: 'now', 'prev' (the one before, while both are taken) or null. `rid` is the
-// address's. Both are always compared, whole, so the time taken says nothing of how near a guess was, nor of whether the
+// Which of the record's tokens this is (`b`: what readBearer gave): 'now', 'prev' (the one before, while both are taken) or
+// null. `rid` is the address's.
+// It waits for nothing, and nor may its caller: await readBearer first, then read the record, check it and write
+// tokenUsed's in one step. A record read before an await may have been changed over or revoked since, and writing it back
+// would bring the old token to life again.
+// Both are always compared, whole, so the time taken says nothing of how near a guess was, nor of whether the
 // team has a token.
 const NONE = 'A'.repeat(43);
-export async function tokenCheck(record, header, rid, now) {
-  const b = readBearer(header); if (!b) return null;
-  const h = await tokenHash(b.token), r = record || {}, own = same(b.rid, rid);
-  const cur = same(h, r.hash || NONE) && !!r.hash, prev = same(h, r.prev || NONE) && !!r.prev && now < r.prevUntil;
+export function tokenCheck(record, b, rid, now) {
+  if (!b) return null;
+  const r = record || {}, own = same(b.rid, rid);
+  const cur = same(b.hash, r.hash || NONE) && !!r.hash, prev = same(b.hash, r.prev || NONE) && !!r.prev && now < r.prevUntil;
   return !own ? null : cur ? 'now' : prev ? 'prev' : null;
 }
 // The record with a new token in it. The token before it is taken for 7 more days, so the company can change it over
@@ -105,6 +115,7 @@ export function tokenRevoke(record, mid) {
   const { prev, prevBy, prevUntil, ...rest } = record; return rest;
 }
 // Used: the same record when `last` is within the minute (nothing to write), so a sync of thousands is not a write each.
+// In the same step as tokenCheck, on the same record (above).
 export const tokenUsed = (record, now) => (record.last && now - record.last < 60e3 ? record : { ...record, last: now });
 // What an admin's screen is told: never a hash.
 export const tokenShown = (record, now) => (record ? { by: record.by, at: record.at, last: record.last, ...(record.prev && now < record.prevUntil ? { prevUntil: record.prevUntil } : {}) } : null);
@@ -162,12 +173,12 @@ function tidyEmails(list, at = null) {
 }
 function nameFrom(v, was = named({})) {
   if (!isObj(v)) no(400, 'invalidValue', 'name must hold givenName and familyName.');
-  const n = { ...was }, said = new Set();
-  for (const [k, val] of members(v)) if (Object.hasOwn(nameOf, k)) { n[nameOf[k]] = text(val, 'name.' + nameOf[k]); said.add(k); }
-  return reformat(n, was, said.has('formatted'));
+  const n = { ...was };
+  for (const [k, val] of members(v)) if (Object.hasOwn(nameOf, k)) n[nameOf[k]] = text(val, 'name.' + nameOf[k]);
+  return n;
 }
-// A whole name that was sent once would go stale when its parts change after it: it is made from them again.
-const reformat = (n, was, said) => (!said && n.formatted && (n.givenName !== was.givenName || n.familyName !== was.familyName) ? { ...n, formatted: [n.givenName, n.familyName].filter(Boolean).join(' ') } : n);
+// A whole name sent earlier would go stale when a later request changes its parts alone: it is made from them again.
+const reformat = (n, was) => (n.formatted && (n.givenName !== was.givenName || n.familyName !== was.familyName) ? { ...n, formatted: [n.givenName, n.familyName].filter(Boolean).join(' ') } : n);
 function schemas(m, urn) {
   const s = m.get('schemas'); if (s === undefined) return;
   if (!Array.isArray(s) || !s.some(x => typeof x === 'string' && x.toLowerCase() === urn.toLowerCase())) no(400, 'invalidSyntax', 'schemas must name ' + urn + '.');
@@ -208,7 +219,8 @@ function terms(s) {
     at = and.lastIndex;
   }
 }
-// A list's filter → { key, ext } (either or both), or { none: true } when it asks for one thing to be two values.
+// A list's filter → { key, ext } (either or both), or { none: true } when nobody can match: one thing asked to be two
+// values, or to be blank (someone with no externalId has none, not a blank one).
 export function readFilter(s) {
   const list = s.length <= MAX.filter ? terms(s) : null, out = {};
   if (!list) no(400, 'invalidFilter', 'Only userName eq "…" and externalId eq "…", joined by and, can be asked for.');
@@ -216,7 +228,7 @@ export function readFilter(s) {
     const as = name === 'username' ? 'key' : name === 'externalid' ? 'ext' : no(400, 'invalidFilter', 'Only userName and externalId can be asked for.');
     if (typeof value !== 'string') no(400, 'invalidFilter', 'userName and externalId are text.');
     const v = as === 'key' ? userKey(value) : value;
-    if (as in out && out[as] !== v) out.none = true;
+    if (!v.trim() || (as in out && out[as] !== v)) out.none = true;
     out[as] = v;
   }
   return out;
@@ -244,10 +256,10 @@ export function patchUser(was, body) {
   if (!isObj(body)) no(400, 'invalidSyntax', 'The body must be a JSON object.');
   const m = members(body), ops = m.get('operations'); schemas(m, URN.patch);
   if (!Array.isArray(ops) || !ops.length || ops.length > MAX.ops) no(400, 'invalidSyntax', 'Operations must be a list of 1 to ' + MAX.ops + '.');
-  const s = { u: { ...was, name: { ...was.name }, emails: was.emails.map(e => ({ ...e })) }, said: false };
+  const s = { u: { ...was, name: { ...was.name }, emails: was.emails.map(e => ({ ...e })) }, said: false, whole: false }; // (whole: it said name.formatted)
   for (const one of ops) {
     if (!isObj(one)) no(400, 'invalidSyntax', 'Each operation must be an object.');
-    const o = members(one), op = String(o.get('op')).toLowerCase(), path = o.get('path'), value = o.get('value');
+    const o = members(one), op = typeof o.get('op') === 'string' ? o.get('op').toLowerCase() : '', path = o.get('path'), value = o.get('value');
     if (!['add', 'replace', 'remove'].includes(op)) no(400, 'invalidSyntax', 'op must be add, replace or remove.');
     if (path !== undefined && path !== null && path !== '') {
       const p = readPath(path); if (!p) continue;
@@ -256,9 +268,11 @@ export function patchUser(was, body) {
     }
     if (op === 'remove') no(400, 'noTarget', 'remove needs a path.');
     if (!isObj(value)) no(400, 'invalidValue', 'An operation with no path needs an object of values.');
-    for (const [k, v] of Object.entries(value)) { const p = readPath(k); if (p && p.attr !== 'id') apply(s, op, p, v); }
+    const seen = new Set(); // (as members(): one said twice in two casings would be a guess)
+    for (const [k, v] of Object.entries(value)) { const p = readPath(k), n = plainName(k.trim()); if (seen.has(n)) no(400, 'invalidSyntax', 'An attribute is given more than once.'); seen.add(n); if (p && p.attr !== 'id') apply(s, op, p, v); }
   }
-  return s;
+  if (!s.whole) s.u.name = reformat(s.u.name, was.name);
+  return { u: s.u, said: s.said };
 }
 function apply(s, op, p, value) {
   const { u } = s, gone = op === 'remove' || value === null; // null and "nothing" are the same (RFC 7643 §2.5)
@@ -273,6 +287,7 @@ function apply(s, op, p, value) {
     }
     case 'externalid': u.externalId = gone ? '' : text(value, 'externalId', MAX.ext); return;
     case 'name':
+      if (p.sub === 'formatted' || (!p.sub && isObj(value) && members(value).has('formatted'))) s.whole = true;
       if (!p.sub) { u.name = gone ? named({}) : nameFrom(value, u.name); return; }
       if (Object.hasOwn(nameOf, p.sub)) u.name = nameFrom({ [p.sub]: gone ? '' : value }, u.name);
       return;
@@ -287,8 +302,14 @@ function patchEmails(list, op, { sub, filter }, value, gone) {
       return some ? list.filter(e => !some.includes(e.value.toLowerCase())) : [];
     }
     const more = emailList(value); if (op === 'replace') return tidyEmails(more);
-    const kept = list.filter(e => !more.some(n => n.value.toLowerCase() === e.value.toLowerCase() && n.type.toLowerCase() === e.type.toLowerCase()));
-    return tidyEmails([...kept, ...more], more.find(e => e.primary));
+    // One already there (the same address, of the same type) stays as it is (RFC 7644 §3.5.2.1), but for a `primary` that is said.
+    const all = [...list], raw = Array.isArray(value) ? value : [value]; let main = null;
+    more.forEach((n, i) => {
+      let e = all.find(x => x.value.toLowerCase() === n.value.toLowerCase() && x.type.toLowerCase() === n.type.toLowerCase());
+      if (!e) all.push(e = n); else if ((members(raw[i]).get('primary') ?? null) !== null) e.primary = n.primary;
+      if (n.primary && !main) main = e;
+    });
+    return tidyEmails(all, main);
   }
   if (!filter && list.length > 1) no(400, 'invalidPath', 'Say which of the emails: emails[type eq "work"].' + sub + '.');
   if (sub && !['value', 'type', 'primary'].includes(sub)) return list; // (a display name: not kept)
@@ -339,7 +360,8 @@ export function readQuery(search) {
   const s = String(search || '').replace(/^\?/, '');
   return new Map(new URLSearchParams(/%20/.test(s) ? s.replace(/\+/g, '%2B') : s));
 }
-const whole = (v, dflt, what) => (v === undefined || v === '' ? dflt : /^-?\d{1,9}$/.test(v) ? Number(v) : no(400, 'invalidValue', what + ' must be a whole number.'));
+// (a huge count is only "all of them": it is cut, not refused)
+const whole = (v, dflt, what) => (v === undefined || v === '' ? dflt : /^-?\d+$/.test(v) ? Math.max(-1e9, Math.min(1e9, Number(v))) : no(400, 'invalidValue', what + ' must be a whole number.'));
 function readBody(type, body) {
   if (!/^application\/(scim\+)?json\s*(;|$)/i.test(type || '')) no(415, '', 'The body must be ' + TYPE + '.');
   try { return JSON.parse(body); } catch { return no(400, 'invalidSyntax', 'The body is not JSON.'); }
@@ -348,9 +370,10 @@ const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const missing = () => no(404, '', 'No such person.');
 const TAKEN = [409, 'uniqueness', 'Someone with that userName is already there.'];
 const facts = (u, was = null, said = false) => ({
-  key: userKey(u.userName), address: addressOf(u), moved: !!was && addressOf(u) !== addressOf(was),
+  key: userKey(u.userName), address: addressOf(u), was: was ? addressOf(was) : '', moved: !!was && addressOf(u) !== addressOf(was),
   change: u.active ? (was && !was.active ? 'on' : '') : !was || was.active ? 'off' : said ? 'still-off' : '',
 });
+const goneFacts = was => ({ key: userKey(was.userName), address: '', was: addressOf(was), moved: false, change: was.active ? 'off' : '' });
 
 // method; path (what follows the base: '/Users/…'); search (the query, as in the address); type (the Content-Type) and
 // body (text) of what was sent; base (the whole address before `path`, no slash at its end: it goes in `location`).
@@ -404,7 +427,7 @@ async function person(r, id, store, only) {
   for (let tries = 0; tries < 5; tries++) {
     const row = await store.get(id.toLowerCase()); if (!row) missing();
     if (r.method === 'GET') return answer(200, showUser(row, r.base));
-    if (r.method === 'DELETE') { if (!(await store.remove(row))) missing(); return answer(204); }
+    if (r.method === 'DELETE') { const done = await store.remove(row, goneFacts(row.u)); if (!done) missing(); if (done.no) continue; return answer(204); }
     let u, said;
     if (r.method === 'PUT') { u = readUser(body, row.u); const a = members(body).get('active'); said = !u.active && a !== undefined && a !== null; }
     else ({ u, said } = patchUser(row.u, body));
