@@ -7,18 +7,23 @@
 //
 // Names and addresses are the provider's: they are only ever put on the page as text, with invisible characters left out.
 //
-// Self-contained: nothing here is reached until a page imports it.
-//   card(el, team) → off()            the Team page's card, for admins
-//   makerNote(team, mid)              → an element for a sheet on which `mid` stops being an admin, or null
-//   noticeWords(team, { what, mid })  a line for the Team page's notices
+// Loaded only when a page or a sheet asks for it.
+//   card(el, team, o) → off()         the Team page's card, for admins. o.out(): why nothing can be done from this device just
+//                                     now ('' if it can); o.changed(): notices of it were dealt with; o.settled(): there is a
+//                                     token now, or none (team._.staffList, which members.js strictRow() reads)
+//   show()                            goes to the card
+//   makerNote(team, mid, { stays })   → an element for a sheet on which `mid` stops being an admin, or null
+//   lockedNote(team, mid)             → a line for when they have stopped being one and are locked out by it, or null
 //   scimWords(team, got)              → { p, P, title, lines }: the provider by name, and how the list stands
 import { h, toast, announce } from '../util.js';
 import * as U from '../util.js';
-import { SCIM, DEFAULT_PAGES, PAGE_LABEL, LIMITS } from './proto.js';
+import { SCIM, DEFAULT_PAGES, PAGE_LABEL } from './proto.js';
 import { b64u, sha256, utf8, verify } from './keys.js';
 import * as live from './live.js';
 import { css, storeApp } from './where.js';
-import { say, said, flow, act, closeBtn, pinOk, refusedOut, inviteSheet, removeMember, strictRow, plural, dateOf } from './members.js';
+import { say, said, flow, act, closeBtn, pinOk, refusedOut, inviteSheet, removeMember, plural, dateOf } from './members.js';
+// unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const DAY = 86400e3, HOUR = 3600e3, isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const NAMES = { okta: 'Okta', entra: 'Microsoft Entra', other: 'your provider' };
@@ -33,6 +38,7 @@ const moreOf = (items, o) => (U.moreButton ? U.moreButton(items, o) : items.filt
 // `made`: 'ok', 'gone' (the device that signed for it is in the team no more) or 'bad' (the signature is not theirs).
 export async function checked(x, got) {
   const g = { ...got, rows: (Array.isArray(got && got.rows) ? got.rows : []).map(r => ({ ...r, name: clean(r.name), address: clean(r.address), ...(r.also ? { also: clean(r.also) } : {}) })), counts: (got && got.counts) || {}, domains: (got && got.domains) || [] };
+  x.staffList = !!g.token;   // (approving each new device goes on while it stands: members.js strictRow())
   if (!g.token) return g;
   const m = g.token.made || {}, st = x.state, mid = Object.keys(st.members).find(k => st.members[k].devices && st.members[k].devices[m.did]) || '', by = st.members[g.token.by];
   if (!mid) return { ...g, maker: by ? g.token.by : '', made: 'gone' };
@@ -104,39 +110,24 @@ export function scimWords(team, got, now = Date.now()) {
   }
   return { p, P, title: `Staff list from ${p}`, lines: lines.filter(l => l.text) };
 }
-// The Team page's notices: what: 'held' | 'told' | 'back' | 'waiting' | 'token'; without a mid, more than are named.
-export function noticeWords(team, n) {
-  const name = n && n.mid ? whoIs(team, n) : '';
-  switch (n && n.what) {
-    case 'held': return name ? `${name} was removed in your staff list and is locked out. Finish in Staff list.` : 'More people were removed in your staff list: see Staff list.';
-    case 'told': return name ? `Vdex has not locked ${name} out. They were removed in your staff list: look in Staff list.` : 'More people were removed in your staff list: see Staff list.';
-    case 'back': return `${name || 'Someone'} is back in your staff list, and still locked out.`;
-    case 'waiting': return 'New people are waiting to be invited: see Staff list.';
-    case 'token': return 'Your provider can no longer reach Vdex: the token was switched off. See Staff list.';
-  }
-  return 'Something changed in your staff list: see Staff list.';
-}
 // A refusal of these calls, in plain words.
 export function scimSay(e, team, name = '') {
   const c = e && e.code, b = (e && isObj(e.body) && e.body) || {};
   if (e && e.said) return e.message;
   if (c === 'domain-proof') return 'Prove a domain first.';
-  if (c === 'conflict' && b.why === 'token') return 'Another admin changed the token a moment ago. Look again first.';
   if (c === 'conflict' && b.why === 'hold') return `${name || 'They'} ${name ? 'was' : 'were'} locked out again meanwhile. Look again first.`;
   if (c === 'enterprise') return 'Enterprise has ended, so Vdex no longer takes changes from your provider.';
   return say(e, { team, name });
 }
 const inviteSay = (e, team, name) => {
-  const c = e && e.code, b = (e && isObj(e.body) && e.body) || {};
+  const c = e && e.code;
   if (e && e.said) return e.message;
-  if (c === 'seats' && b.why === 'open') return OPEN_FULL;
   if (c === 'other-team') return `${name} is in another team in Vdex, and can be in one at a time. Ask ${name} to leave it first.`;
   if (c === 'member' || c === 'exists') return `${name} is in the team already.`;
   if (c === 'invited') return `${name} has been invited already.`;
   if (c === 'offline' || c === 'timeout') return 'You are offline. Nobody was invited.';
   return say(e, { team, name });
 };
-const OPEN_FULL = `${LIMITS.invitationsOpen} invitations are out already, which is the most at once. Invite more as people join, or cancel some in Members.`;
 const FOR_ALL = ['seats', 'over-seats', 'read-only', 'offline', 'timeout', 'forbidden', 'removed', 'ended', 'unauthorised', 'closed', 'not-ready', 'busy-day']; // refusals that are true for whoever is next too
 
 /* ------------------------------------------------------- copying ------------------------------------------------------- */
@@ -285,15 +276,25 @@ function offSheet(team, got, redraw) {
 }
 
 /* ----------------------------------------------- before the maker goes ----------------------------------------------- */
-// On the sheets where `mid` stops being an admin: the token they made stops with it. null when they made none, or it
-// cannot be known now (the sheet does not wait for it).
-export async function makerNote(team, mid) {
+// On the sheets where `mid` stops being an admin: the token they made stops with it; and (`stays`: they are a plain member
+// from then on) someone the provider has removed already is locked out by it. null when neither is so, or it cannot be known
+// now (the sheet does not wait for it).
+export async function makerNote(team, mid, { stays = false } = {}) {
   let got; try { got = await read(team); } catch { return null; }
-  if (!got.token || got.token.by !== mid) return null;
+  const made = !!got.token && got.token.by === mid, off = stays ? got.rows.find(r => r.mid === mid && r.state === 'told') : null, locks = off && (off.proven || !off.address); // (its own row gone from the list: no address)
+  if (!made && !locks) return null;
   const p = nameOf(got.provider), me = mid === team.me.mid, who = me ? 'you' : short(whoIs(team, { mid }));
-  const el = h('div', { class: 'org-notice', 'data-scim-maker': '' }, h('p', null, `${cap(who)} made the token ${p} uses. When ${who} ${me ? 'stop' : 'stops'} being an admin it stops working, and ${p} cannot tell Vdex who leaves until it has a new one.`),
-    me ? null : h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { const x = el.closest('.sheet') && el.closest('.sheet').querySelector('.sheet-head [aria-label="Close"]'); if (x) x.click(); setTimeout(() => setupSheet(team, got, { again: true }), 0); } }, 'Make a new token first')));
+  const el = h('div', { class: 'org-notice', 'data-scim-maker': '' }, made ? h('p', null, `${cap(who)} made the token ${p} uses. When ${who} ${me ? 'stop' : 'stops'} being an admin it stops working, and ${p} cannot tell Vdex who leaves until it has a new one.`) : null,
+    locks ? h('p', { 'data-scim-locks': '' }, `${cap(p)} has removed ${who}. Once ${who} is a member, Vdex ${off.proven ? 'locks' : 'may lock'} them out at once: see Staff list then.`) : null,
+    me || !made || !got.ent || !got.strict || !got.domains.length ? null : h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => { const x = el.closest('.sheet') && el.closest('.sheet').querySelector('.sheet-head [aria-label="Close"]'); if (x) x.click(); setTimeout(() => setupSheet(team, got, { again: true }), 0); } }, 'Make a new token first')));
   return el;
+}
+
+// They are a member now: whether that locked them out.
+export async function lockedNote(team, mid) {
+  let got; try { got = await read(team); } catch { return null; }
+  const r = got.rows.find(x => x.mid === mid && (x.state === 'held' || x.state === 'back')); if (!r) return null;
+  const s = short(whoIs(team, r)); return h('p', { class: 'warn', 'data-scim-locked': '' }, `${cap(nameOf(got.provider))} had removed ${s}, so ${s} is locked out now. Finish in Staff list.`);
 }
 
 /* ---------------------------------------------------- let back in ---------------------------------------------------- */
@@ -324,10 +325,11 @@ function backSheet(team, got, rows, after) {
 
 /* ------------------------------------------------------ inviting ------------------------------------------------------ */
 const oneTap = r => r.state === 'waiting' && r.proven && r.plain && !r.also && !r.twin && !!r.address;
+const changedSay = (team, r, got) => `${cap(nameOf(got.provider))} has just changed ${short(whoIs(team, r))}’s details. Look again before inviting.`;
 // Asked for again just before: what the provider says of them may have changed since it was drawn.
 async function same(team, r, got) {
-  const g = await read(team, { id: r.id }), now = g.rows[0], name = short(whoIs(team, r));
-  if (!now || !oneTap(now) || now.address !== r.address || now.name !== r.name) throw said(`${cap(nameOf(got.provider))} has just changed ${name}’s details. Look again before inviting.`);
+  const g = await read(team, { id: r.id }), now = g.rows[0];
+  if (!now || !oneTap(now) || now.address !== r.address || now.name !== r.name) throw said(changedSay(team, r, got));
   return g;
 }
 const giveMembers = `They join as members and get ${DEFAULT_PAGES.map(p => PAGE_LABEL[p]).join(', ')}.`;
@@ -337,9 +339,17 @@ async function invite(team, r, got) {
   return out.mail || (g.mailLeft > 0 ? '' : 'cap');
 }
 const mailLeft = got => Math.max(0, Number(got.mailLeft) || 0);
-// The ordinary invitation, with what the provider said filled in and shown large: for whoever is not one tap.
+// The ordinary invitation, with what the provider said filled in and shown large: for whoever is not one tap. Read again
+// just before each thing the sheet sends: what was looked at must still be so. (`mid`: their invitation stands already, so
+// how they stand is another now, and rightly.) An address the admin typed instead is the admin's own to look at.
+const DRAWN = ['name', 'address', 'also', 'proven', 'twin'];
 function otherWay(team, r, got, redraw) {
-  const F = inviteSheet(team, redraw); if (!F) return;
+  const before = async (p, mid) => {
+    if (![r.address, r.also].some(a => a && a.toLowerCase() === p.email)) return;
+    const now = (await read(team, { id: r.id })).rows[0], stands = now && (mid ? ['invited', 'member'].includes(now.state) : now.state === r.state);
+    if (!stands || DRAWN.some(k => (now[k] || '') !== (r[k] || ''))) throw said(changedSay(team, r, got));
+  };
+  const F = inviteSheet(team, redraw, { before }); if (!F) return;
   const mail = F.s.el.querySelector('#org-invite-email'), name = F.s.el.querySelector('#org-invite-name'); if (!mail || !name) return;
   const use = a => { mail.value = a; big.textContent = a; }, big = h('strong', { class: 'org-dom-text', dir: 'ltr', 'data-scim-big': '' }, '');
   const P = cap(nameOf(got.provider)), who = short(whoIs(team, r));
@@ -376,22 +386,34 @@ async function everyone(team, got, redraw) {
 const asked = team => `You have been invited to ${clean(team.name) || 'our team'} on Vdex. Go to ${JOIN}, choose Join a team and sign in with your work email.`;
 
 /* ------------------------------------------------------- the card ------------------------------------------------------- */
-let cards = 0;
-export function card(el, team) {
+let cards = 0, mounted = null, want = false;
+// The card is on the page already, or draws itself as the Team page opens and is gone to then.
+export function show() { want = true; if (mounted) mounted(); else if (window.logiGo) window.logiGo('team'); }
+// Its notices (members.js staffWords()) that nothing is left to do about: whoever it was is dealt with, by any admin, or
+// nobody is waiting, or there is a token again. `before`: those there were as the list was asked for, so it is newer than they.
+const NEEDS = ['held', 'back', 'told'];
+const over = (n, got) => {
+  if (n.what === 'waiting') return !got.counts.waiting;
+  if (n.what === 'token') return !!got.token;
+  if (!NEEDS.includes(n.what)) return false;
+  if (!n.mid) return !got.counts.held && !got.counts.told;
+  const r = got.rows.find(x => x.mid === n.mid && NEEDS.includes(x.state)); return r ? r.state !== n.what : !(got.next && NEEDS.includes(got.rows.at(-1).state));
+};
+export function card(el, team, { out = () => '', changed = () => {}, settled = () => {} } = {}) {
   css('people');
-  let on = true, got = null, at = 0, failed = '', busy = false, stale = false, shown = 50, extra = [], next = null, find = '', wide = new Set(), seq = 0;
+  let on = true, got = null, listed = null, missed = false, soon = 0, at = 0, failed = '', busy = false, stale = false, shown = 50, extra = [], next = null, find = '', wide = new Set(), seq = 0;
   const id = 'org-scim' + (++cards) + '-', opened = new Set(), lines = new Map(); // (kept over a redraw: which parts are open, and a line under a row)
   const rows = () => [...(got ? got.rows : []), ...extra];
   const keyOf = r => r.id || r.mid;
-  const redraw = () => fetchNow();
+  const redraw = () => fetchNow(true);
   const button = (label, k, fn, o = {}) => h('button', { type: 'button', id: id + k, class: 'btn ' + (o.cls || 'ghost') + ' small', disabled: busy || !!failed, 'data-scim': o.data || k, 'aria-label': o.name || null, onclick: fn }, label);
-  const again = () => h('button', { type: 'button', class: 'btn ghost small', id: id + 'again', 'data-scim': 'again', onclick: () => fetchNow() }, 'Try again');
+  const again = () => h('button', { type: 'button', class: 'btn ghost small', id: id + 'again', 'data-scim': 'again', onclick: () => fetchNow(true) }, 'Try again');
   // One thing at a time. `fn` → a line to say, or nothing; the list is read again after it either way.
   const run = async (r, fn) => {
     if (busy || refusedOut(team)) return; busy = true; const k = r ? keyOf(r) : ''; lines.delete(k); draw();
     const ids = [...el.querySelectorAll('[data-scim=invite], [data-scim=invite-other]')].map(b => b.id), was = r ? ids.indexOf(id + 'inv' + k) : -1;
     try { const t = await fn(); if (t) announce(t); } catch (e) { const t = scimSay(e, team, r ? short(whoIs(team, r)) : ''); lines.set(k, t); announce(t); }
-    busy = false; await fetchNow(); if (!on) return;
+    busy = false; await fetchNow(true); if (!on) return;
     if (was >= 0 && !document.getElementById(ids[was]) && (document.activeElement === document.body || !document.activeElement)) { const now = ids.slice(was + 1).concat(ids.slice(0, was).reverse()).map(i => document.getElementById(i)).find(Boolean) || el.querySelector('#' + id + 'wait'); if (now) now.focus(); }
   };
   const lineOf = r => { const t = lines.get(keyOf(r)); return t ? h('p', { class: 'small warn', 'data-scim-said': '' }, t) : null; };
@@ -417,7 +439,7 @@ export function card(el, team) {
       : m.role === 'admin' ? [` ${P} removed ${s}, but ${s} is an admin. Make ${s} a member again and Vdex locks them out at once, or remove them.`, [rm, button('Stop being admin', 'unadmin' + r.mid, () => import('./admins-ui.js').then(a => a.unmakeSheet(team, r.mid, redraw), () => toast('That could not be loaded. Check the connection and try again.')), { data: 'unadmin', name: `${name}: stop being admin` })]]
         : m.role === 'freelancer' || m.role === 'guest' ? [` ${P} removed ${s}, who is in the team as a ${m.role}.`, [rm, done('Leave them in')]]
           : [` ${P} removed ${s}, but ${dom && !r.proven ? `${dom} is not a domain you have proven` : 'their address was not at a domain you had proven'}.`, [rm, done('Leave them in')]];
-    return li(r, [h('p', { class: 'warn-line' }, head, why), h('div', { class: 'actions' }, does)]);
+    return li(r, [h('p', { class: 'warn' }, head, why), h('div', { class: 'actions' }, does)]);
   };
   // Three or more locked out within the hour are one row: most likely one change at the provider.
   const finishing = list => {
@@ -468,7 +490,7 @@ export function card(el, team) {
   /* the rest */
   const gone = r => li(r, [h('p', null, h('strong', null, known(r))), h('p', { class: 'small' }, `${r.how === 'uninvite' ? 'The invitation was cancelled' : r.how === 'leave' ? 'Left' : 'Removed'}${r.was ? ` on ${dateOf(r.was)}` : ''}. Still in ${nameOf(got.provider)}: take Vdex away from them there too.`), h('div', { class: 'actions' }, button('Invite again…', 'inv' + keyOf(r), () => otherWay(team, r, got, redraw), { data: 'invite-other', name: `Invite ${whoIs(team, r)} again…` }))]);
   const left = r => li(r, [h('p', null, h('strong', null, known(r))), r.name && r.address ? h('p', { class: 'small', dir: 'ltr' }, r.address) : null, h('div', { class: 'actions' }, button('Put back', 'put' + keyOf(r), () => run(r, async () => { await hide(team, { id: r.id, on: false }); return `${whoIs(team, r)} is waiting again.`; }), { data: 'put-back', name: `Put ${whoIs(team, r)} back` }))]);
-  const moved = r => { const m = member(team, r.mid), s = short(whoIs(team, r)); return h('p', { class: 'small', 'data-scim-moved': r.mid }, `${cap(nameOf(got.provider))} now has ${s} at ${r.address}. In Vdex ${s} is still ${(m && m.email) || 'at the old address'}. To change it, invite the new address, then hand over from the old one.`); };
+  const moved = r => { const m = member(team, r.mid), s = short(whoIs(team, r)); return h('p', { class: 'small', 'data-scim-moved': r.mid }, `${cap(nameOf(got.provider))} now has ${s} at ${r.address}. In Vdex ${s} is still ${(m && m.email) || 'at the old address'}. To change it, invite the new address, then hand over from the old one.` + ((team._.company || {}).on ? ` Company sign-in will not know ${s} by the new address, so do this before ${s} is next asked to sign in.` : '')); };
   const settings = w => {
     const t = got.token, may = got.ent && got.strict && got.domains.length;
     return h('div', { class: 'stack' }, got.base && t ? copyRow(`Address for ${w.p}`, got.base, 'address') : null,
@@ -477,7 +499,7 @@ export function card(el, team) {
         got.ent && got.provider && (t || got.off) ? button('Change provider', 'provider', () => providerSheet(team, got, redraw), { data: 'provider' }) : null,
         t && !t.used ? button('Check again', 'check', () => run(null, async () => ''), { data: 'check' }) : null, t ? button('Switch the token off', 'off', () => offSheet(team, got, redraw), { data: 'off' }) : null));
   };
-  const domains = () => { const d = document.querySelector('[data-part=domains]'); if (d) { d.scrollIntoView({ block: 'start' }); const f = d.querySelector('input, button'); if (f) f.focus({ preventScroll: true }); } else toast('See Domains on the Team page.'); };
+  const domains = () => import('./sso.js').then(s => s.show('domains'), () => toast('That could not be loaded. Check the connection and try again.'));
 
   const draw = () => {
     if (!on) return;
@@ -485,7 +507,11 @@ export function card(el, team) {
     const a = el.contains(document.activeElement) ? document.activeElement : null, back = a ? a.id : '', fk = a && a.dataset.fk, sel = a && a.id === id + 'find' ? [a.selectionStart, a.selectionEnd] : null;
     for (const d of el.querySelectorAll('[data-scim-part]')) { opened.delete(d.dataset.scimPart); opened.delete('-' + d.dataset.scimPart); opened.add((d.open ? '' : '-') + d.dataset.scimPart); }
     const shell = (title, ...kids) => el.replaceChildren(h('section', { class: 'card org-card org-domains', 'data-part': 'scim', 'aria-labelledby': id + 'h', 'aria-busy': busy ? 'true' : null }, h('h2', { id: id + 'h', tabIndex: -1 }, title), kids));
-    if (!got) {
+    const why = out(); if (why) missed = true;
+    if (why) {
+      if (storeApp() && !got) { el.replaceChildren(); return; }
+      shell(got ? scimWords(team, got).title : 'Staff list from your provider', h('p', { class: 'org-out-line' }, why));
+    } else if (!got) {
       if (storeApp()) { el.replaceChildren(); return; } // (which team it is for is not known yet)
       shell('Staff list from your provider', failed ? [h('p', { class: 'small warn' }, failed), h('div', { class: 'actions' }, again())] : h('p', { class: 'muted small' }, 'Fetching…'));
     } else {
@@ -493,9 +519,9 @@ export function card(el, team) {
       if (!w.lines.length) { el.replaceChildren(); return; }
       const has = !!got.token || got.counts.all > 0 || todo.length > 0;
       shell(w.title, failed ? [h('p', { class: 'small warn' }, `As of ${clock(at)}. ${failed}`), h('div', { class: 'actions' }, again())] : null, w.lines.map(l => h('p', { class: l.warn ? 'small warn' : 'small', 'data-scim-line': l.key }, l.text)),
-        w.lines.some(l => l.key === 'domain' || l.key === 'lapsed') ? h('div', { class: 'actions' }, button(got.token ? 'Look at your domains' : 'Prove a domain', 'dom', domains, { data: 'domain' })) : null, w.lines.some(l => l.key === 'strict') ? strictRow(team, redraw) : null,
+        w.lines.some(l => l.key === 'domain' || l.key === 'lapsed') ? h('div', { class: 'actions' }, button(got.token ? 'Look at your domains' : 'Prove a domain', 'dom', domains, { data: 'domain' })) : null, w.lines.some(l => l.key === 'strict') ? h('div', { class: 'actions' }, button('Turn that on', 'strict', () => run(null, async () => { await team.admin.settings({ admit: 'strict' }); toast('You now approve each new device yourself.'); return 'You now approve each new device yourself.'; }), { cls: 'primary' })) : null,
         lines.has('') ? h('p', { class: 'small warn', 'data-scim-said': '' }, lines.get('')) : null,
-        todo.length ? h('section', { 'aria-labelledby': id + 'todo' }, h('h3', { id: id + 'todo' }, `To finish (${(got.counts.held || 0) + (got.counts.told || 0)})`), finishing(todo)) : null,
+        todo.length ? h('section', { 'aria-labelledby': id + 'todo' }, h('h3', { id: id + 'todo', tabIndex: -1 }, `To finish (${(got.counts.held || 0) + (got.counts.told || 0)})`), finishing(todo)) : null,
         mv.map(moved), has ? waiting(wait) : null,
         out.length ? part('out', `Not in the team (${out.length})`, h('ul', { class: 'org-list' }, out.map(gone))) : null, hid.length ? part('left', `Left out (${hid.length})`, h('ul', { class: 'org-list' }, hid.map(left))) : null,
         next && (got.counts.left || 0) > out.length + hid.length ? h('div', { class: 'actions' }, button('Show more people', 'rest', more, { data: 'rest' })) : null,
@@ -503,23 +529,39 @@ export function card(el, team) {
     }
     const to = back && document.getElementById(back) || (fk && el.querySelector(`[data-fk="${CSS.escape(fk)}"]`)); if (to && el.contains(to) && document.activeElement !== to) { to.focus({ preventScroll: true }); if (sel) try { to.setSelectionRange(...sel); } catch { /* not a text box */ } }
   };
-  const fetchNow = async () => {
-    if (!on || !team.can('admin')) return; if (busy) { stale = true; return; }
-    const mine = ++seq;
+  // `now`: asked for on this device just now, and drawn at once; else not under a press.
+  const fetchNow = async (now = false) => {
+    if (!on || !team.can('admin') || out()) { if (on) unpressed(draw); return; } if (busy) { stale = true; return; }
+    const mine = ++seq, notes = team.notices().filter(n => n.kind === 'scim' && !n.seen);
     try {
       const g = await read(team); if (!on || mine !== seq) return; if (busy) { stale = true; return; }
-      const was = got ? got.counts.waiting || 0 : -1, now = g.counts.waiting || 0;
-      got = g; at = Date.now(); failed = ''; extra = []; next = g.next;
-      if (was >= 0 && now > was) announce(`${now - was} more ${now - was === 1 ? 'person' : 'people'} waiting`);
+      const was = got ? got.counts.waiting || 0 : -1, is = g.counts.waiting || 0;
+      got = g; at = Date.now(); failed = ''; missed = false; extra = []; next = g.next;
+      if (!!g.token !== !!listed) { listed = !!g.token; settled(); }
+      const done = notes.filter(n => !n.seen && over(n, g)); for (const n of done) team.seen(n.id); if (done.length) changed();
+      if (was >= 0 && is > was) announce(`${is - was} more ${is - was === 1 ? 'person' : 'people'} waiting`);
     } catch (e) {
       if (!on || mine !== seq) return;
       failed = e && (e.code === 'offline' || e.code === 'timeout') ? 'You are offline.' : got ? 'The staff list could not be read.' : 'The staff list could not be read. Try again.';
     }
-    draw(); if (stale) { stale = false; fetchNow(); }
+    if (now) draw(); else unpressed(draw);
+    go(); if (stale) { stale = false; fetchNow(); }
   };
+  // Where show() wants the person: what is to be done first, else the card's own title.
+  const go = () => {
+    if (!want || !el.isConnected || (!got && !failed && !out())) return; const e = document.getElementById(id + 'todo') || document.getElementById(id + 'h'); if (!e) return;
+    want = false; e.scrollIntoView({ block: 'start' }); e.focus({ preventScroll: true });
+  };
+  mounted = go;
   draw(); fetchNow();
-  // A read that failed is made again as the connection comes back.
-  const back = () => { if (failed) fetchNow(); }; window.addEventListener('online', back);
-  const offs = [() => window.removeEventListener('online', back), live.on('state', s => { if (s === 'socket') back(); }), live.on('scimWaiting', fetchNow), live.on('scimGone', fetchNow), team.on('change', () => { if (on && !busy) draw(); })];
+  // A read that failed is made again as the connection comes back; and as the live connection opens, which says nothing of what
+  // came while it was closed. The team's own log changes how people stand here too: the list is read again shortly after it
+  // does (several entries together: once). Out of the team, or signed out: only that is said, and it is read again after.
+  const reread = () => fetchNow(), back = () => { if (failed) fetchNow(); }, soft = () => { if (!out() && (missed || failed)) fetchNow(); else if (!busy) unpressed(draw); };
+  const ent = () => { const b = team.billing || {}; return [b.ent, b.entGrace, b.entEnded].join(); }; let was = ent();
+  addEventListener('online', back); addEventListener('org-change', soft);
+  const offs = [() => { removeEventListener('online', back); removeEventListener('org-change', soft); clearTimeout(soon); if (mounted === go) mounted = null; }, live.on('state', s => { if (s === 'socket' && (got || failed)) fetchNow(); }), live.on('scimWaiting', reread), live.on('scimGone', reread),
+    team.on('billing', () => { if (ent() !== was) { was = ent(); fetchNow(); } else soft(); }), team.on('gone', soft), team.on('alert', soft),
+    team.on('change', e => { if (e && e.log) { clearTimeout(soon); soon = setTimeout(reread, 400); } soft(); })];
   return () => { on = false; for (const f of offs) try { f(); } catch { /* gone */ } };
 }

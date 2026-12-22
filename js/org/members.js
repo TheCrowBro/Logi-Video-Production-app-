@@ -123,6 +123,15 @@ const SERVER_WORDS = {
   timeout: () => 'Vdex’s server took too long to answer. ' + CONNECT,
   cancelled: () => 'That was stopped before it finished. Try again.',
 };
+// The same codes with a `why` that says more ('code why'): the staff list from a company's provider (B6, Part C).
+const HELD_WORDS = c => `Your company has stopped your access to ${teamName(c.team)}. Nothing goes to the team or comes from it. Ask your admin: only they can let you back in.`;
+const WHY_WORDS = {
+  'seats open': () => `${LIMITS.invitationsOpen} invitations are out already, which is the most at once. Invite more as people join, or cancel some in Members.`,
+  'sso-strict scim': () => 'Your staff list needs an admin to approve each new device. Switch its token off first, in Staff list.',
+  'forbidden held': c => `${c.name ? c.name + ' is' : 'They are'} locked out. Let them back in first, in Staff list.`,
+  'conflict token': () => 'Another admin changed the token a moment ago. Look again first.',
+  'unauthorised held': HELD_WORDS, 'removed held': HELD_WORDS,
+};
 const LOG_WORDS = {
   chain: 'This device’s copy of the team’s history is behind. Wait a moment and try again.',
   time: 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',
@@ -174,6 +183,8 @@ export function say(e, c = {}) {
   if (kind === 'CacheError') return code === 'locked' ? 'Unlock Vdex first, then try again.' : 'This device’s copy of the team could not be read. Close Vdex and open it again.';
   if (code === 'bad-request' && e && e.body && e.body.why) return BUY_WHY[e.body.why] || SERVER_WORDS['bad-request'](ctx);
   if (code === 'seats' && e && e.body && e.body.why === 'guests') return `${teamName(ctx.team)} has all the guests it can have (${LIMITS.guestsFree}; a guest takes no seat). ` + (ctx.admin ? 'Remove a guest, or make one a member, first.' : 'Ask your admin.');
+  const why = e && e.body && typeof e.body === 'object' ? e.body.why : '', more = typeof why === 'string' && Object.prototype.hasOwnProperty.call(WHY_WORDS, code + ' ' + why) && WHY_WORDS[code + ' ' + why];
+  if (more) return more(ctx);
   if (SERVER_WORDS[code]) return SERVER_WORDS[code](ctx);
   if (REFUSED_WORDS[code]) return 'Vdex did not take it: ' + REFUSED_WORDS[code] + '.';
   return 'Vdex could not do that. ' + CONNECT;
@@ -279,7 +290,7 @@ const keysSaid = (r, whom) => (r === 'done' ? KEYS_DONE.replace('them', whom) : 
 /* ------------------------------------------------ notices ------------------------------------------------ */
 // The notices of §22.5, each in words, with what can be done about it. A kind this build has no words for is shown
 // with its own text, or a line that names it: never dropped.
-const MAIL_WHAT = { invite: 'invitation email', device: 'new-device email', code: 'sign-in code email', 'trial-ending': 'email about the trial ending', 'trial-ended': 'email about the trial ending', 'unpaid-ending': 'email about the team being deleted', 'card-failing': 'email about a declined card', readonly: 'email about the team being read-only', 'last-week': 'email about the team being deleted', 'over-seats': 'email about seats', deleted: 'email about the team being deleted' };
+const MAIL_WHAT = { invite: 'invitation email', device: 'new-device email', code: 'sign-in code email', 'trial-ending': 'email about the trial ending', 'trial-ended': 'email about the trial ending', 'unpaid-ending': 'email about the team being deleted', 'card-failing': 'email about a declined card', readonly: 'email about the team being read-only', 'last-week': 'email about the team being deleted', 'over-seats': 'email about seats', deleted: 'email about the team being deleted', 'scim-left': 'email about people your provider has removed', 'scim-token': 'email about your staff list’s token' };
 const CHECK_FOUND = { shared: 'one member’s sign-in used from two countries in the same hours', devices: 'many new devices on one member’s sign-in', seats: 'members taken out and others let in, more than usual', paid: 'more used than is paid for' };
 export function noticeWords(team, n) {
   const name = who(team, n.mid), code = n.safety ? ` Its safety code is ${n.safety}.` : '';
@@ -293,6 +304,7 @@ export function noticeWords(team, n) {
       : `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
     case 'handover': return `${name} asks you to take over as the team’s primary admin. Accepting makes you a new recovery key, which only you will hold.`;   // (B6)
     case 'join': return `${name} asks to add a device. Compare the code${n.safety ? ' ' + n.safety : ''} with them, then Let in or Refuse.`;
+    case 'scim': return staffWords(team, n);   // (B6: the staff list)
     case 'deleted-over': return 'Something you deleted had been changed by someone else. It stays deleted.';
     case 'lost-key': return `A new key for ${scopeLabel(n.s)} never reached this device. Vdex is making another.`;
     case 'wrap-refusals': return `${who(team, n.to, 'A member')}’s Vdex refused keys sent by ${who(team, n.by, 'another member')}’s ${plural(Number(n.n) || 1, 'time')}. One of their devices may not be what it says it is: compare their safety codes with them (Team → Members).`;
@@ -304,6 +316,19 @@ export function noticeWords(team, n) {
     }
     default: return (typeof n.text === 'string' && n.text.trim()) || `Your team has a notice for you (${String(n.kind || 'notice')}).`;
   }
+}
+// What the staff list a company's provider keeps asks of an admin (js/org/scim.js; B6, Part C). `what`: held, told, back,
+// waiting or token. Without a mid: more people than are named. Whoever is not locked out: that is said first.
+function staffWords(team, n) {
+  const name = n.mid ? who(team, n.mid, 'Someone') : '', more = 'More people were removed in your staff list: see Staff list.';
+  switch (n.what) {
+    case 'held': return name ? `${name} was removed in your staff list and is locked out. Finish in Staff list.` : more;
+    case 'told': return name ? `Vdex has not locked ${name} out. They were removed in your staff list: look in Staff list.` : more;
+    case 'back': return `${name || 'Someone'} is back in your staff list, and still locked out.`;
+    case 'waiting': return 'New people are waiting to be invited: see Staff list.';
+    case 'token': return 'Your provider can no longer reach Vdex: the token was switched off. See Staff list.';
+  }
+  return 'Something changed in your staff list: see Staff list.';
 }
 // The history alert (§7.6): why this device stopped syncing with the team, in words. The shell's own note follows it,
 // with Check again and Remove from this device (js/org/shell.js outNote()).
@@ -356,6 +381,7 @@ export function noticesCard(team, redraw, extra = []) {
     else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && ((admin && (n.mid !== team.primary() || me.mid === team.primary())) || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
     else if (n.kind === 'mail-failed' && n.what === 'invite' && admin && n.mid && (team.member(n.mid) || {}).state === 'invited') btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: () => memberSheet(team, n.mid, redraw) }, 'Open the invitation'), seenBtn(n));
+    else if (n.kind === 'scim' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', 'aria-label': 'Open Staff list', onclick: () => import('./scim.js').then(S => S.show(), () => toast('That could not be loaded. Check the connection and try again.')) }, 'Open'), seenBtn(n));   // (B6)
     else if (n.kind !== 'join') btns.push(seenBtn(n));
     return h('li', { class: 'org-notice', 'data-kind': n.kind }, h('p', null, noticeWords(team, n)), btns.length ? h('div', { class: 'actions' }, btns) : null);
   };
@@ -633,6 +659,13 @@ export function pagesSheet(team, mid, after = () => {}) {
 }
 
 /* ------------------------------------------------ removing ------------------------------------------------ */
+// (B6) On a sheet where an admin stops being one: what follows for the staff list (js/org/scim.js makerNote()), loaded only
+// then. The sheet never waits for it; when it cannot be known now, nothing is said.
+export function makerSlot(team, mid, o) {
+  const el = h('div', { hidden: true });
+  if ((team.member(mid) || {}).role === 'admin') import('./scim.js').then(S => S.makerNote(team, mid, o)).then(n => { if (n) el.replaceWith(n); }).catch(() => {});
+  return el;
+}
 export async function removeMember(team, mid, from, redraw = () => {}) {
   if (refusedOut(team)) return;
   const m = team.member(mid); if (!m) return;
@@ -645,7 +678,7 @@ export async function removeMember(team, mid, from, redraw = () => {}) {
   F.step(`Remove ${who}?`,
     h('p', null, `${who} leaves the team, with every device. Their devices stop syncing; what is already on them stays there, as it was.`),
     h('p', null, `Then the keys of ${who}’s pages are changed, so nothing written from then on can be read with the keys they had. That takes a few seconds, and this screen waits for it.`),
-    links,
+    links, makerSlot(team, mid),
     h('div', { class: 'actions' }, act(F, 'Remove', async () => {
       if (refusedOut(team) || !(await pinOk(`remove ${who} from the team`))) return;
       const since = team.head().n;
@@ -746,7 +779,8 @@ function renameSheet(team, d, after) {
 /* ------------------------------------------------ strict mode, the recovery key ------------------------------------------------ */
 // Approve each device myself (§11.4): turning it off asks for the PIN.
 export function strictRow(team, redraw) {
-  const on = team.state.admit === 'strict', held = on && !!(team._.company && team._.company.on);   // (company sign-in is on, which rests on it: js/org/sso.js)
+  // (what rests on it, and so locks it: company sign-in while it is on, js/org/sso.js; the staff list while it has a token, js/org/scim.js)
+  const on = team.state.admit === 'strict', rests = [team._.company && team._.company.on ? 'company sign-in' : '', team._.staffList ? 'your staff list' : ''].filter(Boolean).join(' and '), held = on && !!rests;
   const box = h('input', { type: 'checkbox', id: 'org-strict', checked: on, disabled: held, 'aria-describedby': 'org-strict-hint' });
   box.addEventListener('change', async () => {
     const want = box.checked; box.disabled = true;
@@ -759,7 +793,7 @@ export function strictRow(team, redraw) {
     } catch (e) { box.checked = !want; toast(say(e, { team })); } finally { box.disabled = false; }
   });
   return h('div', { class: 'org-setting' }, h('label', { class: 'check', for: 'org-strict' }, box, h('span', null, 'Approve each device myself')),
-    h('p', { class: 'muted small', id: 'org-strict-hint' }, held ? 'Company sign-in needs this. ' : '', on ? 'A new device waits on your Team page until you let it in. Compare its safety code with its owner first: that is what protects the team.' : 'Now any member’s open Vdex lets a new device in, and everyone concerned is told. Turn this on to let each one in yourself.'));
+    h('p', { class: 'muted small', id: 'org-strict-hint' }, held ? `${rests[0].toUpperCase()}${rests.slice(1)} ${rests.includes(' and ') ? 'need' : 'needs'} this. ` : '', on ? 'A new device waits on your Team page until you let it in. Compare its safety code with its owner first: that is what protects the team.' : 'Now any member’s open Vdex lets a new device in, and everyone concerned is told. Turn this on to let each one in yourself.'));
 }
 // A new recovery key (§6.6): asked for with the PIN, shown once, typed back; only then sent. Until then the old one works.
 export async function recoverySheet(team) {
