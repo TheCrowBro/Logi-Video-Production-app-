@@ -11,7 +11,8 @@
 // Tables are §10.4's, with these additions: wraps.c (the change counter when the wrap was stored: what a device's
 // cursor remembers, so a wrap that replaces a deleted one is never missed); devs.since (the server's time at the admission, for the 24-hour rule of
 // §7.5 step 7) and devs.out (the entry that took the device out, so a removed device is shown its own removal and
-// nothing after it); joins.kind and joins.mail (the asking device's kind; its address, sealed, for the one notice);
+// nothing after it); joins.kind and joins.mail (the asking device's kind; its address, sealed, for the one notice); joins.via (`sso` for
+// a request made with a company sign-in, else null: B6, only an admin lets that device in);
 // mailq.data. Nothing is created, not even a table, for an id that is not a team.
 import { LIMITS, EMAILS, SCOPES, SCOPE_ID, MAGIC, ORG_TERMS_ACCEPTED, WRAP_REFUSALS, FRAMES, padSizes, scopeOfRoom, scopesFor, mayPost, mayRoom } from '../../js/org/proto.js';
 import { b64u, verify as verifySig, hashOf } from '../../js/org/keys.js';
@@ -117,7 +118,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); for (const q of SSO_TABLES) this.sql.exec(q); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE joins ADD COLUMN via TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); for (const q of SSO_TABLES) this.sql.exec(q); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -572,7 +573,7 @@ export class Team {
           const m = st.members[body.mid], dev = body.device, via = body.via; let row = null;
           // 4. The server knows which address really asked: an admission by `auto` or `admin` needs the join request
           // this device stored under a token of that member's address.
-          if (via === 'auto' || via === 'admin') { row = this.one('SELECT mid, kind, mail FROM joins WHERE did = ?', dev.did); if (!row || row.mid !== body.mid) refuse('forbidden'); }
+          if (via === 'auto' || via === 'admin') { row = this.one('SELECT mid, kind, mail, via FROM joins WHERE did = ?', dev.did); if (!row || row.mid !== body.mid || (via === 'auto' && row.via === 'sso')) refuse('forbidden'); } // (a request made with a company sign-in is an admin's to answer, whatever the team's `admit` says now and whether or not its setup still stands: B6)
           else if (via === 'recovery' && x.via === 'sso') refuse('sso-link', { why: 'primary' }); // (as op_recovery: B6)
           else if (dev.did !== x.did || x.ah !== (via === 'recovery' ? st.members[st.admin].ah : m.ah)) refuse('forbidden');
           if (m.state === 'invited' && t > m.exp) refuse('expired'); // whatever time the entry itself names
@@ -804,8 +805,13 @@ export class Team {
       if (memberOf(st, x.did) === mid) return { state: 'admitted', fresh: false };
       if (x.via === 'sso' && mid === st.admin) refuse('sso-link', { why: 'primary' }); // (B6: the primary admin adds a device with an emailed code: whoever runs the company's sign-in is not them)
       if (Object.prototype.hasOwnProperty.call(st.seen, x.did) || (this.kv('blocked') || []).includes(x.did)) refuse('not-invited'); // a device id is never let in twice
-      const strict = st.admit === 'strict' || m.role === 'admin'; // (an admin's new device: B6, any admin)
-      if (this.one('SELECT 1 AS x FROM joins WHERE did = ?', x.did)) return { state: strict ? 'strict' : 'waiting', fresh: false };
+      // A company's word is enough to ask, never to be let in (B6): such a request waits for an admin in any team, and is
+      // kept as one (`via`), so it still does once the setup is gone. The same device asking again with an emailed code has
+      // proven the address: its request is taken anew, as any other. The other way round, the one it has stands.
+      if (!this.indexed) this.indexes();
+      const had = this.one('SELECT via FROM joins WHERE did = ?', x.did), bySso = had ? had.via === 'sso' : x.via === 'sso', anew = bySso && x.via !== 'sso', byCompany = bySso && !anew;
+      const strict = st.admit === 'strict' || m.role === 'admin' || byCompany; // (an admin's new device: B6, any admin)
+      if (had && !anew) return { state: strict ? 'strict' : 'waiting', fresh: false };
       if (m.state === 'invited' && t > m.exp) refuse('expired');
       if (Object.keys(m.devices).length >= LIMITS.devicesPerMember) refuse('devices');
       const bill = this.billing();
@@ -813,13 +819,14 @@ export class Team {
       const box = await mailbox(this.env, x.ah, 'peek', { iat: x.iat });
       if (box.status !== 200) refuse('unauthorised');
       if (box.body.in && box.body.in.tid !== this.tid) refuse('other-team');
-      if (this.one('SELECT COUNT(*) AS n FROM joins WHERE mid = ?', mid).n >= LIMITS.joinWaitingPerMember || this.one('SELECT COUNT(*) AS n FROM joins').n >= LIMITS.joinWaitingPerTeam) refuse('busy', { retry: HOUR });
+      if (this.one('SELECT COUNT(*) AS n FROM joins WHERE mid = ? AND did <> ?', mid, x.did).n >= LIMITS.joinWaitingPerMember || this.one('SELECT COUNT(*) AS n FROM joins WHERE did <> ?', x.did).n >= LIMITS.joinWaitingPerTeam) refuse('busy', { retry: HOUR });
       let mail = null; if (b.email !== undefined) { const email = EMAIL(b.email); if (email && (await ahOf(this.env, email)) === x.ah) mail = await sealText(this.env, email); }
-      this.sql.exec('INSERT INTO joins VALUES (?, ?, ?, ?, ?, ?)', x.did, mid, JSON.stringify(req), t, String(x.kind || 'web'), mail);
+      this.sql.exec('INSERT OR REPLACE INTO joins (did, mid, req, at, kind, mail, via) VALUES (?, ?, ?, ?, ?, ?, ?)', x.did, mid, JSON.stringify(req), t, String(x.kind || 'web'), mail, byCompany ? 'sso' : null);
       this.changed();
       // The request itself rides in the frame, so no device fetches anything for it. The admin's own new device, and
-      // every device in strict mode, is shown to the admin's devices only.
-      this.broadcast({ t: FRAMES.join, mid, req }, a => (strict ? a.admin : true));
+      // every device in strict mode, is shown to the admin's devices only; one that asks with a company sign-in too, and
+      // `strict` says so, as the team's own `admit` may not (B6).
+      this.broadcast({ t: FRAMES.join, mid, req, ...(byCompany ? { strict: true } : {}) }, a => (strict ? a.admin : true));
       return { state: strict ? 'strict' : 'waiting', fresh: true };
     });
   }
@@ -840,15 +847,16 @@ export class Team {
       const page = this.entries(Math.max(0, Number(b.from) || 0));
       return { state: 'admitted', tid: this.tid, mid, head: this.head(st), log: page.log, more: page.more, wraps: this.wrapsFor(x.did, 0).wraps };
     }
-    const row = this.one('SELECT mid FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
+    if (!this.indexed) this.indexes();
+    const row = this.one('SELECT mid, via FROM joins WHERE did = ?', String(x.did)); // a request is filed under the device that made it
     if (!row) refuse('not-invited');
-    return { state: st.admit === 'strict' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
+    return { state: st.admit === 'strict' || row.via === 'sso' || (st.members[row.mid] || {}).role === 'admin' ? 'strict' : 'waiting', tid: this.tid, mid: row.mid };
   }
   wrapsFor(did, after) {
     const rows = this.all('SELECT s, e, did, by, ct, sig FROM wraps WHERE did = ? AND c > ? ORDER BY c, s, e', did, after);
     return { wraps: rows.map(w => ({ s: w.s, e: w.e, to: w.did, by: w.by, ct: w.ct, sig: w.sig })), w: this.counter() };
   }
-  joinsFor(me) { return this.all('SELECT mid, req FROM joins ORDER BY at').filter(r => me.admin || (me.st.admit === 'auto' && (me.st.members[r.mid] || {}).role !== 'admin')).map(r => ({ mid: r.mid, req: JSON.parse(r.req) })); }
+  joinsFor(me) { return this.all('SELECT mid, req, via FROM joins ORDER BY at').filter(r => me.admin || (me.st.admit === 'auto' && r.via !== 'sso' && (me.st.members[r.mid] || {}).role !== 'admin')).map(r => ({ mid: r.mid, req: JSON.parse(r.req), ...(r.via === 'sso' ? { strict: true } : {}) })); }
   op_joins(b, x) { const me = this.count(this.device(x)); return { joins: this.joinsFor(me) }; }
   // Strict mode's Refuse: the request goes, and that device id is not taken again.
   op_joinRefuse(b, x) {

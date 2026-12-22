@@ -329,7 +329,7 @@ The privacy notice must list exactly these (§21.1). Nothing else is kept.
 - **Counts**: how many quote and invoice numbers were handed out; bytes and requests used; devices' last day of use.
 - **Archived bookings**: for each, its scrambled id, whether the copy went to Drive or to a device, its size and the day.
 - **Billing**: Stripe's ids for the subscriptions, their dates and state. No card data.
-- **Cloudflare's own request logs** (decision 19): paths, times, internet addresses, for as long as Cloudflare keeps
+- **Cloudflare's own request logs** (decision 19): paths (not what follows a `?`), times, internet addresses, for as long as Cloudflare keeps
   them. The organisation code writes errors and refusals only (§10.10).
 
 ### 3.4 Stated limits
@@ -1999,7 +1999,7 @@ Only after that does a request count against the team's day (§10.8).
 | `POST /t/:t/log` | §7.5 → `{ head }`, and with an invitation's `mail`, `mail: 'sent' \| 'cap' \| 'full'` (`full`: the address holds too many open invitations; this one is not listed for it and not emailed, so the admin sends the link instead). Members' devices only (§7.5 step 1) | `head`, `bad-entry`, `bad-wrap`, `seats`, `read-only`, `other-team`, `devices`, `expired`, `too-new`, `busy` |
 | `POST /t/:t/wraps` | `{ wraps: [ … ] }`, at most 50, each sent by the device that made it → `{ taken, refused }` | `bad-wrap`, `wrap-refused` (every wrap was a silenced sender's, §6.4) |
 | `POST /t/:t/wraps/refuse` | `{ s, e, by, why, at, sig }` → `{ ok: true, left }`. An admin sends `{ clear: { by: <mid>, to: <mid> } }` to take a sender's wraps for that receiver again ("until the admin has looked", §6.4) | `not-found`, `busy` |
-| `GET /t/:t/joins` | → `{ joins: [ { mid, req } ] }` | — |
+| `GET /t/:t/joins` | → `{ joins: [ { mid, req, strict? } ] }` (`strict`: made with a company sign-in, for an admin to answer, §12.11) | — |
 | `POST /t/:t/joins/refuse` | admin (strict mode's Refuse): `{ did }` → `{ ok: true }`; that device id is not taken again | `not-found` |
 | `POST /t/:t/invite/prepare` | admin: `{ email }` → `{ ah, mail: true \| false }` (`mail: false`: the day's invitation emails are used up; the invitation can still be made, §11.1) | `self`, `member`, `invited`, `seats`, `over-seats`, `read-only` |
 | `POST /t/:t/invite/resend` | admin: `{ mid, email }` → `{ sent: true, left }`, or `{ sent: false, mail: 'full', left }` when the address holds too many open invitations (nothing went) | `not-found`, `mail-cap`, `expired` |
@@ -2085,7 +2085,7 @@ One per team, named by the team id. SQLite storage:
 | `msgs` | `room, seq, id, ver, mid, e, f, size, at, ct BLOB, PRIMARY KEY (room, seq)`; unique `(room, id)` | The newest version of each message |
 | `reads` | `mid, room, seq, PRIMARY KEY (mid, room)` | Read marks |
 | `files` | `fid PRIMARY KEY, room, msg, mid, size, n, have BLOB, done, at` | Uploads and files |
-| `joins` | `did PRIMARY KEY, mid, req, at, kind, mail` | Join requests that wait, with the device's kind and the joiner's address, sealed. `kv.blocked` holds the device ids the admin refused (the newest 500) |
+| `joins` | `did PRIMARY KEY, mid, req, at, kind, mail, via` | Join requests that wait, with the device's kind and the joiner's address, sealed; `via` is `sso` for one made with a company sign-in, else null (B6, §12.11). `kv.blocked` holds the device ids the admin refused (the newest 500) |
 | `mailq` | `id PRIMARY KEY, kind, to_sealed, due, tries, data` | Emails to send; the address sealed with `k_mail` |
 | `tickets` | `id PRIMARY KEY, kind, exp, used` | Socket tickets used; purchase tickets issued. A used purchase ticket's row is kept 5 days plus 48 hours (its `exp` is set 5 days past its use, and the alarm deletes a row 48 hours past its `exp`); it counts for one payment for 48 hours after its use at `/org/buy` (§12.3) |
 | `events` | `id PRIMARY KEY, at` | Stripe event ids seen, kept 30 days |
@@ -2275,7 +2275,8 @@ as above.
 
 ### 10.10 Logs (decisions 19 and 23)
 
-- Cloudflare's own request logs stay on (`observability.enabled`), and the privacy notice says so.
+- Cloudflare's own request logs stay on (`observability.enabled`), without the part of an address after the `?`
+  (`redact_query_string`), and the privacy notice says so.
 - The organisation code logs **errors and refusals only**: one line with the route's name, the error code and the
   team id. Never a line per request, per socket frame or per chunk. Never an address, a token, a code, a ticket, a
   key, a record or a message. Socket pings never run code.
@@ -3074,7 +3075,9 @@ after the `?` is left out of Cloudflare's logs (`redact_query_string`), since a 
 What a team keeps: `sso` (live) and `ssoNext` (a draft) with the secret sealed, `ssoTest`, `ssoFail`, the provider's keys
 (`jwks:…`), all in `kv`; `sso_ids`, who is linked: the account's id at the provider, scrambled (`subOf`), one for an
 address and one address for it in a set of links (`linkSet`: issuer, app and connection), taken out when the person leaves;
-`ssoback`, a sign-in waiting for its device, sealed, at most 15 minutes. All of it goes at once when the team ends. The
+`ssoback`, a sign-in waiting for its device, sealed, at most 20 minutes: 5 to come back (`handbackSec`), then, for a
+person's first, 15 for the code (`linkMin`), set once and not moved by a code sent again. Turning it off keeps the setup, as
+a draft that can be turned on again; removing it deletes the setup and the links. All of it goes at once when the team ends. The
 addresses given to a provider carry the team's routing number (`rid`, 32 random hex digits), never its id; the way back
 is a `Mailbox` object named `r:` and the number.
 
@@ -3085,7 +3088,10 @@ token's own team goes along as `home`, `forTeam`). A renewal keeps all three, an
 by then. A session is the shorter of the company's and the team's (`ssoDays`).
 
 What a company's word is not enough for: each new device is still let in by an admin, so company sign-in needs the team's
-`admit` to be `strict`, and `strict` cannot be left while it is on (`sso-strict`); and the primary admin adds a device,
+`admit` to be `strict`, and `strict` cannot be left while it is on (`sso-strict`). The rule is the request's own too: one
+made with a company's token is kept as such (`joins.via`), is shown to admins' devices only, and is never let in by `auto`,
+also once company sign-in is off or removed and the team is back to `auto`. The same device asking again with an emailed
+code is let in as any other. And the primary admin adds a device,
 and takes the team back, with an emailed code only (`sso-link`, why `primary`), since whoever runs the company's sign-in
 is not them. A sign-in with a company tells nothing of the address outside that team: an address in another team is
 refused with nothing written (`ssoIn`).

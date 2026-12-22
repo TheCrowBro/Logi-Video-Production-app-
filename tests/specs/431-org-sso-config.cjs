@@ -31,6 +31,8 @@ const OKTA = { setup: { provider: 'okta', issuer: 'https://acme.okta.com', clien
     ok('a number that is none, or not written as one, leads nowhere', (await teamOf('0'.repeat(32))) === null && (await teamOf(rid.toUpperCase())) === null && (await teamOf(ada.tid)) === null);
     r = await test('ask', { ah: 'x', op: 'ridSet', body: {} });
     ok('…and no number is given to nobody', r.status === 400, J(r));
+    r = await test('ask', { rid, op: 'ridSet', body: { tid: zed.tid } }); const again = await test('ask', { rid, op: 'ridSet', body: { tid: ada.tid } });
+    ok('…nor one team\'s to another: it still leads to the first', r.status === 409 && r.body.error === 'conflict' && again.status === 200 && (await teamOf(rid)) === ada.tid, J([r, again]));
 
     /* ---------------------------------------------- each new device let in ---------------------------------------------- */
     await ada.sync(); const strict = await ada.post('settings', { admit: 'strict' }), auto = await ada.post('settings', { admit: 'auto' }); await ada.post('settings', { admit: 'strict' });

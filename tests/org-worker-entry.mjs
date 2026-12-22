@@ -21,8 +21,9 @@
 //                      an admin had saved, tested and turned it on (B6). peek of a team shows what it holds of it: `sso`,
 //                      `ssoNext`, `ssoTest`, `ssoFail`, `ssoMails`, `rid`, `ssoIds`, and `ssoback` without what is sealed
 //   GET  /_test/rid    ?rid=: the team a routing number names, as the Worker looks it up; POST /_test/sso { tid, rid: true } makes a team its own,
-//                      { tid, link: ah } links an address to a company account, { tid, back: [[h, exp], …] } leaves hand-backs waiting
-//   POST /_test/ask    { tid | ah, op, body }: an operation of a team's object, or of an address's, asked straight, as
+//                      { tid, link: ah } links an address to a company account, { tid, back: [[h, exp], …] } leaves hand-backs waiting,
+//                      { tid, clear: true } takes the live setup away, as an admin's Remove does
+//   POST /_test/ask    { tid | rid | ah, op, body }: an operation of a team's object, a routing number's or an address's, asked straight, as
 //                      only the Worker can: for the checks an object makes again after the Worker's own
 //   POST /_test/trial-clear ?name=<address>: lets the address's trial name start a trial again, as the owner's
 //                      `allow-start` does (cloudflare/org/admin.mjs), without the owner's signature
@@ -39,7 +40,7 @@
 // As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
 // turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, team, mailbox, trialName, thOf, ahOf, domOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, call, team, mailbox, trialName, thOf, ahOf, domOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { newCfg, sealSecret } from '../cloudflare/org/oidc.mjs';
@@ -112,6 +113,7 @@ export class Team extends RealTeam {
       const b = await request.json();
       if (b.link) { this.sql.exec('INSERT INTO sso_ids VALUES (?, ?, ?, ?, ?, ?, ?)', 'k|' + b.link, 'ls', b.link, 0, 0, 'd', null); return json({ ok: true }); }
       if (b.back) { for (const [h, exp] of b.back) this.sql.exec('INSERT INTO ssoback VALUES (?, ?, ?, ?, ?, ?, ?)', h, exp, 'test', 0, 0, null, ''); return json({ ok: true }); }
+      if (b.clear) { this.put('sso', null); return json({ ok: true }); }
       const rid = await this.rid(true); if (b.rid) return json({ rid });
       const cfg = b.setup.cfg || (await newCfg(b.setup.provider, b.setup.clientId)), t = Date.now() + testing.skew;
       this.put('sso', { ...b.setup, cfg, secret: b.secret ? await sealSecret(this.env, this.tid || this.kv('tid'), b.secret) : null, meta: b.meta, metaAt: t, testedAt: t, testedBy: 'test', at: t, by: 'test', sig: 'test' });
@@ -119,6 +121,7 @@ export class Team extends RealTeam {
     }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
+      try { this.state.storage.sql.exec('ALTER TABLE joins DROP COLUMN via'); } catch { /* it has none */ }
       this.indexed = false;
       return json({ ok: true, tables: tables(this) });
     }
@@ -130,7 +133,7 @@ export class Team extends RealTeam {
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
         devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), sso: kv('sso'), ssoNext: kv('ssoNext'), ssoTest: kv('ssoTest'), ssoFail: kv('ssoFail'), ssoMails: kv('ssoMails'), rid: kv('rid'), ssoIds: t.includes('sso_ids') ? rows(this, 'SELECT * FROM sso_ids') : [], ssoback: t.includes('ssoback') ? rows(this, 'SELECT h, exp, stage, tries, sends, done FROM ssoback') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
-        files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });
+        files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT * FROM joins').map(({ did, mid, kind, via }) => ({ did, mid, kind, ...(via ? { via } : {}) })) : [] });
     }
     return super.fetch(request);
   }
@@ -177,7 +180,7 @@ async function test(url, request, env) {
     return json(typeof b.token === 'string' ? { payload: await readToken(env, b.token) } : { token: await signToken(env, b.payload || {}) });
   }
   if (p === '/_test/sso') { const b = await request.json(); return stubOf(env, 'TEAM', b.tid).fetch('https://object/_sso', { method: 'POST', body: JSON.stringify(b) }); }
-  if (p === '/_test/ask') { const b = await request.json(), r = b.tid ? await team(env, b.tid, b.op, b.body || {}) : await mailbox(env, b.ah, b.op, b.body || {}); return json(r.body, r.status); }
+  if (p === '/_test/ask') { const b = await request.json(), r = b.tid ? await team(env, b.tid, b.op, b.body || {}) : b.rid ? await call(env, 'MAILBOX', 'r:' + b.rid, b.op, b.body || {}) : await mailbox(env, b.ah, b.op, b.body || {}); return json(r.body, r.status); }
   if (p === '/_test/rid') return json({ tid: await teamOfRid(env, q.get('rid') || '') }); // GET ?rid=: the team a routing number names, as the Worker looks it up (B6)
   if (p === '/_test/trial-clear') { const r = await trialbox(env, await thOf(env, q.get('name') || ''), 'trial-clear', {}); return json(r.body, r.status); }
   if (p === '/_test/hooks') {

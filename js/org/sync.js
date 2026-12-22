@@ -279,7 +279,8 @@ function gaveKeys(x, did) {
 }
 // Join requests that wait (§11.3). Where the team lets devices in by itself, and the request is the device's own,
 // for a member the log names, this device appends the admission and gives the keys it holds. The admin's own new
-// device, and every device in strict mode, is only shown to the admin.
+// device, every device in strict mode, and one that asks with a company sign-in (`strict`, B6: the server takes no
+// other admission of it), is only shown to the admin.
 async function takeJoins(x, list) {
   for (const j of Array.isArray(list) ? list : []) {
     const req = j && j.req, st = x.state;
@@ -288,7 +289,7 @@ async function takeJoins(x, list) {
     if (!m || (m.state !== 'invited' && m.state !== 'member') || req.t !== x.tid || !(await checkJoin(req))) continue;
     x.joinsSeen.add(req.did);
     const code = await safetyCode(x.tid, req.did);
-    if (st.admit !== 'auto' || m.role === 'admin') { if (roleOf(st, x.me.did) === 'admin') { x.waiting.set(req.did, req); notice(x, { id: 'join:' + req.did, kind: 'join', mid: req.mid, did: req.did, req, safety: code }); } continue; }
+    if (st.admit !== 'auto' || m.role === 'admin' || j.strict === true) { if (roleOf(st, x.me.did) === 'admin') { x.waiting.set(req.did, req); notice(x, { id: 'join:' + req.did, kind: 'join', mid: req.mid, did: req.did, req, safety: code }); } continue; }
     try {
       const done = await x.out.log(s => (has(s.seen, req.did) || !has(s.members, req.mid) || s.admit !== 'auto' ? null : { op: 'admit', body: { mid: req.mid, device: { did: req.did, sign: req.sign, dh: req.dh }, via: 'auto', req }, extra: { wraps: next => keysFor(x, next, req.did) } }));
       if (done) { x.safety.set(req.did, code); notice(x, { id: 'gave:' + req.did, kind: 'gave-keys', mid: req.mid, did: req.did, safety: code }); }

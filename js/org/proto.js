@@ -377,7 +377,7 @@ export const FRAMES = freeze({
   sync: 'sync',     // { c }           something changed: pull
   msg: 'msg',       // { room, seq, id, ver, mid, e, f, at, ct }
   read: 'read',     // { room, seq }   another of this member's devices read up to here
-  join: 'join',     // { req }         a device asks to be let in
+  join: 'join',     // { req, strict? } a device asks to be let in (strict: only an admin may, whatever `admit` says)
   bill: 'bill',     // { billing }
   handover: 'handover', // { mid }     the primary admin stepped down and asks this member to take over (B6)
   domainNotice: 'domainNotice', // { domain, what }  to admins: something about a domain the team proved (B6: lapsing, or another team's proof; `sso-failing`, `sso-relink`: its company sign-in)
