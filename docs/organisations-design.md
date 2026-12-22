@@ -3013,6 +3013,16 @@ cancelled at Stripe and what was paid past then goes on the owner's list (`entAl
 is the hook every Enterprise-only route asks; without it they refuse `enterprise`. Team Budget counts it as a monthly
 running cost. The extra admins, company sign-in and provisioning it brings are built on top of it.
 
+When Enterprise stops (cancelled, its renewal unpaid, wound down with the base), what it adds carries on for 30 days
+(`lateGrace()`), counted from when the last paid Enterprise subscription stopped: the end of its paid period, or its
+cancellation if sooner. A late renewal is those same 30 days (it counts while Stripe retries), not 30 more; one whose
+payment was undone, or a team that is not paying, has none. `view()` gives `entGrace` (when the grace ends) while it
+runs and `entEnded` after it, and `isEnterprise()` is true through it. After it: no promotions (`enterprise`); the extra
+admins stay (the server cannot sign a demotion), take a seat as they always do, and are asked on the Team page to step
+down to one. A server-held policy that needs Enterprise is never rewritten: policy.mjs works out what applies beside the
+signed value (`effective`), so "company sign-in only" is paused (email codes work again) and the app shows it as "On,
+paused: Enterprise ended"; the session length is every team's and does not change.
+
 ## 13. Pages and permissions (decision 4)
 
 ### 13.1 What the admin sets
