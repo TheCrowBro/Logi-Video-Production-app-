@@ -96,6 +96,22 @@ const DAY = 86400e3, HOUR = 3600e3;
     await b.ctx.unroute(isRenew); refreshed.length = 0;
     r = await b.page.evaluate(async () => { window.O = { api: await import('./js/org/api.js') }; const before = await O.api.session(); await O.api.request('me'); const s = await O.api.session(); return { before: before.token, after: s.token, end: s.exp - s.aat, days: s.days }; });
     ok('a token in the last quarter of a day\'s session is renewed before the request goes, and the renewal keeps the session\'s end', refreshed.length === 1 && r.before !== r.after && r.end === DAY && r.days === 1, [refreshed.length, r]);
+    // In the window, a renewal that cannot move the end (the server's answer ends where the token does): one, not one a request.
+    const fake = await b.page.evaluate(async () => { const idb = await import('./js/org/idb.js'), db = await idb.open(), s = await db.get('meta', 'session'), n = Date.now(), aat = n - 20 * 3600e3, v = { ...s, aat, days: 1, exp: aat + 86400e3 }; await db.put('meta', 'session', v); return v; });
+    await b.ctx.route(isRenew, route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ token: fake.token, exp: fake.exp, aat: fake.aat, days: 1 }) }));
+    await b.page.reload(); await b.page.waitForSelector('#rolodex .drum-btn'); await sleep(500);
+    refreshed.length = 0;
+    r = await b.page.evaluate(async () => { const api = await import('./js/org/api.js'); for (let i = 0; i < 3; i++) await api.request('me'); const s = await api.session(); return { end: api.sessionEnd(s) - s.exp, left: (s.exp - Date.now()) / 3600e3 }; });
+    ok('…and once it ends at the session\'s end, the requests after it in the window send no renewal each (at most one an hour)', refreshed.length <= 1 && r.end === 0 && r.left < 6, [refreshed.length, r]);
+    await b.ctx.unroute(isRenew);
+    // The team's session length followed at once: the kept session says 30 days, the team now says a day.
+    await b.page.evaluate(async () => { const idb = await import('./js/org/idb.js'), db = await idb.open(), s = await db.get('meta', 'session'), n = Date.now(); await db.put('meta', 'session', { ...s, aat: n - 23 * 3600e3, days: 30, exp: n - 23 * 3600e3 + 30 * 86400e3 }); });
+    await b.ctx.route(isRenew, route => route.fulfill({ status: 503, contentType: 'application/json', body: '{"error":"not-ready"}' }));
+    await b.page.reload(); await b.page.waitForSelector('#rolodex .drum-btn');
+    const followed = await until(async () => /within two hours/.test(await sheetText(b)), 15000);
+    r = await b.page.evaluate(async () => { const api = await import('./js/org/api.js'), s = await api.session(); return { days: s.days, end: api.sessionEnd(s) - s.aat }; });
+    ok('a device kept 30 days from its sign-in; the team says a day: as the team opens it follows the team (a day) and gives the notice before it is cut off', followed && r.days === 1 && r.end === DAY, [await sheetText(b), r]);
+    await b.ctx.unroute(isRenew);
     ok('no page errors', a.errors.length === 0 && b.errors.length === 0, [...a.errors, ...b.errors]);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close().catch(() => {});

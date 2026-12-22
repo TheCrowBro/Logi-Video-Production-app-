@@ -80,6 +80,23 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     const ada2 = await org.person('ada.adminsui@example.com'); ada2.reads = proto.ADMINS_READS; await ada2.signIn('join'); await ada2.join(tid, amid);
     ok('…and Cal\'s device lets the primary admin\'s new device in', (await letIn(c, ada2.did)) === 'ok' && (await ada2.joined()).body.state === 'admitted');
 
+    // What stays the primary admin's (owner's answer 3): another admin is not offered a new recovery key, deleting the
+    // team, or Remove it on a notice about the primary admin's device.
+    const settingsOf = async d => { await d.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); await window.logiGo('team'); }); await until(() => d.page.evaluate(() => !!document.querySelector('.org-settings')), 10000); return d.page.evaluate(() => { const el = document.querySelector('.org-settings'); return { text: el.innerText, btns: [...el.querySelectorAll('button')].map(x => x.innerText.trim()) }; }); };
+    r = await settingsOf(c);
+    ok('another admin\'s Team settings offer no new recovery key and no Delete this team, and say whose they are', !r.btns.includes('Make a new recovery key') && !r.btns.includes('Delete this team') && /Only the primary admin \(.+\) can make a new recovery key/.test(r.text) && /Only the primary admin \(.+\) can delete the team/.test(r.text), r);
+    r = await settingsOf(a);
+    ok('…the primary admin\'s offer both', r.btns.includes('Make a new recovery key') && r.btns.includes('Delete this team') && !/Only the primary admin/.test(r.text), r.btns);
+    await pull(c);
+    r = await c.page.evaluate(async ([adaDid, beaDid, am, bm]) => {
+      O.team._.sync.notice({ id: 'device:test-primary', kind: 'device', did: adaDid, mid: am }); O.team._.sync.notice({ id: 'device:test-member', kind: 'device', did: beaDid, mid: bm });
+      const M = await import('./js/org/members.js'), el = M.noticesCard(O.team, () => {}); document.body.append(el);
+      const rows = [...el.querySelectorAll('li, .org-notice, [data-notice]')].map(x => x.innerText);
+      const out = { rows };
+      el.remove(); await O.team.seen('device:test-primary'); await O.team.seen('device:test-member'); return out;
+    }, [ada2.did, await b.page.evaluate(() => O.team._.me.did), amid, bmid]);
+    const adaRows = r.rows.filter(x => /ada\.adminsui/.test(x)), beaRows = r.rows.filter(x => /bea\.adminsui/.test(x));
+    ok('…and another admin gets Remove it on a notice about a member\'s device, not on one about the primary admin\'s', adaRows.length >= 1 && adaRows.every(x => !/Remove it/.test(x)) && beaRows.length >= 1 && beaRows.every(x => /Remove it/.test(x)), r);
     // (the two stand-in devices write no record saying what they read: taken out again, so the team's days stay writable)
     await a.page.evaluate(async ds => { for (const d of ds) await O.team.admin.drop(d); await O.settle(); }, [cal2.did, ada2.did]);
     // Stop being admin.
@@ -107,13 +124,20 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     text = await sheetText(a);
     const heirs = await a.page.evaluate(() => [...document.querySelectorAll('#org-heir option')].map(o => o.value));
     ok('…with the other admins to choose from, and the pages Ada keeps as a member', heirs.length === 1 && heirs[0] === bmid && /You stay in the team as a member/.test(text), [heirs, text]);
+    // Bea's Vdex is closed while Ada asks (no socket to hear the `handover` frame).
+    await b.page.evaluate(async () => { (await import('./js/org/live.js')).close(); });
     await click(a, 'Ask them to take over');
     text = await until(async () => { const t = await sheetText(a); return /Waiting for them to accept/.test(t) ? t : null; }, 10000);
     ok('…then says it waits for Bea, and that Ada is still the primary admin until then', !!text && /you are still the primary admin/.test(text), text);
     await closeAll(a);
-    const notice = await until(async () => { await pull(b); return b.page.evaluate(() => O.team.notices().find(n => n.kind === 'handover') || null); }, 8000);
-    // (the notice comes by the socket's `handover` frame; a device without one finds the step-down from the Team page)
-    if (!notice) await b.page.evaluate(() => O.team._.sync.notice({ id: 'handover:test', kind: 'handover', mid: O.team.primary() }));
+    await sleep(1500);
+    r = await b.page.evaluate(() => O.team.notices().some(n => n.kind === 'handover'));
+    ok('(with Bea\'s Vdex closed, no notice yet)', r === false, r);
+    // Bea opens Vdex later: her device looks for a step-down as the team opens, and raises the notice itself.
+    await b.page.reload(); await b.page.waitForSelector('#rolodex .drum-btn');
+    await b.page.evaluate(async () => { const O = window.O = { team: null }; for (const m of ['api', 'proto', 'space', 'sync', 'outbox']) O[m] = await import('./js/org/' + m + '.js'); O.settle = async (t = O.team, ms = 15000) => { const end = Date.now() + ms; for (;;) { await t._.run(() => {}); const left = t.pending().n; if ((!left && !t._.out.busy()) || Date.now() > end) return left; await new Promise(res => setTimeout(res, 40)); } }; const end = Date.now() + 15000; while (!O.space.current() && Date.now() < end) await new Promise(res => setTimeout(res, 100)); O.team = O.space.current(); });
+    const notice = await until(() => b.page.evaluate(() => !!O.team && O.team.notices().find(n => n.kind === 'handover' && !n.seen) || null), 15000);
+    ok('an heir whose Vdex was closed when the primary admin asked gets the notice when they open Vdex again', !!notice && notice.mid === amid, notice);
     r = await b.page.evaluate(async () => { const M = await import('./js/org/members.js'); const el = M.noticesCard(O.team, () => {}); document.body.append(el); el.id = 'notices-test'; return el.innerText; });
     ok('Bea\'s notice asks her to take over as the primary admin', /asks you to take over as the team’s primary admin/.test(r), r);
     await b.page.locator('#notices-test button', { hasText: 'Accept' }).first().click(); await sleep(400);

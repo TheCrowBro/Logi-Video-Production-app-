@@ -75,8 +75,15 @@ export function noticeText(s, t = Date.now()) {
 // watch(team, signInAgain) → stop(): looks every few minutes while the team is open, and says the notice once for each
 // session (a sheet with Sign in now; Later closes it).
 export function watch(team, signInAgain) {
-  let said = 0, stopped = false;
-  const look = () => api.session().then(s => {
+  let said = 0, stopped = false, asked = 0;
+  // The team's session length, read again every hour (and as the team opens): an admin's change applies at once on the
+  // server, so this device follows it (api.followDays) and says the notice by the new end.
+  const follow = async () => {
+    if (Date.now() - asked < HOUR) return;
+    asked = Date.now();
+    try { const got = await team._.req('policy', { quiet: true }); if (!stopped && got) await api.followDays(sessionDays(got.session), team.tid); } catch { /* asked again in an hour */ }
+  };
+  const look = () => follow().then(() => api.session()).then(s => {
     if (stopped || !s || s.tid !== team.tid) return;
     const text = noticeText(s), end = api.sessionEnd(s); if (!text || said === end) return;
     said = end;
