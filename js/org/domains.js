@@ -4,9 +4,10 @@
 // (cloudflare/org/domains.mjs); adding and removing are signed by the admin's device, and this device checks that
 // signature against the team's log before it says who added a domain. What is proven is the server's word.
 //
-// Self-contained: card(el, team) draws into `el` and answers off(); nothing here is reached until a page imports it.
-// The calls below it are for that card and for the company sign-in screen that stands on proven domains.
-import { h, toast, announce } from '../util.js';
+// card(el, team, o) draws into `el` and answers off(): js/org/sso.js, the company sign-in card, which stands on proven
+// domains, puts it first. notice(f) says what the server tells an admin's open Vdex, about domains and company sign-in,
+// on whatever page they are; js/org/shell.js fetches this file as such a frame comes, not before.
+import { h, sheet, toast, announce } from '../util.js';
 import { DOMAIN } from './proto.js';
 import { cleanDomain } from './domain-name.js';
 import { verify } from './keys.js';
@@ -72,16 +73,31 @@ export function stateWords(r) {
   if (r.lapsed) return { dns: 'No longer proven: its DNS record was missing for too long.', mail: 'No longer proven: the emailed code was good for a year, and that has ended.', moved: 'No longer yours: another team has proven it by a DNS record.', owner: 'Released from your team by Crow Made.' }[r.lapsed.why] || 'No longer proven.';
   return 'Not proven yet.';
 }
-// What the server's `domainNotice` says as it happens ('' for what only redraws the list).
-export const noticeWords = (what, domain) => ({ taking: `Another team has proven ${domain} by a DNS record. See Domains on the Team page.`, failing: `The DNS record for ${domain} is missing. See Domains on the Team page.`, lapsed: `${domain} is no longer proven for your team.`, yours: `${domain} is your team’s now.` }[what] || '');
-// watch(team) → stop(): says those to an admin whose Vdex is open, on whatever page they are.
-export const watch = team => live.on('domainNotice', f => { const said = team.can('admin') ? noticeWords(f.what, String(f.domain || '')) : ''; if (said) { toast(said); announce(said); } });
+// What the server's `domainNotice` says as it happens ('' for what only redraws the list). `name`: the member it is about.
+export const noticeWords = (what, domain, name = '') => ({
+  taking: `Another team has proven ${domain} by a DNS record. See Company sign-in on the Team page.`, failing: `The DNS record for ${domain} is missing. See Company sign-in on the Team page.`,
+  lapsed: `${domain} is no longer proven for your team.`, yours: `${domain} is your team’s now.`,
+  'sso-failing': 'Company sign-in has stopped working. The Team page says why, and what to do.',
+  'sso-relink': `${name ? name + '’s company account' : 'Somebody’s company account'} has changed, so Vdex has stopped their sign-in. If you know why, unlink them in Company sign-in, People.`,
+}[what] || '');
+// notice(f): says it to an admin. The two about company sign-in are for an admin to put right while somebody waits, so they
+// stay on screen, with the way to it, unless something is open over the page already.
+export function notice(f, team = (window.vdexTeam || {}).team) {
+  if (!team || !team.can('admin')) return;
+  const what = String(f.what || ''), m = f.mid ? team.member(f.mid) : null, said = noticeWords(what, String(f.domain || ''), m ? m.name || m.email : ''); if (!said) return;
+  const app = document.getElementById('app');
+  if (!what.startsWith('sso-') || !app || app.inert) { toast(said); announce(said); return; }
+  const s = sheet('Company sign-in', h('div', { class: 'stack', 'data-sso-notice': what }, h('p', null, said), h('div', { class: 'actions' },
+    h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); import('./sso.js').then(c => c.show(what === 'sso-relink' ? 'people' : 'provider'), () => {}); } }, 'Open Company sign-in'),
+    h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Close'))));
+}
 
 /* ---------------------------------------------------- the card ---------------------------------------------------- */
 const copy = async (text, what) => { try { await navigator.clipboard.writeText(text); toast(what + ' copied'); } catch { toast(`Could not copy. Select the ${what.toLowerCase()} and copy it yourself.`); } };
 let cards = 0;
-// The admin's part of the company sign-in screen. Draws nothing for anyone else.
-export function card(el, team) {
+// The admin's part of the company sign-in screen. Draws nothing for anyone else. o.changed(got): the list as last read;
+// o.last(domain) → how many people lose company sign-in with this domain where it is the only way in, or 0.
+export function card(el, team, { changed = () => {}, last = () => 0 } = {}) {
   let on = true, got = null, failed = '', busy = false, sure = '';
   const pre = 'org-dom' + (++cards) + '-', said = new Map(), typed = new Map(); // (kept over a redraw: a line about each domain, and what is being typed)
   const who = mid => { const m = team.member(mid) || {}; return mid === team.me.mid ? 'you' : m.name || m.email || 'an admin'; };
@@ -89,7 +105,7 @@ export function card(el, team) {
   // One thing at a time: `fn` answers the new list; what it says goes under `key` (a domain, or '' for the form).
   const run = async (key, domain, fn, ok) => {
     if (busy) return; busy = true; sure = ''; said.delete(key); draw();
-    try { got = await fn(); const t = ok && ok(got.list.find(r => r.domain === domain)); if (t) { said.set(key, { text: t }); announce(t); } }
+    try { got = await fn(); changed(got); const t = ok && ok(got.list.find(r => r.domain === domain)); if (t) { said.set(key, { text: t }); announce(t); } }
     catch (e) { const t = domainSay(e, domain, team); said.set(key, { text: t, bad: true }); announce(t); busy = false; draw(); fetchNow(); return; } // (a check that failed is written down too)
     busy = false; draw();
   };
@@ -117,7 +133,7 @@ export function card(el, team) {
       h('p', { class: 'muted small' }, r.addedBy ? `Added by ${who(r.addedBy)}. ` : 'Vdex could not check who added this. ', `Only addresses ending in @${d} count, not those at a name under it.`),
       isDns ? h('details', null, h('summary', null, 'Show the DNS record'), dns) : may ? dns : h('p', { class: 'small' }, 'The team needs Enterprise to prove a domain.'),
       h('div', { class: 'actions' }, may ? btn('Check', 'check' + i, () => run(d, d, () => check(team, d), n => (n && n.stands && n.how === 'dns' ? `${d} is proven by its DNS record.` : '')), { cls: isDns ? 'ghost' : 'primary', name: `Check the DNS record of ${d}`, data: 'check' }) : null,
-        sure === d ? [h('span', { class: 'small' }, `Remove ${d}? Company sign-in for its addresses stops at once.`), btn('Remove it', 'yes' + i, () => run('', d, () => remove(team, d), () => `${d} is removed.`), { cls: 'danger', data: 'remove-yes' }), btn('Keep it', 'no' + i, () => { sure = ''; draw(); }, { data: 'remove-no' })]
+        sure === d ? [h('span', { class: 'small' }, last(d) ? `Remove ${d}? Company sign-in for its ${last(d) === 1 ? 'one person' : last(d) + ' people'} stops at once, and they sign in with an email code.` : `Remove ${d}? Company sign-in for its addresses stops at once.`), btn('Remove it', 'yes' + i, () => run('', d, () => remove(team, d), () => `${d} is removed.`), { cls: 'danger', data: 'remove-yes' }), btn('Keep it', 'no' + i, () => { sure = ''; draw(); }, { data: 'remove-no' })]
           : btn('Remove', 'rm' + i, () => { sure = d; draw('yes' + i); }, { name: `Remove ${d}`, data: 'remove' })),
       line(d), may && !isDns && !r.taking ? byMail : null); // (a new code would not keep a domain another team has proven by DNS)
   };
@@ -143,7 +159,7 @@ export function card(el, team) {
     for (const x of el.querySelectorAll('[data-dom-mail]')) if (open.has(x.closest('[data-domain]').dataset.domain)) x.open = true;
     const back = at && document.getElementById(at); if (back && el.contains(back) && document.activeElement !== back) back.focus();
   };
-  const fetchNow = () => { if (team.can('admin')) read(team).then(g => { if (!on || busy) return; got = g; failed = ''; draw(); }, e => { if (!on || got) return; failed = e && e.code === 'offline' ? 'The domains could not be fetched. Check the connection.' : domainSay(e, '', team); draw(); }); };
+  const fetchNow = () => { if (team.can('admin')) read(team).then(g => { if (!on || busy) return; got = g; failed = ''; draw(); changed(g); }, e => { if (!on || got) return; failed = e && e.code === 'offline' ? 'The domains could not be fetched. Check the connection.' : domainSay(e, '', team); draw(); }); };
   draw(); fetchNow();
   const offs = [live.on('domainNotice', f => { const s = said.get(f.domain); if (!busy && s && !s.bad) said.delete(f.domain); fetchNow(); }), team.on('change', () => { if (on && !team.can('admin')) draw(); })];
   return () => { on = false; for (const f of offs) try { f(); } catch { /* gone */ } };
