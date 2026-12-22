@@ -8,7 +8,7 @@
 //                      limits made small enough to reach (cloudflare/org/secrets.mjs `testing`: the one seam);
 //                      { r2Wait: ms }: each list of the bucket a team's object makes waits that long first, so a spec
 //                      can send a request while the object waits on R2 (as a slow bucket would let it)
-//   GET  /_test/peek   ?team=<tid> | ?mailbox=<ah> | ?trial=<th> | ?meter=1: what an object holds, read without
+//   GET  /_test/peek   ?team=<tid> | ?mailbox=<ah> | ?trial=<th> | ?domain=<name> (its lock) | ?meter=1: what an object holds, read without
 //                      creating anything; ?name=<address>: an address's trial name
 //   POST /_test/alarm  ?team=<tid> | ?mailbox=<ah> | ?meter=1: runs that object's alarm now
 //   POST /_test/cpu    { entries, wraps }: reduce() over the entries and checkWrap() over the wraps, timed inside workerd
@@ -32,7 +32,7 @@
 // As on Cloudflare, a team's alarm never runs twice at once: /_alarm, /_test/flush and the runtime's own alarm take
 // turns (one alarm at a time, in the order they came).
 import worker, { Team as RealTeam, Mailbox as RealMailbox, Meter as RealMeter } from '../cloudflare/worker.mjs';
-import { testing, stubOf, trialName, thOf, ahOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
+import { testing, stubOf, trialName, thOf, ahOf, domOf, trialbox, signToken, readToken } from '../cloudflare/org/secrets.mjs';
 import { hooks } from '../cloudflare/org/index.mjs';
 import { load, save } from '../cloudflare/org/billing.mjs';
 import { reduce, checkWrap } from '../js/org/log.js';
@@ -95,6 +95,10 @@ export class Team extends RealTeam {
       if (b.put !== undefined) this.put('policy', b.put);
       return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
     }
+    if (p === '/_domains') { // B6 B1: what company sign-in will ask inside the Worker (domains.mjs), which no route names
+      const b = await request.json().catch(() => ({}));
+      return json({ proven: this.provenDomains(), forEmail: (b.emails || []).map(e => this.provenFor(e)) });
+    }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
       this.indexed = false;
@@ -106,7 +110,7 @@ export class Team extends RealTeam {
       const count = Object.fromEntries(t.filter(n => n !== 'kv').map(n => [n, rows(this, 'SELECT COUNT(*) AS n FROM ' + n)[0].n]));
       return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, writes: this.mem ? this.mem.w || 0 : 0, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
-        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
+        devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT did, mid, kind FROM joins') : [] });
     }
@@ -173,12 +177,13 @@ async function test(url, request, env) {
   if (p === '/_test/peek' || p === '/_test/alarm') {
     const path = p === '/_test/peek' ? '/_peek' : '/_alarm';
     if (q.get('name')) return json({ name: trialName(q.get('name')), th: await thOf(env, q.get('name')), ah: await ahOf(env, q.get('name')) });
-    const [binding, name] = q.get('team') ? ['TEAM', q.get('team')] : q.get('mailbox') ? ['MAILBOX', 'a:' + q.get('mailbox')] : q.get('trial') ? ['MAILBOX', 'n:' + q.get('trial')] : ['METER', 'meter'];
+    const [binding, name] = q.get('team') ? ['TEAM', q.get('team')] : q.get('mailbox') ? ['MAILBOX', 'a:' + q.get('mailbox')] : q.get('trial') ? ['MAILBOX', 'n:' + q.get('trial')] : q.get('domain') ? ['MAILBOX', 'd:' + (await domOf(env, q.get('domain')))] : ['METER', 'meter'];
     if (!env[binding]) return json({ exists: false, bound: false });
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
   if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old', { method: 'POST' });
   if (p === '/_test/policy') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_policy', { method: 'POST', body: await request.text() });
+  if (p === '/_test/domains') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_domains', { method: 'POST', body: await request.text() });
   if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;
