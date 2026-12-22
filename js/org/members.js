@@ -80,7 +80,7 @@ const SERVER_WORDS = {
   'primary-only': () => 'Only the team’s primary admin can do that.',
   handover: () => 'The new primary admin has to make new recovery words first. Until then the team takes nothing.',
   'domain-held': () => 'Another team has already proven that domain.', // (B6: js/org/domains.js says more)
-  'domain-proof': () => 'That domain is not proven. See Domains on the Team page.',
+  'domain-proof': () => 'That domain is not proven. See Company sign-in on the Team page.',
   'strict-needed': () => 'This needs an admin to approve each new device. Turn on Approve each device myself first.',
   // Company sign-in (B6): the sign-in screens and the setup card say more.
   'sso-strict': () => 'New devices cannot be let in automatically while company sign-in is on: an admin approves each one.',
@@ -739,8 +739,8 @@ function renameSheet(team, d, after) {
 /* ------------------------------------------------ strict mode, the recovery key ------------------------------------------------ */
 // Approve each device myself (§11.4): turning it off asks for the PIN.
 export function strictRow(team, redraw) {
-  const on = team.state.admit === 'strict';
-  const box = h('input', { type: 'checkbox', id: 'org-strict', checked: on, 'aria-describedby': 'org-strict-hint' });
+  const on = team.state.admit === 'strict', held = on && !!(team._.company && team._.company.on);   // (company sign-in is on, which rests on it: js/org/sso.js)
+  const box = h('input', { type: 'checkbox', id: 'org-strict', checked: on, disabled: held, 'aria-describedby': 'org-strict-hint' });
   box.addEventListener('change', async () => {
     const want = box.checked; box.disabled = true;
     try {
@@ -752,7 +752,7 @@ export function strictRow(team, redraw) {
     } catch (e) { box.checked = !want; toast(say(e, { team })); } finally { box.disabled = false; }
   });
   return h('div', { class: 'org-setting' }, h('label', { class: 'check', for: 'org-strict' }, box, h('span', null, 'Approve each device myself')),
-    h('p', { class: 'muted small', id: 'org-strict-hint' }, on ? 'A new device waits on your Team page until you let it in. Compare its safety code with its owner first: that is what protects the team.' : 'Now any member’s open Vdex lets a new device in, and everyone concerned is told. Turn this on to let each one in yourself.'));
+    h('p', { class: 'muted small', id: 'org-strict-hint' }, held ? 'Company sign-in needs this. ' : '', on ? 'A new device waits on your Team page until you let it in. Compare its safety code with its owner first: that is what protects the team.' : 'Now any member’s open Vdex lets a new device in, and everyone concerned is told. Turn this on to let each one in yourself.'));
 }
 // A new recovery key (§6.6): asked for with the PIN, shown once, typed back; only then sent. Until then the old one works.
 export async function recoverySheet(team) {

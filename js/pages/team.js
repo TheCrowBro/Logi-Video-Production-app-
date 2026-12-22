@@ -54,14 +54,14 @@ export const team = {
     const youAre = () => (admin() ? 'You are its admin.' : T.me.role === 'guest' && (T.state.members[T.me.mid] || {}).until ? `You are a guest here until ${M.dateOf(T.state.members[T.me.mid].until)}.` : outside() ? `You are a ${T.me.role} here.` : 'You are a member.');
 
     const chat = h('div', { class: 'org-chat-slot' }), arch = h('div', { class: 'org-arch-slot' });
-    offs.push(V.chatCard(chat), V.archiveCard(arch));
+    offs.push(V.chatCard(chat), V.archiveCard(arch), () => sessionOff());
     root.append(
       part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, youAre())))),
       part('out', () => outPart(T)),
       part('banner', () => B.banner(T)),
       chat,
       sharedSlot(T, offs, outside()),
-      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), [...endsRows(), ...(M.lapseRows ? M.lapseRows(T, all) : [])])),   // (B6, A4: when Enterprise has ended)
+      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), [...endsRows(), ...(ssoMod ? ssoMod.rows(T) : []), ...(M.lapseRows ? M.lapseRows(T, all) : [])])),   // (B6, A4: when Enterprise has ended)
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
@@ -83,7 +83,8 @@ export const team = {
         h('div', { class: 'actions' }, V.everythingButton())),
       // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
       // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
-      part('settings', () => (!admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all))),
+      part('settings', () => { sessionOff(); return !admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all); }),
+      ssoSlot(T, offs, again),   // (B6: company sign-in, the admins')
       // (signed out, a Leave could not be sent: Account's note and the line offer Sign in again and Remove from this device)
       part('leave', () => (admin() || goneWhy() || signedOut() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
         h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
@@ -248,10 +249,30 @@ function sendSlot(T, redraw) {
 }
 
 // How often everyone signs in again (B6, A3: js/org/session-ui.js), fetched when Team settings draws.
+// Drawn anew with that part, so the one before is stopped first (sessionOff()).
+let sessionOff = () => {};
 function sessionSlot(T) {
-  const el = h('div', { class: 'org-session-slot', 'data-part': 'session' });
-  import('../org/session-ui.js').then(m => m.card(el, T)).catch(e => console.warn('org:', e));
+  const el = h('div', { class: 'org-session-slot', 'data-part': 'session' }); let on = true, off = null;
+  sessionOff = () => { on = false; if (off) off(); off = null; };
+  import('../org/session-ui.js').then(m => { if (on) off = m.card(el, T); }).catch(e => console.warn('org:', e));
   return el;
+}
+
+// Company sign-in (B6: js/org/sso.js), fetched only when the Team page opens, for an admin. The page is drawn again with
+// every change that arrives, from anybody in the team; this card is not: it goes into the new page as it stands, so a
+// secret half typed, an open part and a sheet over it last as long as the visit. It stops once a page has gone and none
+// has taken it on.
+let ssoMod = null, ssoKept = null;
+function ssoSlot(T, offs, again) {
+  if (!T.can('admin')) return h('div', { class: 'org-sso-slot', 'data-part': 'sso' });
+  let k = ssoKept && ssoKept.T === T ? ssoKept : null;
+  if (!k) {
+    k = ssoKept = { T, el: h('div', { class: 'org-sso-slot', 'data-part': 'sso' }), on: true, off: null, again, stop: 0 };
+    import('../org/sso.js').then(m => { if (k.on) { ssoMod = m; k.off = m.card(k.el, T, { out: () => (goneWhy() ? M.outWords(T) : signedOut() ? 'This device is signed out of the team. Sign in again to change company sign-in.' : ''), changed: () => k.again('notices'), settled: () => k.again('settings') }); } }).catch(e => { k.on = false; if (ssoKept === k) ssoKept = null; console.warn('org:', e); });
+  }
+  clearTimeout(k.stop); k.again = again;
+  offs.push(() => { k.stop = setTimeout(() => { k.on = false; if (k.off) k.off(); if (ssoKept === k) ssoKept = null; }, 0); });
+  return k.el;
 }
 
 // Team settings, the admin's (§15.4 point 8).
