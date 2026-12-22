@@ -498,6 +498,7 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
 | `cloudflare/org/oidc.mjs` | Company sign-in's protocol: OpenID Connect, and nothing of Vdex's own (§12.11) |
 | `cloudflare/org/ssosetup.mjs`, `cloudflare/org/sso.mjs` | Company sign-in: its setup by an admin; start, callback and finish, and who is linked (§12.11) |
+| `cloudflare/org/scim-proto.mjs`, `cloudflare/org/scim.mjs`, `cloudflare/org/scimtell.mjs` | The staff list from a company's provider: SCIM 2.0 itself; the provider's road in, the lock-outs and the admins' side; how the admins hear of it (§12.11) |
 | `cloudflare/org/rid.mjs` | A team's routing number, which the addresses given to its company's provider carry (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
@@ -3206,6 +3207,59 @@ code is let in as any other. And the primary admin adds a device,
 and takes the team back, with an emailed code only (`sso-link`, why `primary`), since whoever runs the company's sign-in
 is not them. A sign-in with a company tells nothing of the address outside that team: an address in another team is
 refused with nothing written (`ssoIn`).
+
+**The staff list from a provider** (`scim-proto.mjs`, `scim.mjs`, `scimtell.mjs`, `rid.mjs`; `js/org/scim.js`; `SCIM` in `proto.js`). A
+company's Okta or Entra sends Vdex the people it has assigned (SCIM 2.0, `Users` alone). Its word lets nobody in and signs
+nothing: only an admin's device can write the log. So it does two things. A new person waits until an admin invites them, as
+anyone is invited. And a member who is switched off or deleted there is locked out (`held`) in the same transaction as the
+write; an admin's device then signs the removal, or lets them back in.
+
+| Route | Who | What |
+|---|---|---|
+| `/scim/v2/:rid…` (GET, POST, PUT, PATCH, DELETE) | the provider, by its token | SCIM. Every answer is in SCIM's form, refusals too. No token, a wrong one, another team's, no such number and an ended team are one same 401. The part after the number is passed on undecoded |
+| `GET`/`POST /t/:t/people` | an admin's device | The list; `{ do: 'setup' }`, `make` and `revoke` a token, `lift` a lock-out, `hide` a person |
+
+The token (`vsc1.<rid>.<32 random bytes>`) is made on the admin's device, which shows it once and sends its hash alone,
+signed (`SIGN.policy` over `{ t, scim: { do, hash, was, revokeNow }, at }`), so other admins' devices can check who made it.
+Making one needs Enterprise, a proven domain and `admit: strict` (with automatic admission a mailbox made at the company
+would be let in with nobody looking), and `strict` cannot be left while one stands (`sso-strict`, why `scim`). An older one
+goes on for 7 days unless it is stopped at once. A token ends when the admin who made it stops being one: they may still have it. The
+provider is not counted against the team's day and goes on while the team is read-only; without Enterprise it is refused, after the 30 days.
+
+Who is locked out: somebody whose role is `member`, or who is invited as one, at an address whose domain is proven now. Everyone
+else switched off is `told`: the admins are asked to look, in words that say first that Vdex has not locked them out. An admin who is `told` and is
+then made a member is locked out in that same entry. A lock-out has an id of its own, apart from the provider's rows, so
+nothing the provider sends ends it, not even switching the person on again: only an admin's signed word that names the id
+(`SIGN.scimLift` over `{ t, mid, hold, at }`), or an entry of the log that takes them out. Hearing the same `off` again after that
+does nothing; it takes a new `on` and a new `off`.
+
+At every door of the team the order is: membership, locked out (`heldGate`), a guest's end, the session, company sign-in only.
+The answer is `unauthorised`, why `held`, and not `removed`: a device believes `removed` only with the entry that proves it, and
+otherwise raises the history alert, and here there is no entry. `unauthorised` signs it out and keeps its copy and
+what it had not sent. Its sockets are closed with `removed`, the word on which every Vdex, older ones too, asks at once. At
+the end of signing in, by a code or a company, the answer is `removed`, why `held`: nothing there looks for proof, and an older Vdex has
+words for it. It comes only after a right code, or the company's own word. Asked for a code, the server sends such a person an email that says so in its
+place (`heldMail`), and neither the answer nor its timing tells anybody else. None of these refusals count towards the day's. Purpose `forget` still gets a code.
+An admin who lets a locked-out person's device in, promotes them or sends their invitation again is refused `forbidden`, why `held`.
+Their calendar feed is not served and their summary email not sent, and both go on after a lift. Client links they made stay open until they are removed.
+There is no word of it in a Mailbox: a renewed token opens nothing, as every door asks, and a word left there would
+stop a device that was offline through a lock-out and its lift.
+
+On the person's own device (`js/org/api.js` `signedOutWhy()` is `held`, kept in the cache for the next start and told to the other tabs): the
+line under the top bar, one sheet by itself, Account and the end of a sign-in say the same thing, from one place (`STOPPED`
+in `js/org/where.js`). None of them says that a sign-in ran out or that a code did not come. **Sign in again** stays, since it is
+the way in once an admin has let them back; nothing asks the server again by itself. They cannot leave the team or delete their sign-in meanwhile, and are pointed to
+their admin. A device that was waiting to be let in is told that its request has gone, and makes a new one with its next sign-in.
+Nobody is emailed about being locked out or let back in, but for the email in place of a code.
+
+The admins hear of it (`scimtell.mjs`) in their notes, in the activity log and, for the primary admin, by email: an hour after
+somebody first needs an admin, and again on the next two days while anyone still does; and once when a token stopped with its maker. An email says how many, never who. An admin
+it is about is sent none of it, and is not on the list they are shown.
+
+What a team keeps: the table `scim_users`, a row a person, with what the provider sent sealed (`sealText`, a key of the
+server's: the provider reads it back) and scrambled forms to find it by; in `kv`, `scim` (the token's record), `scimOff`,
+`scimAt`, `scimSet`, `scimMiss`, `scimSaid`, `held` and `told`. All of it goes at once when the team ends. How a row stands (waiting,
+invited, member, removed …) is worked out from the log each time and never kept.
 
 ## 13. Pages and permissions (decision 4)
 

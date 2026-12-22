@@ -42,6 +42,7 @@ const read = async () => {
   if (forgetting) await forgetting;
   if (kept === undefined || kept === null) {
     const g = gen; let v; try { v = (await meta('session')) || null; } catch { return null; }
+    if (!v && !outWhy) try { const w = (await meta('outWhy')) || ''; if (g === gen && !outWhy) outWhy = w; } catch { /* asked again next time */ }
     if (g !== gen) return read();                                       // signed out or in meanwhile: read what is there now
     kept = v;
   }
@@ -52,9 +53,13 @@ const pub = s => (s ? { token: s.token, exp: s.exp, ah: s.ah, mid: s.mid || null
 // sessionEnd(s) → when Vdex will ask to sign in again (null for a session kept before B6, whose token's end says it).
 export const sessionEnd = s => (s && Number.isSafeInteger(s.aat) && Number.isSafeInteger(s.days) ? s.aat + s.days * TIMES.day : null);
 // Why the server last ended this device's sign-in, if it said (`session`: the session's length ran out; `sso`: the team
-// takes the company's sign-in only, and this was an emailed code's); cleared at the next sign-in.
+// takes the company's sign-in only, and this was an emailed code's; `held`: the company's staff list says this person is no
+// longer there, so only an admin can let them back in); cleared at the next sign-in. `held` is kept in the cache too, so
+// that a start after it does not say that the sign-in ran out.
+const WHYS = ['session', 'sso', 'held'];
 let outWhy = '';
-const heardWhy = e => { const w = e.code === 'unauthorised' && e.body && e.body.why; if (w !== 'session' && w !== 'sso') return false; outWhy = w; return true; };
+const heardWhy = e => { const w = e.code === 'unauthorised' && e.body && e.body.why; if (!WHYS.includes(w)) return false; outWhy = w; return true; };
+const keepWhy = () => meta('outWhy', outWhy === 'held' ? outWhy : null).catch(() => { /* no cache to keep it in */ });
 export const signedOutWhy = () => outWhy;
 export async function session() { return pub(await read()); }
 // The team's session length as the team holds it now (B6, A3: GET policy), kept with this sign-in, so its end, the notice
@@ -69,7 +74,7 @@ export async function followDays(days, tid) {
 export async function signOut() {
   const had = await read(); kept = null; me = undefined; gen++;
   const f = forgetting = meta('session', null).catch(() => { /* no cache to forget it in */ }).finally(() => { if (forgetting === f) forgetting = null; });
-  await f;
+  await f; await keepWhy();
   if (had) { emit('signed-out'); tabs('signed-out'); }
 }
 // The other tabs of this browser keep their own copy of the session in memory: a sign-out or a sign-in here tells
@@ -79,10 +84,16 @@ let chan = null;
 try {
   if (typeof BroadcastChannel === 'function') {
     chan = new BroadcastChannel('vdex-org-session');
-    chan.onmessage = e => { const t = e && e.data && e.data.t; if (t !== 'signed-out' && t !== 'signed-in') return; kept = undefined; gen++; outWhy = ['session', 'sso'].includes(e.data.why) ? e.data.why : ''; if (t === 'signed-out') { me = undefined; emit('signed-out'); } };
+    chan.onmessage = e => { const t = e && e.data && e.data.t; if (t !== 'signed-out' && t !== 'signed-in') return; kept = undefined; gen++; outWhy = WHYS.includes(e.data.why) ? e.data.why : ''; if (t === 'signed-out') { me = undefined; emit('signed-out'); } };
   }
 } catch { chan = null; }
 const tabs = t => { try { if (chan) chan.postMessage({ t, why: outWhy }); } catch { /* the channel is closed */ } };
+// stopped(): a sign-in of this device's own member was refused because their company has stopped their access: a device
+// that was signed out for another reason, or knew of none, says that from now on, in every tab.
+export async function stopped() {
+  if (outWhy === 'held' || (await read())) return;
+  outWhy = 'held'; gen++; await keepWhy(); emit('signed-out'); tabs('signed-out');
+}
 // This device: its keys are made once, at its first sign-in, and rest sealed in the cache.
 let me, spare = null;   // (spare: keys made to ask whether an address signs in with its company, kept only once it does)
 async function device(make) {
@@ -214,7 +225,7 @@ export async function status({ fresh: again = false } = {}) {
 //   invitations, keep() }: nothing is signed in here until keep() → as verify gives it.
 const keepSession = async (r, email, did) => {
   kept = { token: r.token, exp: r.exp, ah: r.ah, mid: r.in ? r.in.mid : null, tid: r.in ? r.in.tid : null, email: String(email).trim().toLowerCase(), did, ...(Number.isSafeInteger(r.aat) ? { aat: r.aat, days: r.days, ...(r.own === true ? { own: true } : {}) } : {}) }; gen++; outWhy = '';
-  await meta('session', kept); tabs('signed-in');
+  await meta('session', kept); await keepWhy(); tabs('signed-in');
   return { ...pub(kept), ...(r.only ? { only: r.only } : {}), role: r.in ? r.in.role : null, invitations: r.invitations || [] };
 };
 const company = {

@@ -7,7 +7,7 @@
 // devices, and Leave team. Either way: Delete my organisation sign-in, which a team's member is refused, with why.
 import { h, sheet, toast } from '../util.js';
 import * as U from '../util.js';
-import { app, mayStart, css } from './where.js';
+import { app, mayStart, css, STOPPED as COMPANY } from './where.js';
 import { open as openFlow, pending, why, discard } from './first-use.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -22,7 +22,8 @@ export async function draw(el) {
   const T = window.vdexTeam;
   if (T) return el.replaceChildren(...(await team(T)).filter(Boolean));
   if (inTeam()) { setTimeout(() => { if (el.isConnected && !window.vdexTeam) draw(el).catch(() => {}); }, 1000); return el.replaceChildren(h('p', { class: 'muted', role: 'status' }, 'Your team is still opening on this device.'), forget()); }   // (looked at again: it opens, or it has just been left)
-  el.replaceChildren(...personal(await pending()));
+  const waits = await pending();
+  el.replaceChildren(...personal(waits, waits === 'out' && await locked()));
   return undefined;
 }
 // Whatever changes which of these is true (a team opened here, left, removed) draws every Account on the page again.
@@ -30,13 +31,13 @@ const drawAll = () => { for (const el of document.querySelectorAll('.org-account
 addEventListener('org-change', () => unpressed(drawAll));   // (not under a press)
 
 const cancelJoin = () => act('Cancel my request', async () => { await (await import('./space.js')).join.cancel(); toast('Your request was cancelled.'); changed(); });
-function personal(waits) {
+function personal(waits, held) {
   const kids = [h('p', null, 'This Vdex is personal.')];
   if (waits === 'start') kids.push(h('p', { role: 'status' }, 'A team you started is saved on this device and is not on Vdex’s server yet. Vdex finishes starting it when it can reach the server.'),
     h('div', { class: 'actions' }, act('Finish starting it', () => openFlow('start'), 'btn primary'), act('Join a team', () => openFlow('join')), act('Discard this team', askDiscard)));
   else if (waits === 'join') kids.push(h('p', { role: 'status' }, 'This device is waiting to be let in to a team. Vdex tells you when it is in.'),
     h('div', { class: 'actions' }, cancelJoin()));
-  else if (waits === 'out') kids.push(h('p', { role: 'status' }, 'This device is waiting to be let in to a team, but its sign-in has ended. Sign in again, so that you can be let in.'),
+  else if (waits === 'out') kids.push(h('p', { role: 'status' }, held ? COMPANY('the team you asked to join') : 'This device is waiting to be let in to a team, but its sign-in has ended. Sign in again, so that you can be let in.'),
     h('div', { class: 'actions' }, act('Sign in again', () => openFlow('join'), 'btn primary'), cancelJoin()));
   else kids.push(h('div', { class: 'actions' }, mayStart() ? act('Start a team', () => openFlow('start')) : null, act('Join a team', () => openFlow('join'))));
   kids.push(forget());
@@ -134,6 +135,7 @@ export function leave(T = window.vdexTeam) {
 // (never "start again"); the team's copy stays until they choose.
 async function signInFirst(name) {
   const shell = await import('./shell.js');
+  if (await locked()) { shell.stoppedSheet(); return; }
   const s = sheet('Sign in again first', h('div', { class: 'stack' },
     h('p', null, `This device is signed out of ${name}, so it cannot leave the team yet. Sign in again, then leave.`),
     h('p', { class: 'muted small' }, shell.noCodeText(name)),
@@ -158,17 +160,21 @@ const STOPPED = role => 'Teams are stopped for maintenance, and leaving a team i
   ? 'As its admin you can still delete the team now (Team → Team settings → Delete this team); then you can delete your sign-in.'
   : role ? 'Ask your admin to delete the team, or wait until teams are back, leave the team, and then delete your sign-in.'
     : 'Ask the team’s admin to delete the team (an admin can delete it now), or wait until teams are back, leave the team, and then delete your sign-in.');
+// The person's company has stopped their access (js/org/api.js signedOutWhy()): they are in the team still, and cannot leave it
+// themselves, so whatever needs them out of it first is their admin's to do.
+const locked = () => import('./api.js').then(m => m.signedOutWhy() === 'held', () => false);
 async function askForget() {
   const T = window.vdexTeam;
+  if ((T || inTeam()) && await locked()) { sheet('Delete my organisation sign-in', h('p', null, `${COMPANY(T ? T.name : 'your team')} A team’s member needs their sign-in, so ask your admin to remove you from the team first; then you can delete it.`)); return; }
   if (T || inTeam()) {
     const stopped = await stoppedNow(), role = T ? T.me.role : 'member';
     sheet('Delete my organisation sign-in', h('p', null, stopped ? `You are in ${T ? T.name : 'a team'}. ${STOPPED(role)}` : `You are in ${T ? T.name : 'a team'}, and a team’s member needs their sign-in. Leave the team first; then you can delete it.`)); return;
   }
   const body = h('div', { class: 'org-flow stack' }), said = h('p', { class: 'org-say', role: 'alert' });
   const s = sheet('Delete my organisation sign-in', body, { dismissOnBackdrop: false });
-  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; said.textContent = ''; try { await fn(); } catch (e) { console.warn('org:', e); said.textContent = e && e.said ? e.message : e && e.code === 'in-team' && await stoppedNow() ? 'This address is in a team. ' + STOPPED(null) : why(e); } finally { btn.disabled = false; } };
+  const run = (btn, fn) => async () => { if (btn.disabled) return; btn.disabled = true; said.textContent = ''; try { await fn(); } catch (e) { console.warn('org:', e); said.textContent = e && e.said ? e.message : e && e.code === 'in-team' && await stoppedNow() ? 'This address is in a team. ' + STOPPED(null) : e && e.code === 'in-team' && only ? 'This address is in a team. Leave it first (Settings → Account). If your company has stopped your access to it, ask your admin to remove you instead.' : why(e); } finally { btn.disabled = false; } };
   const no = text => Object.assign(new Error(text), { said: true });
-  let api = null, address = '';
+  let api = null, address = '', only = false;   // only: a sign-in good for deleting alone, so its team is shut to it
   const email = h('input', { id: 'org-forget-email', type: 'email', autocomplete: 'email', autocapitalize: 'none', spellcheck: false, maxlength: 254 });
   const send = h('button', { class: 'btn primary', type: 'button' }, 'Email me a code');
   send.onclick = run(send, async () => {
@@ -182,7 +188,7 @@ async function askForget() {
     del.onclick = run(del, async () => {
       const typed = code.value.replace(/\D/g, '');
       if (typed.length !== 6) { code.focus(); throw no('Type the 6 digits from the email.'); }
-      const s1 = await api.signIn.verify(address, typed, 'forget');
+      const s1 = await api.signIn.verify(address, typed, 'forget'); only = !!s1.only;
       // (a sign-in good for deleting alone, where the team takes the company's: if nothing is deleted it is of no use, and
       // kept it would leave a device that waits to be let in waiting without a word)
       try { await api.request('authForget', { body: { code: typed } }); } catch (e) { if (s1.only) await api.signOut(); throw e; }
