@@ -15,7 +15,7 @@
 import { SSO, TIMES, FRAMES, DEVICE_KINDS, ORG_TERMS_ACCEPTED } from '../../js/org/proto.js';
 import { b64u, utf8, sha256, didOf, verify as verifySig } from '../../js/org/keys.js';
 import { memberOf } from '../../js/org/log.js';
-import { now, dayOf, DAY, untilTomorrow, limit, refuse, reply, team, mailbox, meter, ahOf, subOf, linkSet, signTicket, readTicket, sealSso, openSso, randomId, same } from './secrets.mjs';
+import { now, dayOf, DAY, untilTomorrow, limit, refuse, reply, team, mailbox, meter, ahOf, subOf, appOf, linkSet, signTicket, readTicket, sealSso, openSso, randomId, same } from './secrets.mjs';
 import { readJson, openLimit, forTeam } from './router.mjs';
 import { send, codeMail, ssoPage, SITE } from './mail.mjs';
 import { cleanEmail } from '../worker.mjs';
@@ -171,7 +171,7 @@ export const ssoOps = {
   // (`rec`: the setup `ls` was worked out from, a moment ago.)
   ssoFor(d, ah, rec, ls) {
     const st = this.ssoTeam(), t = now(), live = this.ssoLive();
-    if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || ls !== d.ls || !this.ssoProven(mailDomain(d.email))) refuse('sso-link', { why: 'off' });
+    if (!st || !live || !rec || ['issuer', 'clientId', 'connection'].some(k => live[k] !== rec[k]) || (live.saml || {}).key !== (rec.saml || {}).key || ls !== d.ls || !this.ssoProven(mailDomain(d.email))) refuse('sso-link', { why: 'off' });
     const mid = Object.keys(st.members).find(k => { const m = st.members[k]; return m.ah === ah && !(m.until && m.until <= t) && (m.state === 'member' || (m.state === 'invited' && t <= m.exp)); });
     if (!mid) refuse('not-invited', { email: d.email });
     // C: held goes here (a person the company's staff list has locked out), before anything is mailed.
@@ -204,7 +204,7 @@ export const ssoOps = {
     if (d.did !== b.did || !(await verifySig(d.sign, 'ssoFinish', { h: b.h, did: b.did, at: b.at }, b.proof))) refuse('forbidden');
     if (Math.abs(b.at - now()) > TIMES.clockSkewMs) refuse('clock');
     const ah = await ahOf(this.env, d.email), it = d.kind === 'desktop' ? b.it : '';
-    const look = async () => { const rec = this.ssoLive(); return rec ? { rec, ls: await linkSet(rec), k: await subOf(this.env, d.iss, rec.clientId, d.sub) } : {}; };
+    const look = async () => { const rec = this.ssoLive(); return rec ? { rec, ls: await linkSet(rec), k: await subOf(this.env, d.iss, await appOf(rec), d.sub) } : {}; };
     let { rec, ls, k } = await look();
     if (this.ssoRow(h).done >= FINISHES) refuse('expired');
     this.ssoFor(d, ah, rec, ls);

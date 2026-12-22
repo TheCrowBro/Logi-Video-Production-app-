@@ -1,8 +1,7 @@
-// Vdex for Organisations, SAML's setup on the server (B6, Part D), as far as it is built: what is made, changed and
-// removed at Auth0 (cloudflare/org/auth0.mjs), and the Meter's list of it, its limit and its deleting (samlmeter.mjs).
-// Auth0 is tests/org-mock-auth0.cjs. The first half asks the module itself; the second runs the real Meter in workerd,
-// with its SAML part put in as meter.mjs will have it. Not here yet, as they are not built: the admin's route, and what a
-// team does at a draft, a save, a lapse and its end.
+// Vdex for Organisations, SAML's setup on the server (B6, Part D): what is made, changed and removed at Auth0
+// (cloudflare/org/auth0.mjs), and the Meter's list of it, its limit and its deleting (samlmeter.mjs). Auth0 is
+// tests/org-mock-auth0.cjs. The first part asks the module itself; the second runs the real Meter in workerd; the third a
+// team: what an admin's act carries and what is signed of it, off and on again, and what goes with the team.
 const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO, NM = path.join(REPO, 'cloudflare/node_modules');
@@ -138,26 +137,23 @@ async function modules() {
 }
 
 /* ================================================ the Meter, in workerd ================================================ */
-// meter.mjs with its SAML part put in, as it will be there: the tables, the ops, and the alarm's part last.
+// meter.mjs as it is, but that its alarm waits for the spec.
 const ENTRY = `
 import { Meter as Real } from './cloudflare/org/meter.mjs';
 import { testing, sealSso, now } from './cloudflare/org/secrets.mjs';
-import { auth0Tables, AUTH0_OPS, auth0Alarm } from './cloudflare/org/samlmeter.mjs';
 import { readMetadata } from './js/org/saml.js';
 const all = (m, q) => [...m.sql.exec(q)], json = v => new Response(JSON.stringify(v));
 export class Meter extends Real {
-  constructor(s, e) { super(s, e); auth0Tables(s.storage.sql); }
   // The runtime's own alarm does nothing while a spec runs it by hand (limits.byHand), so each step is met at its time.
-  async alarm() { if (!testing.limits.byHand) await this.run(); }
-  async run() { const r = await auth0Alarm(this, now()); this.next = r === Infinity ? null : r - now(); await this.state.storage.setAlarm(Date.now() + Math.max(1e3, Math.min(864e5, r === Infinity ? 864e5 : r - now()))); }
+  async alarm() { if (!testing.limits.byHand) await super.alarm(); }
   async fetch(q) {
     const p = new URL(q.url).pathname;
-    if (p === '/_alarm') { await this.state.storage.deleteAlarm(); await this.run(); return json({ next: this.next }); }
+    if (p === '/_alarm') { await this.state.storage.deleteAlarm(); await super.alarm(); return json({ next: await this.state.storage.getAlarm() - Date.now() }); }
     if (p === '/_peek') { const at = await this.state.storage.getAlarm(); return json({ rows: all(this, 'SELECT * FROM auth0 ORDER BY at, name'), who: all(this, 'SELECT * FROM auth0_who'), told: all(this, 'SELECT * FROM auth0_told'), fresh: all(this, 'SELECT * FROM auth0_new'), alarm: at === null ? null : at - Date.now(), notices: this.mailUsed(new Date(now()).toISOString().slice(0, 10), 'notice') }); }
+    if (p === '/_wake') { await this.state.storage.setAlarm(Date.now() + (await q.json()).ms); return json({}); }
     return super.fetch(q);
   }
 }
-Object.assign(Meter.prototype, AUTH0_OPS);
 export default { async fetch(q, env) {
   const u = new URL(q.url), b = await q.json().catch(() => ({}));
   if (u.pathname === '/set') { if (b.vars) Object.assign(testing.vars, b.vars); if (b.limits) Object.assign(testing.limits, b.limits); for (const k of b.real || []) delete testing.limits[k]; if ('skew' in b) testing.skew = b.skew; return json({ ok: true }); }
@@ -183,7 +179,8 @@ async function theMeter() {
     const made = async (tid, name) => { const con = { id: 'con_' + crypto.randomBytes(8).toString('hex'), name, strategy: 'samlp', options: {}, clients: new Set() }, org = { id: 'org_' + crypto.randomBytes(8).toString('hex'), name, links: new Map(), members: new Set() }; a.connections.set(con.id, con); a.orgs.set(org.id, org); return { con: con.id, org: org.id, wrote: await ask('auth0-ids', { tid, name, con: con.id, org: org.id }) }; };
     const row = async name => (await peek()).rows.find(r => r.name === name) || null;
 
-    let r = await alarm(); ok('with nothing at Auth0 the alarm asks nothing, and wants no other', r.next === null && a.asked.length === 0, J(r));
+    const daily = r => r.next > DAY - MIN && r.next <= DAY;
+    let r = await alarm(); ok('with nothing at Auth0 the alarm asks nothing, and wants no other than the Meter\'s own of each day', daily(r) && a.asked.length === 0, J(r));
 
     /* ---- the owner's limit ---- */
     r = await Promise.all([take(T1, undefined, 1), take(T2, undefined, 1)]); const won = r.find(x => x.ok), lost = r.find(x => !x.ok); await settle();
@@ -204,7 +201,7 @@ async function theMeter() {
     await ask('auth0-keep', { tid: owner, names: [] }); ok('…and saying so again changes nothing', J(await row(won.name)) === J(p), J(p));
     await later(2 * MIN + 1e3); a.fault('org-drop', 503); await alarm(); p = await row(won.name); const now1 = await take(T3, undefined, 1);
     ok('the connection gone and the organization not yet: the place is free at once', a.connections.size === 0 && a.orgs.size === 1 && p.done === 1 && now1.ok === true, J([p, now1]));
-    await later(4 * MIN + 1e3); r = await alarm(); ok('…then the rest goes, and the line with it', a.orgs.size === 0 && (await row(won.name)) === null && r.next === null, J([await peek(), r]));
+    await later(4 * MIN + 1e3); r = await alarm(); ok('…then the rest goes, and the line with it', a.orgs.size === 0 && (await row(won.name)) === null && daily(r), J([await peek(), r]));
 
     /* ---- made a moment too late ---- */
     await ask('auth0-keep', { tid: T3, names: [], busy: true }); p = await peek(); await alarm();
@@ -236,7 +233,7 @@ async function theMeter() {
     ok('without an address of the owner\'s own it goes to support', mail.length === 1 && J(mail[0].to) === J(['support@crowmade.app']), J(mail));
     p = await row(mine.name); await ask('set', { vars: { ORG_AUTH0_MGMT_CLIENT_SECRET: '' } }); a.asked.length = 0; await later(2 * DAY); r = await alarm();
     ok('without the settings the list is kept, nothing asked, and looked at again in a day', a.asked.length === 0 && (await peek()).rows.length === 2 && Math.abs(r.next - DAY) < 2e3, J(r));
-    await ask('set', { vars: { ORG_AUTH0_MGMT_CLIENT_SECRET: a.mgmtSecret, ORG: '' } }); r = await alarm(); ok('…and with organisations off nothing at all is done', a.asked.length === 0 && r.next === null, J(r)); await ask('set', { vars: { ORG: 'closed' } });
+    await ask('set', { vars: { ORG_AUTH0_MGMT_CLIENT_SECRET: a.mgmtSecret, ORG: '' } }); r = await alarm(); ok('…and with organisations off nothing at all is done', a.asked.length === 0 && daily(r), J(r)); await ask('set', { vars: { ORG: 'closed' } });
     a.connections.get(b.con).name = 'x'; a.connections.delete(b.con); await alarm(); ok('…closed to new teams, it still deletes', (await row(mine.name)) === null, J(await peek())); await ask('set', { vars: { ORG: 'on' } });
 
     /* ---- people ---- */
@@ -264,6 +261,11 @@ async function theMeter() {
     await ask('auth0-keep', { tid: T2, names: [] }); await alarm(); { const x = await take(T2); await made(T2, x.name); await ask('set', { limits: { byHand: 0 } }); await ask('auth0-keep', { tid: T2, names: [] }); for (let i = 0; i < 60 && a.connections.size + a.orgs.size; i++) await new Promise(y => setTimeout(y, 50)); }
     ok('nobody has to run it: giving a setup up sets the alarm off', a.connections.size + a.orgs.size === 0, J(await peek())); await ask('set', { limits: { byHand: 1 } });
 
+    { const during = async f => { const x = await take(T2); await made(T2, x.name); await ask('auth0-keep', { tid: T2, names: [] }); let once = true; held = async () => { if (once) { once = false; await f(); } }; const n = await alarm(); held = null; return n.next; };
+      const sooner = await during(() => ask('_wake', { ms: 20e3 })); await alarm();
+      const s1 = `samlp|${A.newName()}|z`; await ask('auth0-forget', { who: (await ask('seal', { sub: s1 })).who, k: crypto.createHash('sha256').update(s1).digest('base64url'), at: there() + 20 * MIN }); const slow = await during(() => later(10 * MIN)); await later(DAY); await alarm();
+      ok('while Auth0 is being asked, an alarm set for sooner stays, and the next is reckoned from when it has answered', sooner <= 20e3 && slow <= 10 * MIN && slow > 9 * MIN, J([sooner, slow])); }
+
     /* ---- what may be sent to it, and what it says ---- */
     const kept = await take(T2); r = []; for (const [op, v] of [['auth0-take', { tid: 'x', name: A.newName() }], ['auth0-take', { tid: T1, name: 'acme' }], ['auth0-ids', { tid: T1, name: A.newName(), con: 'con_1/../2' }], ['auth0-ids', { tid: T1, name: A.newName() }], ['auth0-ids', { tid: T1, name: kept.name, con: 'con_1' }], ['auth0-keep', { tid: T1 }], ['auth0-keep', { tid: T1, names: ['x'] }], ['auth0-forget', { who: 1, k, at: 1 }], ['auth0-forget', { who, k, at: 'x' }]]) r.push((await ask(op, v)).status);
     ok('anything not written as it should be is refused', r.every(s => s >= 400 && s < 500), J(r));
@@ -274,5 +276,51 @@ async function theMeter() {
   } finally { await mf.dispose().catch(() => {}); }
 }
 
-// Connected to nothing yet: the server that is published does not have it, so no team can meet it.
-(async () => { for (const part of [modules, theMeter]) try { await part(); } catch (e) { ok(part.name + ' ran to its end', false, String((e && e.stack) || e)); } })();
+/* ================================================== a team, in workerd ================================================== */
+async function theTeam() {
+  const { ssoOrg } = require(path.join(REPO, 'tests/org-sso-flow.cjs')), S = await ssoOrg(), { org } = S, { proto, keys } = org.K;
+  const X = await import(path.join(ROOT, 'cloudflare/org/secrets.mjs'));
+  try {
+    const ada = await S.team('ada@acme.example', { domain: 'acme.example' }), P = '/t/' + ada.tid + '/sso', held = async (p = ada) => org.peek({ team: p.tid }), sha = async t => keys.b64u.enc(await keys.sha256(keys.utf8(t)));
+    const act = async (what, more = {}, signs = null) => { const at = org.now(), said = { do: what, ...more, ...(more.saml && more.saml.cert !== undefined ? { saml: { ...more.saml, cert: await sha(String(more.saml.cert)) } } : {}), ...signs }; return ada.api('POST', P, { do: what, ...more, at, sig: await ada.dev.sign('policy', { t: ada.tid, sso: said, at }) }); };
+    const err = (r, code, why) => r.status === proto.ERR[code] && r.body.error === code && r.body.why === why, get = async () => (await ada.api('GET', P)).body;
+    /* ---- which setup it is, and whose links ---- */
+    { // (written out: every team set up before this keeps its links, and a test keeps standing)
+      const rec = { provider: 'okta', issuer: 'https://acme.okta.example', clientId: 'c1' }, one = { provider: 'auth0', issuer: 'https://x.eu.auth0.com/', clientId: 'c', connection: 'n', saml: { key: 'a' } }, other = { ...one, saml: { key: 'b', signIn: 'x' } };
+      ok('another provider\'s set of links is what it was; SAML\'s is another for each key, and for nothing else of its details', (await X.linkSet(rec)) === 'Atm9Ipp_mQdIgFwx2Sq4r_' && (await X.linkSet(one)) !== (await X.linkSet(other)) && (await X.linkSet(one)) === (await X.linkSet({ ...one, saml: { key: 'a', signIn: 'x' } })) && (await X.appOf(rec)) === 'c1' && (await X.appOf(one)) === 'c|' + (await X.linkSet(one)));
+      const v = body => S.test('setuphash', body).then(r => r.body.v), full = { ...one, saml: { signIn: 's', entity: null, bind: 'post', cert: 'c', url: 'u', key: 'k' } }, was = await v(full), by = async change => (await v({ ...full, saml: { ...full.saml, ...change } })) !== was;
+      ok('…so is what says which setup it is: for SAML it goes by who may sign and where, and by nothing that only tells of it', (await v({ ...rec, cfg: 'a'.repeat(32), secret: 'sealed' })) === 'BMpzphfOPih7LHQIX6pNjv' && (await by({ signIn: 't' })) && (await by({ entity: 'e' })) && (await by({ bind: 'redirect' })) && (await by({ cert: 'd' })) && (await by({ url: 'w' })) && (await by({ key: 'l' })) && !(await by({ ends: 1, mark: 'm', certs: [], since: 2 })) && (await v({ ...full, fresh: true, open: true, last: {} })) === was); }
+
+    /* ---- what an act carries, and what is signed of it ---- */
+    const s = await S.saml(ada, { more: { testedAt: org.now(), testedBy: ada.did } }), saml = { cert: pem('rsa-2031'), signIn: 'https://login.acme.example/saml' }; let r = await get();
+    ok('an admin sees that there is SAML, and of such a setup nothing of Vdex\'s own app at Auth0', r.saml === true && r.live.provider === 'auth0' && 'saml' in r.live && !['issuer', 'clientId', 'redirect'].some(k => k in r.live) && !J(r).includes(s.a.idp.clientId), J(r));
+    r = [await act('renew'), await act('renew', { saml: {} }), await act('renew', { saml: { cert: 1 } }), await act('renew', { saml: { key: 'x' } }), await act('renew', { saml: 'x' }), await act('back', { saml }), await act('save', { saml, issuer: 'https://x.example' }), await act('draft', { provider: 'okta', saml })];
+    ok('SAML\'s details are texts of a few names, and stand alone', r.every(x => err(x, 'bad-request')), J(r));
+    r = [await act('renew', { saml }, { saml }), await act('renew', { saml }, { saml: { cert: await sha(pem('rsa-2028')), signIn: saml.signIn } }), await act('renew', { saml }, { saml: { cert: await sha(saml.cert), signIn: 'https://else.example/' } }), await act('renew', { saml })];
+    ok('…signed as they are, the certificate by its hash', r.slice(0, 3).every(x => err(x, 'forbidden')) && r[3].body.error !== 'forbidden', J(r));
+    ok('the live setup is not changed by a save: with no draft there is nothing to save into', err(await act('save', { saml }), 'not-found'));
+    r = await act('draft', { provider: 'okta' }); r = [r, await act('save', { saml })]; await act('discard'); ok('…nor does another provider\'s draft take a certificate', r[0].status === 200 && err(r[1], 'bad-request', 'setup'), J(r));
+
+    /* ---- off and on again ---- */
+    await s.put({ lived: undefined }); const was = (await held()).sso.testedAt; r = await act('off'); let next = (await held()).ssoNext; const v = r.body.next && r.body.next.v;
+    ok('turned off, it can be turned on again as it was', r.status === 200 && !!v && was > 0 && next.testedAt === was && !!next.meta && (await held()).sso === null, J([r, next]));
+    ok('…and its draft takes SAML\'s details and no others', err(await act('save', { issuer: 'https://x.example', clientId: 'x' }), 'bad-request', 'setup') && (await act('save', { saml })).body.why !== 'setup');
+    const moved = async vars => { await org.set({ vars }); const x = [await act('on', { v }), (await get()).saml]; await org.set({ vars: { ORG_AUTH0_SIGNIN: null, ...s.a.vars } }); return x; };
+    r = [await moved({ ORG_AUTH0_SIGNIN: 'signin.crowmade.app' }), await moved({ ORG_AUTH0_CLIENT_ID: 'another' }), await moved({ ORG_AUTH0_CLIENT_SECRET: '' })];
+    ok('…but not while Vdex\'s app there is another, answers at another address, or is not set', r.every(x => err(x[0], 'not-ready')) && J(r.map(x => x[1])) === J([true, true, false]), J(r));
+    r = await act('on', { v }); ok('…then on, and marked as having been', r.status === 200 && (await held()).sso.lived === true, J(r));
+    const off = async change => { await s.put({ testedAt: org.now(), testedBy: ada.did, was: { saml: {}, until: 1 }, last: { at: 1, why: 'x' }, ...change }); await act('off'); next = (await held()).ssoNext; return next; }, clean = n => !['fresh', 'open', 'was', 'last'].some(k => k in n);
+    r = [await off({ fresh: true }), await off({ fresh: undefined, open: true })];
+    ok('a certificate that nobody has got in with is to be tested before it is turned on again, and one that Auth0 may not have is to be saved again', clean(r[0]) && !r[0].testedAt && !!r[0].meta && clean(r[1]) && !r[1].testedAt && !r[1].meta, J(r));
+
+    /* ---- the end of the team ---- */
+    const A = await import(path.join(ROOT, 'cloudflare/org/auth0.mjs')), bob = await S.team('bob@other.example'), name = A.newName(), kept = A.newName(), ask = (op, body) => S.test('ask', { meter: true, op, body });
+    await ask('auth0-take', { tid: ada.tid, name, max: 5 }); await ask('auth0-take', { tid: bob.tid, name: kept, max: 5 }); await S.test('sso', { tid: ada.tid, used: true });
+    const asked = Date.now(); await org.fetch('/org/auth/start', { method: 'POST', ip: ada.ip, body: { email: ada.email, purpose: 'forget', terms: proto.ORG_TERMS_VERSION } }); const code = await org.codeFor(ada.email, { after: asked });
+    await org.set({ fail: ['auth0-keep'] }); await ada.sync(); const entry = await ada.entry('end', {}); r = await ada.api('POST', '/t/' + ada.tid + '/end', { code, prev: ada.state.head, entry, entries: [entry] });
+    const first = await held(); await org.set({ fail: [] }); await org.alarm({ team: ada.tid }); const then = await held(), list = (await org.peek({ meter: '1' })).auth0.rows, gone = n => (list.find(x => x.name === n) || {}).gone;
+    ok('a team that ends has the Meter delete what it had at Auth0, and asks again until the Meter has heard it; another team\'s stays', r.status === 200 && first.samlUsed === true && then.samlUsed === null && !!then.going && gone(name) > 0 && gone(kept) === null, J([r, first.samlUsed, then.samlUsed, list]));
+  } finally { await org.stop(); }
+}
+
+(async () => { for (const part of [modules, theMeter, theTeam]) try { await part(); } catch (e) { ok(part.name + ' ran to its end', false, String((e && e.stack) || e)); } })();

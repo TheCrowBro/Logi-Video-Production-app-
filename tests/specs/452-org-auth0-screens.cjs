@@ -129,6 +129,9 @@ const runAll = async (lib, list) => { const out = [];
   ok('every reason on the list was met, and no other', J([...new Set(here.map(r => r.why).filter(Boolean))].sort()) === J([...lib.SAML_WHY].sort()), J([...new Set(here.map(r => r.why))]));
   ok('a refusal says its reason and nothing that was given', here.every(r => !r.why || r.text === r.why + 'name,why'), J(here.find(r => r.why && r.text !== r.why + 'name,why')));
   ok('the figures: 7 days to put a certificate back, 14 for an untested setup, 3 new ones a day', J(lib.SAML) === J({ metaBytes: 524288, certBytes: 8192, urlMax: 500, backDays: 7, draftDays: 14, newPerDay: 3, warnDays: [30, 7, 1], forgetMin: 10, forget: true }) && Object.isFrozen(lib.SAML) && Object.isFrozen(lib.SAML_WHY));
+  ok('…and a save\'s own reasons are apart from those', lib.SAML_SAVE_WHY.length === 5 && Object.isFrozen(lib.SAML_SAVE_WHY) && !lib.SAML_SAVE_WHY.some(w => lib.SAML_WHY.includes(w)));
+  { const ui = await import(path.join(ROOT, 'js/org/saml-ui.js')), p = ui.parts({});
+    ok('the card\'s SAML half gives the company sign-in card its parts, made with the card\'s own helpers', J(Object.keys(p)) === J(['provider', 'trying', 'rows', 'words', 'steps']) && Array.isArray(p.rows()) && p.words('userinfo', false) === '', J(Object.keys(p))); }
   const src = fs.readFileSync(path.join(ROOT, 'js/org/saml.js'), 'utf8');
   ok('it asks nobody and keeps nothing: it takes only two helpers of keys.js', J([...src.matchAll(/^import .*$/gm)].map(m => m[0])) === J(["import { b64u, sha256 } from './keys.js';"]) && !/\bfetch\(|localStorage|indexedDB|DOMParser|import\(['"]/.test(src));
   ok('nothing that runs at start-up loads it', ['js/app.js', 'js/org/boot.js', 'js/org/shell.js', 'js/org/where.js'].every(f => !/^import[^\n]*saml/m.test(fs.readFileSync(path.join(ROOT, f), 'utf8'))));

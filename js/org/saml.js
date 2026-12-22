@@ -9,6 +9,9 @@ import { b64u, sha256 } from './keys.js';
 
 export const SAML = Object.freeze({ metaBytes: 512 * 1024, certBytes: 8 * 1024, urlMax: 500, backDays: 7, draftDays: 14, newPerDay: 3, warnDays: Object.freeze([30, 7, 1]), forgetMin: 10, forget: true });
 export const SAML_WHY = Object.freeze(['saml-page', 'saml-ours', 'saml-app', 'saml-url', 'saml-large', 'saml-xml', 'saml-cert', 'saml-key', 'saml-weak']);
+// …and why a save, a new certificate or putting the old one back can fail beside those (cloudflare/org/saml.mjs): no room for
+// another setup, too many new ones today, details Auth0 does not take, no answer from it, nothing to put back.
+export const SAML_SAVE_WHY = Object.freeze(['saml-full', 'saml-day', 'saml-refused', 'saml-down', 'saml-back']);
 export class SamlError extends Error { constructor(why) { super(why); this.name = 'SamlError'; this.why = why; } }
 const no = why => { throw new SamlError(why); };
 

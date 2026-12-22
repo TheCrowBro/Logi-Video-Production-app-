@@ -38,6 +38,7 @@ import { policyOps, aatOf, madeBy, covered, mailDomain } from './policy.mjs'; //
 import { domainOps, DOMAIN_MAILS, domainNoticeMail } from './domains.mjs'; // the company domains the team proved (B6, B1)
 import { ssoSetupOps } from './ssosetup.mjs'; // company sign-in's setup (B6)
 import { ssoOps } from './sso.mjs'; // company sign-in itself (B6)
+import { samlOps } from './saml.mjs'; // …for providers that speak only SAML (B6, Part D)
 import { ridOps } from './rid.mjs'; // the team's routing number (B6)
 
 const HOUR = 3600e3, MIN = 60e3;
@@ -1370,6 +1371,11 @@ export class Team {
     if (st && !this.kv('released')) {
       for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'member') await mailbox(this.env, m.ah, 'release', { tid, why: 'ended' }); else if (m.state === 'invited') await mailbox(this.env, m.ah, 'uninvite', { tid, mid }); }
       await meter(this.env, 'team-gone', { tid });
+      if (this.kv('samlUsed')) { // what it had at Auth0: the Meter knows, and does the deleting (B6: samlmeter.mjs), so nothing here waits for Auth0
+        const r = await meter(this.env, 'auth0-keep', { tid, names: [], busy: !!this.samlBusy }).catch(() => null);
+        if (!r || r.status !== 200) { await this.wake(Date.now() + 1e3); return false; }
+        this.put('samlUsed', null);
+      }
       this.put('released', true);
     }
     const going = this.kv('going');
@@ -1499,6 +1505,7 @@ export class Team {
     due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)
     due(await Promise.resolve().then(() => this.actTick(t)).catch(() => t + HOUR)); // the activity log's keeping (activity.mjs, B2 idea 9)
     due(await this.domainTick(t, stopped).catch(() => t + HOUR)); // the team's domains looked at again (domains.mjs, B6 B1)
+    due(await this.samlTick(t, stopped).catch(() => t + HOUR)); // SAML's certificates, drafts and what is at Auth0 (saml.mjs, B6)
     due(this.ssoTick(t)); // company sign-ins on their way that ran out (sso.mjs, B6)
     due((this.one('SELECT MIN(due) AS d FROM mailq') || {}).d); // (again: the digests just queued go out in seconds, not at the next alarm)
     if (frozen) { if (unsoldAt !== Math.min(since, t)) this.put('unsoldAt', Math.min(since, t)); due(t + HOUR); due(await hooks.onUnsold(this.face(), t)); }
@@ -1522,4 +1529,4 @@ Object.assign(Team.prototype, clinkOps); // (B5a: clinks.mjs)
 Object.assign(Team.prototype, lockwordOps); // (B5d: lockword.mjs)
 Object.assign(Team.prototype, policyOps); // (B6, A3: policy.mjs, the session length)
 Object.assign(Team.prototype, domainOps); // (B6, B1: domains.mjs, the team's email domains)
-Object.assign(Team.prototype, ssoSetupOps, ssoOps, ridOps); // (B6: ssosetup.mjs, sso.mjs, rid.mjs: company sign-in)
+Object.assign(Team.prototype, ssoSetupOps, ssoOps, samlOps, ridOps); // (B6: ssosetup.mjs, sso.mjs, saml.mjs, rid.mjs: company sign-in)

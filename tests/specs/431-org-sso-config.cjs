@@ -53,12 +53,12 @@ async function setups({ org, ada, other, test, peek, idps, txt, asked, during })
   r = [await bea.api('GET', P), await act('draft', { provider: 'okta' }, { as: bea }), await trying(bea), await other.api('GET', P), await org.fetch('/org' + P)];
   ok('the setup is an admin\'s alone: a member, another team\'s admin and nobody at all are refused, to read it, change it or test it', r.slice(0, 4).every(a => a.status === 403) && r[4].status === 401, J(r));
   r = await ada.api('GET', P);
-  ok('an admin reads it: nothing yet, new devices not let in one by one, no domain, no Google', r.status === 200 && J(r.body) === J({ ent: true, strict: false, domains: [], google: false, live: null, next: null, test: null, fail: null, links: [], recent: false }), J(r.body));
+  ok('an admin reads it: nothing yet, new devices not let in one by one, no domain, no Google', r.status === 200 && J(r.body) === J({ ent: true, strict: false, domains: [], google: false, saml: false, live: null, next: null, test: null, fail: null, links: [], recent: false }), J(r.body));
   await org.hooks({ ent: false }); r = [await act('draft', { provider: 'okta' }), await act('save', {}), await act('on'), await trying()];
   ok('without Enterprise nothing is drafted, saved, tested or turned on (402)', r.every(a => err(a, 'enterprise')), J(r)); await org.hooks({ ent: true });
   const okta = idp({ provider: 'okta' }); secrets.push(okta.secret);
   r = [await act('draft', { provider: 'auth0' }), await act('draft', { provider: 'constructor' }), await act('draft', { provider: 'google' }), await act('save', { clientId: 'x', issuer: okta.issuer, secret: 'y' }), await act('on'), await act('off'), await trying()];
-  ok('a provider that is not one, or not yet, is refused; so is Google while Vdex has no client there; nothing is saved, tested or turned on before one is chosen', err(r[0], 'bad-request', 'provider') && err(r[1], 'bad-request', 'provider') && err(r[2], 'not-ready') && err(r[3], 'not-found') && err(r[4], 'not-found') && r[5].status === 200 && err(r[6], 'not-found'), J(r));
+  ok('a provider that is not one is refused; so are SAML and Google while Vdex has no client there; nothing is saved, tested or turned on before one is chosen', err(r[0], 'not-ready') && err(r[1], 'bad-request', 'provider') && err(r[2], 'not-ready') && err(r[3], 'not-found') && err(r[4], 'not-found') && r[5].status === 200 && err(r[6], 'not-found'), J(r));
 
   /* --------------------------------------------------- the signature --------------------------------------------------- */
   const good = await body(ada, 'draft', { provider: 'okta' });

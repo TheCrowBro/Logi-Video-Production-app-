@@ -145,8 +145,13 @@ export async function domOf(env, domain) { return b64u.enc(await mac((await keys
 // A person's account at their company's provider (B6: company sign-in), scrambled: the provider's own id for them is kept
 // nowhere. It is one for the issuer and the app: a provider may give the same person another id in another app.
 export async function subOf(env, iss, clientId, sub) { return b64u.enc(await mac((await keys(env)).addr, 'sub|' + iss + '|' + clientId + '|' + sub)).slice(0, 22); }
-// The set of links a setup's sign-ins belong to: another issuer, app or connection is another set, which starts empty.
-export async function linkSet(setup) { return b64u.enc(await sha256(utf8(canon([setup.issuer, setup.clientId, setup.connection || ''])))).slice(0, 22); }
+// The set of links a setup's sign-ins belong to: another issuer, app or connection is another set, which starts empty. For
+// SAML also another `key` (saml.mjs): whoever may sign for the company's people can say to be any of them, so once that may
+// be somebody else, everyone shows again that they read their own mail.
+export async function linkSet(setup) { return b64u.enc(await sha256(utf8(canon([setup.issuer, setup.clientId, setup.connection || '', ...(setup.provider === 'auth0' ? [(setup.saml && setup.saml.key) || ''] : [])])))).slice(0, 22); }
+// The app that an account's own row is under (subOf `clientId`). SAML's is the set as well: the links from before a new
+// certificate are kept while it can be taken back, beside those made since for the same accounts.
+export const appOf = async setup => (setup.provider === 'auth0' ? setup.clientId + '|' + (await linkSet(setup)) : setup.clientId);
 // A requester, as the Meter and the Mailboxes know it: never the internet address itself. `salt` is the day (most
 // counts) or a 30-day window (trial starts).
 export async function tagOf(env, who, salt) { return b64u.enc(await mac((await keys(env)).addr, 'req|' + salt + '|' + who)).slice(0, 16); }

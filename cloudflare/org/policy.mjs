@@ -68,7 +68,7 @@ export const policyOps = {
   // The policy as stored: { session, at, by, sig }, or null (the defaults: SESSION.dflt days).
   policy() { const p = this.kv('policy'); return isObj(p) ? p : null; },
   sessionDays(p = this.policy()) { return sessionDays(p && p.session); },
-  effective(p = this.policy()) { return p && p.ssoOnly === true ? effective(p, { ent: hooks.isEnterprise(this.face()), live: !!this.ssoLive(), domains: this.ssoReach().length > 0 }) : effective(p); }, // (A4)
+  effective(p = this.policy()) { return p && p.ssoOnly === true ? effective(p, { ent: hooks.isEnterprise(this.face()), live: this.ssoTried(), domains: this.ssoReach().length > 0 }) : effective(p); }, // (A4)
   // "Company sign-in only" as it holds now: the domains it covers, or null. (A team without it reads its policy and no more.)
   ssoNow(p = this.policy()) { return this.effective(p).ssoOnly ? new Set(this.ssoReach()) : null; },
   // The length of one sign-in's session: `x` is a token's payload, a socket's ticket or its attachment, which all say how

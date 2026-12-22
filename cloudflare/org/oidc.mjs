@@ -37,6 +37,9 @@ export const WHY = Object.freeze([
   'token', 'alg', 'kid', 'signature', 'iss', 'aud', 'azp', 'exp', 'iat', 'nonce', 'sub', 'auth-time-missing', 'auth-time-old', 'auth-time-future', 'other-company', 'guest',
   // the address in it, or in userinfo
   'userinfo', 'email', 'email-unverified', 'domain',
+  // SAML, through Auth0 (saml.mjs): what is wrong at the company's provider; another identifier at the second of the two
+  // tests; and a sign-in begun before who may sign was changed
+  'saml-audience', 'saml-certificate', 'saml-started', 'saml-name', 'changed',
 ]);
 export class SsoError extends Error { constructor(why) { super(why); this.why = why; } }
 const no = why => { throw new SsoError(why); };
@@ -60,15 +63,16 @@ const ENDPOINTS = { google: { authorize: GOOGLE, token: 'https://oauth2.googleap
 // How the client secret is sent when the setup does not say: what each provider's own apps start with ('' : as discovery says).
 const AUTH = { okta: 'basic', entra: 'post', google: 'post', auth0: 'post', oidc: '' };
 
-// An https address in its one spelling: no name or password in it, no fragment, a real host name, not one of ours.
-function address(v) {
+// An https address in its one spelling: no name or password in it, no fragment, a real host name, not one of ours; but
+// `ours`, the one host of Vdex's own that Auth0 may answer at (auth0.mjs `signin`; given for that provider alone).
+function address(v, ours = null) {
   if (!plain(v, 500)) return null;
   let u; try { u = new URL(v); } catch { return null; }
-  if (u.protocol !== 'https:' || u.username || u.password || u.hash || v.includes('#') || !HOST.test(u.hostname) || /(^|\.)(crowmade\.app|local|localhost|internal)$/.test(u.hostname)) return null;
+  if (u.protocol !== 'https:' || u.username || u.password || u.hash || v.includes('#') || !HOST.test(u.hostname) || /(^|\.)(local|localhost|internal)$/.test(u.hostname) || (/(^|\.)crowmade\.app$/.test(u.hostname) && u.hostname !== ours)) return null;
   return u.href === v || u.href === v + '/' ? u : null;
 }
 // What an admin typed, made a setup: refused unless whole. `cfg` is the caller's to add (newCfg).
-export async function cleanSetup(v, { isProvenDomain } = {}) {
+export async function cleanSetup(v, { isProvenDomain, ours = null } = {}) {
   if (!isObj(v) || !SSO.providers.includes(v.provider)) no('setup');
   const p = v.provider, out = { provider: p };
   if (!plain(v.clientId, 256)) no('client');
@@ -83,7 +87,7 @@ export async function cleanSetup(v, { isProvenDomain } = {}) {
     if (!HOST.test(hd) || (await isProvenDomain(hd)) !== true) no('hd');
     out.issuer = GOOGLE; out.hd = hd;
   } else {
-    const typed = String(v.issuer || '').trim(), u = address(typed);
+    const typed = String(v.issuer || '').trim(), u = address(typed, p === 'auth0' ? ours : null);
     if (!u || u.search) no('issuer');
     if (ELSEWHERE.includes(u.origin)) no('provider-kind');
     if (p === 'okta') { // the org's own server, or a custom one of it
@@ -100,9 +104,9 @@ export async function cleanSetup(v, { isProvenDomain } = {}) {
   out.clientId = v.clientId; if (v.auth) out.auth = v.auth;
   return out;
 }
-// A setup's own redirect address. Google has one client, Vdex's, whose redirect addresses the owner registers once: its
-// `cfg` is always the same for the same client. Every other setup gets a new one, and again when its issuer or client changes.
-export async function newCfg(provider, clientId) { return provider === 'google' ? hex((await sha256(utf8('vdex-org sso google cfg v1|' + clientId))).subarray(0, 16)) : hex(random(16)); }
+// A setup's own redirect address. Google and Auth0 have one client, Vdex's, whose redirect address the owner registers once:
+// its `cfg` is always the same for the same client. Every other setup gets a new one, and again when its issuer or client changes.
+export async function newCfg(provider, clientId) { return provider === 'google' || provider === 'auth0' ? hex((await sha256(utf8('vdex-org sso ' + provider + ' cfg v1|' + clientId))).subarray(0, 16)) : hex(random(16)); }
 export const redirectUri = cfg => (HEX32.test(cfg) ? SITE + '/org/sso/callback/' + cfg : no('setup'));
 // The client secret at rest: opened for the team it was sealed for, and no other.
 export const secretOk = v => plain(v, 1024);
@@ -114,29 +118,38 @@ const BODY_MAX = 512 * 1024;
 const real = (url, init) => fetch(url, init);
 // One request: a redirect is not followed (it would leave the address that was checked), the answer is read up to
 // BODY_MAX, and it must all be here within `ssoMs`.
-// `refusals`: the body of a 400 is read as well (an OAuth error's `error`).
-async function ask(url, init, fetcher, { refusals = false } = {}) {
+// `refusals`: the body of a 400 is read as well (an OAuth error's `error`). `raw`: the answer's own bytes, whatever they are.
+async function ask(url, init, fetcher, { refusals = false, raw = false } = {}) {
   try {
     const res = await fetcher(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(limit('ssoMs', 5000)) });
     if (res.status !== 200 && !(refusals && res.status === 400)) { try { await res.body?.cancel(); } catch { /* gone */ } return { status: res.status, body: null, headers: res.headers }; }
     const parts = []; let size = 0; const reader = res.body.getReader();
-    for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > BODY_MAX) { await reader.cancel().catch(() => {}); return { status: 0, body: null }; } parts.push(value); }
+    for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > BODY_MAX) { await reader.cancel().catch(() => {}); return { status: 0, body: null, large: true }; } parts.push(value); }
     const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
+    if (raw) return { status: res.status, body: all, headers: res.headers };
     let body = null; try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(all)); } catch { /* not JSON */ }
     return { status: res.status, body: isObj(body) ? body : null, headers: res.headers };
   } catch { return { status: 0, body: null }; }
 }
 
+// A document that is not JSON: a SAML provider's metadata, at an address saml.js cleanSaml() has passed. → its bytes, or
+// null when there are more than BODY_MAX of them.
+export async function fetchDoc(url, { fetcher = real } = {}) {
+  const r = await ask(url, { headers: { Accept: 'application/samlmetadata+xml, application/xml, text/xml, */*' } }, fetcher, { raw: true });
+  return r.body || (r.large ? null : no('unreachable'));
+}
+
 // The provider's discovery document, checked: { authorize, token, jwks, userinfo (or null), auth, iss }. It must name
 // exactly the issuer it was asked as, and endpoints where they may be; so a setup cannot send a code, or a person, to
 // somebody else's provider.
-export async function discover(setup, { fetcher = real } = {}) {
+export async function discover(setup, { fetcher = real, ours = null } = {}) {
+  if (setup.provider !== 'auth0') ours = null;
   const r = await ask(setup.issuer.replace(/\/$/, '') + '/.well-known/openid-configuration', { headers: { Accept: 'application/json' } }, fetcher), d = r.body;
   if (!d) no('unreachable');
   if (d.issuer !== setup.issuer) no('discovery-issuer');
   const own = new URL(setup.issuer).origin, at = ENDPOINTS[setup.provider] || { authorize: own, token: own, jwks: own };
   const urls = { authorize: d.authorization_endpoint, token: d.token_endpoint, jwks: d.jwks_uri };
-  for (const k of Object.keys(urls)) { const u = address(urls[k]); if (!u || u.origin !== at[k]) no('discovery-origin'); }
+  for (const k of Object.keys(urls)) { const u = address(urls[k], ours); if (!u || u.origin !== at[k]) no('discovery-origin'); }
   // Where Vdex may have to ask it for the address, userinfo is held to the same rule; it need not have one.
   let userinfo = null;
   if (ASKS_INFO.includes(setup.provider) && has(d, 'userinfo_endpoint')) { userinfo = d.userinfo_endpoint; const u = address(userinfo); if (!u || u.origin !== own) no('discovery-origin'); }

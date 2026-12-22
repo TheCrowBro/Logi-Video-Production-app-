@@ -5,7 +5,7 @@
 // ssoSay(why, { email, typed, twice }) → { text, next, ref, copy } or null for a code this file has no words for:
 //   next   the main way on: 'again' | 'fresh' (sign in there anew) | 'other' (another account) | 'code' (an emailed code) |
 //          'company' (sign in with the company: no code will do) | 'close'
-//   ref    what the person can give their admin, so that a support person has something exact ('' for none)
+//   ref    what the person can give their admin, so that a support person has something exact ('' for none; members never read "SAML")
 //   copy   an address worth copying
 // `email`: the address the company gave, where the server said it. `typed`: the one the person gave, where that is another. `twice`: a sign-in made anew was too old again.
 const CHECK = 'Vdex could not check your company’s sign-in. Try again. If it happens again, tell your admin.';
@@ -23,6 +23,9 @@ export const SSO_WORDS = Object.freeze(Object.fromEntries([
   ...row('provider-error code exchange userinfo token alg kid signature aud azp exp iat sub unknown', CHECK, 'again'),
   // (the setup's own reasons are the admin's to put right, and said on their card)
   ...row('setup issuer provider-kind client tenant personal-tenant hd org discovery-issuer discovery-origin discovery-support', CHECK, 'again'),
+  // (…and what is wrong at a SAML provider; `saml-name` comes of an admin's test alone)
+  ...row('saml-audience saml-certificate saml-started saml-name', CHECK, 'again'),
+  ...row('changed', 'Your team’s company sign-in was changed just now. Try again.', 'again', false),
   ...row('mix-up iss nonce', MIXED, 'again'),
   ...row('client-refused', 'Your company’s sign-in no longer accepts Vdex. Only an admin can put this right: tell them. If you are the team’s primary admin, use an email code to sign in and put it right.', 'close'),
   ...row('auth-time-old', 'Your company signed you in too long ago. Sign in there again to carry on.', 'fresh', false),
@@ -55,7 +58,7 @@ export function ssoSay(why, { email = '', typed = '', twice = false } = {}) {
   const w = Object.prototype.hasOwnProperty.call(SSO_WORDS, why) ? SSO_WORDS[why] : null;
   if (!w) return null;
   if (why === 'auth-time-old' && twice) return { text: CHECK, next: 'again', ref: why, copy: '' };
-  return { text: w.text, next: w.next, ref: w.told ? why : '', copy: '' };
+  return { text: w.text, next: w.next, ref: w.told ? why.replace(/^saml-/, '') : '', copy: '' };
 }
 // The code of a first sign-in, said under its box (`sends`: no more for this sign-in; `day`: no more today, whether the person's own or their whole team's).
 export const CODE_WORDS = Object.freeze({ code: 'That code is not right. Check the email and type it again.', tries: 'That was too many wrong codes. Send a new one.', sends: 'That was the last code for this sign-in. Check your spam folder, or sign in with your company again.',
