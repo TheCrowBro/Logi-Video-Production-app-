@@ -15,9 +15,11 @@
 //                                 its answer comes back without what it was asked with; its answer is in no known way wrong
 //     c.trips                     how often it was really asked
 //   a.connections, .orgs, .users   what it holds (Maps by id); a.named(name) → { con, org }
-//   a.asked                every request to the Management API: { step, method, path, body, status }
+//   a.asked                every request to the Management API: { step, method, path, body, status, at }
 //   a.fault(step, what, times = 1)   the next `times` requests of that step: 'lose' (does the work, and the answer never
-//                          comes), 'hang' (nothing, ever), or a status. A step is 'token', or as in ROUTES below
+//                          comes), 'hang' (nothing, ever), a status, or a function that gives the whole Response. A step is 'token', or as
+//                          in ROUTES below
+//   a.tokenLife            seconds a management token lasts (a day); a.scopes: what the next one given may do
 //   a.forget()             ends Auth0's own session with everyone, as a new browser has none
 //   a.newToken()           every management token given so far stops working
 //
@@ -36,7 +38,7 @@ function mockAuth0({ host = 'vdex-test.eu.auth0.com', signin = host, now = () =>
   const tenant = host.split('.')[0], idp = mockIdp({ provider: 'auth0', host: signin, now }), who = new WeakMap(), tokens = new Map(), dying = new Map(), faults = new Map(), companies = new Map();
   let session = new Map(); // Auth0's own, for one browser: by connection, who and when (which is what makes it answer without asking the company)
   const a = {
-    host, signin, idp, connections: new Map(), orgs: new Map(), users: new Map(), asked: [], scopes, callbacks, mgmtId: 'mgmt-' + rnd(6), mgmtSecret: 'M~' + rnd(16), tokensGiven: 0,
+    host, signin, idp, connections: new Map(), orgs: new Map(), users: new Map(), asked: [], scopes, callbacks, mgmtId: 'mgmt-' + rnd(6), mgmtSecret: 'M~' + rnd(16), tokensGiven: 0, tokenLife: 86400,
     named: name => ({ con: [...a.connections.values()].find(c => c.name === name) || null, org: [...a.orgs.values()].find(o => o.name === name) || null }),
     fault(step, what, times = 1) { faults.set(step, [...(faults.get(step) || []), ...Array(times).fill(what)]); },
     calm() { faults.clear(); }, forget() { session = new Map(); }, newToken() { tokens.clear(); }, steps: () => a.asked.map(x => x.step),
@@ -100,12 +102,13 @@ function mockAuth0({ host = 'vdex-test.eu.auth0.com', signin = host, now = () =>
   async function met(step, request, work) {
     const list = faults.get(step), what = list && list.length ? list.shift() : null;
     if (what === 'hang') { await new Promise(res => { const t = setTimeout(res, 20000); if (request.signal) request.signal.addEventListener('abort', () => { clearTimeout(t); res(); }); }); throw new TypeError('no answer'); }
+    if (typeof what === 'function') return what(request);
     if (typeof what === 'number') return what === 429 ? json({ statusCode: 429, message: 'Global limit has been reached ' + a.mgmtSecret }, 429, { 'X-RateLimit-Limit': '2', 'X-RateLimit-Remaining': '0', 'X-RateLimit-Reset': String(Math.ceil(Date.now() / 1000)) }) : bad(what, 'fault', 'as told');
     const out = await work(); if (what === 'lose') throw new TypeError('the answer was lost'); return out;
   }
   async function manage(request, u) {
     const path = u.pathname.slice('/api/v2/'.length), text = await request.text(); let body; try { body = text ? JSON.parse(text) : undefined; } catch { body = '?'; }
-    const route = ROUTES.find(([, method, re]) => method === request.method && re.test(path)), step = route ? route[0] : 'none', note = { step, method: request.method, path: path + u.search, body, status: 0 }; a.asked.push(note);
+    const route = ROUTES.find(([, method, re]) => method === request.method && re.test(path)), step = route ? route[0] : 'none', note = { step, method: request.method, path: path + u.search, body, status: 0, at: Date.now() }; a.asked.push(note);
     const res = await met(step, request, () => {
       const t = tokens.get((/^Bearer (\S+)$/.exec(request.headers.get('authorization') || '') || [])[1]);
       if (!t || t.until <= now()) return bad(401, 'invalid_token', 'Invalid token', body);
@@ -121,7 +124,7 @@ function mockAuth0({ host = 'vdex-test.eu.auth0.com', signin = host, now = () =>
     const res = await met('token', request, () => {
       if (b.client_id !== a.mgmtId || b.client_secret !== a.mgmtSecret) return json({ error: 'access_denied', error_description: 'Unauthorized ' + b.client_secret }, 401);
       if (b.audience !== `https://${host}/api/v2/`) return json({ error: 'access_denied', error_description: 'Service not found: ' + b.audience }, 403); // the tenant's own name, never the sign-in address
-      const token = rnd(24); a.tokensGiven++; tokens.set(token, { scopes: a.scopes, until: now() + 86400e3 }); return json({ access_token: token, token_type: 'Bearer', expires_in: 86400, scope: a.scopes.join(' ') });
+      const token = rnd(24); a.tokensGiven++; tokens.set(token, { scopes: a.scopes, until: now() + a.tokenLife * 1000 }); return json({ access_token: token, token_type: 'Bearer', expires_in: a.tokenLife, scope: a.scopes.join(' ') });
     });
     note.status = res.status; return res;
   }

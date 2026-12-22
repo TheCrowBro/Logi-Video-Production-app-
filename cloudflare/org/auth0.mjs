@@ -85,6 +85,9 @@ async function tokenFor(env, a, on, fresh) {
   })();
   return (await slot.asked) || down();
 }
+// A token Auth0 has refused is kept for a minute more at most: what it may do was fixed when it was given, so a scope the
+// owner adds afterwards needs a new one. Not dropped at once, as each new one counts against the plan's number of them.
+const refused = token => { for (const s of tokens.values()) if (s.token === token) s.until = Math.min(s.until, Date.now() + 60e3); };
 // One request to the Management API → its answer, when that is a yes, or one of the refusals the caller can use (400,
 // 404, 409). 401: a new token, once. 429: once more when Auth0 says, within 2 seconds. Anything else is `saml-down`.
 async function talk(env, a, on, step, method, path, body) {
@@ -97,7 +100,7 @@ async function talk(env, a, on, step, method, path, body) {
     if (r.status === 429 && slower) { slower = false; const max = limit('auth0WaitMs', 2000), at = Number(r.headers.get('x-ratelimit-reset') || NaN) * 1000 - Date.now(); await sleep(at < max ? Math.max(0, at) : max); continue; }
     if (r.status !== 404 && r.status !== 409) failed(step, r.status);
     if ([400, 404, 409].includes(r.status)) return r;
-    if (r.status === 401 || r.status === 403) await (on.tell || tellOwner(env))('keys');
+    if (r.status === 401 || r.status === 403) { refused(token); await (on.tell || tellOwner(env))('keys'); }
     else if (on.busy) on.busy();
     down();
   }
@@ -143,17 +146,19 @@ export async function ensure(env, row, s, wrote = async () => {}, on = {}) {
   if (!made) await change(env, a, on, con, name, s);
   yes(await talk(env, a, on, 'con-app', 'PATCH', 'connections/' + con + '/clients', [{ client_id: a.clientId, status: true }]));
   if (org && !(await ours(env, a, on, { name, org }, 'org'))) org = null;
+  // Membership at sign-in: without it Auth0 lets in only people somebody has put in its organization by hand. It gives
+  // nobody a place in the team, which is Vdex's to say.
+  const link = { connection_id: con, assign_membership_on_login: true, show_as_button: false };
+  let linked = false;
   if (!org) {
-    // Membership at sign-in: without it Auth0 lets in only people somebody has put in its organization by hand. It gives
-    // nobody a place in the team, which is Vdex's to say.
-    const link = { connection_id: con, assign_membership_on_login: true, show_as_button: false };
     const r = await talk(env, a, on, 'org-make', 'POST', 'organizations', { name, display_name: name, enabled_connections: [link] });
-    if (r.status === 409) {
-      org = (await find(env, a, on, name, 'org')) || down();
-      const add = await talk(env, a, on, 'org-add', 'POST', 'organizations/' + org + '/enabled_connections', link); if (add.status !== 409) yes(add);
-    } else org = yes(r).body && ORG.test(r.body.id) ? r.body.id : down();
+    if (r.status === 409) org = (await find(env, a, on, name, 'org')) || down();
+    else { org = yes(r).body && ORG.test(r.body.id) ? r.body.id : down(); linked = true; }
     await keep({ org });
   }
+  // One that was there already may be without this connection (deleted by hand and made again above, or an earlier Save
+  // stopped here), and then nobody can sign in. Sent every time; 409 says that it has it.
+  if (!linked) { const r = await talk(env, a, on, 'org-add', 'POST', 'organizations/' + org + '/enabled_connections', link); if (r.status !== 409) yes(r); }
   return { con, org };
 }
 // Other details for a connection that is there.
