@@ -110,5 +110,6 @@ export function plainPage(status, title, body) {
   });
 }
 // Where a person's browser lands when a company sign-in cannot be told which device it is for (B6): the only page of it
-// that the server draws itself. Everything else goes back to Vdex.
-export const ssoPage = status => plainPage(status, 'Sign-in not finished', '<h1>Sign-in not finished</h1><p>This sign-in has expired or was not started by Vdex. Go back to Vdex and try again. You can close this page.</p>');
+// that the server draws itself. Everything else goes back to Vdex. It is also where somebody ends who started from an icon
+// for Vdex in their company's own list of apps (SAML), which Vdex does not take.
+export const ssoPage = status => plainPage(status, 'Sign-in not finished', '<h1>Open Vdex to sign in</h1><p>This sign-in has expired or was not started by Vdex. Company sign-in starts in Vdex, not from your company\'s list of apps. Open Vdex, type your work address and choose Sign in with your company. You can close this page.</p><p><a href="' + SITE + '/">Open Vdex</a></p>');

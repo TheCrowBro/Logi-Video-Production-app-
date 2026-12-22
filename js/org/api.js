@@ -206,9 +206,9 @@ export async function status({ fresh: again = false } = {}) {
 // .way() → { back, port? }: how this app opens the company's page and is come back to, as the server is told: `web` and
 //   `android` leave the page and are opened again, `desktop` has the person's own web browser come back to the app's local
 //   address (`port`), `ios` has the phone's sign-in window. null: this app cannot.
-// .start(email, { again, ms }) → { url, host } to open, or null: that address's domain has no company sign-in (or this app
+// .start(email, { again, ms }) → { url, host, to? } to open, or null: that address's domain has no company sign-in (or this app
 //   cannot do it). `again`: 'fresh' (sign in there anew) | 'other' (choose another account). No answer in `ms`: `timeout`.
-//   A device that has no keys yet keeps none for asking.
+//   A device that has no keys yet keeps none for asking. `to`: the company's own address, when `host` is only on the way there.
 // .finish(h, { send, code }) → the hand-back, by the device that started it: { again: true } (signed in there too long ago),
 //   { link: 'code' | 'sent', email } (a first time: a code is needed, or has been mailed), or { email, tid, mid, role,
 //   invitations, keep() }: nothing is signed in here until keep() → as verify gives it.
@@ -234,7 +234,7 @@ const company = {
     let to = null; try { to = r.sso === true ? new URL(r.url) : null; } catch { /* no address: as none */ }
     if (!to || to.protocol !== 'https:') return null;
     await device(true);
-    return { url: to.href, host: to.host };
+    return { url: to.href, host: to.host, ...(typeof r.to === 'string' && /^(?=.{4,259}$)([a-z0-9-]+\.)+[a-z0-9-]+(:\d{1,5})?$/.test(r.to) ? { to: r.to } : {}) };
   },
   async finish(h, { send = false, code = '' } = {}) {
     const dev = await device(false); if (!dev) throw new ApiError('forbidden', { status: 403 });

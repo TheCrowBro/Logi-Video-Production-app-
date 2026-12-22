@@ -97,8 +97,8 @@ export async function cleanSetup(v, { isProvenDomain, ours = null } = {}) {
     } else if (p === 'auth0') { // Auth0's issuer ends in a slash
       if (u.pathname !== '/') no('issuer');
       if (!/^org_[A-Za-z0-9]{1,64}$/.test(String(v.org || ''))) no('org');
-      if (has(v, 'connection') && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(String(v.connection))) no('org');
-      out.issuer = u.origin + '/'; out.org = v.org; if (has(v, 'connection')) out.connection = v.connection;
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(String(v.connection || ''))) no('org');
+      out.issuer = u.origin + '/'; out.org = v.org; out.connection = v.connection;
     } else out.issuer = typed; // compared exactly from here on
   }
   out.clientId = v.clientId; if (v.auth) out.auth = v.auth;
@@ -173,9 +173,13 @@ const FLOW = ['id', 'cfg', 'iss', 'nonce', 'verifier', 'did', 'sign', 'dh', 'kin
 // answer may say they did, when that is more than what is asked for (some providers do not heed the question); as
 // `maxAge` when left out. `prompt`: 'login' (sign in again, whatever their session there says) or 'select_account' (the
 // provider's list of accounts; the address typed is then not sent, which Microsoft does not take beside it).
+// Auth0 keeps a session of its own with each browser, and would go on signing in somebody the company has shut out: so it
+// is asked for a sign-in made now, whatever the caller gives, and the company is asked every time. It is not sent the
+// address, nor `prompt`: which company's sign-in it is, is already said.
 export async function startFlow(env, { rid, setup, meta, device, back, port = null, email = '', maxAge = null, oldest = null, prompt = '' }) {
   if (!HEX32.test(rid) || !HEX32.test(setup.cfg) || !isObj(device) || !plain(device.did, 100) || !plain(device.sign, 200) || !plain(device.dh, 200) || !DEVICE_KINDS.includes(device.kind)) no('setup');
   if (!BACKS.includes(back) || (back === 'desktop') !== (port !== null) || (port !== null && !(Number.isSafeInteger(port) && port >= 1024 && port <= 65535)) || [maxAge, oldest].some(v => v !== null && !(Number.isSafeInteger(v) && v >= 0))) no('setup');
+  if (setup.provider === 'auth0') { maxAge = 0; oldest = 0; prompt = ''; email = ''; }
   const at = now(), exp = at + SSO.flowMin * 60e3, nonce = b64u.enc(random(32)), verifier = b64u.enc(random(32)), id = b64u.enc(random(16));
   const flow = { id, cfg: setup.cfg, iss: setup.issuer, nonce, verifier, did: device.did, sign: device.sign, dh: device.dh, kind: device.kind, back, port, max: oldest === null ? maxAge : oldest, at, exp };
   const state = rid + '.' + (await sealSso(env, 'state|' + rid, JSON.stringify(flow)));
@@ -186,7 +190,7 @@ export async function startFlow(env, { rid, setup, meta, device, back, port = nu
   if (PROMPTS.includes(prompt)) q('prompt', prompt);
   if (email && prompt !== 'select_account') q('login_hint', email);
   if (setup.provider === 'google') q('hd', setup.hd);
-  if (setup.provider === 'auth0') { q('organization', setup.org); if (setup.connection) q('connection', setup.connection); }
+  if (setup.provider === 'auth0') { q('organization', setup.org); q('connection', setup.connection); }
   return { url: u.href, state, exp };
 }
 // Which team a state says it is for (to find that team; the seal proves it in openState), or null.
@@ -202,20 +206,30 @@ export async function openState(env, state) {
 
 /* ------------------------------------------------------ callback ------------------------------------------------------ */
 const issForms = setup => (setup.provider === 'google' ? [GOOGLE, 'accounts.google.com'] : [setup.issuer]);
+// Auth0's own words for what is most often wrong at a company's SAML provider, looked for in its `error_description` and then
+// dropped: they are never kept, shown or logged. (Anybody can write them into an address, so they choose a reason and no more.)
+function samlWhy(error, detail) {
+  const s = typeof detail === 'string' ? detail.slice(0, 500) : '';
+  return /audience/i.test(s) ? 'saml-audience' : /thumbprint|certificate|signature/i.test(s) ? 'saml-certificate' : /idp-initiated|inresponseto|relaystate/i.test(s) ? 'saml-started' : error === 'access_denied' ? 'denied' : 'provider-error';
+}
 // What came to a redirect address, taken to its end. `path`: the cfg in the address it came to; `state`, `code`, `iss`,
-// `error`: its query (undefined where absent); `setup`: the team's setup as it is now. Everything that can be refused
+// `error`, `detail` (error_description; read for Auth0 alone): its query (undefined where absent); `setup`: the team's setup as it is now. Everything that can be refused
 // without the provider is refused before the code is sent anywhere, and the state is used up before that too.
+// `since` (ms): when who may sign for the company last changed; a sign-in begun before that is `changed`, and its code goes
+// nowhere. `seen(sub)`: told of whoever Auth0 has signed in, before it is known whether Vdex takes them.
 // → { iss, sub, email, domain, aat, days, flow }: the pair to pin (`iss` in one spelling), the lower-case address, when
 // they last really signed in (ms; for Google, when this sign-in started), the session length their company sends (1 to 30, or null), and the state's flow, of
 // which `did`, `sign`, `dh` and `kind` are the only device the answer may be handed to.
-export async function finishFlow(env, { state, path, code, iss, error, setup, meta, secret, once, cache = shared, isProvenDomain, fetcher = real }) {
+export async function finishFlow(env, { state, path, code, iss, error, detail, setup, meta, secret, once, cache = shared, isProvenDomain, since = null, seen = null, fetcher = real }) {
   const flow = await openState(env, state);
   if (!HEX32.test(String(path)) || path !== flow.cfg || path !== setup.cfg || flow.iss !== setup.issuer) no('mix-up');
   if (iss !== undefined && iss !== null ? !issForms(setup).includes(iss) : meta.iss) no('mix-up'); // RFC 9207: a provider that says it sends `iss` must
   if ((await once(flow.id, flow.exp)) !== true) no('used');
-  if (error !== undefined && error !== null) no(error === 'access_denied' ? 'denied' : 'provider-error');
+  if (since !== null && flow.at <= since) no('changed');
+  if (error !== undefined && error !== null) no(setup.provider === 'auth0' ? samlWhy(error, detail) : error === 'access_denied' ? 'denied' : 'provider-error');
   if (!plain(code, 8192)) no('code');
   const got = await exchange({ setup, meta, secret, code, verifier: flow.verifier, fetcher }), claims = await readIdToken(got.idToken, { setup, meta, cache, fetcher });
+  if (setup.provider === 'auth0' && seen && text(claims.sub, 512)) seen(claims.sub);
   return { ...(await checkClaims(claims, { setup, nonce: flow.nonce, maxAge: flow.max, startedAt: flow.at, isProvenDomain, info: sub => userInfo({ meta, access: got.access, sub, fetcher }) })), flow };
 }
 // The code for the id_token, at the setup's own token endpoint, with the PKCE verifier and the client's secret; and the
@@ -340,7 +354,9 @@ export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProven
   // Whose company, and whether the address is really theirs.
   let who = null;
   if (p === 'google' && (typeof c.hd !== 'string' || c.hd.toLowerCase() !== setup.hd)) no('other-company');
-  if (p === 'auth0' && c.org_id !== setup.org) no('other-company');
+  // (the organization alone would let in whoever came through another connection of it, by a changed address: also a draft's)
+  const by = 'samlp|' + setup.connection + '|';
+  if (p === 'auth0' && (c.org_id !== setup.org || !c.sub.startsWith(by) || c.sub.length === by.length)) no('other-company');
   if (p === 'entra') {
     if (c.tid === PERSONAL) no('personal-tenant');
     if (c.tid !== setup.tenant) no('other-company');
