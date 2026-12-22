@@ -88,6 +88,11 @@ export class Team extends RealTeam {
       save(face, bill);
       return json({ ok: true, sub: s });
     }
+    if (p === '/_policy') { // B6 A4: POST { put } stores a policy as Part B's route will (one with `ssoOnly`); → what policyFor gives inside the Worker, and the stored value
+      const b = await request.json().catch(() => ({}));
+      if (b.put !== undefined) this.put('policy', b.put);
+      return json({ policyFor: this.op_policyFor({ ah: b.ah }), stored: this.policy() });
+    }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
       this.indexed = false;
@@ -158,7 +163,7 @@ async function test(url, request, env) {
       if (b.seats || b.state) { const over = { ...(b.seats ? { seats: b.seats } : {}), ...(b.state ? { state: b.state } : {}) }; hooks.billing = (team, who) => ({ ...standIn.billing(team, who), ...over }); hooks.deviceBilling = (team, who) => ({ ...standIn.deviceBilling(team, who), ...over }); }
       if (b.seats && !b.maySeat) hooks.maySeat = team => { const c = team.counts(); return c.members + c.invitations < b.seats ? true : 'seats'; };
       if (b.quota) hooks.quota = team => ({ ...standIn.quota(team), ...b.quota });
-      if (b.ent !== undefined) { hooks.isEnterprise = () => !!b.ent; const was = hooks.deviceBilling; hooks.deviceBilling = (team, who) => ({ ...was(team, who), ent: !!b.ent }); } // (B6: a team on Enterprise, or not)
+      if (b.ent !== undefined) { hooks.isEnterprise = () => !!b.ent || Number(b.entGrace) > Date.now(); const as = was => (team, who) => { const o = { ...was(team, who), ent: !!b.ent }; delete o.entGrace; delete o.entEnded; return { ...o, ...(b.entGrace ? { entGrace: b.entGrace } : {}), ...(b.entEnded ? { entEnded: b.entEnded } : {}) }; }; hooks.deviceBilling = as(hooks.deviceBilling); } // (B6: a team on Enterprise, or not; A4: in its grace, `entGrace`, or after it, `entEnded`)
       if (b.alarmFails) hooks.onAlarm = () => { throw new Error('an alarm that fails (a test)'); };
     }
     return json({ ok: true });
@@ -171,6 +176,7 @@ async function test(url, request, env) {
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
   if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old', { method: 'POST' });
+  if (p === '/_test/policy') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_policy', { method: 'POST', body: await request.text() });
   if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });
   if (p === '/_test/flush') {
     const within = Number(q.get('within')) || 6000; let ran = 0;

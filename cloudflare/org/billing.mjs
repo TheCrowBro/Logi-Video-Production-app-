@@ -221,6 +221,16 @@ const seatsMax = () => limit('extraSeatsMax');
 // The Enterprise subscription that counts ([id, sub], or null; `but`: leaving that one out), and whether a base counts.
 const entLive = (bill, t, but = '') => Object.entries(bill.subs).find(([id, s]) => id !== but && isEnt(s.kind) && live(bill, id, s, t)) || null;
 const baseLive = (bill, t) => Object.entries(bill.subs).some(([id, s]) => s.kind === 'base' && live(bill, id, s, t));
+// Enterprise's 30 days' grace (B6, A4): when no Enterprise subscription counts any more, what it adds carries on for
+// lateGrace() (30 days), counted from when the last one that was paid for stopped: the end of its last paid period, or
+// the moment it was cancelled, if sooner. A late payment is the same 30 days, not 30 more: lateEnd() above lets a
+// subscription whose renewal has not been paid count for exactly that long. One whose payment was undone (a refund in
+// full, a dispute) or that only ever had free invoices gives no grace. → the moment the grace ends, or 0 (never on it).
+const entGraceEnd = bill => Object.entries(bill.subs).reduce((end, [id, s]) => {
+  if (!isEnt(s.kind) || s.free || !((s.paid || 0) > 0) || struck(bill, id, s)) return end;
+  const from = OVER.includes(s.status) && s.endedAt ? Math.min(s.endedAt, s.paid) : s.paid;
+  return Math.max(end, dayAfter(from + lateGrace()));
+}, 0);
 // A base that is paying, or that can come back by a payment at Link (it is late or unpaid, or its payment is in
 // dispute), and that does not end with its period: no second base is sold beside it, and one that arrives all the
 // same pays for nothing. (A base whose payment went back to the buyer, refunded in full or a dispute lost, is not one
@@ -258,6 +268,10 @@ export function view(team, { admin = false } = {}) {
   // Enterprise (B6): only while the base is paid for (or late), and an Enterprise subscription counts beside it.
   const ent = paying ? entLive(bill, t) : null;
   out.ent = !!ent;
+  // …and its 30 days' grace once it has stopped (A4): `entGrace`, the moment the grace ends, while it runs; `entEnded`,
+  // that moment, once it has passed. Neither on a team that is not paying (it is read-only: nothing Enterprise adds is
+  // of use) or that never had Enterprise.
+  if (paying && !ent) { const g = entGraceEnd(bill); if (g > t) out.entGrace = g; else if (g) out.entEnded = g; }
   if (admin) { // Stripe's ids only for the admin
     if (paying) { out.base = { sub: top[0], cancelAtEnd: !!top[1].cancelAtEnd }; if (lateEnd(top[1]) < Infinity) out.lateEnds = lateEnd(top[1]); } // (the day a payment that has not come stops counting)
     out.seatSubs = extra.map(([id, s]) => ({ sub: id, qty: s.qty, until: s.until }));
@@ -268,8 +282,9 @@ export function view(team, { admin = false } = {}) {
 }
 export const billing = (team, { admin = false } = {}) => view(team, { admin });
 // Whether a team is on Enterprise now (B6). Every Enterprise-only route asks this and refuses `enterprise` when it is
-// false. (A4 adds the 30 days' grace after a lapse.)
-export const isEnterprise = team => !!view(team).ent;
+// false. True through the 30 days' grace after Enterprise stops (A4): only after it do promotions, and company sign-in,
+// domain and provisioning setup, stop; a policy that needs Enterprise is then paused, never rewritten (policy.mjs).
+export const isEnterprise = team => { const v = view(team); return !!v.ent || !!v.entGrace; };
 // What a device is shown (§12.5, §12.9), on every road it hears it by: one function, so no road shows more. Stripe's
 // ids only to an admin's device, and never in a Play or iPhone app; `sell` (a price and a Buy may be drawn) only on an
 // admin's device, only while something is on sale, and never in a store app.

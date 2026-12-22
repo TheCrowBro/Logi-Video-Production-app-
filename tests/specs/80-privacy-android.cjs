@@ -280,6 +280,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     'ent-price': { sec: '§12.11', code: [has(P, /ENTERPRISE = freeze\(\{ kind: 'ent', price: 200, every: 'month', admins: 3 \}\)/), has(B, /refuse\('bad-request', \{ why: 'ent-held' \}\)/)], num: [[/is (\d+) US dollars a month/, ENTERPRISE.price]] },
     'ent-ends': { sec: '§12.11', code: [has(B, /stop\(team, id, 'base-ended'/), has(B, /ent2 \? 'second-ent'/)] },
     'ent-admins': { sec: '§12.11', code: [has(P, /admins: 3/)], num: [[/up to (\d+) admins/, ENTERPRISE.admins]] },
+    'ent-lapse': { sec: '§12.11', code: [has(B, /const entGraceEnd = /), has(B, /return !!v\.ent \|\| !!v\.entGrace;/), has('cloudflare/org/policy.mjs', /out\.ssoOnly = !!ent; if \(!ent\) out\.paused = 'enterprise';/)], num: [[/carries on for (\d+) days/, 30]] }, // (B6 A4)
     'ent-sso': { sec: '§12.11', code: [] },
     'ent-scim': { sec: '§12.11', code: [] },
     'dpa-subs-list': { sec: '§21.2', code: [has(SP, /id: 'google-signin'/), has(SP, /id: 'auth0', name: 'Auth0 by Okta'/)] },

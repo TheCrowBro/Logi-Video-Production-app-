@@ -61,7 +61,7 @@ export const team = {
       part('banner', () => B.banner(T)),
       chat,
       sharedSlot(T, offs, outside()),
-      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), endsRows())),
+      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), [...endsRows(), ...(M.lapseRows ? M.lapseRows(T, all) : [])])),   // (B6, A4: when Enterprise has ended)
       part('members', () => (outside() ? null : M.membersCard(T, all))),
       outside() ? null : deptSlot(T, offs),
       outside() ? null : reportSlot(T, offs),
@@ -99,7 +99,7 @@ export const team = {
       T.on('gone', all),
       T.on('sync', () => again('usage', 'banner', 'devices')),
       T.on('change', e => { if (e && e.log) all(); else if (e && e.rids && e.rids.length) again('head', 'members', 'devices', 'notices'); }),
-      B.follow(T, () => again('banner', 'settings', 'usage')));
+      B.follow(T, () => again('banner', 'settings', 'usage', 'notices')));
     // signed out, or signed in again (js/org/shell.js says so with this event): the Leave follows
     const signed = () => again('leave');
     addEventListener('org-change', signed); offs.push(() => removeEventListener('org-change', signed));
