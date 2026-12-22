@@ -5995,7 +5995,9 @@ signIn.kind                                           // 'web' | 'play' | 'ios' 
                                                       // and Capacitor's platform)
 signIn.start(email, purpose) → { left }
 signIn.verify(email, code, purpose, me?: Device) → { ...session, role, invitations }  // role: null when not in a team
-session() → { token, exp, ah, mid, tid } | null       signOut()
+session() → { token, exp, ah, mid, tid, aat?, days? } | null   signOut()   // aat, days: the last real sign-in and the team's session length (B6)
+sessionEnd(session) → ms | null                       renewWindow(session) → ms   // B6: when Vdex asks to sign in again; how long before a token's end it is renewed
+signedOutWhy() → '' | 'session'                       // B6: why the server last ended this device's sign-in, if it said
 held(name, fn) → { done: Promise, cancel() }          // §11.6: kept in meta.held; retried on `online`, a timer, next start
 held.names() → [ name ]                               // what is held, so whoever asked can give fn again at a start
 online() → boolean                                    on('online' | 'offline' | 'signed-out', fn) → off()
