@@ -50,7 +50,7 @@ async function companySignIn({ org, admin, idp, dns, domain }) {
   const probe = await org.fetch('/org/sso/start', { method: 'POST', body: {} });
   srv.real = !(probe.status === 503 && probe.body.error === 'not-ready');
   const stand = srv.real ? null : standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test });
-  srv.codeFor = (email, o) => (stand ? stand.codeFor(email, o) : org.codeFor(email, o));
+  srv.codeFor = async (email, { after = 0 } = {}) => { if (stand) return stand.codeFor(email, { after }); const m = org.mail.filter(x => x.to === email && x.at >= after && /^Your Vdex code: \d{6}$/.test(x.subject)).at(-1); return m ? m.subject.slice(-6) : null; };
   srv.links = stand ? stand.links : null;
 
   srv.browser = async d => {
@@ -126,7 +126,7 @@ function standIn({ org, admin, srv, O, S, meta, isProvenDomain, fetcher, test })
       const linked = [...links].find(([, x]) => x === row.email);
       if (links.has(row.k) ? links.get(row.k) !== row.email : linked) return no('sso-relink', 0, { email: row.email });
       if (!links.has(row.k)) {
-        if (b.send) { if (row.sends >= 3) return no('mail-cap'); row.sends++; row.tries = 0; row.code = String(crypto.randomInt(1e6)).padStart(6, '0'); mail.push({ to: row.email, code: row.code, at: Date.now() }); return yes({ link: 'sent', email: row.email }); }
+        if (b.send) { if (row.sends >= 3) return no('mail-cap', 0, { why: 'sends' }); row.sends++; row.tries = 0; row.code = String(crypto.randomInt(1e6)).padStart(6, '0'); mail.push({ to: row.email, code: row.code, at: Date.now() }); return yes({ link: 'sent', email: row.email }); }
         if (b.code === undefined) { row.exp = t + proto.SSO.linkMin * MIN; return yes({ link: 'code', email: row.email }); }
         if (++row.tries > 5) return no('tries');
         if (!row.code || b.code !== row.code) return no('code');

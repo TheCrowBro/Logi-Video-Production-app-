@@ -44,5 +44,5 @@ export function ssoSay(why, { email = '', twice = false } = {}) {
   if (why === 'auth-time-old' && twice) return { text: CHECK, next: 'again', ref: why, copy: '' };
   return { text: w.text, next: w.next, ref: w.told ? why : '', copy: '' };
 }
-// The code of a first sign-in, said under its box.
-export const CODE_WORDS = Object.freeze({ code: 'That code is not right. Check the email and type it again.', tries: 'That was too many wrong codes. Send a new one.' });
+// The code of a first sign-in, said under its box (`sends`: no more for this sign-in).
+export const CODE_WORDS = Object.freeze({ code: 'That code is not right. Check the email and type it again.', tries: 'That was too many wrong codes. Send a new one.', sends: 'That was the last code for this sign-in. Check your spam folder, or sign in with your company again.' });

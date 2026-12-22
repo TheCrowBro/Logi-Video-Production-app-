@@ -169,7 +169,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     /* -------------------------------------------- another address than the one typed -------------------------------------------- */
     as('lee@acme.example'); await invite('lee@acme.example'); let mailed = Date.now();
     await address(pat, 'pat@acme.example'); await is(pat, COMPANY); await tap(pat, COMPANY); s = await is(pat, 'Another address');
-    ok('the company names another address than the one typed: said first, with nothing mailed', s.title === 'Another address' && s.text.includes('lee@acme.example') && s.text.includes('not pat@acme.example') && s.main === 'Use another account' && s.buttons.includes('Carry on as lee@acme.example') && !(await srv.codeFor('lee@acme.example', { after: mailed, wait: 200 })), s);
+    ok('the company names another address than the one typed: said first, with nothing mailed', s.title === 'Another address' && s.text.includes('lee@acme.example') && s.text.includes('not pat@acme.example') && s.main === 'Use another account' && s.buttons.includes('Carry on as lee@acme.example') && !(await srv.codeFor('lee@acme.example', { after: mailed })), s);
     await tap(pat, 'Carry on as'); await pat.page.waitForSelector('#org-code'); const lcode = await until(() => srv.codeFor('lee@acme.example', { after: mailed }));
     ok('…Carry on mails the code to the address the company gave', !!lcode && (await look(pat)).text.includes('lee@acme.example'));
     await pat.page.fill('#org-code', lcode); await tap(pat, 'Continue'); s = await is(pat, 'Waiting for your admin'); await letIn(); r = await inTeam(pat, 'lee@acme.example');
@@ -194,6 +194,10 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     ok('refused at the company: said, with a way on and the emailed code; the provider’s own words are nowhere', s.title === BAD && /it was cancelled, or your company has not given you Vdex/.test(s.text) && s.main === 'Try again' && s.buttons.includes('Email me a code instead') && s.buttons.includes('Close') && !/words of its own/.test(await zoe.page.content()) && !s.wide, s);
     idp.hostile = {}; await tap(zoe, 'Try again'); s = await is(zoe, CODE);
     ok('…Try again goes there again', s.title === CODE, s);
+    await tap(zoe, 'Send the code'); await zoe.page.waitForSelector('#org-code');
+    for (let i = 0; i < 2; i++) { await tap(zoe, 'Send a new code'); r = await until(async () => /new code is on its way/.test((await look(zoe)).said)); await sleep(100); await zoe.page.evaluate(() => { document.querySelector('.org-say').textContent = ''; }); }
+    await tap(zoe, 'Send a new code'); s = await until(async () => { const v = await look(zoe); return v.said && v; });
+    ok('three codes for one sign-in and no more: said, with the box still there for the last one', !!r && s && /That was the last code for this sign-in/.test(s.said) && await zoe.page.isVisible('#org-code'), s);
     as('zoe@gmail.example'); await trip(); s = await is(zoe, BAD);
     ok('an account at another domain: Use another account first, and a word for the admin', s.main === 'Use another account' && /work address/.test(s.text) && /Tell your admin: domain/.test(s.text), s);
     as('nobody@acme.example'); await trip(); await is(zoe, BAD); s = await look(zoe);

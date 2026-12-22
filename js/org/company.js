@@ -218,6 +218,7 @@ function codeStep(F, g) {
 // the person pressed something (`g`); the rest end this sign-in.
 async function refused(F, e, g = null) {
   const code = (e && e.code) || '', body = (e && e.body) || {};
+  if (g && code === 'mail-cap' && body.why === 'sends') throw said(CODE_WORDS.sends);
   if (g && ['offline', 'timeout', 'busy', 'server', 'mail-cap', 'clock', 'not-ready', 'closed'].includes(code)) throw code === 'clock' ? said(ssoSay('clock').text) : e;
   await note.drop();
   if (code === 'forbidden') { elsewhere(F); return; }
