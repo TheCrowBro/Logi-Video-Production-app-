@@ -54,17 +54,20 @@ export function domainMail(code, domain) {
 }
 // To the primary admin, about the team's company sign-in (B6: ssosetup.mjs). `provider`: the setup's kind; `domains`: the
 // team's proven domains, plain names the server checked; `why`: for sso-failing, `client-refused` or `unreachable`;
-// `only`: company sign-in only is on, so the staff have no emailed code to fall back on. No
-// name of a team or a person, nothing an admin typed.
-export const SSO_MAILS = ['sso-on', 'sso-off', 'sso-failing'];
+// `only`: company sign-in only is on, so the staff have no emailed code to fall back on; `ends`: for saml-ends (saml.mjs),
+// when the company's own certificate runs out, and `lapsed`, without Enterprise: 'link' (what is at the saved metadata address can
+// still be read again) or 'none' (no new one can be put in). No name of a team or a person, nothing an admin typed.
+export const SSO_MAILS = ['sso-on', 'sso-off', 'sso-failing', 'saml-ends'];
+const dayOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 const PROVIDER = { okta: 'Okta', entra: 'Microsoft Entra ID', google: 'Google Workspace' };
 const listed = names => (names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1]);
-export function ssoMail(kind, { provider, domains, why, only } = {}) {
+export function ssoMail(kind, { provider, domains, why, only, ends, lapsed } = {}) {
   if (!SSO_MAILS.includes(kind)) return null;
   const known = Object.prototype.hasOwnProperty.call(PROVIDER, provider) ? PROVIDER[provider] : '', own = known || 'Your company\u2019s sign-in service', at = Array.isArray(domains) && domains.length ? `people at ${listed(domains)}` : 'your team';
   const meanwhile = only ? 'Until then staff cannot sign in once their session ends. You can, with an emailed code, and you can turn Company sign-in only off.' : 'Until then people can sign in with an emailed code.';
   const [subject, words] = kind === 'sso-on' ? ['Company sign-in is on for your team', `${known || 'Company'} sign-in was turned on for ${at}. Nobody was signed out. If no admin of your team did this, open Vdex, Team page, and turn it off.`]
     : kind === 'sso-off' ? ['Company sign-in is off for your team', `${at[0].toUpperCase() + at.slice(1)} ${domains && domains.length ? 'sign' : 'signs'} in with emailed codes again. Nobody was signed out.`]
+      : kind === 'saml-ends' ? [`Your company\u2019s sign-in certificate runs out on ${dayOf(ends)}`, `When it does, people may not be able to sign in to Vdex with your company. ${lapsed === 'none' ? 'A new one can be put in only with Enterprise: open Vdex and go to Team, Team settings, Subscription.' : `Open Vdex and go to Team, Company sign-in, ${lapsed ? 'Read the link again' : 'New certificate'}. Whoever looks after your company\u2019s sign-in can make the new one.`}`]
       : ['Your company sign-in has stopped working', why === 'unreachable' ? `Vdex cannot reach ${known || 'your company\u2019s sign-in service'}. ${meanwhile}`
         : provider === 'google' ? `Google no longer accepts Vdex. This is for us to put right: there is nothing to change in your team. ${meanwhile}` // (Google's client is Vdex's own)
           : `${own} no longer accepts Vdex\u2019s client secret. It may have run out. Put in a new one: Team page, Company sign-in. ${meanwhile}`];
@@ -126,5 +129,6 @@ export function plainPage(status, title, body) {
   });
 }
 // Where a person's browser lands when a company sign-in cannot be told which device it is for (B6): the only page of it
-// that the server draws itself. Everything else goes back to Vdex.
-export const ssoPage = status => plainPage(status, 'Sign-in not finished', '<h1>Sign-in not finished</h1><p>This sign-in has expired or was not started by Vdex. Go back to Vdex and try again. You can close this page.</p>');
+// that the server draws itself. Everything else goes back to Vdex. It is also where somebody ends who started from an icon
+// for Vdex in their company's own list of apps (SAML), which Vdex does not take.
+export const ssoPage = status => plainPage(status, 'Sign-in not finished', '<h1>Open Vdex to sign in</h1><p>This sign-in has expired or was not started by Vdex. Company sign-in starts in Vdex, not from your company\'s list of apps. Open Vdex, type your work address and choose Sign in with your company. You can close this page.</p><p><a href="' + SITE + '/">Open Vdex</a></p>');

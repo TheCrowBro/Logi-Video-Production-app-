@@ -37,6 +37,9 @@ export const WHY = Object.freeze([
   'token', 'alg', 'kid', 'signature', 'iss', 'aud', 'azp', 'exp', 'iat', 'nonce', 'sub', 'auth-time-missing', 'auth-time-old', 'auth-time-future', 'other-company', 'guest',
   // the address in it, or in userinfo
   'userinfo', 'email', 'email-unverified', 'domain',
+  // SAML, through Auth0 (saml.mjs): what is wrong at the company's provider; another identifier at the second of the two
+  // tests; and a sign-in begun before who may sign was changed
+  'saml-audience', 'saml-certificate', 'saml-started', 'saml-name', 'changed',
 ]);
 export class SsoError extends Error { constructor(why) { super(why); this.why = why; } }
 const no = why => { throw new SsoError(why); };
@@ -60,15 +63,16 @@ const ENDPOINTS = { google: { authorize: GOOGLE, token: 'https://oauth2.googleap
 // How the client secret is sent when the setup does not say: what each provider's own apps start with ('' : as discovery says).
 const AUTH = { okta: 'basic', entra: 'post', google: 'post', auth0: 'post', oidc: '' };
 
-// An https address in its one spelling: no name or password in it, no fragment, a real host name, not one of ours.
-function address(v) {
+// An https address in its one spelling: no name or password in it, no fragment, a real host name, not one of ours; but
+// `ours`, the one host of Vdex's own that Auth0 may answer at (auth0.mjs `signin`; given for that provider alone).
+function address(v, ours = null) {
   if (!plain(v, 500)) return null;
   let u; try { u = new URL(v); } catch { return null; }
-  if (u.protocol !== 'https:' || u.username || u.password || u.hash || v.includes('#') || !HOST.test(u.hostname) || /(^|\.)(crowmade\.app|local|localhost|internal)$/.test(u.hostname)) return null;
+  if (u.protocol !== 'https:' || u.username || u.password || u.hash || v.includes('#') || !HOST.test(u.hostname) || /(^|\.)(local|localhost|internal)$/.test(u.hostname) || (/(^|\.)crowmade\.app$/.test(u.hostname) && u.hostname !== ours)) return null;
   return u.href === v || u.href === v + '/' ? u : null;
 }
 // What an admin typed, made a setup: refused unless whole. `cfg` is the caller's to add (newCfg).
-export async function cleanSetup(v, { isProvenDomain } = {}) {
+export async function cleanSetup(v, { isProvenDomain, ours = null } = {}) {
   if (!isObj(v) || !SSO.providers.includes(v.provider)) no('setup');
   const p = v.provider, out = { provider: p };
   if (!plain(v.clientId, 256)) no('client');
@@ -83,7 +87,7 @@ export async function cleanSetup(v, { isProvenDomain } = {}) {
     if (!HOST.test(hd) || (await isProvenDomain(hd)) !== true) no('hd');
     out.issuer = GOOGLE; out.hd = hd;
   } else {
-    const typed = String(v.issuer || '').trim(), u = address(typed);
+    const typed = String(v.issuer || '').trim(), u = address(typed, p === 'auth0' ? ours : null);
     if (!u || u.search) no('issuer');
     if (ELSEWHERE.includes(u.origin)) no('provider-kind');
     if (p === 'okta') { // the org's own server, or a custom one of it
@@ -93,16 +97,16 @@ export async function cleanSetup(v, { isProvenDomain } = {}) {
     } else if (p === 'auth0') { // Auth0's issuer ends in a slash
       if (u.pathname !== '/') no('issuer');
       if (!/^org_[A-Za-z0-9]{1,64}$/.test(String(v.org || ''))) no('org');
-      if (has(v, 'connection') && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(String(v.connection))) no('org');
-      out.issuer = u.origin + '/'; out.org = v.org; if (has(v, 'connection')) out.connection = v.connection;
+      if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/.test(String(v.connection || ''))) no('org');
+      out.issuer = u.origin + '/'; out.org = v.org; out.connection = v.connection;
     } else out.issuer = typed; // compared exactly from here on
   }
   out.clientId = v.clientId; if (v.auth) out.auth = v.auth;
   return out;
 }
-// A setup's own redirect address. Google has one client, Vdex's, whose redirect addresses the owner registers once: its
-// `cfg` is always the same for the same client. Every other setup gets a new one, and again when its issuer or client changes.
-export async function newCfg(provider, clientId) { return provider === 'google' ? hex((await sha256(utf8('vdex-org sso google cfg v1|' + clientId))).subarray(0, 16)) : hex(random(16)); }
+// A setup's own redirect address. Google and Auth0 have one client, Vdex's, whose redirect address the owner registers once:
+// its `cfg` is always the same for the same client. Every other setup gets a new one, and again when its issuer or client changes.
+export async function newCfg(provider, clientId) { return provider === 'google' || provider === 'auth0' ? hex((await sha256(utf8('vdex-org sso ' + provider + ' cfg v1|' + clientId))).subarray(0, 16)) : hex(random(16)); }
 export const redirectUri = cfg => (HEX32.test(cfg) ? SITE + '/org/sso/callback/' + cfg : no('setup'));
 // The client secret at rest: opened for the team it was sealed for, and no other.
 export const secretOk = v => plain(v, 1024);
@@ -114,29 +118,38 @@ const BODY_MAX = 512 * 1024;
 const real = (url, init) => fetch(url, init);
 // One request: a redirect is not followed (it would leave the address that was checked), the answer is read up to
 // BODY_MAX, and it must all be here within `ssoMs`.
-// `refusals`: the body of a 400 is read as well (an OAuth error's `error`).
-async function ask(url, init, fetcher, { refusals = false } = {}) {
+// `refusals`: the body of a 400 is read as well (an OAuth error's `error`). `raw`: the answer's own bytes, whatever they are.
+async function ask(url, init, fetcher, { refusals = false, raw = false } = {}) {
   try {
     const res = await fetcher(url, { ...init, redirect: 'manual', signal: AbortSignal.timeout(limit('ssoMs', 5000)) });
     if (res.status !== 200 && !(refusals && res.status === 400)) { try { await res.body?.cancel(); } catch { /* gone */ } return { status: res.status, body: null, headers: res.headers }; }
     const parts = []; let size = 0; const reader = res.body.getReader();
-    for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > BODY_MAX) { await reader.cancel().catch(() => {}); return { status: 0, body: null }; } parts.push(value); }
+    for (;;) { const { done, value } = await reader.read(); if (done) break; size += value.length; if (size > BODY_MAX) { await reader.cancel().catch(() => {}); return { status: 0, body: null, large: true }; } parts.push(value); }
     const all = new Uint8Array(size); let at = 0; for (const p of parts) { all.set(p, at); at += p.length; }
+    if (raw) return { status: res.status, body: all, headers: res.headers };
     let body = null; try { body = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(all)); } catch { /* not JSON */ }
     return { status: res.status, body: isObj(body) ? body : null, headers: res.headers };
   } catch { return { status: 0, body: null }; }
 }
 
+// A document that is not JSON: a SAML provider's metadata, at an address saml.js cleanSaml() has passed. → its bytes, or
+// null when there are more than BODY_MAX of them.
+export async function fetchDoc(url, { fetcher = real } = {}) {
+  const r = await ask(url, { headers: { Accept: 'application/samlmetadata+xml, application/xml, text/xml, */*' } }, fetcher, { raw: true });
+  return r.body || (r.large ? null : no('unreachable'));
+}
+
 // The provider's discovery document, checked: { authorize, token, jwks, userinfo (or null), auth, iss }. It must name
 // exactly the issuer it was asked as, and endpoints where they may be; so a setup cannot send a code, or a person, to
 // somebody else's provider.
-export async function discover(setup, { fetcher = real } = {}) {
+export async function discover(setup, { fetcher = real, ours = null } = {}) {
+  if (setup.provider !== 'auth0') ours = null;
   const r = await ask(setup.issuer.replace(/\/$/, '') + '/.well-known/openid-configuration', { headers: { Accept: 'application/json' } }, fetcher), d = r.body;
   if (!d) no('unreachable');
   if (d.issuer !== setup.issuer) no('discovery-issuer');
   const own = new URL(setup.issuer).origin, at = ENDPOINTS[setup.provider] || { authorize: own, token: own, jwks: own };
   const urls = { authorize: d.authorization_endpoint, token: d.token_endpoint, jwks: d.jwks_uri };
-  for (const k of Object.keys(urls)) { const u = address(urls[k]); if (!u || u.origin !== at[k]) no('discovery-origin'); }
+  for (const k of Object.keys(urls)) { const u = address(urls[k], ours); if (!u || u.origin !== at[k]) no('discovery-origin'); }
   // Where Vdex may have to ask it for the address, userinfo is held to the same rule; it need not have one.
   let userinfo = null;
   if (ASKS_INFO.includes(setup.provider) && has(d, 'userinfo_endpoint')) { userinfo = d.userinfo_endpoint; const u = address(userinfo); if (!u || u.origin !== own) no('discovery-origin'); }
@@ -160,9 +173,13 @@ const FLOW = ['id', 'cfg', 'iss', 'nonce', 'verifier', 'did', 'sign', 'dh', 'kin
 // answer may say they did, when that is more than what is asked for (some providers do not heed the question); as
 // `maxAge` when left out. `prompt`: 'login' (sign in again, whatever their session there says) or 'select_account' (the
 // provider's list of accounts; the address typed is then not sent, which Microsoft does not take beside it).
+// Auth0 keeps a session of its own with each browser, and would go on signing in somebody the company has shut out: so it
+// is asked for a sign-in made now, whatever the caller gives, and the company is asked every time. It is not sent the
+// address, nor `prompt`: which company's sign-in it is, is already said.
 export async function startFlow(env, { rid, setup, meta, device, back, port = null, email = '', maxAge = null, oldest = null, prompt = '' }) {
   if (!HEX32.test(rid) || !HEX32.test(setup.cfg) || !isObj(device) || !plain(device.did, 100) || !plain(device.sign, 200) || !plain(device.dh, 200) || !DEVICE_KINDS.includes(device.kind)) no('setup');
   if (!BACKS.includes(back) || (back === 'desktop') !== (port !== null) || (port !== null && !(Number.isSafeInteger(port) && port >= 1024 && port <= 65535)) || [maxAge, oldest].some(v => v !== null && !(Number.isSafeInteger(v) && v >= 0))) no('setup');
+  if (setup.provider === 'auth0') { maxAge = 0; oldest = 0; prompt = ''; email = ''; }
   const at = now(), exp = at + SSO.flowMin * 60e3, nonce = b64u.enc(random(32)), verifier = b64u.enc(random(32)), id = b64u.enc(random(16));
   const flow = { id, cfg: setup.cfg, iss: setup.issuer, nonce, verifier, did: device.did, sign: device.sign, dh: device.dh, kind: device.kind, back, port, max: oldest === null ? maxAge : oldest, at, exp };
   const state = rid + '.' + (await sealSso(env, 'state|' + rid, JSON.stringify(flow)));
@@ -173,7 +190,7 @@ export async function startFlow(env, { rid, setup, meta, device, back, port = nu
   if (PROMPTS.includes(prompt)) q('prompt', prompt);
   if (email && prompt !== 'select_account') q('login_hint', email);
   if (setup.provider === 'google') q('hd', setup.hd);
-  if (setup.provider === 'auth0') { q('organization', setup.org); if (setup.connection) q('connection', setup.connection); }
+  if (setup.provider === 'auth0') { q('organization', setup.org); q('connection', setup.connection); }
   return { url: u.href, state, exp };
 }
 // Which team a state says it is for (to find that team; the seal proves it in openState), or null.
@@ -189,20 +206,30 @@ export async function openState(env, state) {
 
 /* ------------------------------------------------------ callback ------------------------------------------------------ */
 const issForms = setup => (setup.provider === 'google' ? [GOOGLE, 'accounts.google.com'] : [setup.issuer]);
+// Auth0's own words for what is most often wrong at a company's SAML provider, looked for in its `error_description` and then
+// dropped: they are never kept, shown or logged. (Anybody can write them into an address, so they choose a reason and no more.)
+function samlWhy(error, detail) {
+  const s = typeof detail === 'string' ? detail.slice(0, 500) : '';
+  return /audience/i.test(s) ? 'saml-audience' : /thumbprint|certificate|signature/i.test(s) ? 'saml-certificate' : /idp-initiated|inresponseto|relaystate/i.test(s) ? 'saml-started' : error === 'access_denied' ? 'denied' : 'provider-error';
+}
 // What came to a redirect address, taken to its end. `path`: the cfg in the address it came to; `state`, `code`, `iss`,
-// `error`: its query (undefined where absent); `setup`: the team's setup as it is now. Everything that can be refused
+// `error`, `detail` (error_description; read for Auth0 alone): its query (undefined where absent); `setup`: the team's setup as it is now. Everything that can be refused
 // without the provider is refused before the code is sent anywhere, and the state is used up before that too.
+// `since` (ms): when who may sign for the company last changed; a sign-in begun before that is `changed`, and its code goes
+// nowhere. `seen(sub)`: told of whoever Auth0 has signed in, before it is known whether Vdex takes them.
 // → { iss, sub, email, domain, aat, days, flow }: the pair to pin (`iss` in one spelling), the lower-case address, when
 // they last really signed in (ms; for Google, when this sign-in started), the session length their company sends (1 to 30, or null), and the state's flow, of
 // which `did`, `sign`, `dh` and `kind` are the only device the answer may be handed to.
-export async function finishFlow(env, { state, path, code, iss, error, setup, meta, secret, once, cache = shared, isProvenDomain, fetcher = real }) {
+export async function finishFlow(env, { state, path, code, iss, error, detail, setup, meta, secret, once, cache = shared, isProvenDomain, since = null, seen = null, fetcher = real }) {
   const flow = await openState(env, state);
   if (!HEX32.test(String(path)) || path !== flow.cfg || path !== setup.cfg || flow.iss !== setup.issuer) no('mix-up');
   if (iss !== undefined && iss !== null ? !issForms(setup).includes(iss) : meta.iss) no('mix-up'); // RFC 9207: a provider that says it sends `iss` must
   if ((await once(flow.id, flow.exp)) !== true) no('used');
-  if (error !== undefined && error !== null) no(error === 'access_denied' ? 'denied' : 'provider-error');
+  if (since !== null && flow.at <= since) no('changed');
+  if (error !== undefined && error !== null) no(setup.provider === 'auth0' ? samlWhy(error, detail) : error === 'access_denied' ? 'denied' : 'provider-error');
   if (!plain(code, 8192)) no('code');
   const got = await exchange({ setup, meta, secret, code, verifier: flow.verifier, fetcher }), claims = await readIdToken(got.idToken, { setup, meta, cache, fetcher });
+  if (setup.provider === 'auth0' && seen && text(claims.sub, 512)) seen(claims.sub);
   return { ...(await checkClaims(claims, { setup, nonce: flow.nonce, maxAge: flow.max, startedAt: flow.at, isProvenDomain, info: sub => userInfo({ meta, access: got.access, sub, fetcher }) })), flow };
 }
 // The code for the id_token, at the setup's own token endpoint, with the PKCE verifier and the client's secret; and the
@@ -327,7 +354,9 @@ export async function checkClaims(c, { setup, nonce, maxAge, startedAt, isProven
   // Whose company, and whether the address is really theirs.
   let who = null;
   if (p === 'google' && (typeof c.hd !== 'string' || c.hd.toLowerCase() !== setup.hd)) no('other-company');
-  if (p === 'auth0' && c.org_id !== setup.org) no('other-company');
+  // (the organization alone would let in whoever came through another connection of it, by a changed address: also a draft's)
+  const by = 'samlp|' + setup.connection + '|';
+  if (p === 'auth0' && (c.org_id !== setup.org || !c.sub.startsWith(by) || c.sub.length === by.length)) no('other-company');
   if (p === 'entra') {
     if (c.tid === PERSONAL) no('personal-tenant');
     if (c.tid !== setup.tenant) no('other-company');

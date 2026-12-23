@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<title>Security of Vdex for Organisations</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #14110f; --card: #25201b; --line: #3a332b; --text: #f1e6cf; --muted: #a09584; --accent: #e0a43a; --warn: #e07a3a; color-scheme: dark; }
+  @media (prefers-color-scheme: light) { :root { --bg: #efe8da; --card: #fbf7ec; --line: #d4c9b0; --text: #2a2118; --muted: #6b604f; --accent: #7d5208; --warn: #b4501a; color-scheme: light; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; overflow-wrap: break-word; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 14px; }
+  header img { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+  h1 { min-width: 0; font-size: 1.7rem; line-height: 1.2; margin: 0; }
+  .draft { border: 2px solid var(--warn); border-radius: 14px; padding: 12px 16px; margin: 0 0 16px; }
+  .warning { background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--warn); border-radius: 10px; padding: 10px 14px; }
+  h2 { font-size: 1.25rem; margin: 36px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+  h2, h3 { scroll-margin-top: 12px; }
+  :target { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+  p, li { max-width: 68ch; }
+  ul { padding-left: 1.4em; }
+  ol { padding-left: 2em; }
+  li { margin: 6px 0; }
+  a { color: var(--accent); overflow-wrap: anywhere; }
+  code { font: 0.92em/1.4 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+  .contents { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px 8px; margin: 16px 0 8px; }
+  .contents h2 { border: 0; margin: 0 0 4px; padding: 0; font-size: 1.05rem; }
+  .contents ul { list-style: none; margin: 0; padding: 0; columns: 2; column-gap: 24px; }
+  .contents li { margin: 0; break-inside: avoid; }
+  .contents a { display: flex; align-items: center; min-height: 44px; padding: 4px 0; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 10px 8px 0; border-bottom: 1px solid var(--line); overflow-wrap: break-word; }
+  td:first-child code { white-space: nowrap; }
+  th { color: var(--muted); font-weight: 600; }
+  @media (max-width: 560px) { .contents ul { columns: 1; } table, thead, tbody, tr, th, td { display: block; } thead { display: none; } tr { padding: 10px 0; border-bottom: 1px solid var(--line); } td { border: 0; padding: 2px 0; } td[data-h]::before { content: attr(data-h) ": "; color: var(--muted); } }
+  @media print {
+    :root { --bg: #fff; --card: #fff; --line: #999; --text: #000; --muted: #333; --accent: #000; --warn: #000; color-scheme: light; }
+    body { font-size: 11pt; } main { max-width: none; padding: 0; } .contents { display: none; } :target { outline: 0; }
+    h2, h3 { break-after: avoid; } tr, li, .warning, .draft { break-inside: avoid; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="icons/icon.svg" alt="">
+    <h1>Security of Vdex for Organisations</h1>
+  </header>
+  <p class="draft" data-held data-f="-"><strong>Not published yet.</strong> Vdex for Organisations is not open yet. This page may change before it is.</p>
+
+  <p data-f="-">These are the questions a company asks before its people use Vdex, answered shortly, with the limits said as plainly as the rest. The <a href="org-privacy.html">organisation privacy notice</a> says exactly what is kept, why and for how long. For anything that is not here, write to us.</p>
+  <p data-f="own-vdex">This page is about a team’s space in Vdex. A person’s own Vdex is separate, and being in a team sends nothing from it to the team or to us.</p>
+
+  <nav class="contents" aria-labelledby="contents">
+    <h2 id="contents">On this page</h2>
+    <ul>
+      <li data-f="-"><a href="#read">What can Vdex read?</a></li>
+      <li data-f="-"><a href="#sign-in">What does company sign-in prove?</a></li>
+      <li data-f="-"><a href="#devices">How is a new device let in?</a></li>
+      <li data-f="-"><a href="#leaves">What happens when someone leaves?</a></li>
+      <li data-f="-"><a href="#lock-out">Can Vdex lock us out, or get us back in?</a></li>
+      <li data-f="-"><a href="#where">Where is it kept, and who else handles it?</a></li>
+      <li data-f="-"><a href="#report">How do we report a problem?</a></li>
+    </ul>
+  </nav>
+
+  <h2 id="read">What can Vdex read?</h2>
+  <p data-f="sealed">Not the team’s work. Its records, chat, photos and files, the names and addresses in its member list and the team’s name are sealed on a member’s device before they are sent. The keys stay on the members’ devices. Our server never has them.</p>
+  <p data-f="how-sealed">The work is sealed with AES-256-GCM. Each record, message and change to the member list is signed by the device that made it, on the P-256 curve. Devices refuse a member list that was rolled back or split.</p>
+  <p data-f="pages">Within the team, someone who has not been given a page, such as Money, never gets its key.</p>
+  <p class="warning" data-f="limit-code" data-limit="1"><strong>The code comes from our website.</strong> Sealing protects a team against somebody who reads our server’s storage, us included. It does not protect against harmful code served from the website, by us or by someone who takes over our hosting account. The desktop app is the stronger case: its code comes inside its installer.</p>
+  <h3 id="learns">What the server learns</h3>
+  <p data-f="limit-learns" data-limit="8">It learns who, when, how big and how often, never what. It sees who is in the team as scrambled addresses, which pages each has, when each thing was written, its size by class, and who posted each message. A file’s exact size is kept with it.</p>
+  <h3 id="can-read">What the server can read</h3>
+  <p data-f="-">Some things the server has to use itself, so it can read them:</p>
+  <ul>
+    <li data-f="reads-mail">the primary admin’s address, and the address of an email that waits to be sent;</li>
+    <li data-f="reads-domains">the email domains a team on Enterprise has proven;</li>
+    <li data-f="reads-sso">the settings of its company sign-in, with the client secret, which is stored sealed with a key the server holds;</li>
+    <li data-f="reads-staff">if the company’s provider keeps its staff list in Vdex, the names and addresses on that list, stored sealed with a key the server holds;</li>
+    <li data-f="reads-feed">a calendar feed, if someone turns theirs on: a calendar app cannot open what is sealed. An admin can turn these off for the whole team.</li>
+  </ul>
+  <p data-f="reads-all">The <a href="org-privacy.html#server">privacy notice</a> has the whole list, with how long each is kept.</p>
+
+  <h2 id="sign-in">What does company sign-in prove?</h2>
+  <p data-f="sso-proves">It proves that your provider signed this person in, at an address on a domain your team has proven. The first time, the person also types a code that Vdex emails to that address. It ties the work account to their place in the team.</p>
+  <p data-f="sso-rules">Your own sign-in rules apply on your provider’s page. Vdex does not check which of them were used.</p>
+  <p data-f="sso-no-more">It adds nobody to the team, and it lets no device in. An admin does both. The primary admin always uses an emailed code to add a new device.</p>
+  <p data-f="sso-saml">If your company signs in with SAML, each sign-in passes through Auth0 by Okta, in the European Union. Auth0 checks your provider’s answer, and Vdex checks Auth0’s. It receives the person’s email address, name and account identifier, and nothing of the team’s work. What is said below of your provider is then true of Auth0 as well.</p>
+  <p class="warning" data-f="sso-provider"><strong>Whoever controls your provider can sign in as your people.</strong> They still open none of the team’s work until an admin lets their device in. So look at each new device before you let it in, and ask the person if you did not expect it.</p>
+
+  <h2 id="devices">How is a new device let in?</h2>
+  <p data-f="device-keys">Each device makes its own keys. A new one gets the team’s keys from a device that is in the team already, never from our server.</p>
+  <p data-f="limit-auto" data-limit="2"><strong>By default, new members’ devices are let in automatically</strong>, by any teammate’s Vdex that is open. That trusts our server to say truthfully who signed in. A dishonest server could have a device of its own let in under a member’s name, and read the pages that person has until their keys change. It could also give a new member a team of its own making. A join link closes both. <b data-ui="js/org/members.js">Approve each device myself</b>, with the code read out, closes the first.</p>
+  <p data-f="device-strict">Company sign-in and the staff list both need <b data-ui="js/org/members.js">Approve each device myself</b>, and it stays on while either is in use. An admin’s device is never let in automatically.</p>
+  <p data-f="limit-device" data-limit="5"><strong>A member’s device is trusted while they are a member.</strong> It can write nonsense into the pages it has. Checks on what it writes keep that from breaking other devices, and every write names who signed it.</p>
+  <p data-f="device-lost">On the device, the team’s copy is protected by Vdex’s PIN. A short PIN can be guessed by someone who has copied the device’s storage, so remove a lost device from the team at once.</p>
+
+  <h2 id="leaves">What happens when someone leaves?</h2>
+  <p data-f="leave-remove">An admin removes them on the Team page. Their devices get nothing more, and the team’s keys are changed.</p>
+  <p data-f="leave-list">If your provider keeps your staff list in Vdex, Vdex locks a member out as soon as your provider tells us that they have left. Then an admin finishes by removing them. It never locks out an admin, a freelancer, a guest or anyone whose address is not at a proven domain: Vdex tells your admins instead.</p>
+  <p data-f="leave-sso">Without the staff list, Vdex is not told when you close someone’s work account. Remove them on the Team page.</p>
+  <p data-f="limit-removed" data-limit="3"><strong>They keep what they already saw.</strong> What is on their device stays there until it is taken off that device. New keys protect what is written afterwards.</p>
+  <p data-f="limit-hostile" data-limit="4"><strong>A removed member who works with a dishonest server</strong> could still have an old-looking record or message accepted, where no device holds a newer version of it. An honest server refuses it.</p>
+
+  <h2 id="lock-out">Can Vdex lock us out, or get us back in?</h2>
+  <p data-f="limit-order" data-limit="6"><strong>The server can hold back or delay.</strong> It can keep the newest records and messages from a device, or give an older version to a device that has not seen a newer one. It cannot forge or alter them. It cannot show two devices different member lists without the next record giving it away.</p>
+  <p data-f="unpaid">A team that is no longer paid for becomes read-only. Everything can still be read and downloaded. It is deleted 183 days later, and we email the primary admin on each of the last 7 days.</p>
+  <p data-f="not-us">We cannot read your team’s work for you, or make somebody an admin.</p>
+  <p data-f="limit-lost" data-limit="7"><strong>If you lose every admin’s device and the recovery key</strong>, admin rights are gone for good, and so is every page that only the admin had. Have a second admin, and keep the recovery key where the company can reach it.</p>
+  <p data-f="sso-down">If your company sign-in stops working, devices that are signed in carry on until their sign-in ends. The primary admin can always sign in with an emailed code. If only company sign-in is allowed, any admin who is signed in can turn that off.</p>
+
+  <h2 id="where">Where is it kept, and who else handles it?</h2>
+  <p data-f="where">The team server runs on Cloudflare. A team’s storage and its files are kept in Cloudflare’s European Union jurisdiction. Requests pass through Cloudflare’s network worldwide.</p>
+  <p data-f="others">The <a href="org-subprocessors.html">sub-processor list</a> names every company that handles a team’s information for us, with what it gets and why. We tell the team’s admin at least 30 days before adding or replacing one. Your own provider is your company’s service, not ours.</p>
+  <p data-f="logs">The server writes a line only for an error or a refusal, and never an address, a code, a token, a key or a message. Cloudflare keeps its own request logs for 7 days, with each request’s internet address.</p>
+  <p data-f="agreement">The data processing agreement is in the annex of the <a href="org-terms.html#dpa">organisation terms</a>.</p>
+
+  <h2 id="report">How do we report a problem?</h2>
+  <p data-f="contact">Write to <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off-->. Say what you saw and how to see it again. Please leave other people’s information out of it, and give us time to repair it before you tell others.</p>
+  <p data-f="questions">Security questions from your company, and questionnaires, go to the same address.</p>
+</main>
+</body>
+</html>

@@ -12,7 +12,7 @@ const ASKED = 'vdex-org-asked';
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
 export const inTeam = () => !!ls.get('logi-space');
 let M = null;      // the engine's modules, once fetched
-const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js')]).then(([api, space, shell, idb, keys]) => ({ api, space, shell, idb, keys })));
+const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js'), import('./guides.js')]).then(([api, space, shell, idb, keys, guides]) => ({ api, space, shell, idb, keys, guides })));
 
 /* ------------------------------------------------ words ------------------------------------------------ */
 const CONNECT = 'Check the connection and try again.';
@@ -111,6 +111,9 @@ function choose(F, apps) {
 /* ------------------------------------------------ signing in ------------------------------------------------ */
 const OR_COMPANY = 'Vdex emails you a 6-digit code to check it is yours. If your team signs in with your company, Vdex takes you there instead.';
 const NO_CODE_WORKS = 'If the email says to use company sign-in, no code will work for this address.';
+// The public guide's part for whoever cannot get in, once it is published: where a company's sign-in failed, or was not offered.
+// (Fetched with what signing in needs, so not among the files that somebody in no team fetches.)
+const stuck = () => M && M.guides.guideLink(h, M.guides.guideUrl('sso', 'locked-out'), 'Cannot sign in?');
 // The address, the organisation terms, and a 6-digit code by email. `purpose`: 'start' | 'join'.
 // `text`: something to say first.
 function signin(F, purpose, text = '') {
@@ -166,7 +169,7 @@ function code(F) {
     S.purpose === 'join' ? h('p', { class: 'muted small' }, 'If no email comes, there may be no invitation for this address: ask your admin to check the address they typed. ' + NO_CODE_WORKS) : null,
     S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
     field('org-code', 'The 6-digit code', box),
-    h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address')));
+    h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address'), S.purpose === 'join' ? stuck() : null));
 }
 
 // A code where only the company's sign-in will do: said, with the way there. One for somebody whose company has stopped their
@@ -498,7 +501,7 @@ function againSteps(F, t) {
       // (a removed member, or one whose team was deleted, gets no code unless invited again: the way out that needs none; one
       // whose company has stopped their access gets an email that says so, with no code in it)
       h('p', { class: 'muted small' }, M && M.api.signedOutWhy() === 'held' ? 'If the email says that your company has stopped your access, your admin has not let you back in yet, and no code will work until they have. If no email comes, your admin may have removed you from the team.' : `If no email comes, you may no longer be in ${n}, or it may have been deleted. ` + NO_CODE_WORKS),
-      h('div', { class: 'actions' }, removeBtn()));
+      h('div', { class: 'actions' }, stuck(), removeBtn()));
   };
   const removeBtn = () => h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`);
   // s: the sign-in just made with the member's own address, and not kept. In this team again as a new member (joined
@@ -518,7 +521,7 @@ function againSteps(F, t) {
   return (F.S.steps = { mine, address, send: sendTo, noLonger });
 }
 // What js/org/company.js draws its screens with.
-export const kit = { begin, act, said, field, onEnter, closeBtn, load, sendCode, signin, signedIn, againSteps };
+export const kit = { begin, act, said, field, onEnter, closeBtn, load, sendCode, signin, signedIn, againSteps, stuck };
 
 // newKey(team, F?): a new recovery key for a team whose key has just been used. Shown, typed back, then sent.
 export async function newKey(t, F) {

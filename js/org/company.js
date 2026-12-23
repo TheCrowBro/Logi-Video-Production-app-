@@ -7,7 +7,7 @@
 // iPhone app opens the phone's sign-in window; in both Vdex stays where it is, and an answer that comes while it is locked
 // waits for the PIN (go() below). What must outlast a trip is one sealed note in the team's cache, `meta.ssoGoing`:
 //   { at, until, purpose: 'join' | 'again' | 'test', email (as typed), tid (again), linkAt (a join link's text), mode,
-//     apps, kept (the switch of a beta was kept for this trip alone), host, stage: 'away' | 'code', fresh (already sent
+//     apps, kept (the switch of a beta was kept for this trip alone), host, to (the company's own host, where the way leads through `host`), stage: 'away' | 'code', fresh (already sent
 //     once to sign in anew), anew (a real sign-in there was asked for, so every try of it asks), shown (said to be unfinished, once),
 //     h, back (the hand-back, and when it came), mail, sent (the first time's code: to where, and whether it was mailed) }
 // A hand-back with no such note here was started somewhere else: nothing of it goes to the server. What comes in the
@@ -15,14 +15,14 @@
 import { h, toast } from '../util.js';
 import { SSO } from './proto.js';
 import { kit, why, inTeam } from './first-use.js';
-import { ssoSay, CODE_WORDS } from './company-words.js';
+import { ssoSay, elseWhere, CODE_WORDS } from './company-words.js';
 import { css, keep, switches } from './where.js';
 import * as native from '../native.js';
 import * as lock from '../lock.js';
 import { flush } from '../store.js';
 import * as api from './api.js';
 
-const { begin, act, said, field, onEnter, closeBtn, load } = kit;
+const { begin, act, said, field, onEnter, closeBtn, load, stuck } = kit;
 const MIN = 60e3, ASK_AGAIN = 8 * MIN, KEY = 'ssoGoing', wait = ms => new Promise(r => setTimeout(r, ms));
 const note = {
   async get() { const { idb } = await load(); return (await idb.exists()) ? (await idb.open()).get('meta', KEY) : undefined; },
@@ -47,19 +47,21 @@ const teamName = t => t.name || 'your team';
 // The emailed code, always there: to the address typed.
 const codeInstead = (F, cls = ghost) => act(F, 'Email me a code instead', () => byCode(F), cls);
 const byCode = async F => { await (F.S.again ? F.S.steps.send(F.S.email) : kit.sendCode(F, F.S.email)); await note.drop(); };
-const another = (F, cls = ghost) => act(F, 'Use another account', () => leave(F, 'other'), cls);
+// (through Vdex's own service, `S.to`, Vdex cannot ask for another account: it says how, and the way on is to try again)
+const another = (F, cls = ghost) => act(F, F.S.to ? 'Try again' : 'Use another account', () => leave(F, F.S.to ? undefined : 'other'), cls);
+const how = F => (F.S.to ? h('p', { 'data-sso-switch': '' }, elseWhere(F.S.to)) : null);
 const address = F => h('button', { class: ghost, type: 'button', onclick: () => { note.drop().catch(() => {}); if (F.S.again) F.S.steps.address(); else kit.signin(F, 'join'); } }, 'Use another address');
 
 /* ------------------------------------------------ on the way out ------------------------------------------------ */
 // The step before leaving: it says where the person will sign in. Vdex goes there only on their press.
-// to: { host } as the server just gave it. `text`: something to say first. An iPhone app from before the sign-in window
+// to: { host, to? } as the server just gave it. `text`: something to say first. An iPhone app from before the sign-in window
 // cannot go there: it says how to update, and the emailed code is the way on.
 export function step(F, to, text = '') {
-  const S = F.S, way = wayBack(), old = way === 'ios' && !native.auth.available(); S.host = to.host;
+  const S = F.S, way = wayBack(), old = way === 'ios' && !native.auth.available(); S.host = to.host; S.to = to.to || '';
   const go = old ? null : act(F, 'Sign in with your company', () => leave(F));
   F.step('Sign in with your company',
     text ? h('p', { role: 'status' }, text) : null,
-    h('p', null, 'Your team uses your company’s sign-in for addresses at ', b(S.email.split('@').pop()), '. You sign in at ', b(S.host), ', then come back here.'),
+    h('p', null, 'Your team uses your company’s sign-in for addresses at ', b(S.email.split('@').pop()), '. You sign in at ', b(S.to || S.host), ', then come back here.', S.to ? [' On the way you pass ', b(S.host), /(^|\.)crowmade\.app$/.test(S.host) ? ', which belongs to Vdex.' : ', which Vdex uses for this.', way === 'ios' ? ' If your iPhone asks about that address, tap Continue.' : ''] : ''),
     old ? h('p', null, 'Update Vdex from the App Store to sign in with your company.') : null,
     way === 'desktop' ? h('p', null, 'It opens in your web browser.') : null,
     S.again ? h('p', { class: 'muted small' }, 'What you changed on this device is kept, and goes to the team once you have signed in.') : old ? null : h('ol', null, h('li', null, 'Sign in with your company.'), h('li', null, 'Type a code Vdex emails you. This is only asked the first time.'), S.linkAt ? null : h('li', null, 'An admin of your team lets this device in.')),
@@ -84,13 +86,13 @@ export async function leave(F, again = F.S.anew || '') {
   let to; try { to = await m.api.signIn.company.start(S.email, { again, ms: 15000 }); } catch (e) { if (e && e.code === 'clock') throw said(ssoSay('clock').text); throw e; }
   if (!F.alive) return;
   if (!to) { S.trip = null; await note.drop(); failed(F, 'off'); return; }
-  if (to.host !== S.host) { step(F, to, S.host ? 'Your company’s sign-in has moved. Check the address below, then go on.' : ''); return; }
+  if (to.host !== S.host || (to.to || '') !== (S.to || '')) { step(F, to, S.host ? 'Your company’s sign-in has moved. Check the address below, then go on.' : ''); return; }
   // A Vdex that heard of teams only from a link (while they are in their beta) is told at its next start that they are on,
   // so that this sign-in is taken up there.
   const old = await note.get(), kept = S.mode === 'beta' && (switches().mode === 'off' || !!(old && old.kept));
   if (!S.again) keep(S.mode, S.apps);
   S.fresh = again === 'fresh';
-  const g = { purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, ...(S.fresh ? { fresh: true } : {}), ...(S.anew ? { anew: true } : {}) };
+  const g = { purpose: S.again ? 'again' : 'join', email: S.email, ...(S.again ? { tid: S.team.tid } : { linkAt: S.linkAt || '', mode: S.mode || '', apps: S.apps || '', kept }), host: to.host, ...(to.to ? { to: to.to } : {}), ...(S.fresh ? { fresh: true } : {}), ...(S.anew ? { anew: true } : {}) };
   if (wayBack() === 'desktop') { browser(F, to, g, again); return; }
   const r = await go(to.url, g); if (!F.alive || !r) return;
   if (r.sso) { arrived(F, r.g, r.sso); return; }
@@ -147,7 +149,7 @@ function browser(F, to, g, again) {
     } catch (e) { console.warn('org:', e); if (on()) trouble(F, e); }
   };
   F.step('Finish in your web browser',
-    h('p', null, 'Vdex opened ', b(to.host), ' in your web browser. Sign in there, and Vdex carries on by itself.'),
+    h('p', null, 'Vdex opened ', b(to.host), ' in your web browser', to.to ? [', which takes you on to ', b(to.to)] : '', '. Sign in there, and Vdex carries on by itself.'),
     h('p', { class: 'org-wait', role: 'status' }, 'Waiting for your web browser…'),
     actions(act(F, 'Open the page again', async () => { if (Date.now() - began > ASK_AGAIN) await leave(F, again); else open(); }, ghost),   // (the page's address is good for ten minutes)
       h('button', { class: ghost, type: 'button', onclick: async () => { S.trip = null; stop(); await note.drop().catch(() => {}); const from = step(F, to); if (from) from.focus(); } }, 'Cancel')));
@@ -163,7 +165,7 @@ async function screens(g, sw = {}) {
   if (again ? !t || t.tid !== g.tid : inTeam()) return null;
   await css('shell');
   const F = begin('Signing you in');
-  Object.assign(F.S, { email: g.email, host: g.host, fresh: !!g.fresh, anew: g.anew ? 'fresh' : '' });
+  Object.assign(F.S, { email: g.email, host: g.host, to: g.to || '', fresh: !!g.fresh, anew: g.anew ? 'fresh' : '' });
   if (again) F.S.steps = kit.againSteps(F, t);
   else Object.assign(F.S, { purpose: 'join', linkAt: g.linkAt, link: g.linkAt ? m.keys.readLink('#team=' + g.linkAt) : null, mode: sw.mode || g.mode, apps: sw.apps || g.apps });
   return F;
@@ -218,7 +220,7 @@ export async function unfinished() {
   const F = await screens(g);
   if (!F) { await note.drop(); return false; }
   if (live(g)) takeUp(F, g);
-  else { await note.put({ ...g, shown: true }); step(F, { host: g.host }, UNFINISHED); }
+  else { await note.put({ ...g, shown: true }); step(F, { host: g.host, to: g.to }, UNFINISHED); }
   return { closed: F.closed };
 }
 // The hand-back goes to the server, and again while there is no reaching it or it is too busy, for as long as it lives.
@@ -258,7 +260,7 @@ async function answered(F, g, r) {
   if (r.again) {                                                          // signed in there longer ago than the team allows
     await note.drop();
     if (S.fresh) return failed(F, 'auth-time-old', { twice: true });
-    F.step('Sign in with your company', h('p', { role: 'status' }, 'Your company signed you in too long ago. Vdex is opening its sign-in once more.'), actions(closeBtn(F)));
+    F.step('Sign in with your company', h('p', { role: 'status' }, S.to ? 'Vdex is opening your company’s sign-in once more.' : 'Your company signed you in too long ago. Vdex is opening its sign-in once more.'), actions(closeBtn(F)));
     try { return await leave(F, 'fresh'); } catch (e) { failed(F, 'auth-time-old'); return F.say(e.said ? e.message : why(e)); }
   }
   // In a team already: only as the member this device is in it as.
@@ -290,15 +292,15 @@ async function entered(F, r) {
 // Another address than the one typed: said before anything is mailed or kept.
 function other(F, email, on) {
   F.step('Another address',
-    h('p', null, 'Your company signed you in as ', b(email), `, not ${F.S.email}.`),
+    h('p', null, 'Your company signed you in as ', b(email), `, not ${F.S.email}.`), how(F),
     actions(another(F, 'btn primary'), act(F, `Carry on as ${email}`, on, ghost), codeInstead(F)));
 }
 // Another person than the one this device is in the team as: not signed in here, so nothing of this device's goes as them.
 function stranger(F, email) {
   const { team, steps } = F.S;
   F.step('Another account',
-    h('p', null, 'Your company signed you in as ', b(email), `, but this device is in ${teamName(team)} as `, b(steps.mine), `. Sign in to your company as ${steps.mine}, then try again.`),
-    actions(act(F, 'Try again', () => leave(F, 'other')), codeInstead(F), closeBtn(F)));
+    h('p', null, 'Your company signed you in as ', b(email), `, but this device is in ${teamName(team)} as `, b(steps.mine), F.S.to ? '.' : `. Sign in to your company as ${steps.mine}, then try again.`), how(F),
+    actions(act(F, 'Try again', () => leave(F, F.S.to ? undefined : 'other')), codeInstead(F), closeBtn(F)));
 }
 
 /* ------------------------------------------------ the first time's code ------------------------------------------------ */
@@ -307,6 +309,7 @@ function first(F, g) {
   F.step(CONFIRM,
     h('p', null, 'Your company signed you in as ', b(g.mail), '. The first time, Vdex also checks that you can read that address. Vdex will email it a 6-digit code.'),
     actions(act(F, 'Send the code', () => mailCode(F, g)), another(F), codeInstead(F)),
+    F.S.to ? h('p', { class: 'muted small' }, 'Not you? ' + elseWhere(F.S.to)) : null,
     h('p', { class: 'muted small' }, 'If you cannot read that address, ask your admin to invite one you can.'));
 }
 async function mailCode(F, g, text = '') {
@@ -345,30 +348,30 @@ async function refused(F, e, g = null) {
   await note.drop();
   if (code === 'forbidden') { elsewhere(F); return; }
   const held = code === 'removed' && body.why === 'held';
-  const reason = code === 'sso-link' ? (body.why === 'primary' ? 'primary' : 'off') : code === 'expired' && g ? 'link-expired' : held ? 'held' : code;
+  const reason = code === 'sso-link' ? (['primary', 'changed'].includes(body.why) ? body.why : 'off') : code === 'expired' && g ? 'link-expired' : held ? 'held' : code;
   const S = F.S, email = typeof body.email === 'string' ? body.email : '', typed = (S.again && S.steps.mine) || S.email;
   if (code === 'not-invited' && S.again && same(email, S.steps.mine)) { S.email = email; S.steps.noLonger({ tid: null, invitations: [] }); return; }   // (this device's member, removed since)
   if (held && (!email || same(email, typed))) { S.email = typed; stopped(F); return; }
-  if (['held', 'expired', 'link-expired', 'off', 'primary', 'sso-relink', 'clock', 'not-invited', 'other-team'].includes(reason)) failed(F, reason, { email, typed: email && !same(email, typed) ? typed : '' }); else trouble(F, e);
+  if (['held', 'expired', 'link-expired', 'off', 'changed', 'primary', 'sso-relink', 'clock', 'not-invited', 'other-team'].includes(reason)) failed(F, reason, { email, typed: email && !same(email, typed) ? typed : '' }); else trouble(F, e);
 }
 const TITLE = 'Your sign-in did not finish';
 // Anything the rest of Vdex has words for (banned, the terms, a busy server).
 function trouble(F, e) {
-  F.step(TITLE, h('p', { role: 'alert' }, why(e)), actions(act(F, 'Try again', () => leave(F)), codeInstead(F), closeBtn(F)));
+  F.step(TITLE, h('p', { role: 'alert' }, why(e)), actions(act(F, 'Try again', () => leave(F)), codeInstead(F), closeBtn(F), stuck()));
 }
 // reason: a word of js/org/company-words.js; any other is `unknown`, and never repeated.
 // typed: the address the person gave, where the company signed in another (`email`).
 // Where the company has stopped the person's access neither another try nor a code can work: there is only Close.
 function failed(F, reason, { email = '', typed = '', team = '', twice = false } = {}) {
-  const shut = reason === 'held' && !typed, w = ssoSay(reason, { email, typed, team, twice }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
+  const shut = reason === 'held' && !typed, w = ssoSay(reason, { email, typed, team, twice, to: F.S.to }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
   const kids = [
     ['fresh', () => act(F, 'Sign in there again', () => leave(F, 'fresh'), on('fresh'))], ['other', () => another(F, on('other'))],
-    ['again', () => act(F, 'Try again', () => leave(F, twice ? 'fresh' : undefined), on('again'))],
+    ['again', () => act(F, 'Try again', () => leave(F, twice && !F.S.to ? 'fresh' : undefined), on('again'))],
     ['company', () => act(F, 'Sign in with your company', () => leave(F), on('company'))],
     ['code', () => codeInstead(F, on('code'))], ['close', () => h('button', { class: on('close'), type: 'button', onclick: () => F.close() }, 'Close')],
-  ].filter(([k]) => (!shut || k === 'close') && (k === w.next || (k === 'code' && w.next !== 'company') || k === 'close' || (k === 'again' && !['fresh', 'company'].includes(w.next) && reason !== 'port-taken' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again))).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
+  ].filter(([k]) => (!shut || k === 'close') && (k === w.next || (k === 'code' && w.next !== 'company') || k === 'close' || (k === 'again' && !['fresh', 'company'].includes(w.next) && reason !== 'port-taken' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again && !F.S.to))).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
   F.step(TITLE, h('p', { role: 'alert' }, w.text),
     w.ref ? h('p', { class: 'muted small' }, `Tell your admin: ${w.ref}`) : null,
     w.copy ? actions(h('button', { class: ghost, type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(w.copy); toast('Address copied'); } catch { toast('Could not copy. Select the address and copy it yourself.'); } } }, 'Copy the address')) : null,
-    actions(kids.map(([, make]) => make())));
+    actions(kids.map(([, make]) => make()), stuck()));
 }

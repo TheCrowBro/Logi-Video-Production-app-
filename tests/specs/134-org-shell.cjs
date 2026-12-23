@@ -902,7 +902,7 @@ async function accountGroup(browser, org) {
   await m.ctx.setOffline(false);
   await m.page.waitForFunction(() => !document.getElementById('orgSwitch'), null, { timeout: 45000 });
   await noSheet(m.page);
-  s = await look(m.page); a = await account(m.page);
+  s = await look(m.page); await tryFor(async () => /personal/.test((await account(m.page)).text), 5000); a = await account(m.page); // (Account looks again a second after it was drawn while the team was closing)
   r = await m.page.evaluate(async () => ({ space: localStorage.getItem('logi-space'), there: (await indexedDB.databases()).some(x => x.name === 'logi-team'), team: window.vdexTeam, own: (await import('./js/store.js')).db.bookings.length }));
   ok('when the connection is back the leaving is sent by itself: the team’s copy leaves the device and the person’s own Vdex shows', /You have left Low Tide\./.test(s.toast) && r.space === null && r.there === false && r.team === null && s.tabs.join() === MINE, [s.toast, r]);
   ok('…Account draws itself again: this Vdex is personal', /^This Vdex is personal\./.test(a.text) && a.buttons.includes('Join a team'), a);

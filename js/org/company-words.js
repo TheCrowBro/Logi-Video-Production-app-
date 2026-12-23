@@ -2,12 +2,15 @@
 // js/org/company.js). It imports those of a stopped access alone, which other screens say too (js/org/where.js). The reasons are the server's: the `why` that comes back in the address
 // (cloudflare/org/oidc.mjs WHY, and `off`), or the code of a refused finish. Nothing the provider wrote is ever shown.
 //
-// ssoSay(why, { email, typed, team, twice }) → { text, next, ref, copy } or null for a code this file has no words for:
+// ssoSay(why, { email, typed, team, twice, to }) → { text, next, ref, copy } or null for a code this file has no words for:
 //   next   the main way on: 'again' | 'fresh' (sign in there anew) | 'other' (another account) | 'code' (an emailed code) |
 //          'company' (sign in with the company: no code will do) | 'close'
-//   ref    what the person can give their admin, so that a support person has something exact ('' for none)
+//   ref    what the person can give their admin, so that a support person has something exact ('' for none; members never read "SAML")
 //   copy   an address worth copying
 // `email`: the address the company gave, where the server said it. `typed`: the one the person gave, where that is another. `team`: its name, where it is known. `twice`: a sign-in made anew was too old again.
+// `to`: the company's own host, where the way there leads through another (SAML, through Vdex's own service: there Vdex cannot ask for
+// another account, every sign-in is a new one, and what is wrong with the answer is Vdex's to put right).
+// ssoRef(why): `ref` for a reason, as an admin's card shows it beside its own words (js/org/saml-ui.js), so that the two can be matched.
 import { STOPPED } from './where.js';
 
 const CHECK = 'Vdex could not check your company’s sign-in. Try again. If it happens again, tell your admin.';
@@ -25,6 +28,9 @@ export const SSO_WORDS = Object.freeze(Object.fromEntries([
   ...row('provider-error code exchange userinfo token alg kid signature aud azp exp iat sub unknown', CHECK, 'again'),
   // (the setup's own reasons are the admin's to put right, and said on their card)
   ...row('setup issuer provider-kind client tenant personal-tenant hd org discovery-issuer discovery-origin discovery-support', CHECK, 'again'),
+  // (…and what is wrong at a SAML provider; `saml-name` comes of an admin's test alone)
+  ...row('saml-audience saml-certificate saml-started saml-name', CHECK, 'again'),
+  ...row('changed', 'Your team’s company sign-in was changed just now. Try again.', 'again', false),
   ...row('mix-up iss nonce', MIXED, 'again'),
   ...row('client-refused', 'Your company’s sign-in no longer accepts Vdex. Only an admin can put this right: tell them. If you are the team’s primary admin, use an email code to sign in and put it right.', 'close'),
   ...row('auth-time-old', 'Your company signed you in too long ago. Sign in there again to carry on.', 'fresh', false),
@@ -53,7 +59,21 @@ const OTHER = {
   'sso-relink': e => `Vdex knows ${e} by a different company account, so it has stopped to be safe.`, primary: e => `${e} is the team’s primary admin, who adds a new device with an email code.`,
   held: e => `The company has stopped the access of ${e}.`,
 };
-export function ssoSay(why, { email = '', typed = '', team = '', twice = false } = {}) {
+export const ssoRef = why => (/^saml-/.test(why) ? why.replace('saml-', 'answer: ') : why);
+export const elseWhere = to => `Vdex can’t switch the account for you. Open ${to}, sign out there, then come back and try again.`;
+const FAULT = 'Company sign-in has a fault on Vdex’s side.', OURS = 'setup issuer provider-kind client org discovery-issuer discovery-origin discovery-support token alg kid signature iss aud azp exp iat nonce sub mix-up auth-time-missing auth-time-future'.split(' ');
+const ONLY = 'If your team takes company sign-in only, Vdex cannot send you a code: ask your team’s primary admin, who can turn that off.';
+function through(why, o) {
+  const w = ssoSay(why, { ...o, to: '' }); if (!w) return null;
+  if (w.next === 'other') return { ...w, text: `${w.text.replace(/ Use (another account to sign in as|the account with|your own company’s) [^]*$/, '')} ${elseWhere(o.to)}${why === 'not-invited' && o.email ? ` If ${o.email} is the right one, ask your admin to invite exactly that address.` : ''}`, next: 'again' };
+  if (why === 'client-refused') return { ...w, text: `${FAULT} We have been told. ${ONLY}`, next: 'again', ref: '' };
+  if (OURS.includes(why)) return { ...w, text: `${FAULT} Try again later, or use an email code. ${ONLY}`, next: 'again', ref: ssoRef(why) };
+  if (why === 'auth-time-old') return { ...w, text: 'Vdex could not check your company’s sign-in just now. Try again.', next: 'again' };
+  if (why === 'unreachable') return { ...w, text: 'Company sign-in did not answer. Try again in a few minutes.' };
+  return w;
+}
+export function ssoSay(why, { email = '', typed = '', team = '', twice = false, to = '' } = {}) {
+  if (to) return through(why, { email, typed, team, twice, to });
   if (email && typed && Object.prototype.hasOwnProperty.call(OTHER, why)) return { text: `Your company signed you in as ${email}, not ${typed}. ${OTHER[why](email)} Use another account to sign in as ${typed}${why === 'not-invited' ? `, or ask your admin to invite exactly ${email}` : ''}.`, next: 'other', ref: '', copy: why === 'not-invited' ? email : '' };
   if (why === 'not-invited') return { text: email ? `Your company sign-in worked, but ${email} is not invited to a team on Vdex yet. Ask your admin to invite exactly that address.` : 'Your company sign-in worked, but the address it gave is not invited to a team on Vdex yet. Ask your admin which address they invited.', next: 'close', ref: '', copy: email };
   if (why === 'other-team') return { text: `${email || 'This address'} is already in another team. Leave that team first (Settings → Account), then sign in again.`, next: 'close', ref: '', copy: '' };
@@ -61,7 +81,7 @@ export function ssoSay(why, { email = '', typed = '', team = '', twice = false }
   if (!w) return null;
   if (why === 'held' && team) return { text: STOPPED(team), next: 'close', ref: '', copy: '' };
   if (why === 'auth-time-old' && twice) return { text: CHECK, next: 'again', ref: why, copy: '' };
-  return { text: w.text, next: w.next, ref: w.told ? why : '', copy: '' };
+  return { text: w.text, next: w.next, ref: w.told ? ssoRef(why) : '', copy: '' };
 }
 // The code of a first sign-in, said under its box (`sends`: no more for this sign-in; `day`: no more today, whether the person's own or their whole team's).
 export const CODE_WORDS = Object.freeze({ code: 'That code is not right. Check the email and type it again.', tries: 'That was too many wrong codes. Send a new one.', sends: 'That was the last code for this sign-in. Check your spam folder, or sign in with your company again.',

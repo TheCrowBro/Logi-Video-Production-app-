@@ -10,9 +10,11 @@
 //   lastweek  the teams in their last 7 days before deletion: each is owed one of the day's notices
 //   owed    the subscriptions S2 cancelled whose buyer should have money back, and those Stripe would not let it
 //           cancel: the owner's list (S2's tools show it; the owner refunds or cancels in Stripe, by hand)
+//   auth0*  what SAML company sign-in has at Auth0, and its deleting (samlmeter.mjs)
 import { EMAILS, BILLING, QUOTA, LIMITS } from '../../js/org/proto.js';
 import { now, dayOf, DAY, untilTomorrow, reply, no, planOf, numberOf, limit } from './secrets.mjs';
 import { meterTables, meterAlarm, METER_OPS } from './check.mjs'; // the weekly licence check's lists (§10.13)
+import { auth0Tables, AUTH0_OPS, auth0Alarm } from './samlmeter.mjs'; // what SAML company sign-in has at Auth0 (B6)
 
 const CLASSES = Object.keys(EMAILS.classes);
 // The day's emails for a class: its share of ORG_EMAILS_PER_DAY, which scales every share alike.
@@ -29,7 +31,7 @@ export class Meter {
     sql.exec('CREATE TABLE IF NOT EXISTS subs (id TEXT PRIMARY KEY, tid TEXT, kind TEXT)');
     sql.exec('CREATE TABLE IF NOT EXISTS lastweek (tid TEXT PRIMARY KEY, since INTEGER, until INTEGER)');
     sql.exec('CREATE TABLE IF NOT EXISTS owed (sub TEXT PRIMARY KEY, tid TEXT, why TEXT, amount INTEGER, currency TEXT, paid INTEGER, at INTEGER)');
-    meterTables(sql);
+    meterTables(sql); auth0Tables(sql);
   }
   get sql() { return this.state.storage.sql; }
   one(q, ...a) { return [...this.sql.exec(q, ...a)][0] || null; }
@@ -205,8 +207,12 @@ export class Meter {
     this.sql.exec('DELETE FROM trials WHERE at < ? AND ends < ?', t - 31 * DAY, t);
     this.sql.exec('DELETE FROM lastweek WHERE until < ?', t - DAY);
     const checks = await meterAlarm(this, t).catch(() => null); // the weekly licence check's own (check.mjs)
-    await this.state.storage.setAlarm(Date.now() + Math.max(1e3, Math.min(DAY, checks ? checks - t : DAY)));
+    // Last, as it asks Auth0 and may take a minute (samlmeter.mjs): the clock is read again after it, and an alarm set
+    // meanwhile for sooner stays.
+    const saml = await auth0Alarm(this, t).catch(() => now() + 3600e3), end = now(), at = Date.now() + Math.max(1e3, Math.min(DAY, checks ? checks - end : DAY, saml - end)), set = await this.state.storage.getAlarm();
+    if (set === null || set <= Date.now() || at < set) await this.state.storage.setAlarm(at);
   }
 }
 // The weekly licence check's operations (check.mjs): the ban list, the owner's list of findings, desktop codes.
 Object.assign(Meter.prototype, METER_OPS);
+Object.assign(Meter.prototype, AUTH0_OPS); // (B6: samlmeter.mjs)

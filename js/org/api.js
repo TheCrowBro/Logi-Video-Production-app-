@@ -151,7 +151,7 @@ async function send(name, o, s) {
     body = JSON.stringify(b); headers['Content-Type'] = 'application/json';
   }
   const q = o.query ? '?' + new URLSearchParams(Object.entries(o.query).filter(([, v]) => v !== undefined && v !== null && v !== '')) : '';
-  const stop = new AbortController(), timer = setTimeout(() => stop.abort(new ApiError('timeout')), o.bytes || name === 'chunk' || name === 'push' ? 120e3 : 30e3);
+  const stop = new AbortController(), timer = setTimeout(() => stop.abort(new ApiError('timeout')), o.ms || (o.bytes || name === 'chunk' || name === 'push' ? 120e3 : 30e3));
   const outer = o.signal; if (outer) { if (outer.aborted) stop.abort(outer.reason); else outer.addEventListener('abort', () => stop.abort(outer.reason), { once: true }); }
   let res;
   try { res = await fetch(route(name, o.params || {}) + (q === '?' ? '' : q), { method, headers, body, signal: stop.signal, cache: 'no-store', credentials: 'omit', redirect: 'manual' }); }
@@ -175,9 +175,10 @@ async function send(name, o, s) {
     throw new ApiError(stop.signal.aborted ? 'timeout' : 'offline');     // the answer broke off on its way
   } finally { clearTimeout(timer); }
 }
-// request(name, { params, query, body, bytes, signal, quiet, head, method }) → json, or bytes for a chunk that is read.
+// request(name, { params, query, body, bytes, signal, quiet, head, method, ms }) → json, or bytes for a chunk that is read.
 // name: a key of ROUTES. `head`: this device's log head, for a team's routes. `quiet`: a failure to reach the server
-// is not announced (a poll in the background). `method`: only where a path has more than the usual one (DELETE).
+// is not announced (a poll in the background). `method`: only where a path has more than the usual one (DELETE). `ms`: how
+// long an answer may take, where that is not the usual half a minute.
 export async function request(name, o = {}) {
   if (!Object.prototype.hasOwnProperty.call(ROUTES, name)) throw new Error('no such route: ' + name);
   const began = Date.now(), free = OPEN.includes(name); let reread = false;
@@ -218,9 +219,9 @@ export async function status({ fresh: again = false } = {}) {
 // .way() → { back, port? }: how this app opens the company's page and is come back to, as the server is told: `web` and
 //   `android` leave the page and are opened again, `desktop` has the person's own web browser come back to the app's local
 //   address (`port`), `ios` has the phone's sign-in window. null: this app cannot.
-// .start(email, { again, ms }) → { url, host } to open, or null: that address's domain has no company sign-in (or this app
+// .start(email, { again, ms }) → { url, host, to? } to open, or null: that address's domain has no company sign-in (or this app
 //   cannot do it). `again`: 'fresh' (sign in there anew) | 'other' (choose another account). No answer in `ms`: `timeout`.
-//   A device that has no keys yet keeps none for asking.
+//   A device that has no keys yet keeps none for asking. `to`: the company's own host, when `host` is only on the way there.
 // .finish(h, { send, code }) → the hand-back, by the device that started it: { again: true } (signed in there too long ago),
 //   { link: 'code' | 'sent', email } (a first time: a code is needed, or has been mailed), or { email, tid, mid, role,
 //   invitations, keep() }: nothing is signed in here until keep() → as verify gives it.
@@ -246,7 +247,7 @@ const company = {
     let to = null; try { to = r.sso === true ? new URL(r.url) : null; } catch { /* no address: as none */ }
     if (!to || to.protocol !== 'https:') return null;
     await device(true);
-    return { url: to.href, host: to.host };
+    return { url: to.href, host: to.host, ...(typeof r.to === 'string' && /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9](:\d{2,5})?$/.test(r.to) ? { to: r.to } : {}) };
   },
   async finish(h, { send = false, code = '' } = {}) {
     const dev = await device(false); if (!dev) throw new ApiError('forbidden', { status: 403 });

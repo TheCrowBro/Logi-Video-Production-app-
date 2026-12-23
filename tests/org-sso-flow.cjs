@@ -6,6 +6,11 @@
 //   const S = await ssoOn(org)                 the same, on an org startOrg() made already (org-harness.cjs ssoTeam)
 //   ada = await S.team('ada@acme.example', { domain: 'acme.example' })   a team on Enterprise, each device let in by an admin, its domain proven
 //   idp = await S.turnOn(ada, 'okta')          its company sign-in, live (put in place by the test seam). { idp }: one made before
+//   s = await S.saml(ada, { host, name, cert, signin, person, more })   its company sign-in, live, over SAML: a stand-in Auth0 (org-mock-auth0.cjs)
+//                                              that has its connection and organization, a company behind it, and the setup put in
+//                                              place by the test seam. s.a, s.firm (the company), s.con, s.org, s.name, s.setup;
+//                                              s.put({ saml, … }) puts it in place again, changed;
+//                                              await s.cert(name, { key }) gives the company and the setup another certificate; { a }: one stand-in for several teams
 //   bea = await S.member(ada, 'bea@acme.example')                        somebody in the team, let in by hand
 //   S.start(p, { again, email, back, … })      → the answer of /org/sso/start (at, terms, proof, device: put over the body's)
 //   S.back(p, url)                             opens it as a browser would, up to Vdex → { status, h?, why?, test?, n? (the desktop's and the iPhone's), to (Location), page, sent (the callback's address) }
@@ -14,9 +19,9 @@
 //   S.code(email, after)                       the newest first-link code sent there, or null
 //   S.dns                                      the team domains' records: a Map; S.prove(admin, domain), S.unprove(admin, domain)
 //   S.row(p), S.links(p)                       the team's hand-backs and links, as peek gives them
-const path = require('path');
+const path = require('path'), fs = require('fs'), crypto = require('crypto');
 const { startOrg } = require('./org-harness.cjs');
-const { mockIdp, visit } = require('./org-mock-idp.cjs');
+const { mockIdp, visit } = require('./org-mock-idp.cjs'), { mockAuth0 } = require('./org-mock-auth0.cjs');
 const ROOT = process.env.VDEX_ROOT || path.resolve(__dirname, '..');
 const ROOMY = { authStartMs: 0, ssoStartMs: 0, domainCheckMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, joinsPerRequesterHour: 500, joinsPerRequesterDay: 500, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000, refusedPerSignInDay: 5000, trialPeekMs: 0, policyCacheMs: 0, codesUnpaidShare: 1 };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
@@ -55,6 +60,20 @@ async function ssoOn(org) {
     if (idp.provider === 'google') await org.set({ vars: { ORG_GOOGLE_CLIENT_ID: idp.clientId, ORG_GOOGLE_CLIENT_SECRET: idp.secret } });
     const r = await S.test('sso', { tid: p.tid, setup, meta, ...(idp.provider === 'google' ? {} : { secret }) }); if (r.status !== 200) throw new Error('not on ' + J(r.body));
     idp.cfg = r.body.cfg; idp.rid = r.body.rid; return idp;
+  };
+  S.saml = async (p, { a = null, host = 'vdex-test.eu.auth0.com', signin = host, name, cert = 'rsa-2028', at = 'login.acme.example', person = {}, more = {} } = {}) => {
+    const A = await import(path.join(ROOT, 'cloudflare/org/auth0.mjs')), L = await import(path.join(ROOT, 'js/org/saml.js')), rnd = n => crypto.randomBytes(n).toString('hex');
+    if (!a) { a = mockAuth0({ host, signin, now: () => org.now() }); idps.push(a); await org.set({ vars: a.vars }); }
+    const cfg = { tenant: a.host.split('.')[0], signin: a.signin }, pem = n => fs.readFileSync(path.join(__dirname, 'fixtures/saml/certs', n + '.pem'), 'utf8'), read = async n => L.readCert(pem(n), { at: org.now() }); name = name || A.newName();
+    const details = async (n, o = {}) => { const { cert: c, ends, mark } = await read(n); return { signIn: `https://${at}/saml`, entity: null, bind: 'redirect', cert: c, ends, mark, certs: [{ mark, ends }], key: rnd(8), since: org.now(), ...o }; }, saml = await details(cert);
+    const con = { id: 'con_' + rnd(8), name, strategy: 'samlp', options: A.optionsFrom(cfg, name, saml), clients: new Set([a.idp.clientId]) }, orgn = { id: 'org_' + rnd(8), name, links: new Map([[con.id, { assign: true, button: false }]]), members: new Set() };
+    a.connections.set(con.id, con); a.orgs.set(orgn.id, orgn);
+    const firm = a.company(at, { cert: saml.cert, ...A.shownFor(cfg, name) }); Object.assign(firm.person, person);
+    const s = { a, con, org: orgn, name, firm, details, setup: { provider: 'auth0', issuer: a.idp.issuer, clientId: a.idp.clientId, org: orgn.id, connection: name, saml, lived: true, ...more } };
+    s.meta = await O.discover(s.setup, { ours: a.signin, fetcher: (url, init) => a.handle(new Request(url, init)) });
+    s.put = async (change = {}) => { s.setup = { ...s.setup, ...change }; const r = await S.test('sso', { tid: p.tid, setup: s.setup, meta: s.meta }); if (r.status !== 200) throw new Error('not on ' + J(r.body)); s.setup.cfg = r.body.cfg; return s; };
+    s.cert = async (n, o = {}, change = {}) => { const d = await details(n, o); con.options = A.optionsFrom(cfg, name, d); firm.cert = d.cert; return s.put({ ...change, saml: d }); };
+    return s.put();
   };
   S.body = async (p, { again, email = p.email, back = 'web', at = org.now(), ...over } = {}) => {
     const kind = p.kind, proof = await p.dev.sign('sso', { email, did: p.did, at, back, kind, again: again || '' });
