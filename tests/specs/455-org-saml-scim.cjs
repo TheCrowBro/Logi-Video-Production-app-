@@ -53,7 +53,9 @@ process.exitCode = 1; // until the end is reached: a spec that stops half-way ha
     ok('company sign-in only, its pause for a new certificate, and its return: they come and go for everyone else, and whoever is locked out is told only that', J(r) === J([on, paused, on]), r);
 
     /* ---- one alarm ---- */
-    await s.put({ saml: { ...s.setup.saml, ends: org.now() + 6 * DAY } }); from = org.mail.length; await org.skew(61 * MIN); for (let i = 0; i < 2; i++) await org.alarm({ team: T.tid }); await org.settle(); await until(() => mailed(from, ada).length > 1, 3000); r = mailed(from, ada).sort();
+    await s.put({ saml: { ...s.setup.saml, ends: org.now() + 6 * DAY } }); await O.test('sso', { tid: T.tid, nobody: true }); await org.skew(61 * MIN); await org.alarm({ team: T.tid }); r = await peek();
+    ok('a primary admin who has only just taken over, and has no address here yet: neither email is counted as sent, and the alarm comes again within a day', !r.admin && !r.mailq.length && !r.sso.warned && !!r.scimSaid.due && !r.scimSaid.n && r.alarm < Date.now() + DAY + MIN, [r.admin, r.mailq, r.sso.warned, r.scimSaid, r.alarm - Date.now()]);
+    await ada.signIn('join'); await until(async () => (await peek()).admin); from = org.mail.length; await org.skew(DAY + 61 * MIN); for (let i = 0; i < 2; i++) await org.alarm({ team: T.tid }); await org.settle(); await until(() => mailed(from, ada).length > 1, 3000); r = mailed(from, ada).sort();
     ok('one alarm tells the primary admin both that the certificate runs out and that somebody who left still needs an admin, once each', r.length === 2 && /^Someone needs removing from your team on Vdex$/.test(r[0]) && /certificate runs out on/.test(r[1]), r);
     for (let i = 0; i < 2; i++) await org.alarm({ team: T.tid }); await org.settle(); await nap(100); const k = await peek(); ok('…and neither is said again at once; both are still to come', mailed(from, ada).length === 2 && k.sso.warned.days === 7 && k.scimSaid.n === 1 && k.scimSaid.due > org.now() && k.alarm > Date.now(), [mailed(from, ada), k.sso.warned, k.scimSaid, k.alarm]);
     await org.skew(0);

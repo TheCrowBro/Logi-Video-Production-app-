@@ -300,6 +300,7 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
     r = await until(async () => { const v = await strict(); return v && v[1] && v; }) || await strict(); ok('while there is one it cannot, and the switch says what rests on it', r[0] && r[1] && /^Your staff list needs this\./.test(r[2]), r);
     r = await a.page.evaluate(async () => { const M = await import('./js/org/members.js'); O.team._.company = { on: true, days: 0 }; const t = M.strictRow(O.team, () => {}).innerText; O.team._.company = undefined; return t; }); ok('…both, where company sign-in is on too', /Company sign-in and your staff list need this\./.test(r), r);
     // drawn again by somebody else's change: the same card, as it was
+    await slot('[data-scim=off]').waitFor({ state: 'attached' }); // (the card itself shows the token by now: as it first does, it folds Set up)
     await slot('[data-scim-part=setup]').evaluate(x => { x.open = true; window.CARD = document.querySelector('.org-scim-slot'); }); await slot('[data-scim=off]').focus(); const asks = []; a.page.on('request', q => { if (/\/people(\?|$)/.test(q.url())) asks.push(q.method()); });
     await a.page.evaluate(async () => { await O.team.admin.rename('TEAM-SECRET pictures'); await O.settle(); await window.logiGo('team'); }); await sleep(900);
     r = await a.page.evaluate(() => [document.querySelector('.org-scim-slot') === window.CARD, document.querySelector('.org-scim-slot [data-scim-part=setup]').open]); ok('the page drawn again keeps the card, and what was open in it', r[0] && r[1], r);

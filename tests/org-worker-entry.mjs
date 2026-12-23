@@ -29,6 +29,7 @@
 //   GET  /_test/rid    ?rid=: the team a routing number names, as the Worker looks it up; POST /_test/sso { tid, rid: true } makes a team its own,
 //                      { tid, link: ah } links an address to a company account, { tid, back: [[h, exp], …] } leaves hand-backs waiting,
 //                      { tid, used: true }: a team that may have something at Auth0 (peek's `samlUsed`); peek's `samlTold`: what the sign-in told the setup of since the object woke;
+//                      { tid, nobody: true }: the primary admin's address is not known, as after a step-down until the heir signs in;
 //                      { tid, clear: true } takes the live setup away, as an admin's Remove does; { tid, answer: { state, path, code, iss,
 //                      error } } takes a provider's answer to its end for a test or the live setup, and lets nobody in: → { test, why,
 //                      email }; { tid, freshen: true } reads the live setup's document again if it is a day old
@@ -147,6 +148,7 @@ export class Team extends RealTeam {
       if (b.start) { const rec = this.ssoLive(); return json(await startFlow(this.env, { rid: await this.rid(true), setup: rec, meta: rec.meta, device: b.start, back: 'web', email: '', prompt: '', ...(await this.ssoAges(rec)) })); } // somebody's sign-in, no test → { url, … }
       if (b.back) { for (const [h, exp] of b.back) this.sql.exec('INSERT INTO ssoback VALUES (?, ?, ?, ?, ?, ?, ?)', h, exp, 'test', 0, 0, null, ''); return json({ ok: true }); }
       if (b.clear) { this.put('sso', null); return json({ ok: true }); }
+      if (b.nobody) { this.put('admin', null); return json({ ok: true }); }
       if (b.used) { this.put('samlUsed', true); return json({ ok: true }); }
       if (b.freshen) { await this.ssoFreshen(); return json({ ok: true }); }
       if (b.answer) {

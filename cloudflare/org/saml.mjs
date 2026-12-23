@@ -303,7 +303,9 @@ export const samlOps = {
       if (live.was && live.was.until <= t) { await this.samlEnds(live); live = this.kv('sso'); } else if (live.was) due.push(live.was.until);
       // Its certificate runs out: the primary admin is told once at each of three times, and not of one that passed unseen.
       const { ends, mark } = live.saml, days = Math.min(...SAML.warnDays.filter(w => t >= ends - w * DAY)), told = live.warned && live.warned.mark === mark ? live.warned.days : Infinity;
-      if (ends > t && days < told) { this.put('sso', { ...live, warned: { mark, days } }); this.samlCalm(); await this.mailAdmin('saml-ends', { ends, ...(hooks.isEnterprise(this.face()) ? {} : { lapsed: live.saml.url ? 'link' : 'none' }) }); }
+      // (One who has only just taken over may have no address here yet: then it is due still, and tried again a day later, as scimTick's are.)
+      if (ends > t && days < told && !this.kv('admin')) due.push(t + DAY);
+      else if (ends > t && days < told) { this.put('sso', { ...live, warned: { mark, days } }); this.samlCalm(); await this.mailAdmin('saml-ends', { ends, ...(hooks.isEnterprise(this.face()) ? {} : { lapsed: live.saml.url ? 'link' : 'none' }) }); }
       due.push(...SAML.warnDays.map(w => ends - w * DAY).filter(at => at > t));
     });
     // Once a day the Meter hears it again, in case it did not the last time.
