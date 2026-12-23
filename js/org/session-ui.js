@@ -53,26 +53,30 @@ export const setSay = e => ({ clock: 'This device’s clock is wrong. Correct it
 
 // The admin's card, under Team settings: the three choices and who made the current one.
 export function card(el, team) {
-  let on = true, got = null, busy = false;
+  let on = true, got = null, busy = false, pick = 0;   // (pick: the choice not saved yet)
   const company = () => team._.company || {};   // (js/org/sso.js: { on, days }, as it last read them)
   const who = mid => { if (!mid) return ''; const m = team.member(mid) || {}; return mid === team.me.mid ? 'you' : m.name || m.email || 'an admin'; };
+  // Choosing only marks a choice, so that an arrow key passing over one changes nothing for the team; Save sends it.
+  const other = () => !!got && !!pick && pick !== got.session;
+  const save = h('button', { class: 'btn primary small', type: 'button', 'data-session-save': '', hidden: true, onclick: () => choose(pick) }, 'Save');
   const draw = () => {
     if (!on) return;
-    const now = got ? got.session : SESSION.dflt;
+    const now = pick || (got ? got.session : SESSION.dflt); save.hidden = !other(); save.disabled = busy;
     el.replaceChildren(h('div', { class: 'stack org-session', 'data-part': 'session' },
       h('p', { class: 'muted small' }, `Everyone in the team signs in again at least this often, with ${company().on ? 'your company’s sign-in or an email code' : 'an email code'}, counted from their last sign-in, whatever they do in between. A shorter time applies at once: anyone whose last sign-in is older is asked to sign in again.`),
       h('div', { role: 'radiogroup', 'aria-label': 'Sign in again' }, SESSION.days.map(d => h('label', { class: 'check' },
-        h('input', { type: 'radio', name: 'org-session', value: String(d), checked: d === now, disabled: busy || !got, 'data-session': String(d), onchange: () => choose(d) }),
-        h('span', null, d === 1 ? 'Every day' : `Every ${d} days`)))),
+        h('input', { type: 'radio', name: 'org-session', value: String(d), checked: d === now, disabled: busy || !got, 'data-session': String(d), onchange: () => { pick = d; save.hidden = !other(); } }),
+        h('span', null, d === 1 ? 'Every day' : `Every ${d} days`)))), save,
       got ? h('p', { class: 'muted small', 'data-session-said': '' }, got.by ? (got.both ? `The sign-in settings were last changed by ${who(got.by)}.` : `Set by ${who(got.by)}.`) : got.checked ? `The default: ${daysWords(SESSION.dflt)}.` : 'Vdex could not check who set this. Choose again to set it yourself.') : h('p', { class: 'muted small' }, 'Fetching…'),
       company().on && company().days ? h('p', { class: 'small', 'data-session-own': '' }, `Your company’s sign-in says ${daysWords(company().days)}, so that is used for people who sign in through it.`) : null));
   };
   const choose = async d => {
     if (busy || (got && got.session === d)) return;
-    busy = true; draw();
-    try { got = await set(team, { session: d }); const said = `Everyone signs in again ${daysWords(d)}.`; toast(said); announce(said); }
-    catch (e) { toast(setSay(e) || 'The change could not be saved. Check the connection and try again.'); if (e && ['conflict', 'replay'].includes(e.code)) got = await read(team).catch(() => got); }
+    const had = el.contains(document.activeElement); busy = true; draw();
+    try { got = await set(team, { session: d }); pick = 0; const said = `Everyone signs in again ${daysWords(d)}.`; toast(said); announce(said); }
+    catch (e) { toast(setSay(e) || 'The change could not be saved. Check the connection and try again.'); if (e && ['conflict', 'replay'].includes(e.code)) { got = await read(team).catch(() => got); pick = 0; } }
     busy = false; draw();
+    if (had && on && (!document.activeElement || document.activeElement === document.body)) { const r = el.querySelector('input:checked'); if (r) r.focus({ preventScroll: true }); }
   };
   draw();
   read(team).then(g => { got = g; draw(); }, () => { if (on) el.replaceChildren(h('p', { class: 'muted small' }, 'How often everyone signs in again could not be fetched. Check the connection.')); });

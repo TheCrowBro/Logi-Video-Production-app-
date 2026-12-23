@@ -71,8 +71,10 @@ async function stay(name) {
   return true;
 }
 
+// The primary admin alone deletes the team (B6); an admin besides them can stop being one, and then leave.
+const primaryIs = T => T.me.role === 'admin' && (!T.team || !T.team.primary || T.team.primary() === T.me.mid), others = T => !!(T.team && T.team.admins && T.team.admins().length > 1);
 async function team(T) {
-  const role = T.me.role === 'admin' ? 'You are its admin.' : 'You are a member.', on = !!window.logiShell && window.logiShell.tabs().some(t => t.id === 'team');
+  const primary = primaryIs(T), role = T.me.role === 'admin' ? (primary && !others(T) ? 'You are its admin.' : primary ? 'You are its primary admin.' : 'You are one of its admins.') : 'You are a member.', on = !!window.logiShell && window.logiShell.tabs().some(t => t.id === 'team');
   const gone = (T.team && T.team._ && T.team._.gone) || '';   // out of the team on this device (shell.js goneWhy())
   const out = h('div', { class: 'org-account-out' });
   // Signed out (shell.js signedOut()): its note offers Sign in again and Remove from this device; a Leave could not be sent.
@@ -93,7 +95,7 @@ async function team(T) {
       T.everythingButton(),
       act('My devices', async () => { if (await T.show('team')) window.logiGo('team'); }),
       waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone || off ? null : act('Leave team', () => leave(T), 'btn danger')),
-    T.me.role === 'admin' ? h('p', { class: 'muted small' }, 'An admin cannot leave. To delete the team: Team → Team settings → Delete this team.') : null,
+    T.me.role === 'admin' ? h('p', { class: 'muted small', 'data-admin-leaves': '' }, !primary ? 'To leave, first stop being an admin: Team → Members → your name → Stop being admin.' : (others(T) ? 'To leave, first step down: Team → Members → your name → Step down. ' : 'An admin cannot leave. ') + 'To delete the team: Team → Team settings → Delete this team.') : null,
     forget(),
   ];
 }
@@ -158,7 +160,7 @@ async function stoppedNow() {
 }
 const STOPPED = role => 'Teams are stopped for maintenance, and leaving a team is a change, so it waits until they are back. ' + (role === 'admin'
   ? 'As its admin you can still delete the team now (Team → Team settings → Delete this team); then you can delete your sign-in.'
-  : role ? 'Ask your admin to delete the team, or wait until teams are back, leave the team, and then delete your sign-in.'
+  : role ? 'Ask your team’s primary admin to delete the team, or wait until teams are back, leave the team, and then delete your sign-in.'
     : 'Ask the team’s admin to delete the team (an admin can delete it now), or wait until teams are back, leave the team, and then delete your sign-in.');
 // The person's company has stopped their access (js/org/api.js signedOutWhy()): they are in the team still, and cannot leave it
 // themselves, so whatever needs them out of it first is their admin's to do.
@@ -167,7 +169,7 @@ async function askForget() {
   const T = window.vdexTeam;
   if ((T || inTeam()) && await locked()) { sheet('Delete my organisation sign-in', h('p', null, `${COMPANY(T ? T.name : 'your team')} A team’s member needs their sign-in, so ask your admin to remove you from the team first; then you can delete it.`)); return; }
   if (T || inTeam()) {
-    const stopped = await stoppedNow(), role = T ? T.me.role : 'member';
+    const stopped = await stoppedNow(), role = T ? (T.me.role === 'admin' && !primaryIs(T) ? 'member' : T.me.role) : 'member';
     sheet('Delete my organisation sign-in', h('p', null, stopped ? `You are in ${T ? T.name : 'a team'}. ${STOPPED(role)}` : `You are in ${T ? T.name : 'a team'}, and a team’s member needs their sign-in. Leave the team first; then you can delete it.`)); return;
   }
   const body = h('div', { class: 'org-flow stack' }), said = h('p', { class: 'org-say', role: 'alert' });

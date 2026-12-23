@@ -178,7 +178,7 @@ const I = k => '#org-sso-' + k;
     r = await bea.page.evaluate(async () => { const S = await import('./js/org/session-ui.js'); return S.read(O.team); });
     ok('another device checks the signature on it', r.ssoOnly === true && r.checked === true && !r.paused, r);
     // The length and the switch are one signed value: a change of one keeps the other, also when both are made at once.
-    await ada.page.locator('.org-settings [data-session="7"]').check(); await until(async () => (await policy()).session === 7);
+    await ada.page.locator('.org-settings [data-session="7"]').check(); await ada.page.locator('.org-settings [data-session-save]').click(); await until(async () => (await policy()).session === 7);
     ok('a new session length leaves the switch on', (await policy()).ssoOnly === true && (await policy()).session === 7, await policy());
     r = await ada.page.evaluate(async () => { const S = await import('./js/org/session-ui.js'), t = window.vdexTeam.team, x = { ...t._, req: async (n, o) => { const g = await t._.req(n, o); if (!o || !o.body) { await S.set(t, { session: 30 }); } return g; } }; try { await S.set({ ...t, _: x }, { session: 1 }); return 'set'; } catch (e) { return e.code + ': ' + S.setSay(e); } });
     ok('…and of two admins at once the second is told, and undoes nothing', r === 'conflict: Another admin has just changed this. Look again, then choose.' && (await policy()).session === 30 && (await policy()).ssoOnly === true, [r, await policy()]);

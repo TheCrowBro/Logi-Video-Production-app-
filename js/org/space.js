@@ -110,7 +110,7 @@ export const current = () => team;
 // in §12.7's words, which fit every cause (unpaid, a trial over, a payment undone): the billing state names none.
 const WORDS = {
   'read-only': (n, admin) => (admin ? `${n} is read-only.` : `${n} is read-only. Ask your admin.`),
-  'over-seats': n => `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`,
+  'over-seats': n => `${n} has more members than seats, so it is read-only for everyone but the primary admin until that is put right.`,
   removed: n => `You are no longer in ${n}.`,
   ended: n => `${n} has been deleted from Vdex’s server.`,
   alert: n => `${n} is paused on this device: its history on the server does not match what this device saw. Tell your admin.`,
@@ -194,10 +194,12 @@ async function build(db) {
 function makeTeam(x) {
   const name = () => x.name || 'Your team';
   const admin = () => x.role() === 'admin';
-  const writable = () => { const s = x.billing ? x.billing.state : 'trial'; if (s === 'readonly' || s === 'unpaid' || s === 'ended') return 'read-only'; if (!admin() && x.billing && x.billing.over && Number(x.billing.over.readonlyOn) <= Date.now()) return 'over-seats'; return x.closed || ''; };
+  const writable = () => { const s = x.billing ? x.billing.state : 'trial'; if (s === 'readonly' || s === 'unpaid' || s === 'ended') return 'read-only'; if (!(x.state && x.state.admin === x.mid()) && x.billing && x.billing.over && Number(x.billing.over.readonlyOn) <= Date.now()) return 'over-seats'; return x.closed || ''; };
   const shut = () => (x.gone ? x.gone : writable());
   const mine = () => { const mid = memberOf(x.state, x.me.did); return mid ? x.state.members[mid] : null; };
   const logOp = build => x.run(() => x.out.log(build));
+  // What an admin approved stands once they are one no more: this device signs it again first (js/org/approvals.js carry()).
+  const kept = async mid => { const m = x.state && x.state.members[mid]; if (m && m.role === 'admin' && x.apprCarry) await x.apprCarry(mid).catch(oops); };
   const write = (rid, body) => { const kind = kindOf(rid); if (!mayWriteKind(x.role(), kind) || !x.scopes().includes(scopeOfKind(kind))) throw new ApiError('forbidden', { status: 403 }); x.local.set(rid, { body, text: x.sync.text(kind, body), base: baseOf(x, rid), at: Date.now() }); outbox.record(t, rid); sync.assemble(t); };
   const t = {
     tid: x.tid, id: x.tid, db: store.blankDb ? store.blankDb() : {}, _: x,
@@ -353,7 +355,7 @@ function makeTeam(x) {
       async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(s => ({ op: 'pages', body: { mid, ...grant }, ...(grant.role === 'freelancer' && s.members[mid] && s.members[mid].role !== 'freelancer' ? { extra: { own: ownKeys(x, mid) } } : {}) })); return true; },   // (own: B4b review)
       // Who a freelancer is on the crew list, and the bookings shared with a freelancer or guest (B2, §13.7): dir:<mid>.
       async link(mid, { crew, shares }) { const d = effOf(x, 'dir:' + mid) || {}; write('dir:' + mid, { ...d, ...(crew !== undefined ? { crew: crew || '' } : {}), ...(shares !== undefined ? { shares: [...new Set(shares)].slice(0, LIMITS.sharesPerMember) } : {}), updatedAt: Date.now() }); return true; },
-      remove: mid => logOp(() => ({ op: 'remove', body: { mid } })).then(() => true),
+      remove: async mid => { await kept(mid); await logOp(() => ({ op: 'remove', body: { mid } })); return true; },
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
       // Letting a device in by the admin's own tap (strict mode, and the admin's own second device): `req` is the
       // device's signed request, as a `join` notice carries it.
@@ -444,7 +446,7 @@ function makeTeam(x) {
         });
         return true;
       },
-      unmakeAdmin: (mid, pages) => logOp(s => { const m = s.members[mid]; return !m || m.role !== 'admin' || mid === s.admin ? null : { op: 'admins', body: { mid, admin: false, pages: cleanPages(pages) } }; }).then(() => true),
+      unmakeAdmin: async (mid, pages) => { await kept(mid); return logOp(s => { const m = s.members[mid]; return !m || m.role !== 'admin' || mid === s.admin ? null : { op: 'admins', body: { mid, admin: false, pages: cleanPages(pages) } }; }).then(() => true); },
       // The primary's step-down (B6): signed here at the current head and left on the server for the heir (7 days), who
       // accepts it with new recovery words (acceptHandover). `pages`: this member's pages once they are a member.
       async stepDown(heir, pages) {
@@ -463,7 +465,8 @@ function makeTeam(x) {
         if (got.stale && x.state.admin === x.mid() && x.state.members[got.heir]) { const b = got.entry.body; await t.admin.stepDown(b.heir, b.pages); return t.admin.handover(); }
         return { heir: got.heir, exp: got.exp, stale: !!got.stale, entry: got.entry };
       },
-      // The heir's Accept: new recovery words (draft, shown), typed back (confirm), then the step-down and the new key in one batch.
+      // The heir's Accept: new recovery words (draft, shown), typed back (confirm), then the step-down and the new key in one
+      // batch, with the address this device signed in with: the team's notices go there from now on.
       acceptHandover: {
         async draft() { x.heirRec = await newRecovery(); return { secret: x.heirRec.secret }; },
         async confirm(typed) {
@@ -472,8 +475,9 @@ function makeTeam(x) {
           const slot = (await x.req('handover', { quiet: true })).handover;
           if (!slot || slot.heir !== x.mid()) throw new ApiError('not-found', { status: 404 });
           if (slot.stale) throw new ApiError('conflict', { status: 409, body: { error: 'conflict', why: 'handover' } });
-          await logOp(() => ({ first: slot.entry, op: 'recovery', body: { sign: r.pub.sign, dh: r.pub.dh, kc: r.kc },
-            extra: { bundle: r.bundle, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: blindAt(x.ring[s], e), to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
+          await kept(x.state.admin);
+          await logOp(async () => ({ first: slot.entry, op: 'recovery', body: { sign: r.pub.sign, dh: r.pub.dh, kc: r.kc },
+            extra: { bundle: r.bundle, email: ((await x.db.get('meta', 'session')) || {}).email || (x.dir.get(x.mid()) || {}).email, wraps: async next => { const out = []; for (const s of SCOPES) for (const e of Object.keys((x.ring[s] || { keys: {} }).keys).map(Number)) out.push(await wrap({ tid: x.tid, s, e, key: x.ring[s].keys[e], blind: blindAt(x.ring[s], e), to: 'recovery', toDh: next.recovery.dh, by: x.me })); return out; } } }));
           x.heirRec = null; outbox.drain(t).catch(oops);      // every scope is due now: the new keys follow at once
           return { ok: true };
         },
@@ -884,7 +888,8 @@ function handoverCheck(t, force = false) {
   if (!force && x.hoN === st.n && Date.now() - (x.hoAt || 0) < 3600e3) return;
   x.hoN = st.n; x.hoAt = Date.now(); x.hoBusy = true;
   t.admin.handover().then(got => {
-    if (!got || got.heir !== x.mid() || x.stopped) return;
+    if (x.stopped) return;
+    if (!got || got.heir !== x.mid()) { for (const n of x.notices) if (n.kind === 'handover' && !n.seen) t.seen(n.id); return; }   // (taken back, or run out: nothing to accept)
     if (x.notices.some(n => n.kind === 'handover' && !n.seen && n.mid === x.state.admin)) return;   // (one notice for a primary's step-down, however often it is signed again)
     x.sync.notice({ id: 'handover:' + got.exp, kind: 'handover', mid: x.state.admin });
   }, () => {}).finally(() => { x.hoBusy = false; });
@@ -1091,6 +1096,7 @@ export async function recover({ tid }, typed) {
   const { entries, state } = await wholeLog(tid, first, from => api.request('recovery', { params: { t: tid }, query: { from } }));
   const as = await openRecovery(typed, first.bundle, state.recovery);                                    // KeyError('open'): not this team's recovery key
   const ring = await openWraps(tid, state, first.wraps, as);
+  await join.cancel();                                                                                  // (the key is right: the request to be let in is not what lets this device in now)
   const entry = await append(state, as, 'admit', { mid: state.admin, device: { did: me.did, sign: me.pub.sign, dh: me.pub.dh }, via: 'recovery' }, Date.now());
   const next = await reduce(state, entry);
   await api.request('log', { params: { t: tid }, body: { prev: state.head, entries: [entry] }, head: state.n });

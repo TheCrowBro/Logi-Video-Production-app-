@@ -279,7 +279,7 @@ function keptSlot(T, offs, again, key, load, start) {
   return k.el;
 }
 const ssoSlot = (T, offs, again) => keptSlot(T, offs, again, 'sso', () => import('../org/sso.js'), (k, m) => { ssoMod = m; return m.card(k.el, T, { out: () => outOf(T, 'change company sign-in'), changed: () => k.again('notices'), settled: () => k.again('settings') }); });
-const scimSlot = (T, offs, again) => keptSlot(T, offs, again, 'scim', () => import('../org/scim.js'), (k, m) => m.card(k.el, T, { out: () => outOf(T, 'see the staff list'), changed: () => k.again('notices', 'devices', 'banner'), settled: () => k.again('settings') }));
+const scimSlot = (T, offs, again) => keptSlot(T, offs, again, 'scim', () => import('../org/scim.js'), (k, m) => m.card(k.el, T, { out: () => outOf(T, 'see the staff list'), changed: () => k.again('notices', 'members', 'devices', 'banner'), settled: () => k.again('settings', 'notices') }));
 
 // Team settings, the admin's (§15.4 point 8).
 function settingsCard(T, redraw) {

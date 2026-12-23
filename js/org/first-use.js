@@ -338,7 +338,7 @@ async function joinNow(F, target) {
   const cancel = act(F, 'Cancel my request', async () => { if (waitingIn) waitingIn.off = true; await m.space.join.cancel(); F.close(); toast('Your request was cancelled.'); }, 'btn ghost');
   if (role === 'admin') {
     F.step('Approve this device',
-      h('p', null, 'Open Vdex on a device where you are already in the team, and approve this one there (Team → Devices).'),
+      h('p', null, 'Open Vdex on a device where you are already in the team, and approve this one there (Team → Devices). If your team has another admin, they can approve it on their Team page too.'),
       safety ? h('p', null, 'Check that it shows this safety code:') : null, safety ? codeEl(safety) : null,
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => recover(F, target.tid) }, 'I have the recovery key'), cancel, closeBtn(F)));
   } else if (r === 'strict') {
@@ -414,8 +414,7 @@ function recover(F, tid) {
   const box = h('input', { id: 'org-recover', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxlength: 80 });
   const go = act(F, 'Use the recovery key', async () => {
     const m = await load();
-    if (waitingIn) waitingIn.off = true;                        // the request to be let in is not what lets this device in now
-    let t; try { await m.space.join.cancel(); t = await m.space.recover({ tid }, box.value); } catch (e) { if (e && e.name === 'KeyError') { box.focus(); throw said('That is not this team’s recovery key. Check what you wrote down and type it again.'); } throw e; }
+    let t; try { t = await m.space.recover({ tid }, box.value); } catch (e) { if (e && e.name === 'KeyError') { box.focus(); throw said('That is not this team’s recovery key. Check what you wrote down and type it again.'); } if (e && e.name === 'ApiError' && ['forbidden', 'primary-only'].includes(e.code)) throw said('Only the primary admin can use the recovery key. Ask another admin to approve this device.'); throw e; }
     await m.shell.open(t, { front: true });
     await newKey(t, F);
   });

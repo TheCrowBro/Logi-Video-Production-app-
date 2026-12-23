@@ -284,7 +284,9 @@ export function parts(c) {
 
   /* ---- a new certificate ---- */
   const renew = () => {
-    const title = c.may() ? 'New certificate' : 'Read the link again', F = c.flow(title, { keeps: c.may() }), was = of(live()), S = { signIn: was.signIn }, box = h('div', { class: 'stack' }); let m = c.mark(), before = live();
+    const title = c.may() ? 'New certificate' : 'Read the link again', F = c.flow(title, { keeps: c.may() }), was = of(live()), opened = document.activeElement, S = { signIn: was.signIn }, box = h('div', { class: 'stack' }); let m = c.mark(), before = live();
+    // (the card is drawn again under the sheet once the certificate is changed: the button that opened this is another one then)
+    F.onClose = () => { if (!opened || !opened.isConnected) setTimeout(() => { if (!document.querySelector('.sheet-back') && (!document.activeElement || document.activeElement === document.body)) c.focusOn('saml-new'); }, 0); };
     const f = form({ pre: 'org-sso-new-', state: () => S, kept: () => {}, draw: () => redrawKeeping(box, fill), ours: () => ours(live()), google: () => false });
     const fill = () => box.replaceChildren(...f.nodes().flat(Infinity).filter(Boolean)), shown = () => { redrawKeeping(box, fill); focusBad(f); };
     // `v`: what is sent. `link`: it is the address in use, read again.

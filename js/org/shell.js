@@ -796,7 +796,7 @@ export async function resume(at = '') {
     if (t && !at) halfWay(t).catch(e => console.warn('org:', e));
     if (under) toast(`${name()} is open. Use the switch at the top to show it.`);
     // An admin who came back in by the recovery key and closed Vdex before the new key was set: the team takes nothing until it is.
-    if (t && !goneWhy() && t.me.role === 'admin' && t.state.recovery && t.state.recovery.used) clear().then(() => import('./first-use.js')).then(m => m.newKey(t)).catch(() => {});
+    if (t && !goneWhy() && t.me.role === 'admin' && t.state.recovery && t.state.recovery.used && t.state.recovery.did === t.me.did) clear().then(() => import('./first-use.js')).then(m => m.newKey(t)).catch(() => {});
     return t;
   } catch (e) {
     if (!(e instanceof CacheError)) { console.error('org:', e); return null; }

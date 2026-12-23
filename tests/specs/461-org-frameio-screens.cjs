@@ -69,7 +69,9 @@ async function joinAs(org, a, d, email, pages, more) {
     }
     await url(0).fill('  f.io/CUT-SECRET '); await label(0).fill('First cut');
     await tap(a, 'Add another link'); await url(1).fill('https://app.frame.io/reviews/SECRET-CUT?a=1');
-    await tap(a, 'Save'); await shut(a);
+    await sheet(a).getByRole('button', { name: 'Save', exact: true }).focus(); await a.page.keyboard.press('Enter'); await shut(a);
+    s = await until(() => a.page.evaluate(() => document.activeElement.matches('[data-frameio-edit]')), 4000);
+    ok('saved by keyboard, the focus is on the booking\'s Frame.io button again', s === true, await a.page.evaluate(() => document.activeElement.outerHTML.slice(0, 120)));
     s = await until(async () => { const x = await at(a); return x && x.links.length === 2 ? x : null; }, 8000) || await at(a);
     ok('saved, they are links by their name (or "Frame.io review"), to the address given', !!s && s.links.map(l => l.text).join('|') === 'First cut|Frame.io review' && s.links[0].href === 'https://f.io/CUT-SECRET' && s.links[1].href === 'https://app.frame.io/reviews/SECRET-CUT?a=1', s);
     ok('…each opening in a new tab, with noopener and noreferrer, 44px high at least, as the button is', !!s && s.links.every(l => l.target === '_blank' && l.rel === 'noopener noreferrer' && l.h >= 44) && s.btnH >= 44 && s.btn === 'Change Frame.io links', s);
