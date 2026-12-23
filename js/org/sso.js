@@ -21,6 +21,7 @@ import { seal } from './act.js';
 import * as api from './api.js';
 import * as live from './live.js';
 import * as D from './domains.js';
+import { guideUrl, guideLink } from './guides.js';
 import * as P from './session-ui.js';
 import { say, flow, act, said, field, closeBtn, pinOk, dateOf, plural } from './members.js';
 import { app, storeApp, css } from './where.js';
@@ -49,10 +50,10 @@ export const PROVIDERS = {
     'Copy these from the app’s General tab:'],
   boxes: [{ k: 'issuer', label: 'Okta address', hint: 'Such as acme.okta.com.', inputmode: 'url' }, { k: 'clientId', label: 'Client ID' }, SECRET] },
   entra: { name: 'Microsoft Entra', steps: [
-    'In the Microsoft Entra admin center open App registrations and choose New registration. Allow accounts in this directory only.',
-    'Add a Web platform with this redirect address: {address}',
+    'In the Microsoft Entra admin center open App registrations and choose New registration. Choose Single tenant only.',
+    'Under Authentication, choose Add Redirect URI, then Web, and put in this address: {address}',
     'Under Certificates & secrets make a client secret. Copy its Value now: Microsoft shows it once.',
-    'Under Token configuration add these optional claims to the ID token: auth_time and acct. Add email and xms_edov too, but only if people’s sign-in names are not their work email addresses.',
+    'Under Token configuration add these optional claims to the ID token: auth_time and acct. People’s sign-in names must be at a domain you have proven, and be the addresses they were invited at.',
     'Copy these from the app’s Overview, and the secret from step 3:'],
   boxes: [{ k: 'tenant', label: 'Directory (tenant) ID' }, { k: 'clientId', label: 'Application (client) ID' }, { ...SECRET, label: 'Client secret (the Value)' }, { k: 'ends', label: 'The secret runs out on', hint: 'You can leave this empty. With a date, Vdex reminds the admins 30 days before.', type: 'date' }] },
   google: { name: 'Google Workspace', steps: ['Nothing to set up at Google. Choose your company’s domain there:'], boxes: [{ k: 'hd', label: 'Your Google Workspace domain' }],
@@ -67,6 +68,8 @@ export const PROVIDERS = {
 const isSaml = r => !!r && r.provider === 'auth0', unknown = r => !!r && !Object.prototype.hasOwnProperty.call(PROVIDERS, r.provider);
 const nameOf = p => (p === 'oidc' || p === 'auth0' ? 'your provider' : (PROVIDERS[p] || { name: 'your provider' }).name);
 const hostOf = r => { try { return r.provider === 'google' ? r.hd : isSaml(r) ? (r.saml || {}).host || '' : new URL(r.issuer).host; } catch { return ''; } };
+// The public guide to a provider's steps (js/org/guides.js), and where it says what to check: '' while it is not published.
+const fullSteps = p => guideUrl(p === 'auth0' ? 'saml' : 'sso', p === 'auth0' ? '' : p), toCheck = r => guideUrl(isSaml(r) ? 'saml' : 'sso', 'trouble');
 const VDEX_ONLY = 'Add a DNS record for Vdex only for a team your own company runs.';
 
 /* ------------------------------------------------ the words ------------------------------------------------ */
@@ -89,7 +92,7 @@ const TEST = {
   'client-refused': 'Your provider refused the client ID or secret. Copy both again. On Microsoft, copy the secret’s Value, not its ID; it may also have run out.',
   denied: 'Your provider did not let you in. Check that you are given the Vdex app there.',
   'auth-time-missing': 'Your provider did not say when you signed in. On Microsoft, add the optional claim auth_time to the ID token.',
-  email: 'Your provider did not confirm the email address. On Okta, check the address is verified. On Microsoft, add email and xms_edov, or use a sign-in name at a proven domain.',
+  email: 'Your provider did not confirm the email address. On Okta, check the address is verified. On Microsoft, use a sign-in name at a proven domain.',
   domain: 'You signed in with an address that is not at a domain your team has proven.',
   guest: 'That account is a guest, or belongs to another company. Use a normal account of your company.',
   iss: 'The answer did not come from the provider in these settings. Check the address.',
@@ -239,7 +242,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     state.dataset.ssoState = !got.live ? 'off' : 'on';
     const grace = graceOf(team), broken = !!(got.live && got.fail);
     extra.replaceChildren(...[grace ? `Enterprise has ended. Company sign-in carries on, and its settings can be changed until ${dateOf(grace)}.${isOn() && !pol.paused ? ' After that, Company sign-in only is paused: ' + THEN : ''}` : !got.ent && broken ? `Enterprise has ended, and company sign-in has stopped working. ${REPAIR}` : !got.ent ? `Enterprise has ended, so these settings cannot be changed.${got.live ? ' Company sign-in still works.' : ''}` : '',
-      broken && got.ent ? (got.fail.why === 'client-refused' ? 'Your provider no longer accepts Vdex’s client secret. Make a new secret there and type it below.' : 'Your provider did not answer. Check the address below, or try it again.') : ''].filter(Boolean).map(t => h('p', { class: 'small' }, t)));
+      broken && got.ent ? (got.fail.why === 'client-refused' ? 'Your provider no longer accepts Vdex’s client secret. Make a new secret there and type it below.' : 'Your provider did not answer. Check the address below, or try it again.') : ''].filter(Boolean).map(t => h('p', { class: 'small' }, t)), ...[broken && got.ent && !isSaml(got.live) && got.fail.why === 'client-refused' ? guideLink(h, guideUrl('sso', 'renew'), 'How to renew the secret') : null].filter(Boolean).map(a => h('div', { class: 'actions' }, a)));
     if (!offDom) offDom = D.card(box.domains, team, { changed: g => { doms(g); }, last: d => (isOn() && got.live && reach().join() === d ? whom(team, reach()).covered.length : 0), adds });
     const all = ((last.get(team) || {}).doms || []).length, n = got.domains.length;
     note.domains.textContent = !n ? ', prove a domain first' : all > n ? `, ${n} of ${all} proven` : `, ${domWords()} ${n === 1 ? 'is' : 'are'} proven`;
@@ -263,7 +266,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
       h('input', { type: 'radio', name: id('p'), id: id('p-' + k), value: k, checked: k === p, disabled: k === 'google' && !got.google, onchange: () => choose(k) }), h('span', null, v.name, k === 'google' && !got.google ? h('span', { class: 'muted' }, ', not available yet') : null, v.hint ? h('span', { class: 'muted small org-sso-hint' }, v.hint) : null)))));
     if (!P0) return [...kids, line('provider')];
     if (p === 'auth0') return [...kids, lost ? h('p', { class: 'small' }, `This takes the place of the ${got.next.provider === 'oidc' ? '' : nameOf(got.next.provider) + ' '}settings you saved and have not turned on.`) : null, S ? S.provider(lost) : [h('p', { class: 'small' }, samlBad ? 'This part could not be fetched. Check the connection.' : 'One moment…'), samlBad ? h('div', { class: 'actions' }, btn('Try again', 'saml-load', () => { samlBad = false; draw(); })) : null], line('provider')];
-    kids.push(h('div', { class: 'actions' }, btn('Send these steps to someone', 'send', () => sendSteps(P0, address))),
+    kids.push(h('div', { class: 'actions' }, btn('Send these steps to someone', 'send', () => sendSteps(P0, address, fullSteps(p))), guideLink(h, fullSteps(p), `Full steps for ${p === 'oidc' ? 'another provider' : P0.name}`)),
       h('p', { class: 'muted small' }, 'You can do this on a phone, but copying between Vdex and your provider is easier on a computer. What you type is kept on this device, but not the secret.'));
     if (lost) kids.push(h('div', { class: 'stack' }, h('p', { class: 'small', 'data-sso-lost': '' }, old ? `${back ? 'This forgets' : 'This takes the place of'} the SAML setup you started. The two addresses you were given stop being used.` : `This takes the place of the ${got.next.provider === 'oidc' ? '' : nameOf(got.next.provider) + ' '}settings you saved and have not turned on.`), h('div', { class: 'actions' }, btn(`${back ? 'Go back to' : 'Start with'} ${nameOf(p)}`, 'start', () => run('provider', () => draft(p)), 'primary'))));
     const where = () => (address ? h('span', { class: 'org-dom-value' }, h('code', { class: 'org-dom-text', id: id('address') }, address), btn('Copy', 'copy', () => copy(address, 'Redirect address'), 'ghost small', { 'aria-label': 'Copy the redirect address' }))
@@ -309,8 +312,8 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
       return g;
     });
   };
-  const sendSteps = async (P0, address) => {
-    const text = [`Company sign-in for Vdex, with ${P0.name}`, ...P0.steps.map((t, i) => `${i + 1}. ${t.replace('{address}', address || '(copy it from Vdex)')}`), ...(P0.steps.length > 1 ? P0.boxes.filter(b => b.k !== 'ends').map(b => `- ${b.label}`) : []), 'Give the secret to your Vdex admin in a safe way, not by email.', VDEX_ONLY].join('\n');
+  const sendSteps = async (P0, address, url) => {
+    const text = [`Company sign-in for Vdex, with ${P0.name}`, ...P0.steps.map((t, i) => `${i + 1}. ${t.replace('{address}', address || '(copy it from Vdex)')}`), ...(P0.steps.length > 1 ? P0.boxes.filter(b => b.k !== 'ends').map(b => `- ${b.label}`) : []), 'Give the secret to your Vdex admin in a safe way, not by email.', VDEX_ONLY, ...(url ? [`The full guide: ${url}`] : [])].join('\n');
     if (navigator.share) try { await navigator.share({ title: 'Company sign-in for Vdex', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     copy(text, 'Steps');
   };
@@ -326,11 +329,11 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
       h('div', { class: 'actions' }, btn('Open the page again', 'trip-open', () => { const t0 = trip; if (Date.now() - t0.began > 8 * MIN) goTest(t0.isLive); else t0.open(); }), btn('Cancel', 'trip-stop', () => { trip.stop(); })), line('try')];
     // (the switch below tries the settings in use, also while new ones wait here: that answer is shown as theirs)
     const other = !t && got.test && got.test.live && got.live ? got.test : null, how = verdict(t), good = how === 'ok', bad = good ? '' : how;
-    kids.push(answer(t, how, w));
+    kids.push(answer(t, how, w), check(bad, w));
     const ready = w === got.next && tested(), use = got.live && reach().length && !(isSaml(got.live) && (got.live.saml || {}).down);
     kids.push(h('div', { class: 'actions' }, ready && may() ? btn('Turn it on', 'on', turnOn, 'primary') : null, may() ? btn(good || bad ? 'Test it again' : 'Test it', 'test', () => goTest(ofLive()), ready || (ofLive() && !bad && !got.fail) ? 'ghost' : 'primary') : null,
       use ? btn('Tell your team', 'tell', () => copy(TELL, 'Text')) : null));
-    if (other && verdict(other)) kids.push(h('p', { class: 'small' }, 'The settings in use now:'), answer(other, verdict(other), got.live));
+    if (other && verdict(other)) kids.push(h('p', { class: 'small' }, 'The settings in use now:'), answer(other, verdict(other), got.live), check(verdict(other) === 'ok' ? '' : verdict(other), got.live));
     if (use) kids.push(h('p', { class: 'muted small' }, `Tell your team copies this: “${TELL}”`));
     return [...kids, line('try')];
   };
@@ -340,6 +343,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const answer = (t, how, r) => (!how ? null : isSaml(r) && S ? S.answer(t, how, r) : how === 'ok' ? h('div', { class: 'org-sso-result', 'data-sso-result': 'ok' }, h('h3', { id: id('result'), tabindex: '-1' }, 'It works.'),
     h('p', { class: 'small' }, 'Signed in', t.email ? [' as ', h('strong', null, t.email)] : '', ` at ${clock(t.at)}${Date.now() - t.at > DAY / 2 ? ' on ' + day(t.at) : ''}. ${t.email && got.domains.includes(written(t.email)) ? `${written(t.email)} is proven. ` : ''}Your company’s sign-in length: ${t.days ? P.daysWords(t.days) + '.' : 'not sent, or not a whole number from 1 to 30, so the team’s own setting is used.'}`))
     : h('div', { class: 'org-sso-result', 'data-sso-result': how }, h('h3', { id: id('result'), tabindex: '-1' }, 'It did not work, so nothing has changed.'), h('p', { class: 'small' }, how === 'domain' && t.email ? `You signed in as ${t.email}, which is not at a domain your team has proven.` : testWords(how))));
+  const check = (bad, r) => { const a = bad && guideLink(h, toCheck(r), 'What to check'); return a ? h('div', { class: 'actions' }, a) : null; };
   // To the provider and back (js/org/company.js go()). In a web browser this page is left and opened again by the answer,
   // and the card then reads the result (arrive()); the desktop and iPhone apps come back to it here. The desktop app's is
   // in the person's own web browser for up to ten minutes, and may never come back: the card says so and stays usable.

@@ -894,7 +894,7 @@ question. Later answers (a device that was open before `ORG=on`) reach `boot.js`
 nothing of someone already using Vdex (§15.1).
 
 **Offline copy.** `tools/stamp-build.mjs` writes two lists into `sw.js`: `SHELL`, which leaves out everything under
-`js/org/`, `js/pages/team.js`, `js/zip-write.js`, `org-terms.html` and `org-privacy.html`; and `ORG_SHELL`, which is
+`js/org/`, `js/pages/team.js`, `js/zip-write.js` and every top-level page named `org-….html`; and `ORG_SHELL`, which is
 exactly those. The rules (D1):
 
 1. **`logi-org` is a marker only**: an empty cache whose presence says "this device is in a team". A device makes it
@@ -5543,6 +5543,15 @@ they speak of while `ORG` is unset. Track W writes, in `docs/organisations.md`, 
   membership are account data; sealed content the developer cannot read is described as such), and the two written
   questions to send (Google: consumption-only; Apple: guideline 3.1.3). Their wording about payments is §12.9's.
 - `SECURITY.md`: the threat model in short, and the stated limits of §3.4.
+- **For a company's IT**, public pages of vdex.crowmade.app: `org-sso-setup.html` (company sign-in with Okta, Microsoft Entra,
+  Google Workspace or another OpenID Connect provider), `org-saml-setup.html` (a provider with SAML alone),
+  `org-scim-setup.html` (the staff list) and `org-security.html` (what an IT reviewer asks). A wrong step there locks a
+  company out, so every sentence carries a mark (`data-f`), and `tests/org-guide-facts/` holds what is behind each: the
+  code's own words, a number of `proto.js`, a question put to the real module, or the check of another spec. Spec 470 holds
+  the pages to them, 475 reads them on a phone and tries the links, 474 keeps the publishing rules.
+- They are **held** (`HELD` in `tools/site-files.mjs`): published nowhere, in no offline copy, and linked from no screen,
+  because `GUIDES` in `js/org/guides.js` is null. One is published once each provider's part has been followed on a real
+  account, and says on which day. How: stage C of `docs/organisations.md`. A section's id never changes after that.
 
 ---
 

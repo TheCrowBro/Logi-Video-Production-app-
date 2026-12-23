@@ -22,6 +22,7 @@ import { h, toast, announce, redrawKeeping } from '../util.js';
 import { SAML, SAML_SAVE_WHY, SamlError, readMetadata, readCert, cleanSaml } from './saml.js';
 import { act, closeBtn, pinOk, said } from './members.js';
 import { ssoRef } from './company-words.js';
+import { guideUrl, guideLink } from './guides.js';
 
 const DAY = 86400e3, SOON = 30 * DAY, APP = 'https://vdex.crowmade.app', KEY = /PRIVATE KEY/;
 const day = t => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
@@ -236,13 +237,13 @@ export function parts(c) {
     if (!r && l && !lost) return [of(l).acs ? h('p', { class: 'small' }, 'These two addresses are in the app at your provider:') : null, addresses(l), asksFor(l), after];
     if (!r) return intro(lost);
     const s = of(r);
-    return [s.acs ? actions(btn('Send these steps to someone', 'send', send)) : null, h('h3', null, 'One: at your provider'), small('Make a new SAML app at your provider, called Vdex. It asks for these two addresses:'), addresses(r),
+    return [s.acs ? actions(btn('Send these steps to someone', 'send', send), guideLink(h, guideUrl('saml'), 'Full steps for SAML')) : null, h('h3', null, 'One: at your provider'), small('Make a new SAML app at your provider, called Vdex. It asks for these two addresses:'), addresses(r),
       h('ol', { class: 'org-sso-steps' }, STEPS.map(t => h('li', null, t))), asksFor(r),
       h('h3', null, 'Two: back here'), saved(r, s),
       h('form', { class: 'stack', novalidate: true, onsubmit: e => { e.preventDefault(); save(); } }, F0.nodes(),
         actions(h('button', { type: 'submit', id: 'org-sso-save', class: 'btn ' + (s.step === 'made' ? 'ghost' : 'primary'), 'data-sso-do': 'save', 'aria-disabled': c.busy() ? 'true' : null }, 'Save and check'), btn('Forget this setup', 'saml-forget', forget))), after];
   };
-  const steps = () => { const s = of(next() || live()); return ['Company sign-in for Vdex, with SAML', 'Make a new SAML app at your provider, called Vdex. It asks for these two addresses:', `${BACK} (ACS URL, Reply URL, Single sign-on URL): ${s.acs || ''}`, `${WHO} (Entity ID, Audience, Identifier): ${s.entity || ''}`, ...STEPS.map((t, i) => `${i + 1}. ${t}`), 'Send back the metadata link or file.'].join('\n'); };
+  const steps = () => { const s = of(next() || live()); return ['Company sign-in for Vdex, with SAML', 'Make a new SAML app at your provider, called Vdex. It asks for these two addresses:', `${BACK} (ACS URL, Reply URL, Single sign-on URL): ${s.acs || ''}`, `${WHO} (Entity ID, Audience, Identifier): ${s.entity || ''}`, ...STEPS.map((t, i) => `${i + 1}. ${t}`), 'Send back the metadata link or file.', ...(guideUrl('saml') ? [`The full guide: ${guideUrl('saml')}`] : [])].join('\n'); };
   const send = async () => {
     const text = steps(); if (navigator.share) try { await navigator.share({ title: 'Company sign-in for Vdex', text }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     copy(text, 'Steps');

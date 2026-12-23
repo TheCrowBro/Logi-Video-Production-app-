@@ -21,6 +21,7 @@ import { SCIM, DEFAULT_PAGES, PAGE_LABEL } from './proto.js';
 import { b64u, sha256, utf8, verify } from './keys.js';
 import * as live from './live.js';
 import { css, storeApp } from './where.js';
+import { guideUrl, guideLink } from './guides.js';
 import { say, said, flow, act, closeBtn, pinOk, refusedOut, inviteSheet, removeMember, dropJoins, plural, dateOf } from './members.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -153,7 +154,7 @@ const copyRow = (label, text, data) => {
 
 /* -------------------------------------------------- making the token -------------------------------------------------- */
 const STEPS = {
-  okta: ['In Okta open Applications and add an app with SCIM. This may be a second app beside the one for company sign-in: give people both.', 'Under Provisioning, Integration, paste the address into “SCIM connector base URL”.', 'In “Unique identifier field for users” type userName.', 'Tick “Push New Users” and “Push Profile Updates”. Leave groups off.', 'Set “Authentication Mode” to HTTP Header and paste the token into “Authorization”, then save. With or without the word Bearer before it, Vdex takes it.', 'Under “To App” turn on “Create Users”, “Update User Attributes” and “Deactivate Users”. Without “Deactivate Users” Vdex is never told who leaves.', 'Assign the people who use Vdex.'],
+  okta: ['In Okta open Applications, Create App Integration, Classic experience, and choose SWA - Secure Web Authentication. SWA is only the kind of app that can carry a staff list: nobody signs in to Vdex with it. This may be a second app beside the one for company sign-in: give people both.', 'In that app open General, App Settings, Edit, set Provisioning to SCIM, and save.', 'Under Provisioning, Integration, paste the address into “SCIM connector base URL”.', 'In “Unique identifier field for users” type userName.', 'Tick “Push New Users” and “Push Profile Updates”. Leave groups off.', 'Set “Authentication Mode” to HTTP Header and paste the token into “Authorization”, then save. With or without the word Bearer before it, Vdex takes it.', 'Under “To App” turn on “Create Users”, “Update User Attributes” and “Deactivate Users”. Without “Deactivate Users” Vdex is never told who leaves.', 'Assign the people who use Vdex.'],
   entra: ['In Entra open Enterprise apps, New application, Create your own application, and choose the one for an app you don’t find in the gallery.', 'Open Provisioning, New configuration.', 'Paste the address into “Tenant URL” and the token into “Secret token”.', 'Press “Test Connection”, then “Create”.', 'Under Attribute mapping turn groups off, and delete the row for displayName.', 'Under Users and groups assign the people who use Vdex. People in a group inside a group are not sent.', 'Try one person with “Provision on demand”.', 'Under Overview, Properties, turn on notification emails and “accidental deletions prevention”. If it holds back a real leaver, Entra emails you: allow it there, and remove the person in Vdex meanwhile.', 'Press “Start provisioning”.'],
   other: ['In your provider, add an app that keeps people in step by SCIM 2.0.', 'Give it the address and the token. It sends the token in the Authorization header, with or without the word Bearer before it.', 'Have it send userName as the unique name, and each person’s work email address.', 'Turn on creating, updating and switching off people. Leave groups off.', 'Assign the people who use Vdex.'],
 };
@@ -236,15 +237,15 @@ export function setupSheet(team, got, { again = false, redraw = () => {} } = {})
   };
   const arrived = (F, held) => { if (!F.alive) return; secret = held; pasted = false; shown(F); };
   const shown = F => {
-    const p = nameOf(provider), list = steps(provider), base = got.base;
-    const words = [`Setting up Vdex in ${p}`, '', `Address: ${base}`, '', ...list.map((s, i) => `${i + 1}. ${s}`), '', 'The token is not in this message: you will be given it another way.'].join('\n');
+    const p = nameOf(provider), list = steps(provider), base = got.base, full = guideUrl('scim', provider);
+    const words = [`Setting up Vdex in ${p}`, '', `Address: ${base}`, '', ...list.map((s, i) => `${i + 1}. ${s}`), '', 'The token is not in this message: you will be given it another way.', ...(full ? [`The full guide: ${full}`] : [])].join('\n');
     F.step(`Copy these into ${p}`,
       copyRow(`Address for ${p}`, base, 'address'), copyRow('Token', secret, 'token'),
       h('p', { class: 'small' }, ONCE),
       h('p', { class: 'muted small' }, provider === 'entra' ? 'Entra calls them the Tenant URL and the Secret token.' : provider === 'okta' ? 'Okta calls them the SCIM connector base URL and Authorization.' : null),
       h('details', { class: 'org-earlier', open: true }, h('summary', null, `What to do in ${p}`), h('ol', null, list.map(s => h('li', { class: 'small' }, s)))),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', 'data-scim': 'pasted', onclick: () => { pasted = true; wipe(); waiting(F); } }, 'I have pasted them in'),
-        h('button', { class: 'btn ghost', type: 'button', 'data-scim': 'send-steps', onclick: () => { if (navigator.share) navigator.share({ title: `Setting up Vdex in ${p}`, text: words }).catch(() => {}); else copy(words, 'The steps'); } }, 'Send the steps to someone')),
+        h('button', { class: 'btn ghost', type: 'button', 'data-scim': 'send-steps', onclick: () => { if (navigator.share) navigator.share({ title: `Setting up Vdex in ${p}`, text: words }).catch(() => {}); else copy(words, 'The steps'); } }, 'Send the steps to someone'), guideLink(h, full, `Full steps for ${provider === 'other' ? 'another provider' : p}`)),
       h('p', { class: 'muted small' }, 'The steps go without the token. Give it to them another way.'));
   };
   // Asked every 5 seconds for 2 minutes, while it can be seen.
@@ -260,7 +261,7 @@ export function setupSheet(team, got, { again = false, redraw = () => {} } = {})
       }
       if (left > 0) { wait = setTimeout(look, 5000); return; }
       line.textContent = 'Nothing yet. Check that the address and the token were pasted whole, with no space at the end. You can close this: the card will show when it arrives.';
-      more.replaceChildren(h('button', { class: 'btn primary', type: 'button', onclick: () => { left = 1; look(); } }, 'Check again'), closeBtn(F, 'Close'));
+      more.replaceChildren(h('button', { class: 'btn primary', type: 'button', onclick: () => { left = 1; look(); } }, 'Check again'), ...[guideLink(h, guideUrl('scim', 'trouble'), 'What to check')].filter(Boolean), closeBtn(F, 'Close'));
     };
     F.step(`Waiting to hear from ${p}`, line, more); wait = setTimeout(look, 1500);
   };

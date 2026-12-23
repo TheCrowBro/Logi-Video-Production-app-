@@ -22,7 +22,7 @@ import * as lock from '../lock.js';
 import { flush } from '../store.js';
 import * as api from './api.js';
 
-const { begin, act, said, field, onEnter, closeBtn, load } = kit;
+const { begin, act, said, field, onEnter, closeBtn, load, stuck } = kit;
 const MIN = 60e3, ASK_AGAIN = 8 * MIN, KEY = 'ssoGoing', wait = ms => new Promise(r => setTimeout(r, ms));
 const note = {
   async get() { const { idb } = await load(); return (await idb.exists()) ? (await idb.open()).get('meta', KEY) : undefined; },
@@ -357,7 +357,7 @@ async function refused(F, e, g = null) {
 const TITLE = 'Your sign-in did not finish';
 // Anything the rest of Vdex has words for (banned, the terms, a busy server).
 function trouble(F, e) {
-  F.step(TITLE, h('p', { role: 'alert' }, why(e)), actions(act(F, 'Try again', () => leave(F)), codeInstead(F), closeBtn(F)));
+  F.step(TITLE, h('p', { role: 'alert' }, why(e)), actions(act(F, 'Try again', () => leave(F)), codeInstead(F), closeBtn(F), stuck()));
 }
 // reason: a word of js/org/company-words.js; any other is `unknown`, and never repeated.
 // typed: the address the person gave, where the company signed in another (`email`).
@@ -373,5 +373,5 @@ function failed(F, reason, { email = '', typed = '', team = '', twice = false } 
   F.step(TITLE, h('p', { role: 'alert' }, w.text),
     w.ref ? h('p', { class: 'muted small' }, `Tell your admin: ${w.ref}`) : null,
     w.copy ? actions(h('button', { class: ghost, type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(w.copy); toast('Address copied'); } catch { toast('Could not copy. Select the address and copy it yourself.'); } } }, 'Copy the address')) : null,
-    actions(kids.map(([, make]) => make())));
+    actions(kids.map(([, make]) => make()), stuck()));
 }

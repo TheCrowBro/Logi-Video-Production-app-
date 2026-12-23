@@ -193,6 +193,19 @@ You approve every step that publishes. Each later step needs the one before.
 7. A section on crowmade.app, only through the "Cloudflare Website Maintenance" session and
    `tools/deploy-crowmade.sh`.
 8. **At the first payment**: `ORG_PLAN=paid`.
+9. **The guides for a company's IT** (`org-sso-setup.html`, `org-saml-setup.html`, `org-scim-setup.html`, and `org-security.html`
+   if you want it public). Until then they are published nowhere and no screen links to them. For each, in one commit:
+   - every provider's part followed from start to end on a real account, or taken out;
+   - the day of that in `tried` (`tests/org-guide-facts/`), and under the part's heading: `<p data-f="-">Steps last checked on
+     <time datetime="2027-01-12">12 January 2027</time></p>`, on one line;
+   - its name moved from `HELD` to `PAGES` in `tools/site-files.mjs`, its "Not published yet." paragraph and its `noindex` taken off;
+   - `GUIDES` in `js/org/guides.js` filled: `sso: { page: 'org-sso-setup.html', parts: ['okta', 'entra', 'google', 'oidc', 'renew',
+     'trouble', 'locked-out'] }`, `saml` with `trouble`, `scim` with `okta`, `entra`, `other` and `trouble`; no part that was taken out.
+     This is what puts the links in Vdex.
+   - For Google: the client ID of Vdex's own sign-in at Google at hand. A company that blocks apps it does not know asks
+     support for it. It is not a secret.
+
+   Specs 470 and 474 name whatever was forgotten.
 
 ### D. Starting teams in the store apps
 
@@ -483,6 +496,9 @@ Workspace. If an admin asks you:
   signed out. The card says how many before the admin goes on.
 - When Enterprise ends, company sign-in only is paused (everyone can use a code), and is on again by itself if the team
   comes back to Enterprise.
+- *Somebody says they are locked out and asks you to release their domain* (**Release the domain** in the licence generator):
+  do it only after they have put a fresh DNS record on that domain that you gave them, because emailed codes work again for
+  everybody there once it is released. Whoever can only write to you has shown nothing.
 
 **SAML company sign-in, through Auth0.** For companies whose provider speaks only SAML. It is not in use yet: until the first
 run against the real service has passed, leave the settings unset and "Not in use yet" on the list of sub-processors. To
@@ -514,7 +530,8 @@ set it up:
   **Company sign-in**, **New certificate**; the one before can be put back for seven days.
 
 **A team's staff list from Okta or Microsoft Entra.** A team on Enterprise can have its provider tell Vdex who starts and
-who leaves (providers call this provisioning, or SCIM). Its admin sets it up alone, under **Team**, **Staff list**. You have
+who leaves (providers call this provisioning, or SCIM). Its admin sets it up alone, under **Team**,
+**Staff list from your provider**. You have
 nothing to do but the rate rule (stage B, step 6.1). What it does:
 
 - **Somebody new waits.** Nobody is let in, and nobody is emailed, on the provider's word: a new person shows under
@@ -541,7 +558,8 @@ If an admin asks you:
   with the recovery key takes it back. A second admin is worth having.
 - *The admin who made the token goes*: the token stops with them, as they may still have it. The card says so, and another admin makes a new
   one. Until it is pasted in at the provider, leavers have to be removed by hand.
-- *Somebody says they are locked out and should not be*: only an admin of their team can let them back in, in **Staff list**. You cannot. Then they
+- *Somebody says they are locked out and should not be*: only an admin of their team can let them back in, in **Staff list from
+  your provider**. You cannot. Then they
   sign in again on the same device, and what they had not sent goes to the team.
 - *Everybody was locked out*: somebody took Vdex away from them all at the provider, or has the token who should not. The admin
   switches the token off first, then **This was a mistake**.
