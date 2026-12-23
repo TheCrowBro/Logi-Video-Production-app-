@@ -115,8 +115,8 @@ export async function ask(T, { what, ref, want = '', from = '', about = '' }) {
 export async function decide(T, a, op, note = '') {
   const rec = await add(T, byId(a.id) || a, op, note); await refresh(T); return rec;
 }
-async function add(T, cur, op, note) {
-  const step = await T.apprSign(cur.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) }, subOf(cur));
+async function add(T, cur, op, note, still = () => true) {
+  const step = await T.apprSign(cur.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) }, subOf(cur)); if (!still()) return null;
   const was = Array.isArray(cur.steps) ? cur.steps : [], rec = { ...cur, steps: was.length + 1 > APPROVE.steps ? [was[0], ...was.slice(2 - APPROVE.steps), step] : [...was, step], updatedAt: Date.now() };   // (the ask is always kept)
   write(rec); return rec;
 }
@@ -142,9 +142,9 @@ export async function carry(T, out = '') {
   const d = await doneOf(T);
   for (const a of list()) {
     const f = d.map.get(a.id); if (!f || f.sub !== subKey(a) || !['approved', 'declined'].includes(f.state) || carried.has(a.id) || !mayDecide(T, a, T.me.mid, 'admin').ok || !T.can('edit')) continue;
-    const { state, steps } = await stateOf(T, a, out); if (state !== 'waiting') continue;
+    const { state, steps } = await stateOf(T, a, out); if (state !== 'waiting' || carried.has(a.id)) continue;
     carried.add(a.id); const op = f.state === 'approved' ? 'yes' : 'no', by = steps.find(s => s.ok && s.op === op);
-    await add(T, byId(a.id) || a, op, by ? `Kept: ${by.who} had decided this.` : 'Kept as decided before.');
+    if (!(await add(T, byId(a.id) || a, op, by ? `Kept: ${by.who} had decided this.` : 'Kept as decided before.', () => store.db === T.db))) { carried.delete(a.id); return; }   // (the person's own Vdex came on show meanwhile: nothing of the team is written there, and it is done at the next look)
   }
 }
 export async function refresh(T) {

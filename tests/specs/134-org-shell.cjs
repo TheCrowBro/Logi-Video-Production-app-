@@ -502,8 +502,14 @@ async function joinGroup(browser, org) {
   await tryFor(async () => (await look(cora2.page)).said, 15000);
   s = await look(cora2.page);
   ok('a wrong recovery key opens nothing, and says so', s.said === 'That is not this team’s recovery key. Check what you wrote down and type it again.' && !s.sw && s.space === null, s);
+  // (The device still asks to be let in. The answer to that comes only once the key has let it in: it is no longer waited for.)
+  let asking = 0, letGo; const held = new Promise(res => { letGo = res; }), isAsk = u => u.pathname === '/org/join';
+  await cora2.page.route(isAsk, async route => { if (route.request().method() !== 'GET') return route.continue(); asking++; await held; return route.continue().catch(() => {}); });
+  await tryFor(async () => asking > 0, 70000);
   await cora2.page.fill('#org-recover', admin.secret.toLowerCase()); await tap(cora2.page, 'Use the recovery key');
   await sheetIs(cora2.page, 'The old key is used up', 40000);
+  letGo(); await sleep(2500); s = await look(cora2.page); await cora2.page.unroute(isAsk);
+  ok('an answer to the request to be let in that comes after the key let the device in changes nothing: the new key is still asked for', asking > 0 && /The recovery key you typed works once/.test(s.text), [asking, s]);
   s = await look(cora2.page);
   ok('the right one lets the device in as the admin, and a new key must be made at once: the screen says why', !!s.sw && /The recovery key you typed works once, so Vdex has made a new one\. Until you have written it down and typed it back, your team cannot save anything\./.test(s.text), s);
   await tap(cora2.page, 'Show the new key'); await sheetIs(cora2.page, 'Your recovery key');

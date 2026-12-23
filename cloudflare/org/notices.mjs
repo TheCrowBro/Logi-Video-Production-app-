@@ -173,8 +173,8 @@ export function noticesDue(bill, v, t) {
     if (t >= from && t < v.deleteOn) { const slot = Math.floor((t - from) / DAY); if (n <= slot) out.push({ kind: 'last-week', lw: { on: v.deleteOn, n: slot + 1 }, data: {} }); }
   }
   if (v.over && t < v.over.readonlyOn) {
-    add('over-seats', 'over0', v.over.since);
-    if (t >= v.over.since + 11 * DAY) add('over-seats', 'over11', v.over.since, { last: true });
+    if (t < v.over.since + 11 * DAY) add('over-seats', 'over0', v.over.since); // (one that waited for an address until the reminder is due gives way to it: the same words twice in one day say nothing more)
+    else add('over-seats', 'over11', v.over.since, { last: true });
   }
   return out;
 }

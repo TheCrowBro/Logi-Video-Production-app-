@@ -94,6 +94,9 @@ const notices = (d, kind) => d.page.evaluate(k => { const el = O.M.noticesCard(O
     const { proto } = org.K, bea2 = await org.person('bea.after@example.com'); bea2.reads = proto.ADMINS_READS; await bea2.signIn('join'); await bea2.join(tid, bmid);
     r = await until(async () => { await pull(c); return (await notices(c, 'join')).fresh === 1; });
     ok('(Cal has the notice of a device that asks to be let in)', r === true, await notices(c, 'join'));
+    // (Ada's own Vdex comes on show while her device signs Cal's decision as its own: nothing of the team is written into it)
+    r = await a.page.evaluate(async m => { const T = O.team, sign = T.apprSign; let n = 0; T.apprSign = async (...x) => { const v = await sign.call(T, ...x); n++; O.space.show(false); return v; }; try { await O.P.carry(T, m); } finally { T.apprSign = sign; } const mine = [O.store.db !== T.db, (O.store.db.approvals || []).length]; O.space.show(true); return [n, ...mine, O.P.list().length]; }, cmid);
+    ok('a decision on its way to being kept is not written into the person\'s own Vdex when that comes on show meanwhile', JSON.stringify(r) === '[1,true,0,2]', r);
     await a.page.evaluate(m => O.team.admin.unmakeAdmin(m, ['bookings']), cmid); await a.page.evaluate(() => O.settle());
     await pull(c); await until(async () => { await pull(c); return c.page.evaluate(() => O.team.me.role === 'member'); });
     r = await notices(c, 'join'); await sleep(200); r = [r, (await notices(c, 'join')).fresh];
@@ -145,14 +148,20 @@ const notices = (d, kind) => d.page.evaluate(k => { const el = O.M.noticesCard(O
     if (req) await b.page.evaluate(q => O.team.admin.admit(q), req);
     const inNow = await f.page.evaluate(() => Promise.race([O.space.join.wait().then(t => !!t && t.me.role === 'admin', e => String(e.code || e)), new Promise(res => setTimeout(() => res('still waiting'), 12000))]));
     ok('another admin\'s new device cannot use the recovery key, and its request to be let in goes on: the primary admin lets it in', r.j === 'strict' && ['forbidden', 'primary-only'].includes(r.e) && inNow === true, [r, !!req, inNow]);
-    const words = await (await f.page.request.get(new URL('js/org/first-use.js', f.page.url()).href)).text();
-    ok('…and the screen of the recovery key keeps that request until the key is right, and says that another admin can approve it, and whose the key is', /If your team has another admin, they can approve it/.test(words) && !/join\.cancel\(\); t = await m\.space\.recover/.test(words) && /\['forbidden', 'primary-only'\]\.includes\(e\.code\)\) throw said\('Only the primary admin can use the recovery key\. Ask another admin to approve this device\.'\)/.test(words));
+    // …and on the screens: said where it waits, refused in words, and the request goes on.
+    const g = await B.device(browser), after = Date.now(), tapG = async t => { await g.page.locator('.sheet button', { hasText: t }).first().click(); }, onG = async re => until(async () => re.test(await sheetText(g)), 15000);
+    await g.page.evaluate(() => { import('./js/org/first-use.js').then(m => m.open('join')); }); await g.page.locator('#org-email').waitFor(); await g.page.fill('#org-email', 'cal.after@example.com'); if (await g.page.locator('#org-agree').count()) await g.page.check('#org-agree');
+    await tapG(/^(Email me a code|Continue)$/); await g.page.locator('#org-code').waitFor(); await g.page.fill('#org-code', await org.codeFor('cal.after@example.com', { after }) || ''); await tapG(/^Continue$/); await onG(/safety code/);
+    text = await sheetText(g); await tapG('I have the recovery key'); await g.page.locator('#org-recover').waitFor(); await g.page.fill('#org-recover', secret); await tapG('Use the recovery key'); await onG(/Only the primary admin|could not/);
+    r = [await sheetText(g), await g.page.evaluate(() => O.space.join.pending()), await g.page.evaluate(() => Promise.race([O.space.join.wait().then(() => 'over', () => 'over'), new Promise(res => setTimeout(() => res('waiting'), 500))]))];
+    ok('…the screen that waits says another admin can approve the device; the recovery key is refused there in words, and the request goes on', /If your team has another admin, they can approve it/.test(text) && /Only the primary admin can use the recovery key\. Ask another admin to approve this device\./.test(r[0]) && !!r[1] && r[2] === 'waiting', [text, r]);
+    await g.page.evaluate(() => O.space.join.cancel()); await g.page.close();
     const e = await B.device(browser); await B.signIn(org, e, 'bea.after@example.com', 'join');
     await e.page.evaluate(async ([t, key]) => { O.team = await O.space.recover({ tid: t }, key); O.space.show(true); }, [tid, secret]);
     await pull(c); const again = async d => { await d.page.reload(); await d.page.waitForSelector('#rolodex .drum-btn'); return until(async () => /old key is used up/i.test(await d.page.evaluate(() => [...document.querySelectorAll('.sheet')].map(s => s.getAttribute('aria-label') + s.innerText).join())), 6000); };
     r = [await again(e), await again(c)];
     ok('the device that came back in is asked to make the new key when Vdex opens, and another admin\'s is not', r[0] === true && r[1] === false, r);
-    for (const [k, d] of [['Ada', a], ['Bea', b], ['Cal', c], ['Cal (new)', f], ['Bea (new)', e]]) ok('no script error on ' + k + '\'s page', d.errors.length === 0, d.errors);
+    for (const [k, d] of [['Ada', a], ['Bea', b], ['Cal', c], ['Cal (new)', f], ['Cal (a third)', g], ['Bea (new)', e]]) ok('no script error on ' + k + '\'s page', d.errors.length === 0, d.errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close();
   if (org) await org.stop();

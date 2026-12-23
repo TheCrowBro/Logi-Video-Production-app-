@@ -1055,9 +1055,10 @@ export async function join({ tid, mid, link } = {}) {
       for (let i = 0; !stopped; i++) {
         await new Promise(res => { wake = res; timer = setTimeout(res, i < 20 ? TIMES.joinPollMs : i < 60 ? 5 * TIMES.joinPollMs : 20 * TIMES.joinPollMs); });
         if (stopped || team) break;
-        try { const a = await api.request('join', { query: { tid }, quiet: true }); if (a.state === 'admitted') return await admitted(tid, a); } catch (e) { if (e instanceof ApiError && e.code === 'not-invited') { await db.del('meta', 'joining').catch(() => {}); throw e; } if (!(e instanceof ApiError)) throw e; }
+        // (Stopped while the answer was on its way, by Cancel or because the recovery key let this device in: it is no longer asked for.)
+        try { const a = await api.request('join', { query: { tid }, quiet: true }); if (stopped) break; if (a.state === 'admitted') return await admitted(tid, a); } catch (e) { if (stopped) break; if (e instanceof ApiError && e.code === 'not-invited') { await db.del('meta', 'joining').catch(() => {}); throw e; } if (!(e instanceof ApiError)) throw e; }
       }
-      return team;
+      return stopped ? null : team;
     })();
     done.catch(() => {});
     waiter = { tid, mid, done, stop() { stopped = true; clearTimeout(timer); wake(); } };
