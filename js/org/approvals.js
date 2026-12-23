@@ -84,7 +84,8 @@ const subKey = a => JSON.stringify(subOf(a));
 // come before the first decision), none naming a head or a time before the ask. A decision counts from one who may
 // decide as they signed (their role and the number of admins at the head they name) and who still may now.
 const checked = new Map(), roleNow = (T, mid) => { const m = T.members().find(p => p.mid === mid); return m && m.state !== 'gone' ? m.role : null; };
-export async function stateOf(T, a) {
+// `less`: a member taken for no admin (nor lead) already, about to stop being one (carry()).
+export async function stateOf(T, a, less = '') {
   const steps = (Array.isArray(a.steps) ? a.steps : []).filter(isObj), out = [], sub = subOf(a);
   let state = 'bad', ask = null;
   for (const s of steps) {
@@ -95,7 +96,7 @@ export async function stateOf(T, a) {
     if (state === 'bad') { if (s.op === 'ask' && by.mid === a.mid) { state = 'waiting'; ask = s; } continue; }
     if (state !== 'waiting' || !(Number(s.hn) >= Number(ask.hn)) || !(Number(s.at) >= Number(ask.at))) continue;
     if (s.op === 'withdraw' && by.mid === a.mid) state = 'withdrawn';
-    else if ((s.op === 'yes' || s.op === 'no') && mayDecide(T, a, by.mid, by.role, by.admins).ok && mayDecide(T, a, by.mid, roleNow(T, by.mid), by.admins).ok) state = s.op === 'yes' ? 'approved' : 'declined';
+    else if ((s.op === 'yes' || s.op === 'no') && mayDecide(T, a, by.mid, by.role, by.admins).ok && by.mid !== less && mayDecide(T, a, by.mid, roleNow(T, by.mid), by.admins).ok) state = s.op === 'yes' ? 'approved' : 'declined';
   }
   if (checked.size > 5000) checked.clear();
   return { state, steps: out };
@@ -112,9 +113,12 @@ export async function ask(T, { what, ref, want = '', from = '', about = '' }) {
 }
 // Approve ('yes'), decline ('no') or withdraw: one more signed step.
 export async function decide(T, a, op, note = '') {
-  const cur = byId(a.id) || a, step = await T.apprSign(a.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) }, subOf(cur));
+  const rec = await add(T, byId(a.id) || a, op, note); await refresh(T); return rec;
+}
+async function add(T, cur, op, note, still = () => true) {
+  const step = await T.apprSign(cur.id, { id: newId(), op, at: Date.now(), note: String(note || '').slice(0, APPROVE.note) }, subOf(cur)); if (!still()) return null;
   const was = Array.isArray(cur.steps) ? cur.steps : [], rec = { ...cur, steps: was.length + 1 > APPROVE.steps ? [was[0], ...was.slice(2 - APPROVE.steps), step] : [...was, step], updatedAt: Date.now() };   // (the ask is always kept)
-  write(rec); await refresh(T); return rec;
+  write(rec); return rec;
 }
 
 /* ------------------------------------------------- the state of all ------------------------------------------------- */
@@ -128,7 +132,23 @@ export const stateNow = id => { const s = states.get(id), a = s && byId(id); ret
 // a role changed later does not turn an approval back into "waiting". Kept with the device's own team data.
 let done = null;
 const doneOf = async T => { if (done && done.tid === T.id) return done; let v = null; try { v = await T._.db.get('meta', 'apprDone'); } catch { v = null; } done = { tid: T.id, map: new Map(Array.isArray(v) ? v : []) }; return done; };
+// A decision counts only while whoever made it may still decide (stateOf), so that nobody can date one back from after they
+// stopped being an admin. What an admin decided while they were one stands all the same: an admin's device that saw it
+// then (apprDone) signs it again as its own, for every device that looks only later. Asked at each look, and with `out`
+// just before that member stops being an admin (space.js: Stop being admin, Remove, and the heir's Accept).
+const carried = new Set();
+export async function carry(T, out = '') {
+  if (!T.can('admin') || T.me.mid === out) return;
+  const d = await doneOf(T);
+  for (const a of list()) {
+    const f = d.map.get(a.id); if (!f || f.sub !== subKey(a) || !['approved', 'declined'].includes(f.state) || carried.has(a.id) || !mayDecide(T, a, T.me.mid, 'admin').ok || !T.can('edit')) continue;
+    const { state, steps } = await stateOf(T, a, out); if (state !== 'waiting' || carried.has(a.id)) continue;
+    carried.add(a.id); const op = f.state === 'approved' ? 'yes' : 'no', by = steps.find(s => s.ok && s.op === op);
+    if (!(await add(T, byId(a.id) || a, op, by ? `Kept: ${by.who} had decided this.` : 'Kept as decided before.', () => store.db === T.db))) { carried.delete(a.id); return; }   // (the person's own Vdex came on show meanwhile: nothing of the team is written there, and it is done at the next look)
+  }
+}
 export async function refresh(T) {
+  T._.apprCarry = async out => { await refresh(T); await carry(T, out); };
   const next = new Map(), d = await doneOf(T); let grew = false;
   for (const a of list()) {
     const s = { ...(await stateOf(T, a)), sub: subKey(a) }, f = d.map.get(a.id);
@@ -137,7 +157,7 @@ export async function refresh(T) {
     next.set(a.id, s);
   }
   if (grew) { const keep = new Set(list().map(a => a.id)); for (const id of d.map.keys()) if (!keep.has(id)) d.map.delete(id); try { await T._.db.put('meta', 'apprDone', [...d.map]); } catch { /* kept for this visit */ } }
-  states = next; T._.apprState = stateNow; T._.apprRule = what => needs(T, what); T._.apprGate = (rec, old) => gate(T, rec, old); T._.apprHeld = (rec, old) => held(T, rec, old);
+  states = next; await carry(T).catch(e => console.warn('org:', e)); T._.apprState = stateNow; T._.apprRule = what => needs(T, what); T._.apprGate = (rec, old) => gate(T, rec, old); T._.apprHeld = (rec, old) => held(T, rec, old);
   for (const a of list()) {
     const st = stateNow(a.id);
     if (st === 'waiting' && mayDecide(T, a, T.me.mid, T.me.role).ok && T._.sync && T._.sync.notice) T._.sync.notice({ id: 'appr:' + a.id, kind: 'approval', text: `${nameOf(T, a.mid)} asks for approval: ${aboutWords(T, a)}. Open the Team page to approve or decline.` });

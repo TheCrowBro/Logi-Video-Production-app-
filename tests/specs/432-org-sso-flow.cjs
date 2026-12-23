@@ -133,8 +133,10 @@ const q = url => new URL(url).searchParams;
       const { ada: eva, bea: ned } = teams.entra, where = await started(ned), h = (await S.arrive(ned)).h, asked = Date.now();
       await org.fetch('/org/auth/start', { method: 'POST', ip: eva.ip, body: { email: eva.email, purpose: 'forget' } }); const code = await org.codeFor(eva.email, { after: asked }); await eva.sync(); const entry = await eva.entry('end', {});
       await S.test('set', { r2Wait: 5000 }); const ends = eva.api('POST', '/t/' + eva.tid + '/end', { entry, code }); let p = null; for (let i = 0; i < 100 && !(p && p.going); i++) p = await org.peek({ team: eva.tid });
-      r = [await S.callback(ned, where), await S.finish(ned, h), await S.start(ned)]; p = await org.peek({ team: eva.tid }); await S.test('set', { r2Wait: 0 }); const end = await ends;
+      const asks = () => J(S.idps.map(i => i.hits)), hits0 = asks();
+      r = [await S.callback(ned, where), await S.finish(ned, h), await S.start(ned)]; p = await org.peek({ team: eva.tid }); const hits1 = asks(); await S.test('set', { r2Wait: 0 }); const end = await ends;
       ok('a team that is being ended signs nobody in: `off` on the way back, the hand-back run out, and an emailed code for who starts', r[0].why === 'off' && r[1].body.error === 'expired' && J(r[2].body) === J({ sso: false }) && !!p.going && !!p.sso && p.ssoback.length > 0 && end.status === 200, J([r[0].to, r[1], r[2].body, p.going, p.ssoback, end]));
+      ok('…and its company\'s provider is not asked who came back', hits1 === hits0, J([hits0, hits1]));
       r = [await S.callback(ned, where), await S.finish(ned, h), await S.start(ned)]; ok('…nor does one that has ended', r[0].why === 'off' && r[1].body.error === 'expired' && J(r[2].body) === J({ sso: false }), J([r[0].to, r[1], r[2].body]));
     }
 

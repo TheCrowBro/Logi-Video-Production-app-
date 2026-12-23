@@ -35,6 +35,9 @@ export function shared(b) {
 
 // section(T, booking) → its links and, for one who may, the button to change them. Hidden while it has nothing to show;
 // drawn again when the team's plan changes.
+// The page is drawn again just after a Save has closed the sheet, so the button that opened it is another one by then:
+// the focus goes to that one, unless it is somewhere else already.
+let saved = null;
 export function section(T, b) {
   css('frameio');
   const el = h('section', { class: 'card org-frameio', 'aria-label': 'Frame.io links' });
@@ -43,10 +46,11 @@ export function section(T, b) {
     el.hidden = !links.length && !may; if (el.hidden) { el.replaceChildren(); return; }
     el.replaceChildren(...[
       h('h4', null, 'Frame.io'), list(links) || h('p', { class: 'muted small' }, 'No Frame.io links yet.'),
-      may ? h('button', { class: 'btn ghost small', type: 'button', 'data-frameio-edit': '', onclick: () => editSheet(T, b.id) }, links.length ? 'Change Frame.io links' : 'Add Frame.io links')
+      may ? h('button', { class: 'btn ghost small', type: 'button', 'data-frameio-edit': '', 'data-fk': 'frameio-edit', onclick: () => editSheet(T, b.id) }, links.length ? 'Change Frame.io links' : 'Add Frame.io links')
         : mayWrite(T) ? h('p', { class: 'muted small', 'data-frameio-ro': '' }, NEEDS + ' These still open.') : null].filter(Boolean));
   };
   draw();
+  if (saved && saved.id === b.id && Date.now() - saved.at < 3000) requestAnimationFrame(() => { const e = document.activeElement, to = el.querySelector('[data-frameio-edit]'); if (to && (!e || e === document.body)) to.focus({ preventScroll: true }); });
   const off = T.on('billing', () => (el.isConnected ? draw() : off()));
   return el;
 }
@@ -84,6 +88,7 @@ export function editSheet(T, id) {
         // (An emptied list stays a list, so that a link added elsewhere at the same time merges with it by its row.)
         const met = merge3('booking', { frameio: had }, { frameio: mine }, { frameio: Array.isArray(now.frameio) ? now.frameio : [] }), all = met.merged.frameio;
         if (all.length > FRAMEIO.max) throw said(`Someone else added links meanwhile, and a booking can have ${FRAMEIO.max}. Remove some, or close this and open it again.`);
+        saved = { id, at: Date.now() };
         store.upsert('bookings', { ...now, frameio: all, updatedAt: Date.now() });
         note(T, id, met.conflicts);   // (the same link changed on both sides: this one stands, theirs is kept to settle)
         const done = met.conflicts.length ? 'Frame.io links saved. Someone else changed the same link: see Changes that met, under Notices on the Team page.' : 'Frame.io links saved';

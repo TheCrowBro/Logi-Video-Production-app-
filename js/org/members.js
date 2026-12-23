@@ -128,6 +128,7 @@ const WHY_WORDS = {
   'seats open': () => `${LIMITS.invitationsOpen} invitations are out already, which is the most at once. Invite more as people join, or cancel some in Members.`,
   'sso-strict scim': () => 'Your staff list needs an admin to approve each new device. Switch its token off first, in Staff list.',
   'forbidden held': c => `${c.name ? c.name + ' is' : 'They are'} locked out. Let them back in first, in Staff list.`,
+  'conflict handover': () => 'The team has changed since you were asked to take over. The primary admin must open Vdex once, and then you can accept.',
   'conflict token': () => 'Another admin changed the token a moment ago. Look again first.',
   'unauthorised held': c => STOPPED(teamName(c.team)), 'removed held': c => STOPPED(teamName(c.team)),
 };
@@ -364,7 +365,10 @@ const problemText = (team, p) => {
 // standing with two buttons that can only fail.
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const joinLive = (team, n) => { const st = team.state, m = st && has(st.members, n.mid) ? st.members[n.mid] : null; return !!m && (m.state === 'member' || (m.state === 'invited' && !(Number(m.exp) && Date.now() > Number(m.exp)))) && !has(st.seen, n.did); };
-const tidyJoins = team => { for (const n of team.notices()) if (n.kind === 'join' && !n.seen && !joinLive(team, n)) { try { Promise.resolve(team.seen(n.id)).catch(() => {}); } catch { /* read next time */ } } };
+// So is one that asks this member for what is an admin's to do, once they are no admin; and the primary admin's request to
+// take over, once whoever asked is the primary admin no more.
+const noticeLive = (team, n) => (n.kind === 'join' ? team.can('admin') && joinLive(team, n) : n.kind === 'handover' ? team.can('admin') && n.mid === team.primary() && n.mid !== team.me.mid : true);
+const tidyJoins = team => { for (const n of team.notices()) if (!n.seen && !noticeLive(team, n)) { try { Promise.resolve(team.seen(n.id)).catch(() => {}); } catch { /* read next time */ } } };
 // Whoever is locked out by the staff list (`mids`) is let in by nobody meanwhile, and the server has forgotten their
 // requests: those of `was` (the notices as that was asked) are gone from here too, not only read, so that one the same
 // device makes once they are let back in is shown. → whether there was any
@@ -377,13 +381,13 @@ const joinsWaiting = team => team.notices().filter(n => n.kind === 'join' && !n.
 // `extra`: rows of notices drawn elsewhere, as fresh ones (a guest's access ending: js/org/guest-ends.js, B2).
 export function noticesCard(team, redraw, extra = []) {
   watch(team); tidyJoins(team);
-  const all = team.notices().filter(n => !(n.kind === 'join' && !n.seen && !joinLive(team, n))), fresh = all.filter(n => !n.seen).sort((a, b) => b.at - a.at), old = all.filter(n => n.seen).sort((a, b) => b.at - a.at).slice(0, 20);
+  const all = team.notices().filter(n => n.seen || noticeLive(team, n)), fresh = all.filter(n => !n.seen).sort((a, b) => b.at - a.at), old = all.filter(n => n.seen).sort((a, b) => b.at - a.at).slice(0, 20);
   const admin = team.can('admin'), me = team.me, acts = !out(team);
   const seenBtn = n => h('button', { class: 'btn ghost small', type: 'button', onclick: () => { team.seen(n.id); redraw(); } }, 'Done');
   const row = n => {
     const btns = [];   // (a device of the primary admin's is removed by the primary admin alone, B6: no Remove it for another admin)
     if (!acts) { if (n.kind !== 'join') btns.push(seenBtn(n)); }   // (out of the team: nothing that signs)
-    else if (n.kind === 'handover' && admin) btns.push(adminsBtn('Accept', A => A.acceptSheet(team, redraw)), seenBtn(n));   // (B6)
+    else if (n.kind === 'handover' && admin) btns.push(adminsBtn('Accept', A => A.acceptSheet(team, redraw)));   // (B6: it stays until it is accepted, taken back or run out: this is the one way to accept)
     else if (n.kind === 'join' && admin && n.req) btns.push(h('button', { class: 'btn primary small', type: 'button', onclick: () => letIn(team, n, redraw) }, 'Let in or refuse'));
     else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && ((admin && (n.mid !== team.primary() || me.mid === team.primary())) || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
@@ -441,7 +445,9 @@ function notSavedRow(team, i, redraw, acts = true) {
 }
 
 /* ------------------------------------------------ members ------------------------------------------------ */
-const stateWords = m => (m.role === 'admin' ? 'Admin' : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') + (ROLE_WORD[m.role] ? ' as ' + ROLE_WORD[m.role].toLowerCase() : '') : ROLE_WORD[m.role] ? ROLE_WORD[m.role] + (m.until ? ' until ' + dateOf(m.until) : '') : 'Member');
+const stateWords = (m, team = null) => (m.role === 'admin' ? (team && team.admins && team.admins().length > 1 && m.mid === team.primary() ? 'Primary admin' : 'Admin') : m.state === 'invited' ? (m.link === true ? 'Join link, not used yet' : 'Invited') + (ROLE_WORD[m.role] ? ' as ' + ROLE_WORD[m.role].toLowerCase() : '') : ROLE_WORD[m.role] ? ROLE_WORD[m.role] + (m.until ? ' until ' + dateOf(m.until) : '') : 'Member');
+// Whoever the staff list has locked out (B6), as an admin's device last read it (js/org/scim.js).
+const LOCKED = 'Locked out: see Staff list', lockedOut = (team, mid) => !!(team.can('admin') && team._ && team._.staffHeld && team._.staffHeld.has(mid));
 const ROLE_WORD = { freelancer: 'Freelancer', guest: 'Guest' }; // (B2: js/org/roles-ui.js)
 const roles = () => import('./roles-ui.js');
 // Up to three admins (B6, A2: js/org/admins-ui.js, loaded when a button needs it). Make admin only while the team is on
@@ -449,16 +455,19 @@ const roles = () => import('./roles-ui.js');
 const enterpriseOn = team => { const b = team.billing; return !!b && (b.ent === true || Number(b.entGrace) > Date.now()); };
 const adminsBtn = (label, fn) => h('button', { class: 'btn ghost', type: 'button', onclick: () => import('./admins-ui.js').then(fn).catch(() => toast('This could not be opened. Check the connection and try again.')) }, label);
 const until = m => (m.exp ? ` · waits until ${dateOf(m.exp)}` : '');
-// When Enterprise has ended (B6, A4): the Notices card's row for each admin while the team has more than one. In the 30
+// What stops once Enterprise's 30 days' grace are over (B6, A4): here and in Subscription (js/org/billing.js).
+export const ENT_STOPS = 'After that Vdex takes no more changes from your staff list, company sign-in only is paused, and company sign-in settings, Frame.io links and new admins cannot be changed or added.';
+// When Enterprise has ended: the Notices card's row for each admin while the team has more than one, or uses what stops. In the 30
 // days' grace it says when what Enterprise adds pauses; after it, the admins are asked to step down to one (each admin
 // after the first takes a seat). The server cannot make anyone a member again: only an admin's device signs that.
 export function lapseRows(team, redraw = () => {}) {
   const b = team.billing, admins = team.admins ? team.admins() : [], primary = team.primary ? team.primary() : '';
-  if (!b || b.ent === true || !team.can('admin') || out(team) || admins.length < 2) return [];
-  const grace = Number(b.entGrace) > Date.now() ? Number(b.entGrace) : 0;
+  if (!b || b.ent === true || !team.can('admin') || out(team)) return [];
+  const grace = Number(b.entGrace) > Date.now() ? Number(b.entGrace) : 0, x = team._ || {};
+  if (admins.length < 2 && !(grace && (x.staffList || (x.company && x.company.only)))) return [];
   if (!grace && !(Number(b.entEnded) > 0)) return [];
   const me = team.me.mid, others = admins.filter(m => m !== primary).map(m => (team.member(m) || {}).name || (team.member(m) || {}).email || 'an admin').join(', ');
-  const words = grace ? `Enterprise has ended. What it adds carries on until ${dateOf(grace)}; after that no one more can be made an admin, and the team is asked to go back to one admin.`
+  const words = grace ? `Enterprise has ended. What it adds carries on until ${dateOf(grace)}. ${ENT_STOPS}${admins.length > 1 ? ' The team is then asked to go back to one admin.' : ''}`
     : me === primary ? `Enterprise has ended, and the team has ${admins.length} admins. Vdex asks the other admins (${others}) to step down: each admin after the first takes a seat. Open them in Members to make them members again.`
     : 'Enterprise has ended, so the team goes back to one admin. Please stop being an admin: each admin after the first takes a seat.';
   const btns = !grace && me !== primary ? [adminsBtn('Stop being admin', A => A.unmakeSheet(team, me, redraw))] : [];
@@ -467,9 +476,9 @@ export function lapseRows(team, redraw = () => {}) {
 // The Members card: everyone's name and role, for every member (DOC-8); the admin also sees invitations, and Invite.
 export function membersCard(team, redraw) {
   const admin = team.can('admin') && !out(team), all = team.members(), people = D.filtered(team, all.filter(m => m.state !== 'invited')), invited = all.filter(m => m.state === 'invited');
-  const open = m => h('button', { class: 'org-person', type: 'button', 'aria-label': `${m.name || m.email || 'A member'}, ${stateWords(m)}${m.state === 'invited' ? '' : ', ' + plural(m.devices.length, 'device')}. Open`, onclick: () => memberSheet(team, m.mid, redraw) },
+  const open = m => h('button', { class: 'org-person', type: 'button', 'aria-label': `${m.name || m.email || 'A member'}, ${stateWords(m, team)}${lockedOut(team, m.mid) ? ', ' + LOCKED : ''}${m.state === 'invited' ? '' : ', ' + plural(m.devices.length, 'device')}. Open`, 'data-fk': 'member-' + m.mid, onclick: () => memberSheet(team, m.mid, redraw) },
     h('span', { class: 'org-person-name' }, m.name || m.email || 'A member', m.mid === team.me.mid ? h('span', { class: 'muted' }, ' (you)') : null),
-    h('span', { class: 'org-person-sub muted small' }, [stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages), D.namesOf(team, m).join(', ')].filter(Boolean).join(' · ')));
+    h('span', { class: 'org-person-sub muted small' }, [stateWords(m, team) + (m.state === 'invited' ? until(m) : ''), lockedOut(team, m.mid) ? LOCKED : '', m.state === 'invited' ? '' : plural(m.devices.length, 'device'), m.role === 'admin' ? 'every page' : pageList(m.pages), D.namesOf(team, m).join(', ')].filter(Boolean).join(' · ')));
   return h('section', { class: 'card org-card', 'aria-labelledby': 'org-members-h' },
     h('div', { class: 'card-row wraps' }, h('h2', { id: 'org-members-h' }, 'Members'), admin ? h('div', { class: 'actions' }, people.length + invited.length > 1 ? h('button', { class: 'btn ghost', type: 'button', 'data-bulk-people': '', onclick: () => import('./bulk.js').then(b => b.peopleSheet(team, redraw), () => toast('Select several could not be loaded. Check the connection and try again.')) }, 'Select several') : null, h('button', { class: 'btn ghost', type: 'button', 'data-import-people': '', onclick: () => import('./import.js').then(m => m.sheet(team, 'people', redraw), () => toast('Import could not be loaded. Check the connection and try again.')) }, 'Import'), h('button', { class: 'btn primary', type: 'button', onclick: () => inviteSheet(team, redraw) }, 'Invite')) : null),
     D.filterRow(team, redraw),
@@ -498,7 +507,7 @@ export function memberSheet(team, mid, redraw = () => {}) {
         if (m.link !== true) acts.push(act(F, 'Send again', async () => { await resend(team, F, m, () => { redraw(); draw(); }); }, 'btn ghost', { team, email: m.email }));
         acts.push(act(F, 'Cancel the invitation', async () => { await team.admin.uninvite(m.mid); toast(`The invitation to ${title} was cancelled.`); redraw(); F.close(); }, 'btn danger', { team }));
       } else acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => removeMember(team, m.mid, F, redraw) }, 'Remove from the team'));
-      if (m.state !== 'invited' && m.role === 'member' && enterpriseOn(team)) acts.push(adminsBtn('Make admin', A => A.makeSheet(team, m.mid, () => { redraw(); draw(); })));   // (B6: up to three admins)
+      if (m.state !== 'invited' && m.role === 'member' && enterpriseOn(team) && !lockedOut(team, m.mid)) acts.push(adminsBtn('Make admin', A => A.makeSheet(team, m.mid, () => { redraw(); draw(); })));   // (B6: up to three admins)
       if (m.state !== 'invited') acts.push(h('button', { class: 'btn danger', type: 'button', onclick: () => import('./offboard.js').then(O => O.handOverSheet(team, m.mid, F, redraw)).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Remove and hand over')); // (B2, idea 10)
     }
     // (B6) An admin other than the primary: made a member again, or taken out, by any admin; the primary steps down.
@@ -509,7 +518,7 @@ export function memberSheet(team, mid, redraw = () => {}) {
     }
     if (admin && mine && m.mid === primary && team.admins && team.admins().length >= 2) acts.push(adminsBtn('Step down (choose who takes over)', A => A.stepDownSheet(team, () => { redraw(); draw(); })));
     F.step(title,
-      h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m) + (m.state === 'invited' ? until(m) : ''), m.role === 'admin' && primary ? (m.mid === primary ? 'Primary admin' : 'Admin') : ''].filter(Boolean).join(' · ')),
+      h('p', null, [m.email && m.email !== title ? m.email : '', stateWords(m, team) + (m.state === 'invited' ? until(m) : ''), lockedOut(team, m.mid) ? LOCKED : ''].filter(Boolean).join(' · ')),
       h('h3', null, 'Pages'), h('p', null, m.role === 'admin' ? 'Every page: the admin has them all.' : m.role === 'freelancer' ? 'No pages: only the bookings shared with them' + (m.chat ? ', and the team’s chat.' : '.') : pageList(m.pages) + (m.role === 'guest' ? ', and the bookings shared with them. Read-only.' : '')),
       m.state === 'invited' ? (m.link === true ? h('p', { class: 'muted small' }, 'They join with the link you made. It works once.') : h('p', { class: 'muted small' }, 'They are added the next time someone in the team has Vdex open, after they sign in.')) : [
         h('h3', null, 'Devices'),
@@ -811,7 +820,7 @@ export async function recoverySheet(team) {
     h('p', null, 'A new recovery key replaces the one you have. The old one stops working once you have typed the new one back here.'),
     h('div', { class: 'actions' }, act(F, 'Make a new key', async () => { const d = await team.admin.newRecovery.draft(); showKey(team, F, d.secret); }, 'btn primary', { team }), closeBtn(F, 'Cancel')));
 }
-function showKey(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null) {
+function showKey(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null, unsent = 'Nothing has been sent yet: if you close this now, your old key still works.') {
   const groups = secret.split(' ');
   const print = () => { document.body.classList.add('org-print'); const done = () => { document.body.classList.remove('org-print'); removeEventListener('afterprint', done); }; addEventListener('afterprint', done); try { window.print(); } catch { done(); } setTimeout(done, 60e3); };
   F.step('Your new recovery key',
@@ -819,10 +828,10 @@ function showKey(team, F, secret, confirm = typed => team.admin.newRecovery.conf
     h('div', { class: 'org-key', role: 'group', 'aria-label': 'Recovery key, eight groups of four' }, groups.map((g, i) => h('span', { class: 'org-key-group', 'aria-label': `Group ${i + 1}: ${g.split('').join(' ')}` }, g))),
     h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => copy(secret, 'Recovery key') }, 'Copy'), h('button', { class: 'btn ghost', type: 'button', onclick: print }, 'Print')),
     h('p', { class: 'warn' }, 'Write it down. Vdex cannot show it again. Without it, losing your devices loses the team’s admin rights for good.'),
-    h('p', { class: 'muted small org-noprint' }, 'Nothing has been sent yet: if you close this now, your old key still works.'),
-    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(team, F, secret, confirm, done) }, 'I have written it down')));
+    h('p', { class: 'muted small org-noprint' }, unsent),
+    h('div', { class: 'actions org-noprint' }, h('button', { class: 'btn primary', type: 'button', onclick: () => typeBack(team, F, secret, confirm, done, unsent) }, 'I have written it down')));
 }
-function typeBack(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null) {
+function typeBack(team, F, secret, confirm = typed => team.admin.newRecovery.confirm(typed), done = null, unsent = 'Nothing has been sent yet: if you close this now, your old key still works.') {
   const box = h('input', { id: 'org-new-key-back', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxLength: 80 });
   const go = act(F, 'Check it', async () => {
     const r = await confirm(box.value);
@@ -835,7 +844,7 @@ function typeBack(team, F, secret, confirm = typed => team.admin.newRecovery.con
   F.step('Type the new key back',
     h('p', null, 'This checks that what you wrote down is right. Any spacing, and capitals or small letters, will do.'),
     field('org-new-key-back', 'Your new recovery key', box),
-    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret, confirm, done) }, 'Show the key again')));
+    h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => showKey(team, F, secret, confirm, done, unsent) }, 'Show the key again')));
 }
 // (for js/org/roles-ui.js, B2)
 export { ticks, field, closeBtn, keysSaid, showKey };

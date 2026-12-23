@@ -495,7 +495,7 @@ export const EMAILS = freeze({
   codesUnpaidShare: 6,                          // of the codes' share, at most this many for addresses in no paid team, together: the rest is kept for paid teams' members
   invitePerTeamDay: { trial: 5, paid: 10 }, sendsPerInvitation: 3, resendMinutes: 10,
   tries: 3, devicePerMemberDay: 1,
-  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted', 'wound-down', 'service-notice', 'breach'],
+  kinds: ['code', 'invite', 'device', 'trial-ending', 'trial-ended', 'unpaid-ending', 'card-failing', 'readonly', 'last-week', 'over-seats', 'deleted', 'wound-down', 'service-notice', 'breach', 'subprocessor'],
 });
 export const TIMES = freeze({
   pollMs: 60e3, pollChatMs: 15e3,                 // the polling fallback (§9.8): never reset by a failed reconnect

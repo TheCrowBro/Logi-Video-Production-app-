@@ -130,11 +130,17 @@ export async function ahOf(env, email) { return b64u.enc(await mac((await keys(e
 // The trial name (§10.5, SEC-03): the address lower-cased with a +tag taken off, and for Gmail's two domains the dots
 // taken out. A domain that is not a public mail service counts as one name whatever stands before the @ (§22.5): its
 // owner can make any number of addresses there.
-export const PUBLIC_MAIL = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru', 'fastmail.com', 'hey.com', 'tutanota.com', 'tuta.com', 'qq.com', '163.com', 'btinternet.com', 'orange.fr', 'free.fr', 't-online.de', 'comcast.net', 'verizon.net', 'att.net', 'seznam.cz', 'wp.pl', 'libero.it', 'laposte.net', 'bigpond.com', 'rediffmail.com', 'naver.com', 'mail.ru']);
+export const PUBLIC_MAIL = new Set(['gmail.com', 'googlemail.com', 'outlook.com', 'hotmail.com', 'live.com', 'msn.com', 'yahoo.com', 'yahoo.co.uk', 'ymail.com', 'icloud.com', 'me.com', 'mac.com', 'aol.com', 'proton.me', 'protonmail.com', 'pm.me', 'gmx.com', 'gmx.net', 'gmx.de', 'web.de', 'mail.com', 'zoho.com', 'yandex.com', 'yandex.ru', 'fastmail.com', 'hey.com', 'tutanota.com', 'tuta.com', 'qq.com', '163.com', 'btinternet.com', 'orange.fr', 'free.fr', 't-online.de', 'comcast.net', 'verizon.net', 'att.net', 'seznam.cz', 'wp.pl', 'libero.it', 'laposte.net', 'bigpond.com', 'rediffmail.com', 'naver.com', 'mail.ru',
+  'mail.de', 'mail.ee', 'mail.bg', 'abv.bg', 'ya.ru', 'bk.ru', 'inbox.ru', 'list.ru', 'rambler.ru', 'ukr.net', 'tuta.io', 'tutamail.com', 'keemail.me', 'zohomail.com', 'fastmail.fm', 'posteo.de', 'posteo.net', 'mailbox.org', 'freenet.de', 'arcor.de', 'email.cz', 'centrum.cz', 'onet.pl', 'o2.pl', 'interia.pl', 'tlen.pl', 'virgilio.it', 'tin.it', 'alice.it', 'tiscali.it', 'wanadoo.fr', 'sfr.fr', 'neuf.fr', 'bbox.fr', 'bluewin.ch', 'hispavista.com', 'telenet.be', 'skynet.be', 'ziggo.nl', 'kpnmail.nl', 'planet.nl', 'xs4all.nl', 'home.nl', 'telia.com', 'online.no', 'sapo.pt', 'freemail.hu', 'citromail.hu',
+  'sky.com', 'virginmedia.com', 'talktalk.net', 'ntlworld.com', 'blueyonder.co.uk', 'tiscali.co.uk', 'btopenworld.com', 'plusnet.com', 'eircom.net', 'optonline.net', 'cox.net', 'charter.net', 'sbcglobal.net', 'bellsouth.net', 'earthlink.net', 'juno.com', 'rogers.com', 'shaw.ca', 'sympatico.ca', 'videotron.ca', 'telus.net', 'optusnet.com.au', 'iinet.net.au', 'xtra.co.nz', '126.com', 'yeah.net', 'sina.com', 'sohu.com', 'foxmail.com', 'daum.net', 'hanmail.net', 'nate.com', 'docomo.ne.jp', 'ezweb.ne.jp', 'uol.com.br', 'bol.com.br', 'terra.com.br', 'ig.com.br', 'walla.co.il', 'inbox.com', 'inbox.lv', 'hushmail.com', 'lycos.com', 'windowslive.com', 'rocketmail.com', 'myyahoo.com']);
+// …and the names the big ones have in each country (hotmail.co.uk, outlook.fr, gmx.at): the brand and a country's ending,
+// nothing else before, between or after. An ending sold to anyone for its look (live.tv) may well be somebody's company.
+const FAMILY = /^(?:hotmail|live|outlook|msn|yahoo|ymail|rocketmail|aol|gmx|gmail|icloud|yandex|zoho|tutanota|tuta|protonmail)\.(?:(?:com?|ne)\.[a-z]{2}|(?!(?:tv|io|co|me|ai|fm|cc|gg|to|ws)$)[a-z]{2})$/;
+export const publicMail = domain => PUBLIC_MAIL.has(domain) || FAMILY.test(domain);
 export function trialName(email) {
   const e = String(email).toLowerCase(), at = e.lastIndexOf('@'); let local = e.slice(0, at), domain = e.slice(at + 1);
   if (domain === 'googlemail.com') domain = 'gmail.com';
-  if (!PUBLIC_MAIL.has(domain)) return '@' + domain;
+  if (!publicMail(domain)) return '@' + domain;
   local = local.split('+')[0];
   if (domain === 'gmail.com') local = local.replace(/\./g, '');
   return local + '@' + domain;

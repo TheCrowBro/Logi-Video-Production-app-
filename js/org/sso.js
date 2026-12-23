@@ -26,6 +26,7 @@ import * as P from './session-ui.js';
 import { say, flow, act, said, field, closeBtn, pinOk, dateOf, plural } from './members.js';
 import { app, storeApp, css } from './where.js';
 import { ssoSay } from './company-words.js';
+import { entWhere } from './billing.js';
 
 // SAML's half of the card (js/org/saml-ui.js), fetched when a setup is SAML's or an admin chooses it.
 let saml = null;
@@ -233,7 +234,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     if (!team.can('admin') || (!got && !failed && !(why && !storeApp())) || (got && !why && storeApp() && !got.ent && !got.live && !got.next && !isOn())) { root.remove(); return; }
     if (why || !got) { root.replaceChildren(inner[0], h('p', { class: why ? 'org-out-line' : 'muted small' }, why || failed), why ? '' : h('div', { class: 'actions' }, btn('Try again', 'load', retry))); if (!root.isConnected) el.append(root); return; }
     const begun = !!(got.live || got.next || isOn());
-    if (!got.ent && !begun) { root.replaceChildren(inner[0], h('p', { class: 'small', 'data-sso-state': 'enterprise' }, 'Your people can sign in to Vdex with your company’s sign-in: Okta, Microsoft Entra, Google Workspace or another. It comes with Enterprise: see Team settings, Subscription.')); if (!root.isConnected) el.append(root); return; }
+    if (!got.ent && !begun) { root.replaceChildren(inner[0], h('p', { class: 'small', 'data-sso-state': 'enterprise' }, 'Your people can sign in to Vdex with your company’s sign-in: Okta, Microsoft Entra, Google Workspace or another. ' + entWhere(team))); if (!root.isConnected) el.append(root); return; }
     if (state.parentNode !== root) root.replaceChildren(...inner);
     if (!root.isConnected) el.append(root);
     const down = isSaml(got.live) && !!(got.live.saml || {}).down;
@@ -497,8 +498,8 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   const tidy = g => ({ ...g, links: g.links || [], domains: g.domains || [] });
   const doms = g => { last.set(team, { ...last.get(team), doms: g.list }); const now = g.list.filter(r => r.stands).map(r => r.domain); if (got && now.join() !== got.domains.join() && !busy) { load(); return; } draw(); changed(); };
   const learnt = () => {
-    const l = [...got.links].sort((a, b) => b.seen - a.seen).find(r => r.days), t = got.test, was = x.company || {}, now = { on: !!got.live, days: (got.live && t && t.live && !t.why && t.days) || (l ? l.days : 0) };
-    last.set(team, { ...last.get(team), got, pol }); x.company = now; if (!!was.on !== now.on || (now.on && (was.days || 0) !== now.days)) settled();
+    const l = [...got.links].sort((a, b) => b.seen - a.seen).find(r => r.days), t = got.test, was = x.company || {}, now = { on: !!got.live, only: isOn(), days: (got.live && t && t.live && !t.why && t.days) || (l ? l.days : 0) };
+    last.set(team, { ...last.get(team), got, pol }); x.company = now; if (!!was.on !== now.on || !!was.only !== now.only || (now.on && (was.days || 0) !== now.days)) settled();
     changed();
   };
   const load = async (inside = false) => {

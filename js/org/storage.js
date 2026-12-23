@@ -39,7 +39,7 @@ export function card(el, team) {
     const sale = Array.isArray(b.sellStorage) ? b.sellStorage.filter(k => ADDON.sizes[k]) : [], paying = b.state === 'paid' || b.state === 'late';
     if (sells() && paying && sale.length) {
       const words = h('p', { class: 'muted small org-storage-price' }, `Extra storage, each a yearly subscription of its own, up to ${LIMITS.storageAddGiB.toLocaleString('en-US')} GiB in all. To have less, cancel one at Link, where you paid: its room goes at the end of its year, and nothing is deleted.`);
-      const btns = sale.map(k => h('button', { class: 'btn', type: 'button', 'data-store': k, onclick: () => buy(team, k) }, `Add ${ADDON.sizes[k]} GiB`));
+      const btns = sale.map(k => h('button', { class: 'btn ghost', type: 'button', 'data-store': k, onclick: () => buy(team, k) }, `Add ${ADDON.sizes[k]} GiB`));
       priceOf().then(p => { if (dead || !p || !p.storage) return; words.append(' ', ...sale.filter(k => p.storage[k]).map(k => `${ADDON.sizes[k]} GiB: ${money(p.storage[k], 'a year')}. `)); });
       box.append(words, h('div', { class: 'actions' }, ...btns));
     }

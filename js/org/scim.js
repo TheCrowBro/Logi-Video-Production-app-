@@ -22,6 +22,7 @@ import { b64u, sha256, utf8, verify } from './keys.js';
 import * as live from './live.js';
 import { css, storeApp } from './where.js';
 import { guideUrl, guideLink } from './guides.js';
+import { entWhere } from './billing.js';
 import { say, said, flow, act, closeBtn, pinOk, refusedOut, inviteSheet, removeMember, dropJoins, plural, dateOf } from './members.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -94,7 +95,7 @@ export function scimWords(team, got, now = Date.now()) {
   const p = nameOf(got.provider), P = cap(p), t = got.token, lines = [], line = (key, text, warn = false) => lines.push({ key, text, warn }), who = mid => (mid === team.me.mid ? 'you' : clean((member(team, mid) || {}).name) || 'an admin');
   const any = !!t || got.counts.all > 0 || got.counts.held > 0 || got.counts.told > 0;
   if (!got.ent) {
-    if (!any) line('sell', storeApp() ? '' : 'When someone starts or leaves, Okta or Microsoft Entra can tell Vdex. It comes with Enterprise: see Team settings, Subscription.');
+    if (!any) line('sell', storeApp() ? '' : 'When someone starts or leaves, Okta or Microsoft Entra can tell Vdex. ' + entWhere(team));
     else line('ended', `Enterprise has ended, so Vdex no longer takes changes from ${p}. Remove leavers yourself.` + (got.missed ? ` It has tried ${plural(got.missed.n, 'time')} since.` : ''), true);
   } else if (!t) {
     if (!got.domains.length) line('domain', 'First prove your email domain. Vdex only locks out people whose address is at a domain you have proven.');
@@ -113,7 +114,7 @@ export function scimWords(team, got, now = Date.now()) {
     }
     if (got.made === 'gone') line('device', `${cap(who(got.maker))} made this token on a device that is no longer in the team. If that device was lost, make a new token and stop the old one now.`, true);
     else if (got.made === 'bad') line('bad', 'Vdex could not check who made this token. Make a new one to be sure.', true);
-    if (!got.domains.length) line('lapsed', `None of your email domains is proven any more, so nobody is locked out when ${p} removes them. See Domains.`, true);
+    if (!got.domains.length) line('lapsed', `None of your email domains is proven any more, so nobody is locked out when ${p} removes them. See Company sign-in, Your email domains.`, true);
     if (got.entUntil) line('grace', `Enterprise has ended. ${P} can keep telling Vdex about people until ${long(got.entUntil)}.`);
     else if (got.missed) line('back', `Vdex is taking changes from ${p} again. Changes it sent while Enterprise was off were not taken: look down your people for anyone who has left.`, true);
     if (got.counts.all >= SCIM.users) line('full', `Vdex holds ${SCIM.users.toLocaleString()} people from ${p} and cannot take more. Assign only the people who need Vdex.`, true);
@@ -439,7 +440,6 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     if (busy || refusedOut(team)) return; busy = true; const k = r ? keyOf(r) : ''; lines.delete(k); draw();
     try { const t = await fn(); if (t) announce(t); } catch (e) { const t = scimSay(e, team, r ? short(whoIs(team, r)) : ''); lines.set(k, t); announce(t); }
     busy = false; await fetchNow(true);
-    if (was >= 0 && !document.getElementById(ids[was]) && (document.activeElement === document.body || !document.activeElement)) { const now = ids.slice(was + 1).concat(ids.slice(0, was).reverse()).map(i => document.getElementById(i)).find(Boolean) || el.querySelector('#' + id + 'wait'); if (now) now.focus(); }
   };
   const lineOf = r => { const t = lines.get(keyOf(r)); return t ? h('p', { class: 'small warn', 'data-scim-said': '' }, t) : null; };
   const li = (r, kids) => h('li', { class: 'org-notice', 'data-scim-row': keyOf(r), 'data-state': r.state }, kids, lineOf(r));
@@ -576,7 +576,8 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
       listed = !!g.token;
       const done = notes.filter(n => n.kind === 'scim' && !n.seen && over(n, g)); for (const n of done) team.seen(n.id);
       for (const k of quietly.keys()) { const r = g.rows.find(x => keyOf(x) === k); if (r && r.state !== 'invited') quietly.delete(k); } // (they have joined since, or the invitation is over)
-      if (dropJoins(team, new Set(g.rows.filter(r => r.hold).map(r => r.mid)), notes) || done.length) changed();
+      const held = new Set(g.rows.filter(r => r.hold && r.mid).map(r => r.mid)), x = team._, had = [...(x.staffHeld || [])].join(); x.staffHeld = held;   // (Members says who is locked out)
+      if (dropJoins(team, held, notes) || done.length || had !== [...held].join()) changed();
       if (was >= 0 && is > was) announce(`${is - was} more ${is - was === 1 ? 'person' : 'people'} waiting`);
     } catch (e) {
       if (!on || mine !== seq) return; if (looking) { looking = false; unread = true; }

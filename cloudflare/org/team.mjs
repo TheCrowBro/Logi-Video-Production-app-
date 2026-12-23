@@ -553,7 +553,7 @@ export class Team {
         // 3. Read-only: only the operations that take away are taken.
         if (!opts.end) this.notEnding(); // (the `end` itself is taken while its team is ending)
         const may = hooks.mayWrite(this.face(), signer);
-        if (may !== true && !READONLY_OPS.includes(op)) refuse(may);
+        if (may !== true && !READONLY_OPS.includes(op) && !(may === 'over-seats' && op === 'admins' && body.admin === false)) refuse(may); // (an admin after the first, whom more members than seats keep from writing, may still stop being one: B6)
         if (op === 'invite') {
           if (body.role === 'guest') { if (this.counts(st).guests >= limit('guestsFree')) refuse('seats', { why: 'guests' }); }
           else { const seat = hooks.maySeat(this.face()); if (seat !== true) refuse(seat); }
@@ -656,7 +656,12 @@ export class Team {
           for (const did of Object.keys(m.devices)) for (const sc of has) if (next.scopes[sc] && !had.includes(sc)) expect.push({ s: sc, e: next.scopes[sc].e, to: did, key: true });
           const lost = had.filter(sc => !has.includes(sc)), dids = Object.keys(m.devices);
           tx.push(() => { for (const sc of lost) for (const did of dids) this.sql.exec('DELETE FROM wraps WHERE s = ? AND did = ?', sc, did); this.put('adminsAt', this.adminsAt() || t); this.aAt = undefined; });
-          if (body.mid === st.admin) tx.push(() => { this.put('admin', null); this.put('handover', null); }); // the former primary's sealed address goes: the heir's is kept at their next sign-in (auth.mjs)
+          if (body.mid === st.admin) {
+            // The former primary's sealed address goes, and the heir's takes its place: their device sends the one it signed in
+            // with. Without it, or with another than the log knows them by, there is none until their next sign-in (auth.mjs).
+            const mail = EMAIL(b.email), to = mail && next.members[next.admin].ah === (await ahOf(this.env, mail)) ? await sealText(this.env, mail) : null;
+            tx.push(() => { this.put('admin', to); this.put('handover', null); });
+          }
           if (nm.role === 'member') this.scimStaff(body.mid, tx, after); // (B6: another admin's doing, or the primary's own step-down. Before what follows: that asks another object, and may fail)
           after.push(() => mailbox(this.env, m.ah, 'role', { tid: this.tid, role: nm.role })); // the Mailbox's role follows the log
           after.push(() => this.bye(a => a.mid === body.mid, 'removed')); // it pulls, believes the log, and opens again as what it is now
@@ -908,7 +913,7 @@ export class Team {
       if (!isObj(e) || e.op !== 'admins' || !isObj(e.body) || e.body.mid !== st.admin || e.by !== x.did || e.prev !== st.head) refuse('bad-request');
       try { await reduce(st, e); } catch (err) { if (err instanceof OrgLogError) refuse(LOG_OWN.includes(err.code) ? err.code : 'bad-entry', LOG_OWN.includes(err.code) ? {} : { why: err.code }); throw err; }
       if (!this.adminsAt()) { const low = this.notReady(st); if (low.length) refuse('proto', { why: 'admins', min: ADMINS_READS, devices: low.slice(0, 50) }); }
-      const exp = t + 7 * DAY; this.put('handover', { entry: e, heir: e.body.heir, at: t, exp }); this.changed();
+      const exp = t + 7 * DAY; this.put('handover', { entry: e, heir: e.body.heir, at: t, exp }); this.changed(); await this.wake(Date.now() + (exp - t) + 1e3); // (it is deleted then: tick())
       this.broadcast({ t: FRAMES.handover, mid: e.body.heir }, a => a.mid === e.body.heir);
       return { ok: true, exp };
     });
@@ -1387,6 +1392,7 @@ export class Team {
     lockwordForget(this); // every freelancer's and guest's word on their lock (B5d: lockword.mjs)
     this.unitForget(); // its shoot days' shares (B5b: unit.mjs)
     if (!(await this.domainForget())) { await this.wake(Date.now() + 1e3); return false; } // its domains, let go for another team (B6, B1: domains.mjs)
+    this.put('handover', null); // a primary admin's step-down that was waiting (B6)
     this.ssoForget(); // its company sign-in's setup and secret (B6: ssosetup.mjs)
     this.scimForget(); // the staff list, its token and whom it locked out (B6: scim.mjs)
     if (!(await this.ridForget())) { await this.wake(Date.now() + 1e3); return false; } // its routing number leads nowhere (B6: rid.mjs)
@@ -1511,6 +1517,7 @@ export class Team {
     for (const f of old) await removeFile(this.env, this.tid, f.fid);
     // A join link's package and wraps go at its expiry, by this clock, whether or not a device has signed `lapse` yet.
     for (const mid of Object.keys(st.members)) { const m = st.members[mid]; if (m.state === 'invited' && t > m.exp) this.closeInvitation(mid); }
+    { const h = this.kv('handover'); if (h && h.exp <= t) this.put('handover', null); } // a step-down nobody accepted in its 7 days (B6)
     const swept = await this.sweep(t).catch(() => t + HOUR);
     this.sql.exec('DELETE FROM tickets WHERE exp < ?', t - LIMITS.ticketKeptHours * HOUR);
     const told = this.kv('reported') || {}, u = this.usage(), d = this.daily();
@@ -1521,6 +1528,7 @@ export class Team {
     const up = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 0') || {}).a; if (up) due(up + LIMITS.uploadHours * HOUR + MIN);
     const unnamed = (this.one('SELECT MIN(at) AS a FROM files WHERE done = 1 AND msg IS NULL') || {}).a; if (unnamed) due(unnamed + UNNAMED_KEPT + MIN);
     due(swept);
+    due((this.kv('handover') || {}).exp);
     due(checkAt);
     due(await this.keepTick(t).catch(() => t + HOUR)); // how long the team keeps things (keeping.mjs, idea 25)
     due(await this.digestTick(t).catch(() => t + HOUR)); // the members' digests (digest.mjs, idea 19)

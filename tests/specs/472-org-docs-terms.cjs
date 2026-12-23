@@ -10,6 +10,20 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const text = h => h.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s+/g, ' ').trim();
 
 (async () => {
+  // Read in light and in dark: every document's words, its quiet lines and its links against the page and its cards (4.5:1).
+  const lum = c => { const v = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255).map(x => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4)); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+  const ratio = (a, b) => { const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+  const pages = ['terms.html', 'privacy.html', 'delete-account.html', ...fs.readdirSync(ROOT).filter(f => /^org-.*\.html$/.test(f))], pale = [];
+  for (const f of pages) for (const [, vars] of read(f).split('@media print')[0].matchAll(/:root \{ (--bg: #[0-9a-f]{6};[^}]*)\}/g)) {
+    const v = n => (vars.match(new RegExp('--' + n + ': (#[0-9a-f]{6})')) || [])[1];
+    for (const fg of ['text', 'muted', 'accent']) for (const bg of ['bg', 'card']) if (!(ratio(v(fg), v(bg)) >= 4.5)) pale.push(`${f}: ${fg} ${v(fg)} on ${bg} ${v(bg)} is ${ratio(v(fg), v(bg)).toFixed(2)}:1`);
+  }
+  ok('the words, quiet lines and links of every document stand out enough, in light and in dark (4.5:1 or more)', pages.length >= 9 && pale.length === 0, pale.join('; '));
+  // The owner's table of settings names every one the server reads.
+  const src = fs.readdirSync(path.join(ROOT, 'cloudflare/org')).filter(f => f.endsWith('.mjs')).map(f => read('cloudflare/org/' + f)).join('\n').replace(/^\s*\/\/.*$/gm, '');
+  const reads = [...new Set([...src.matchAll(/\bORG_[A-Z0-9_]*[A-Z0-9]\b/g)].map(m => m[0]))].filter(n => !/^ORG_TERMS_/.test(n) && n !== 'ORG_FILES');   // (the terms' version is in proto.js, and ORG_FILES is a bucket)
+  const table = read('docs/organisations.md').split('\n').filter(l => /^\| `ORG/.test(l)).map(l => l.split('|')[1]).join(' '), unsaid = reads.filter(n => !table.includes('`' + n + '`'));
+  ok('every ORG_ setting the server reads has its row in the owner\'s table (docs/organisations.md)', reads.includes('ORG_ENT_URL') && reads.length > 20 && unsaid.length === 0, unsaid.join(', '));
   const { ENTERPRISE, ORG_TERMS_VERSION } = await import(path.join(ROOT, 'js/org/proto.js'));
   const terms = read('org-terms.html'), priv = read('org-privacy.html'), subs = read('org-subprocessors.html');
   const spec80 = fs.readFileSync(path.join(__dirname, '80-privacy-android.cjs'), 'utf8');
@@ -29,7 +43,7 @@ const text = h => h.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s
   const all = [...new Set(Object.values(NEW).flat())];
   const unmapped = all.filter(id => !inMap(id)), unhanded = all.filter(id => noCode(id) && !inHand(id));
   ok('each new promise is in spec 80\'s map, with code behind it or on its list of undertakings done by hand', !unmapped.length && !unhanded.length, `not in the map: ${unmapped.join(', ')}; no code, not by hand: ${unhanded.join(', ')}`);
-  ok('the promises with no code behind them are the undertakings done by hand, and no others', all.filter(noCode).sort().join(',') === ['contact', 'dpa-subs-change'].sort().join(','), all.filter(noCode).join(', '));
+  ok('the promises with no code behind them are the undertakings done by hand, and no others', all.filter(noCode).sort().join(',') === ['contact'].join(','), all.filter(noCode).join(', '));
   // The price.
   const li = id => text((new RegExp(`<li data-p="${id}">([\\s\\S]*?)</li>`).exec(terms) || [])[1] || '');
   const price = /is ([\d,]+) US dollars a (month|year), billed (monthly|yearly), on top of the team plan/.exec(li('ent-price'));

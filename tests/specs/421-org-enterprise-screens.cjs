@@ -85,7 +85,7 @@ async function entHeld() {
       let team = teamOf(billing);
       window.vdexTeam = { sell: () => true, enterprise: () => team.billing.ent === true };
       const host = document.createElement('div'); document.body.append(host);
-      const draw = () => { host.textContent = ''; host.append(B.subscriptionCard(team, () => {})); return { text: host.innerText, buttons: [...host.querySelectorAll('button')].map(b => b.innerText.trim()) }; };
+      const draw = () => { host.textContent = ''; host.append(B.subscriptionCard(team, () => {})); return { text: host.innerText, ghost: !!host.querySelector('button.btn.ghost[data-buy="ent"]'), buttons: [...host.querySelectorAll('button')].map(b => b.innerText.trim()) }; };
       const before = draw();
       host.querySelector('button[data-buy="ent"]').click();
       await new Promise(r => setTimeout(r, 400));
@@ -99,16 +99,22 @@ async function entHeld() {
       const ending = draw();
       team = teamOf({ ...billing, state: 'trial', paidUntil: null, trialEnds: Date.now() + 5 * 864e5, base: undefined, sellEnt: true });
       const trial = draw();
+      window.vdexTeam.sell = () => false; const trialShut = draw(); window.vdexTeam.sell = () => true;
       team = teamOf({ ...billing, sellEnt: false });
       const notSold = draw();
+      const where = [B.entWhere(teamOf({ ...billing, sellEnt: true })), B.entWhere(team)];
       host.remove();
-      return { before, flow, asked, after, ending, trial, notSold };
+      return { before, flow, asked, after, ending, trial, trialShut, notSold, where };
     });
     ok('a paid team that may buy it: the card says Enterprise\'s price a month and has Add Enterprise beside Add seats', /Enterprise: 200 USD a month, on top of the plan, renewing each month until it is cancelled/.test(card.before.text) && card.before.buttons.includes('Add Enterprise') && card.before.buttons.includes('Add seats'), card.before);
     ok('…Add Enterprise opens a sheet of that name, which asks the server for an `ent` ticket and offers the payment page', !!card.flow && /Add Enterprise|Pay at Stripe/.test(card.flow.name) && card.asked.some(([n, b]) => n === 'buyTicket' && b && b.kind === 'ent') && /payment page/.test(card.flow.text), card);
     ok('on Enterprise: the card says "Enterprise: 200 USD a month, paid until …" and offers no second Add Enterprise', /Enterprise: 200 USD a month, paid until 1 December 2027\./.test(card.after.text) && !card.after.buttons.includes('Add Enterprise'), card.after);
     ok('…and says when it will not renew', /paid until 1 December 2027\. It will not renew: it ends then\./.test(card.ending.text), card.ending);
-    ok('a team on its trial is not offered Enterprise (it is added to a team that is paid for)', !card.trial.buttons.includes('Add Enterprise') && !/Enterprise/.test(card.trial.text), card.trial);
+    ok('…it names what Enterprise brings: company sign-in, the staff list, Frame.io links and up to 3 admins', ['Company sign-in', 'your staff list from Okta or Microsoft Entra', 'Frame.io links on bookings', 'up to 3 admins (each admin after the first takes a seat)'].every(w => card.before.text.includes(w)), card.before.text);
+    ok('…and Add Enterprise has the colours of the app\'s other plain buttons', card.before.ghost, card.before);
+    ok('a team on its trial has no Add Enterprise, and is told what it costs and that it comes once the team is paid for', !card.trial.buttons.includes('Add Enterprise') && /Enterprise, 200 USD a month on top of the plan, can be added once the team is paid for\./.test(card.trial.text), card.trial);
+    ok('…but not while Enterprise cannot be bought', !/Enterprise/.test(card.trialShut.text), card.trialShut.text);
+    ok('the cards that come with it send an admin to Subscription only while it is sold there', card.where.join('|') === 'It comes with Enterprise: see Team settings, Subscription.|It comes with Enterprise.', card.where);
     ok('while Enterprise is not on sale, nothing of it is drawn', !card.notSold.buttons.includes('Add Enterprise') && !/Enterprise/.test(card.notSold.text), card.notSold);
 
     // Team Budget: the plan's running costs.

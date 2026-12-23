@@ -223,7 +223,7 @@ async function screens() {
     let btns = await sheetBtns(a, cmid);
     ok('in the grace Make admin is still offered', btns.includes('Make admin'), btns);
     r = await card(a);
-    ok('in the grace the Subscription card says Enterprise has ended and when what it adds pauses', /^grace: Enterprise has ended\. What it adds carries on until /.test(r) && /asked to step down/.test(r), r);
+    ok('in the grace the Subscription card says Enterprise has ended and when what it adds pauses', /^grace: Enterprise has ended\. What it adds carries on until /.test(r) && /your staff list/.test(r) && /company sign-in only/.test(r) && /Frame\.io links/.test(r) && /asked to step down/.test(r), r);
     r = await lapse(b);
     ok('in the grace each admin\'s Notices card says when it pauses, with nothing to press yet', r.length === 1 && r[0].stage === 'grace' && /carries on until/.test(r[0].text) && r[0].btns.length === 0 && (await lapse(a)).length === 1, r);
     ok('…and a member\'s card has no such notice', (await (async () => { await pull(c); return lapse(c); })()).length === 0);
@@ -255,6 +255,12 @@ async function screens() {
     ok('Stop being admin from the notice makes Bea a member again', r === true);
     await closeAll(b); await pull(a); await pull(b);
     ok('…and with one admin left, no lapse notice for anyone', (await lapse(a)).length === 0 && (await lapse(b)).length === 0);
+    // One admin and a staff list: the 30 days are still said, and what stops after them.
+    await org.hooks({ ent: false, entGrace: graceEnd }); await pull(a);
+    ok('one admin and nothing that stops: nothing is said', (await lapse(a)).length === 0);
+    await a.page.evaluate(() => { O.team._.staffList = true; });   // (as the Staff list card reads it)
+    r = await lapse(a);
+    ok('one admin and a staff list: the grace is said, with what stops after it', r.length === 1 && r[0].stage === 'grace' && /takes no more changes from your staff list/.test(r[0].text) && /company sign-in only is paused/.test(r[0].text) && !/other admins/.test(r[0].text), r);
   } catch (e) { console.log('FAIL the screens crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (browser) await browser.close().catch(() => {});
   if (org) await org.stop();

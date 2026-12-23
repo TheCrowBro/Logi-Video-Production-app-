@@ -33,10 +33,20 @@ const DAY = 86400e3, HOUR = 3600e3;
     const picker = await until(() => a.page.evaluate(() => { const i = document.querySelector('.org-settings [data-session="7"]'); return !!i && !i.disabled; }));
     r = await a.page.evaluate(() => ({ checked: [...document.querySelectorAll('.org-settings [data-session]')].filter(i => i.checked).map(i => i.dataset.session), said: (document.querySelector('.org-settings [data-session-said]') || {}).textContent || '', text: (document.querySelector('.org-settings .org-session') || {}).textContent || '' }));
     ok('the admin\'s Team settings show the three choices, 30 days chosen (the default)', picker && r.checked.join() === '30' && /Every day/.test(r.text) && /Every 7 days/.test(r.text) && /Every 30 days/.test(r.text) && /default: every 30 days/.test(r.said), r);
-    await a.page.locator('.org-settings [data-session="7"]').check();
+    // By keyboard: the arrows only choose; nothing is saved until Save, and the focus stays in the card.
+    const sess = async () => (await org.fetch('/org/t/' + (await a.page.evaluate(() => O.team.tid)) + '/policy', { token: await a.page.evaluate(async () => (await O.api.session()).token), headers: { 'X-Org-Reads': '10' } })).body;
+    const at = () => a.page.evaluate(() => { const e = document.activeElement, s = document.querySelector('.org-settings [data-session-save]'); return { on: e && e.dataset.session || (e && e.tagName), save: !!s && !s.hidden && s.getClientRects().length > 0 }; });
+    r = [await at()]; await a.page.locator('.org-settings [data-session="30"]').focus(); await a.page.keyboard.press('ArrowUp'); r.push(await at()); await a.page.keyboard.press('ArrowUp'); r.push(await at());
+    await a.page.waitForTimeout(400); r.push((await sess()).session);
+    ok('the arrow keys only choose a length: nothing is saved in passing, the focus stays on the choices, and Save shows', r[0].save === false && r[1].on === '7' && r[1].save && r[2].on === '1' && r[2].save && r[3] === 30, r);
+    await a.page.keyboard.press('ArrowDown'); await a.page.keyboard.press('ArrowDown'); r = await at();
+    ok('…back at the one in use there is nothing to save', r.on === '30' && r.save === false, r);
+    await a.page.keyboard.press('ArrowUp'); await a.page.locator('.org-settings [data-session-save]').focus(); await a.page.keyboard.press('Enter');
     await until(() => a.page.evaluate(() => /Set by you/.test((document.querySelector('.org-settings [data-session-said]') || {}).textContent || '')));
     r = await a.page.evaluate(() => ({ checked: [...document.querySelectorAll('.org-settings [data-session]')].filter(i => i.checked).map(i => i.dataset.session), said: document.querySelector('.org-settings [data-session-said]').textContent }));
-    ok('choosing 7 days saves it, signed by this device: "Set by you"', r.checked.join() === '7' && /Set by you/.test(r.said), r);
+    ok('7 days and Save saves it, signed by this device: "Set by you"', r.checked.join() === '7' && /Set by you/.test(r.said), r);
+    r = await until(async () => { const v = await at(); return v.on === '7' && !v.save ? v : null; }, 4000) || await at();
+    ok('…and the focus is back on the choice, with Save gone', r.on === '7' && !r.save, r);
     const got = (await org.fetch('/org/t/' + (await a.page.evaluate(() => O.team.tid)) + '/policy', { token: await a.page.evaluate(async () => (await O.api.session()).token), headers: { 'X-Org-Reads': '10' } })).body;
     ok('…the server holds 7 days with the admin device\'s signature', got.session === 7 && got.policy && got.policy.session === 7 && got.policy.by === (await a.page.evaluate(() => O.team._.me.did)), got);
     r = await a.page.evaluate(async () => { const Act = await import('./js/org/activity.js'); const g = await Act.read(O.team); return g.rows.filter(x => /signs in again/.test(x.what)).map(x => x.what + ' | ' + x.detail + ' | ' + x.group); });
@@ -56,8 +66,8 @@ const DAY = 86400e3, HOUR = 3600e3;
     ok('the notice: 24 hours before ("sign in again tomorrow"), 2 hours before for a day\'s session, nothing earlier, after, or for a session from before', r.n1early === '' && /within two hours/.test(r.n1) && r.n7early === '' && r.n7 === 'Vdex will ask you to sign in again tomorrow.' && /tomorrow/.test(r.n30) && r.past === '' && r.old === '', r);
 
     // The sign-in-again path keeps the team's copy: Ada sets a day; two days on (the server's clock) Bea's sign-in is refused.
-    await a.page.locator('.org-settings [data-session="1"]').check();
-    await until(() => a.page.evaluate(() => [...document.querySelectorAll('.org-settings [data-session]')].find(i => i.checked).dataset.session === '1' && !document.querySelector('.org-settings [data-session="1"]').disabled));
+    await a.page.locator('.org-settings [data-session="1"]').check(); await a.page.locator('.org-settings [data-session-save]').click();
+    await until(() => a.page.evaluate(() => [...document.querySelectorAll('.org-settings [data-session]')].find(i => i.checked).dataset.session === '1' && !document.querySelector('.org-settings [data-session="1"]').disabled && !document.querySelector('.org-settings [data-session-save]')?.getClientRects().length));
     await b.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); });
     await org.skew(2 * DAY);
     await b.page.evaluate(async () => { try { await O.sync.pull(O.team, { why: 'test' }); } catch { /* refused */ } });

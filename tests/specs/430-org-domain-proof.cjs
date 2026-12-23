@@ -11,6 +11,7 @@ const { chromium } = require('playwright');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)).slice(0, 1200) : ''));
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const { promote, stepDown } = require(path.join(REPO, 'tests/org-step.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs')), codes = require(path.join(REPO, 'desktop/licence-codes.js'));
 const DAY = 86400e3, HOUR = 3600e3, YEAR = 365 * DAY;
 const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch { v = false; } if (v || Date.now() > end) return v; await sleep(120); } };
@@ -82,6 +83,12 @@ function resolver() {
     r = {}; for (const d of ['gmail.com', 'outlook.com', 'co.uk', 'com.au', 'onmicrosoft.com', 'crowmade.app', 'vdex.crowmade.app', 'localhost', 'Acme.example', 'acme.example.', 'acme example', '10.0.0.1', 'bücher.example', '-acme.example', 'a.b/c.example', 'acme.example:80']) r[d] = await why(d);
     ok('a public email service, a shared ending and crowmade.app are refused', r['gmail.com'] === 'public' && r['outlook.com'] === 'public' && r['co.uk'] === 'suffix' && r['com.au'] === 'suffix' && r['onmicrosoft.com'] === 'suffix' && r['crowmade.app'] === 'ours' && r['vdex.crowmade.app'] === 'ours', r);
     ok('…and so is anything not written as a plain domain: one label, capitals, a trailing dot, a space, a number, letters that are not ASCII, a path, a port', ['localhost', 'Acme.example', 'acme.example.', 'acme example', '10.0.0.1', 'bücher.example', '-acme.example', 'a.b/c.example', 'acme.example:80'].every(d => r[d] === 'name'), r);
+    r = {}; const FREE = ['hotmail.co.uk', 'outlook.fr', 'yahoo.fr', 'yahoo.com.au', 'live.co.uk', 'gmx.at', 'tuta.io', 'sky.com', 'virginmedia.com', 'wanadoo.fr', 'bluewin.ch'], FIRMS = ['livestream.com', 'live.tv', 'live-events.co.uk', 'yahoo.acme.example', 'aolstudio.fr', 'outlook-films.fr'];
+    for (const d of FREE) r[d] = await why(d);
+    ok('so is a public email service\'s name in any country, and the smaller services', FREE.every(d => r[d] === 'public'), r);
+    const { cleanDomain, publicMail, trialName } = await import(path.join(ROOT, 'cloudflare/org/secrets.mjs')).then(m => ({ cleanDomain: d => d, ...m }));
+    ok('…and a company\'s name that only begins with one is not taken for it', FIRMS.every(d => cleanDomain(d) === d && !publicMail(d)), FIRMS.filter(publicMail));
+    ok('…nor is everybody at one of them one company for the free trial', trialName('a@hotmail.co.uk') !== trialName('b@hotmail.co.uk') && trialName('a@livestream.com') === trialName('b@livestream.com'), [trialName('a@hotmail.co.uk'), trialName('a@livestream.com')]);
     r = await api(ada, { do: 'check', domain: '__proto__' });
     ok('a name every object has is no domain of the team\'s (404)', r.status === 404, r);
 
@@ -209,6 +216,19 @@ function resolver() {
     const early = subjects('dan@admin-d.example', from).filter(s => /^Prove year/.test(s)).length;
     await go(2 * DAY); await tick(dan); await org.flush(); await org.settle(); await tick(dan); await org.flush(); await org.settle();
     ok('a mailed proof\'s end is said 30 days before, once', early === 0 && subjects('dan@admin-d.example', from).filter(s => /^Prove year\.example again by/.test(s)).length === 1, subjects('dan@admin-d.example', from));
+
+    /* ----------------------------------- with no address of the new primary admin's yet ----------------------------------- */
+    // Nothing is said to nobody and then taken for said: it waits until the team knows where to write.
+    const moe = await newTeam('moe@admin-e.example'); await mailProve(moe, 'old.example', 'webmaster'); const mi = await moe.invite('nia@admin-e.example', ['bookings']), nia = await person('nia@admin-e.example');
+    await nia.signIn('join'); await nia.join(moe.tid, mi.mid); await moe.sync(); await moe.admit(nia.req, 'auto'); await nia.joined(); await promote(org, moe, nia); await go(YEAR - 45 * DAY);
+    for (const p of [moe, nia]) { await p.signIn('join'); await p.sync(); } nia.path = moe.path; await dnsProve(moe, 'left.example'); const stepped = await stepDown(org, moe, nia); await org.settle();
+    D.none('left.example'); await go(8 * DAY); await tick(nia); await go(8 * DAY); await tick(nia); from = org.mail.length;
+    const facts = async () => (await org.peek({ team: moe.tid })).domains, dm1 = await facts(), about = () => subjects('nia@admin-e.example', from).filter(s => /old\.example|left\.example/.test(s)).sort();
+    const none = about(); await nia.signIn('join'); await org.settle(); await sleep(200); for (let i = 0; i < 3; i++) { await go(DAY + 60e3); await tick(nia); await org.flush(); await org.settle(); }
+    ok('a missing record and a proof that ends soon, found while the new primary admin\'s address is not known, are said to them once it is, once each', stepped.status === 200 && dm1['left.example'].failing > 0 && none.length === 0 && about().length === 2 && about()[0].startsWith('Prove old.example again by') && about()[1] === 'The DNS record for left.example is missing', [stepped.status, dm1, none, about()]);
+    const said = org.mail.slice(from).filter(m => /left\.example is missing/.test(m.subject))[0], parts = require('fs').readFileSync(path.join(ROOT, 'js/org/sso.js'), 'utf8');
+    ok('…and it says where in Vdex, in the words the page has', !!said && said.text.includes('go to Team, Company sign-in, Your email domains.') && /\['domains', 'Your email domains'\]/.test(parts) && /'Company sign-in'/.test(parts), said);
+
     await ent(false); r = await mailProve(dan, 'year.example', 'webmaster');
     ok('renewing a proven domain by a new code works after Enterprise has ended (its sign-in carries on), for a year from now', r.status === 200 && r.body.domains['year.example'].until > org.now() + YEAR - HOUR, r);
     r = await api(dan, await signed(dan, 'add', 'new.example'));
@@ -337,9 +357,13 @@ function resolver() {
     ok('adding the record and pressing Check keeps the domain', r.state === 'dns' && /Proven by its DNS record/.test(r.text), r);
     const wide = await d1.page.evaluate(() => { const el = document.getElementById('dom-stub'); return [el.scrollWidth, document.documentElement.clientWidth, [...el.querySelectorAll('input, select')].every(i => i.labels && i.labels.length)]; });
     ok('nothing in it is wider than the screen, and every field has its label', wide[0] <= wide[1] && wide[2], wide);
+    await d1.page.click(btn('remove'));
+    await d1.page.locator('button', { hasText: /^Keep it$/ }).first().focus(); await d1.page.keyboard.press('Enter');
+    r = await until(() => d1.page.evaluate(() => { const e = document.activeElement; return e && e !== document.body && e.textContent.trim() === 'Remove'; }), 3000);
+    ok('Keep it, by keyboard: the focus is back on Remove', r === true, await d1.page.evaluate(() => document.activeElement.outerHTML.slice(0, 120)));
     await d1.page.click(btn('remove')); await d1.page.click(btn('remove-yes')); await until(async () => /No domain yet/.test((await look(d1)).text));
     r = await d1.page.evaluate(async () => { const Act = await import('./js/org/activity.js'), g = await Act.read(O.team); return g.rows.map(x => [x.who, x.what, x.title, x.detail].join(' | ')); });
-    ok('Remove asks once and removes it; the activity log has who added and removed it, and the proofs as the server saw them', /No domain yet/.test((await look(d1)).text) && r.some(x => /added the email domain \| fay\.example/.test(x)) && r.some(x => /removed the email domain \| fay\.example/.test(x)) && r.some(x => /^Domains \| fay\.example .*is proven by an emailed code/.test(x)) && r.some(x => /was proven by another team/.test(x)), r);
+    ok('Remove asks once and removes it; the activity log has who added and removed it, and the proofs as the server saw them', /No domain yet/.test((await look(d1)).text) && r.some(x => /added the email domain \| fay\.example/.test(x)) && r.some(x => /removed the email domain \| fay\.example/.test(x)) && r.some(x => /^Your email domains \| fay\.example .*is proven by an emailed code/.test(x)) && r.some(x => /was proven by another team/.test(x)), r);
     await org.hooks({ ent: false }); await open(d1); await until(async () => /needs Enterprise/.test((await look(d1)).text));
     ok('without Enterprise the card says it is needed and has no form', /Adding a domain needs Enterprise/.test((await look(d1)).text) && (await d1.page.locator(btn('add')).count()) === 0, await look(d1));
     r = await d1.page.evaluate(async () => { const g = await DM.checked(O.team._, { domains: { 'x.example': { tok: 'a', at: 5, by: O.team._.me.did, sig: 'A'.repeat(86), record: { name: 'n', text: 't' } } }, ent: true, max: 10 }); return g.list[0].addedBy; });

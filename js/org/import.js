@@ -82,7 +82,7 @@ export function plan(team, kind, rows, map) {
       else if (!EMAIL.test(email)) row.problem = `“${email.slice(0, 80)}” is not an email address.`;
       else if (seen.has(email)) row.problem = 'This address is on an earlier row.';
       else if (have.has(email)) row.problem = have.get(email).state === 'invited' ? 'Invited already.' : 'In the team already.';
-      else if (role === 'admin') row.problem = 'A team has one admin: this person can be invited as a member.';
+      else if (role === 'admin') row.problem = 'Nobody is invited as an admin: invite them as a member, then use Make admin.';
       else if (ROLE_CHOICES.includes(role) && role !== 'member' && !roles) row.problem = `A ${role} can be invited once every device in the team has the newest Vdex.`;
       else if (!ROLE_CHOICES.includes(role)) { row.note = `“${get(r, 'role').slice(0, 40)}” is not a role here: invited as a member.`; v.role = 'member'; }
       if (!row.problem && names.length) { const fresh = names.filter(n => !depts.some(d => low(d.name) === low(n))); if (fresh.length) row.note = (row.note ? row.note + ' ' : '') + `New department${fresh.length === 1 ? '' : 's'}: ${fresh.join(', ')}.`; }

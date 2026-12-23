@@ -18,7 +18,7 @@
 //      with it are still taken; everything new is signed with the new one only; an unusable old value is ignored
 //   j  while ORG=closed people can still delete their sign-in and admins their team; the owner's wind-down ends every
 //      team in batches (its subscriptions cancelled, its admin emailed, the team deleted), also while closed
-//   k  the owner's notice to every admin (review finding 35): the service's closing (at least 60 days ahead) or a breach,
+//   k  the owner's notice to every admin (review finding 35): the service's closing (at least 60 days ahead), a change of the companies that handle teams' information (at least 30) or a breach,
 //      fixed words only, one email to each team's admin through the team's own queue, never twice for the same notice
 // ORG142=<letters> runs some groups only. Needs `npm ci --prefix cloudflare`.
 const path = require('path');
@@ -471,6 +471,10 @@ const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', O
       ok('…a breach notice goes to each admin once too, with the day it was found and what the server can and cannot read; the teams carry on as before',
         br.status === 200 && br.body.queued === 2 && breach.length === 2 && [ana, ben].every(p => breach.filter(m => m.to === p.email && /security/i.test(m.subject)).length === 1) && breach[0].text.includes(named(found)) && /sealed/.test(breach[0].text) && sync.status === 200,
         J([br.status, br.body, breach.map(m => [m.to, m.subject]), sync.status]));
+      // A sub-processor added or replaced: 30 days before, as the terms' annex promises.
+      const change = { op: 'notice-all', kind: 'subprocessor', confirm: 'email every admin' }, from = ymd(org.now() + 32 * DAY), soon = await admin({ ...change, date: ymd(org.now() + 28 * DAY) }), m3 = org.mail.length, sp = await admin({ ...change, date: from });
+      for (const p of [ana, ben]) await org.alarm({ team: p.tid }); await org.settle(); const subs = org.mail.slice(m3);
+      ok('…and a change of the companies that handle teams\' information, at least 30 days ahead, goes to each admin once, with its day and where the list is', soon.status === 400 && sp.status === 200 && sp.body.queued === 2 && subs.length === 2 && [ana, ben].every(p => subs.some(m => m.to === p.email && m.subject.includes(named(from)))) && subs[0].text.includes('https://vdex.crowmade.app/org-subprocessors.html') && /object/.test(subs[0].text), J([soon, sp.body, subs.map(m => [m.to, m.subject])]));
     }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));

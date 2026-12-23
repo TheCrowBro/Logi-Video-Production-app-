@@ -150,7 +150,7 @@ function rowOfEvent(x, e) {
     const known = Object.prototype.hasOwnProperty.call(SCIM_DID, ev.w), [who, what, detail] = (known ? SCIM_DID[ev.w] : () => ['The staff list', 'changed', ''])(ev.by ? nameOf(x, ev.by) : '', ev.n), mid = ['held', 'told', 'back', 'lift'].includes(ev.w) ? ev.mid : '';
     return { at: e.at, who, mid: ev.by || mid || '', what, title: mid ? nameOf(x, mid) : '', detail, group: known && !['token', 'off'].includes(ev.w) ? 'people' : 'settings', key: 'ev|' + e.seq };
   }
-  if (ev.k === 'dom') return { at: e.at, who: 'Domains', what: String(ev.d), title: '', detail: (DOM_WORDS[ev.w] || (() => 'changed'))(ev.y), group: 'settings', key: 'ev|' + e.seq };
+  if (ev.k === 'dom') return { at: e.at, who: 'Your email domains', what: String(ev.d), title: '', detail: (DOM_WORDS[ev.w] || (() => 'changed'))(ev.y), group: 'settings', key: 'ev|' + e.seq };
   if (ev.state) bits.push('the team is now ' + (BILL_WORDS[ev.state[1]] || ev.state[1]));
   if (ev.paid) bits.push('a payment came: paid until ' + new Date(ev.paid).toISOString().slice(0, 10));
   if (ev.seats) bits.push('seats ' + ev.seats[0] + ' → ' + ev.seats[1]);

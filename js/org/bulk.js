@@ -78,7 +78,7 @@ export const PEOPLE = {
     // As admin.pages gives them (space.js roleGrant): a freelancer has no pages (an entry would change nothing yet still
     // be sent), and a guest never Money; so each is compared with what they would really have.
     step: (team, o) => async m => {
-      if (m.role === 'admin') return { skip: 'The admin has every page.' };
+      if (m.role === 'admin') return { skip: 'An admin has every page.' };
       if (m.role === 'freelancer') return { skip: 'A freelancer has no pages: change their role first.' };
       const guest = m.role === 'guest', want = guest ? o.pages.filter(p => p !== 'money') : o.pages, noMoney = guest && want.length < o.pages.length ? ' Money is never given to a guest.' : '';
       if (!want.length) return { skip: 'Money is never given to a guest.' };
@@ -86,14 +86,15 @@ export const PEOPLE = {
       await team.admin.pages(m.mid, want); return noMoney ? { rids: [], note: noMoney.trim() } : [];
     } },
   role: { label: 'Change role', when: rolesOn, words: (o, n) => `Make ${plural(n, 'person', 'people')} ${o.role}${o.role === 'guest' ? ' (for 7 days)' : ''}.`,
-    step: (team, o) => async m => { if (m.role === 'admin') return { skip: 'The admin stays the admin.' }; if ((m.role || 'member') === o.role) return { skip: `They are ${o.role === 'member' ? 'a member' : 'a ' + o.role} already.` }; if (m.mid === team.me.mid) return { skip: 'Your own role is changed from your own member sheet.' }; await team.admin.role(m.mid, grantFor(m, o.role)); return []; } },
+    step: (team, o) => async m => { if (m.role === 'admin') return { skip: noAdmin(team, m, 'The primary admin stays the primary admin.') }; if ((m.role || 'member') === o.role) return { skip: `They are ${o.role === 'member' ? 'a member' : 'a ' + o.role} already.` }; if (m.mid === team.me.mid) return { skip: 'Your own role is changed from your own member sheet.' }; await team.admin.role(m.mid, grantFor(m, o.role)); return []; } },
   addDept: { label: 'Add to a department', when: team => D.list(team).length > 0, words: (o, n) => `Put ${plural(n, 'person', 'people')} in ${o.dept.name}.`,
     step: (team, o) => async m => ((await D.move(team, m.mid, { add: [o.dept.id] })) ? ['dir:' + m.mid] : { skip: `They are in ${o.dept.name} already.` }) },
   dropDept: { label: 'Take out of a department', when: team => D.list(team).length > 0, words: (o, n) => `Take ${plural(n, 'person', 'people')} out of ${o.dept.name}.`,
     step: (team, o) => async m => ((await D.move(team, m.mid, { drop: [o.dept.id] })) ? ['dir:' + m.mid] : { skip: `They are not in ${o.dept.name}.` }) },
   remove: { label: 'Remove from the team', words: (o, n) => `Remove ${plural(n, 'person', 'people')} from the team, with every device. Invitations among them are cancelled. Then the keys of their pages are changed.`,
-    step: team => async m => { if (m.role === 'admin') return { skip: 'The admin cannot be removed.' }; if (m.state === 'invited') await team.admin.uninvite(m.mid); else await team.admin.remove(m.mid); return []; } },
+    step: team => async m => { if (m.role === 'admin') return { skip: noAdmin(team, m, 'The primary admin cannot be removed.') }; if (m.state === 'invited') await team.admin.uninvite(m.mid); else await team.admin.remove(m.mid); return []; } },
 };
+function noAdmin(team, m, primary) { return m.mid === team.primary() ? primary : 'An admin is removed or changed from their own sheet in Members.'; }   // (B6: up to three admins)
 // Bookings: each is one write of the booking's record (store.update, which the team stamps and sends like any edit).
 const editBooking = (team, id, fn) => {
   if (store.db !== team.db) throw said('Show the team first.');

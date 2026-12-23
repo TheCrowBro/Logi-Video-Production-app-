@@ -30,7 +30,8 @@
 //                  own (no words: the server alone holds the admins' addresses, and an email is never more than fixed
 //                  words, notices.mjs). `service-notice`: the service closes after `date`, its last day, at least 60
 //                  days ahead (the terms' promise). `breach`: the server's security may have been breached, found on
-//                  `date` (not ahead). It walks the teams in batches as wind-down does, and each team queues the
+//                  `date` (not ahead). `subprocessor`: the companies that handle teams' information for us change on
+//                  `date`, at least 30 days ahead (the terms' promise). It walks the teams in batches as wind-down does, and each team queues the
 //                  email to its own admin in its own mail queue, inside the day's notices (raise ORG_EMAILS_PER_DAY
 //                  first). → { teams, queued, already, gone, busy, next }. A team is told a notice (kind and date)
 //                  once, however often the note is sent
@@ -134,14 +135,16 @@ export async function admin(request, env) {
 }
 
 // A notice-all note: its fields and no others, a fixed kind, and its date a real day: a last day at least 60 days
-// ahead (12:00 UTC on the day after it, the moment a last day ends, billing.mjs dayAfter), or a breach found by today.
-export const NOTICE_ALL = ['service-notice', 'breach'];
+// ahead (12:00 UTC on the day after it, the moment a last day ends, billing.mjs dayAfter), a breach found by
+// today, or the day another company begins to handle teams' information, at least 30 whole days ahead.
+export const NOTICE_ALL = ['service-notice', 'breach', 'subprocessor'];
 const NOTICE_FIELDS = ['op', 'at', 'confirm', 'kind', 'date', 'n', 'after'];
 export function dayOfDate(s) { if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return null; const t = Date.parse(s + 'T00:00:00Z'); return Number.isFinite(t) && new Date(t).toISOString().slice(0, 10) === s ? t : null; }
 function noticeAllOk(v, n, after) {
   if (v.confirm !== 'email every admin' || !NOTICE_ALL.includes(v.kind) || Object.keys(v).some(k => !NOTICE_FIELDS.includes(k))) return false;
   if (!Number.isInteger(n) || n < 1 || n > 100 || typeof after !== 'string' || (after && !/^t_[A-Za-z0-9_-]{22}$/.test(after))) return false;
   const day = dayOfDate(v.date), t = now(); if (day === null) return false;
+  if (v.kind === 'subprocessor') return day >= t + 30 * DAY;
   return v.kind === 'service-notice' ? day + DAY + DAY / 2 >= t + 60 * DAY : day <= t && day > t - 365 * DAY;
 }
 

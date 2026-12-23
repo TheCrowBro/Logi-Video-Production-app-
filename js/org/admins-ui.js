@@ -81,6 +81,8 @@ export async function acceptSheet(team, after = () => {}) {
   let w = null; try { w = await team.admin.handover(); } catch { w = null; }
   if (!w || w.heir !== team.me.mid) { F.step('Nothing to accept', h('p', null, 'No step-down is waiting for you: it was taken back, or ran out after 7 days.'), h('div', { class: 'actions' }, closeBtn(F))); return F; }
   const old = team.primary(), from = nameOf(team, old);
+  // (only the primary admin's own device can sign it again: space.js handover())
+  if (w.stale) { F.step('Not ready yet', h('p', { role: 'status' }, `The team has changed since ${from} asked you. ${from} must open Vdex once before you can accept: ask them to, then try again.`), h('div', { class: 'actions' }, closeBtn(F))); return F; }
   const done = () => {
     after();
     F.step('You are the primary admin', h('p', { role: 'status' }, `You are the team’s primary admin now, and ${from} is a member. Your new recovery key is set: keep it safe.`), lockedSlot(team, old), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
@@ -90,7 +92,7 @@ export async function acceptSheet(team, after = () => {}) {
     h('p', null, `${from} asks you to take over. ${PRIMARY_KEEPS} You make a new recovery key now: write it down, because it is the only way back in if you lose every device you use the team on.`), makerSlot(team, old, { stays: true }),
     h('div', { class: 'actions' }, act(F, 'Accept and make a new recovery key', async () => {
       const d = await team.admin.acceptHandover.draft();
-      showKey(team, F, d.secret, typed => team.admin.acceptHandover.confirm(typed), done);
+      showKey(team, F, d.secret, typed => team.admin.acceptHandover.confirm(typed), done, 'Nothing has been sent yet: if you close this now, nothing changes, and you are not the primary admin.');
     }, 'btn primary', { team }), closeBtn(F, 'Not now')));
   return F;
 }
