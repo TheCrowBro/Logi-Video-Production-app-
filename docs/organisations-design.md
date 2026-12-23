@@ -2243,8 +2243,10 @@ and nothing a user typed.
 - The queue is in the Team object. An email that fails is tried 3 times over an hour, then dropped and noted for the
   admin ("The invitation email could not be sent"). Two drains at once cannot send the same email: a row is claimed in
   a transaction before it is sent.
-- The admin's address for notices: the admin's device gives it at the start and after each sign-in; it is kept sealed
-  with `k_mail` in `kv`.
+- The admin's address for notices: the admin's device gives it at the start and after each sign-in, and whoever takes over as
+  the primary admin (B6) gives theirs with the acceptance, checked against their scrambled address and written with the
+  step-down; it is kept sealed with `k_mail` in `kv`. A notice that finds no address waits for one: it is marked as told
+  only once its email is queued.
 
 #### 10.9.1 The email summary (idea 19, December 2026)
 
@@ -2376,11 +2378,12 @@ one, the answer is the same `unauthorised`. No secret travels: the key never lea
   `wound-down` notice to its admin in its own mail queue and sends it within the day's notices (waiting at most a
   week), then deletes the team as the deletion day does. → { teams, marked, gone, busy, next }.
 - `notice-all` (with `confirm: 'email every admin'`, a `kind` and a `date`, and no other field): the owner's notice
-  to every admin, which only the server can send (it alone opens the admins' sealed addresses). Two fixed kinds, fixed
-  words (notices.mjs), nothing typed but the date: `service-notice`, the service closes after `date`, its last day, at
+  to every admin, which only the server can send (it alone opens the admins' sealed addresses). Three fixed kinds,
+  fixed words (notices.mjs), nothing typed but the date: `service-notice`, the service closes after `date`, its last day, at
   least 60 days ahead (the terms' `stop-service`); `breach`, the team server's security may have been breached, found
   on `date` (not ahead), with what the server can and cannot read of a team and a link to §3 of the privacy notice
-  (the terms' `dpa-breach`). It walks the Meter's team ids in batches as `wind-down` does; each team queues one email
+  (the terms' `dpa-breach`); `subprocessor`, one is added to the list of sub-processors, or replaced, from `date`, at
+  least 30 days ahead, with a link to that list (the terms' annex). It walks the Meter's team ids in batches as `wind-down` does; each team queues one email
   to its own admin in its own mail queue, sent within the day's notices (raise `ORG_EMAILS_PER_DAY` first; what finds
   no room waits for the next day), and keeps a mark (S2's `notices`: kind and date → when) so that the same notice is
   never queued twice. A team ended, being deleted or winding down counts as `gone`; one whose admin's end is under way
@@ -2935,8 +2938,9 @@ team (removed, or under the history alert).
   day is `lastDay(over.readonlyOn)`, §12.5). Once members are read-only it says "Members are read-only until they fit
   the seats again. Remove someone or add seats: you can still edit, remove members and cancel invitations." (Members
   and invitations are counted apart. PPL-11.)
-- **After 14 days' notice** (`over.readonlyOn`): members are read-only (`over-seats`); the admin can still edit, remove
-  members, cancel invitations and buy seats. Members see "<team> has more members than seats, so it is read-only for
+- **After 14 days' notice** (`over.readonlyOn`): everyone but the primary admin is read-only (`over-seats`); the primary
+  admin can still edit, remove members, cancel invitations and buy seats. Another admin (B6: each takes a seat) can remove
+  members, cancel invitations, buy seats and stop being an admin, and is told so in words of their own. Members see "<team> has more members than seats, so it is read-only for
   members until your admin sorts it out."
 - Nobody is removed automatically, and nothing is deleted. The moment members fit the seats again, it lifts.
 - Open invitations that no seat is left for stay waiting; a join under one is refused with `seats` until there is room.
@@ -4244,7 +4248,8 @@ stay, written from then on by an admin or member only.
   when a second admin joins) and still may now (a former approver's step, at an old head, counts for nothing). Once a
   device has seen a request decided it keeps that (`meta` `apprDone`), so a lead or "who approves" changed later does not
   turn an approval back into waiting there; a device that first looks after such a change works it out by today's lead
-  and rule; a decision by someone else is kept in the history
+  and rule. What an admin decided stands once they are an admin no more (B6): an admin's device that saw it decided adds
+  the same decision as its own (`carry()`), before it takes them out of the admins and at each later look; a decision by someone else is kept in the history
   and changes nothing. An approver cannot decide their own request unless they are the team's only admin (the card
   says so). A declined or withdrawn request stays; asking again is a new request.
 - **Until approved it does not take effect.** The booking editor's Save asks first (`org-appr-ask`: Ask for approval,

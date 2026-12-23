@@ -34,10 +34,11 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `ORG_TRIALS_MAX` | variable | Free trials running at once. Default 10. `0` stops new trials (a new team then starts unpaid) |
 | `ORG_TRIALS_PER_30_DAYS`, `ORG_TRIALS_PER_REQUESTER` | variables | Defaults 20 and 1: trials started in any 30 days for everyone, and from one internet connection. Only while `ORG_PLAN` is `free` |
 | `ORG_MAIL_FROM` | variable | The sender of team emails. Default `Vdex <teams@vdex.crowmade.app>`, which must be verified in Resend; or set it to the licence emails' sender |
-| `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The two Stripe Payment Links' addresses (`https://buy.stripe.com/…`) |
+| `ORG_BUY_URL`, `ORG_SEATS_URL` | variables | The Stripe Payment Links' addresses for the team plan and for seats (`https://buy.stripe.com/…`) |
+| `ORG_ENT_URL` | variable | The Payment Link's address for Enterprise. Enterprise is on sale only with this **and** `ent=plink_…` in `ORG_PAYMENT_LINKS`: without either no admin is shown **Add Enterprise**, so no team can have company sign-in, a staff list, more than one admin or Frame.io links |
 | `ORG_DIGESTS_PER_DAY` | variable | How many email summaries (idea 19) the whole service may send a day, apart from the 30 of the other emails; unset or 0: none is sent, and the summary is switched off: members are not offered it and cannot turn it on (keep it so until a team asks for it). Set it with the Resend plan in mind (each team's members who turn it on, daily or weekly) |
 | `ORG_STORAGE_URLS` | variable | Extra storage's Payment Links' addresses, by size: `store50=https://…,store200=…` (idea 24; optional) |
-| `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…`: only payments through these two links count |
+| `ORG_PAYMENT_LINKS` | variable | `base=plink_…,seats=plink_…,ent=plink_…` (and extra storage's, `store50=plink_…`): only payments through these links count |
 | `ORG_SECRET` | secret | 32 random bytes or more, base64. **Never changed** once set: every scrambled address and the mail queue's seal are made from it |
 | `ORG_TOKEN_SECRET` | secret | 32 random bytes or more, base64. Sign-ins and tickets are signed with keys made from it. Changing it alone signs every device out (each signs in again with a code); with `ORG_TOKEN_SECRET_OLD` (below) nobody is signed out |
 | `ORG_TOKEN_SECRET_OLD` | secret | Unset, except while `ORG_TOKEN_SECRET` is being changed without signing anyone out: the old value. Sign-ins and tickets signed with it are still taken; nothing new is signed with it. Removed 30 days later. A value that is not a key is ignored (log `org token secret old unusable`) |
@@ -47,7 +48,7 @@ All in the Cloudflare dashboard: **Workers & Pages** → the Worker **vdex** →
 | `REPLY_TO` | variable, already set | Where replies to the licence emails and the team emails go (the support address) |
 | `REVIEW_EMAIL`, `REVIEW_CODE` | already set | The app stores' reviewers sign in to a team with these, as for licences |
 | `ORG_GOOGLE_CLIENT_ID`, `ORG_GOOGLE_CLIENT_SECRET` | variable, secret | Vdex's own client at Google Cloud, for teams on Enterprise whose company sign-in is Google Workspace. Its one redirect address is the one the setup shows for Google. Without both, Google cannot be chosen; other providers need nothing here |
-| `ORG_AUTH0_DOMAIN` | variable | For SAML company sign-in: the tenant's own address at Auth0, `<name>.eu.auth0.com` (another region is not taken, as the list of sub-processors says European Union). Without it, or any other `ORG_AUTH0_…` that is not optional, SAML cannot be chosen, and teams that use it cannot sign in with it: unsetting this one switches SAML off |
+| `ORG_AUTH0_DOMAIN` | variable | For SAML company sign-in: the tenant's own address at Auth0, `<name>.eu.auth0.com` (another region is not taken, as the list of sub-processors says European Union). Without it, or any other `ORG_AUTH0_…` that is not optional, SAML cannot be chosen, and teams that use it cannot sign in with it: unsetting this one switches SAML off. **Before you unset it**, wait until **Totals for all teams** shows 0 being deleted and names nobody waiting to be deleted there: with it unset Vdex can delete nothing there, and forgets who was waiting after 14 days. If you cannot wait, delete the tenant at Auth0 afterwards |
 | `ORG_AUTH0_SIGNIN` | variable, optional | The address of ours that people pass through on the way (a custom domain at Auth0, such as `signin.crowmade.app`). **Decide before the first customer**: it is in what every customer types at their provider, so it cannot change once one uses it |
 | `ORG_AUTH0_CLIENT_ID`, `ORG_AUTH0_CLIENT_SECRET` | variable, secret | The sign-in application at Auth0 |
 | `ORG_AUTH0_MGMT_CLIENT_ID`, `ORG_AUTH0_MGMT_CLIENT_SECRET` | variable, secret | The management application at Auth0, with which Vdex makes, changes and removes each customer's connection |
@@ -96,12 +97,14 @@ You approve every step that publishes. Each later step needs the one before.
 4. **The sender of team emails**: verify the `teams` mailbox at vdex.crowmade.app in Resend (**Domains** already has
    vdex.crowmade.app if licence emails go from it), or set `ORG_MAIL_FROM` to the licence emails' sender.
 5. **Stripe, in the sandbox now** (again in live mode at stage C). In Stripe's Dashboard:
-   1. **Two Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
+   1. **Three Payment Links** (Managed Payments): the base subscription, yearly, 1,000 USD; the seats, yearly, 100 USD,
       with **an adjustable quantity**, its maximum set to 200 (a team counts at most 200 extra seats; a purchase past
       that is cancelled and put on the owed list, and you refund it by hand). No trial at Stripe's end, no proration, and **Allow promotion codes**
-      off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. Both products with the tax code
-      `txcd_10103001`. Put their addresses in `ORG_BUY_URL` and `ORG_SEATS_URL`, and their ids in `ORG_PAYMENT_LINKS`
-      as `base=plink_…,seats=plink_…`.
+      off: Vdex counts only money paid, so a subscription in a Stripe-side trial, or paid at 0 USD, pays for nothing. **Enterprise**:
+      monthly, 200 USD, its quantity fixed at 1 (**not** adjustable), with the same settings. All three products with the tax code
+      `txcd_10103001`. Put their addresses in `ORG_BUY_URL`, `ORG_SEATS_URL` and `ORG_ENT_URL`, and their ids in
+      `ORG_PAYMENT_LINKS` as `base=plink_…,seats=plink_…,ent=plink_…`. Then a team that is paid for shows **Add Enterprise** under
+      Team, Team settings, Subscription.
       **Extra storage** (idea 24), once the owner sets its prices: one more Payment Link for each size, yearly, with an
       adjustable quantity, the same settings and tax code: 50 GiB (50 USD), 200 GiB (200 USD), 1,000 GiB (2,000 USD)
       (`ADDON` in `js/org/proto.js`; a team counts at most 2,000 GiB, a purchase past that is cancelled and put on the
@@ -116,7 +119,8 @@ You approve every step that publishes. Each later step needs the one before.
         paid for. It writes **one thing only**: it cancels a subscription at once, with no refund, when the team it
         pays for is deleted (by its admin, or for not being paid for), and when a payment through your links paid for
         nothing (for a team that is gone, under a purchase already paid or never valid, a second base subscription
-        beside one that runs on, or an older base that was refunded). If Stripe refuses a cancellation, the server
+        beside one that runs on, an older base that was refunded, a second Enterprise subscription, or an Enterprise one for a
+        team whose plan is not paid for), and a team's Enterprise subscription once its plan has ended. If Stripe refuses a cancellation, the server
         goes on as if it could only read, and lists the subscription for you as still being charged. So before it
         sends anyone to pay, the server tries a cancellation of a subscription that does not exist: while Stripe
         refuses it, nothing is sold ("Not on sale just now"), the log says `org stripe key-cannot-cancel`, and the
@@ -176,7 +180,7 @@ You approve every step that publishes. Each later step needs the one before.
 1. **The lawyer**: a review of the organisation terms (`org-terms.html`) with the data processing agreement in its
    annex, and of the organisation privacy notice (`org-privacy.html`). Both are drafts marked "Draft: not in force".
    Nothing is switched on for customers before that.
-2. **Stripe, in writing**: that the tax code `txcd_10103001` (hosted software for business) suits both products; how
+2. **Stripe, in writing**: that the tax code `txcd_10103001` (hosted software for business) suits all three products; how
    VAT is handled for a business buyer when no VAT number is taken (Managed Payments cannot take one); whether the
    0.7% Billing fee applies.
 3. **An independent security review** of `js/org/keys.js`, `js/org/log.js` and `js/org/envelope.js`.
@@ -301,7 +305,8 @@ agree again), these change. Each says "your own Vdex" where it speaks of it, and
 - The lead. "with your work kept on your computer" becomes "with your own work kept on your computer". "No
   subscription." becomes "No subscription for your own Vdex."
 - The price table gains the team prices, in a row of their own: "Vdex for Organisations: 1,000 US dollars a year for
-  the admin and 10 seats, and 100 US dollars a year for each extra seat, plus any tax where you live. 14 days free."
+  the admin and 10 seats, and 100 US dollars a year for each extra seat, plus any tax where you live. 14 days free. Enterprise: 200 US
+  dollars a month on top."
   with a link to `org-terms.html`.
 
 **README.md**
@@ -411,7 +416,7 @@ most a team id), never an address, a code, a token, a key, a record or a message
 | `org secret unchecked` | The server could not ask for the fingerprint it keeps of `ORG_SECRET` (a Durable Object did not answer): it is not ready for a minute, then asks again | Nothing if it stops by itself; otherwise look at Cloudflare's status |
 | `org <route> not-ready` while `ORG` is set | A secret, a binding or `ORG_PLACE` (exactly `eu`) is missing: organisations are off | Put back what is missing |
 | `org webhook team-unknown <tid>` | A payment names a team the server cannot find (a forged reference, or `ORG_PLACE` changed): nothing is cancelled | If `ORG_PLACE` was changed, put it back; otherwise look the payment up in Stripe and refund it by hand |
-| `org webhook no-ticket <tid>`, `org webhook second-base <tid>`, `org webhook seats-max <tid>` | A payment came that bought nothing (no good ticket, a second base, or seats past the team's 200); it was cancelled and listed | Refund it by hand (see `owed`) |
+| `org webhook no-ticket <tid>`, `org webhook second-base <tid>`, `org webhook seats-max <tid>`, `org webhook second-ent <tid>`, `org webhook ent-alone <tid>` | A payment came that bought nothing (no good ticket, a second base, seats past the team's 200, a second Enterprise, or Enterprise for a team whose plan is not paid for); it was cancelled and listed | Refund it by hand (see `owed`) |
 | `org webhook team-ended <tid>` | An event came for a team that is gone | Look the team up; refund by hand if it was charged |
 | `org auth0 <step> <status>` | Auth0 refused or did not answer (`0`) one request for SAML sign-in: `token` the management keys, `con-…` a connection, `org-…` an organization, `who-drop` a person's deletion. One now and then needs nothing, as deletions are tried again | If they go on: check Auth0's status page, then the management application's secret and scopes. An email comes for what needs you |
 
@@ -444,12 +449,15 @@ for longer, wind the service down (below) instead. A member who is still in a te
 closed (they must leave the team first, and leaving is a change the stop refuses): their admin can delete the team.
 
 **Telling every admin.** Only the server knows the admins' addresses (it keeps them sealed), so your page's **Email
-every admin** asks every team to email its own admin, in fixed words: you choose one of two notices and give a date,
+every admin** asks every team to email its own admin, in fixed words: you choose one of three notices and give a date,
 and nothing else. **The service will close**: its last day, at least 60 days ahead (the terms promise 60 days' notice;
 the server refuses a nearer day). **A security breach**: the day it was found; the email says the team server's
 security may have been breached, what the server can and cannot read of a team (with a link to section 3 of the
 privacy notice), and to check the team's members and devices. The terms promise a breach notice without undue delay,
 with what we know: anything known beyond those words you must tell by hand, answering admins from the support address.
+**A new sub-processor**: the day a company starts to handle teams' information for us, or takes another's place, at least 30
+days after the emails go (the annex of the terms and the list promise 30 days; the server refuses a nearer day). Change
+`org-subprocessors.html` first, as the email only points to it. An admin who objects answers the email.
 Before pressing, raise `ORG_EMAILS_PER_DAY` (and Resend's plan with it) so the day's notices have room for one email to
 each admin: what finds no room goes the next day. The page sends the signed request `notice-all` in batches and shows
 how many admins are to be emailed, how many were told already, how many teams are gone and how many busy; press again
@@ -458,8 +466,8 @@ they wait for it to open.
 
 **Winding the service down** (the terms promise admins 60 days' notice before the service stops):
 
-1. Decide the last day, at least 60 days ahead. Set `ORG_TRIALS_MAX=0` so no new team starts, and turn off both Payment
-   Links in Stripe so nothing more is sold.
+1. Decide the last day, at least 60 days ahead. Set `ORG_TRIALS_MAX=0` so no new team starts, and turn off every Payment
+   Link in Stripe so nothing more is sold.
 2. Tell every admin by email: in your page's **Teams** section choose **The service will close**, give the last day
    and press **Email every admin** (below, "Telling every admin"). The email gives the last day, how to keep a copy
    (**Download everything** in Team) and that the unused part of a year paid for is refunded.
@@ -503,6 +511,12 @@ Workspace. If an admin asks you:
 **SAML company sign-in, through Auth0.** For companies whose provider speaks only SAML. It is not in use yet: until the first
 run against the real service has passed, leave the settings unset and "Not in use yet" on the list of sub-processors. To
 set it up:
+
+**If any team exists already, tell them first.** The terms' annex promises each team's admin an email at least 30 days
+before a sub-processor is added (**A new sub-processor**, above). In the licence generator, **Notice to every team**,
+choose the notice of a new sub-processor and a date at least 30 days ahead, and put the settings in on that date, not
+before. The same goes for any other change to the list (a different email service, say). With no team yet there is nobody
+to tell.
 
 1. Make a tenant at Auth0 in the **European Union** region, used for nothing else, with a second factor on your account; and
    a second, free one for testing.
