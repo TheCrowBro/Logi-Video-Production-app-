@@ -6,14 +6,13 @@
 // The question itself is light: this file, js/org/where.js and a stylesheet. The team's engine (api.js, space.js and
 // what they need) is fetched only when someone goes on to start or join.
 import { h, sheet, toast } from '../util.js';
-import { guideUrl, guideLink } from './guides.js';
 import { app, mayStart, maySell, keep, css, STOPPED } from './where.js';
 
 const ASKED = 'vdex-org-asked';
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
 export const inTeam = () => !!ls.get('logi-space');
 let M = null;      // the engine's modules, once fetched
-const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js')]).then(([api, space, shell, idb, keys]) => ({ api, space, shell, idb, keys })));
+const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js'), import('./guides.js')]).then(([api, space, shell, idb, keys, guides]) => ({ api, space, shell, idb, keys, guides })));
 
 /* ------------------------------------------------ words ------------------------------------------------ */
 const CONNECT = 'Check the connection and try again.';
@@ -113,7 +112,8 @@ function choose(F, apps) {
 const OR_COMPANY = 'Vdex emails you a 6-digit code to check it is yours. If your team signs in with your company, Vdex takes you there instead.';
 const NO_CODE_WORKS = 'If the email says to use company sign-in, no code will work for this address.';
 // The public guide's part for whoever cannot get in, once it is published: where a company's sign-in failed, or was not offered.
-const stuck = () => guideLink(h, guideUrl('sso', 'locked-out'), 'Cannot sign in?');
+// (Fetched with what signing in needs, so not among the files that somebody in no team fetches.)
+const stuck = () => M && M.guides.guideLink(h, M.guides.guideUrl('sso', 'locked-out'), 'Cannot sign in?');
 // The address, the organisation terms, and a 6-digit code by email. `purpose`: 'start' | 'join'.
 // `text`: something to say first.
 function signin(F, purpose, text = '') {
