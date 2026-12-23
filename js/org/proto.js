@@ -81,6 +81,8 @@ export const ROUTES = freeze({
   ssoCallback: '/sso/callback/:cfg',    // GET   where the company's provider sends the person back; `cfg` names the setup → a page of Vdex, or a plain page
   ssoFinish: '/sso/finish',             // POST  public: { h, did, at, proof, send?, code? }: the hand-back, by the device that started it → as authVerify
   sso: '/t/:t/sso',                     // admins: GET the company sign-in's setup (never its secret); POST { do, …, at, sig }: changes it (ssosetup.mjs)
+  scim: '/scim/v2/:rid:rest',           // GET, POST, PUT, PATCH, DELETE  the company's own provider, by its bearer token, never a device (B6, the staff list: scim.mjs): SCIM 2.0. `rid`: the team's routing number; `rest`: what comes after it, '' or from its slash on
+  people: '/t/:t/people',               // admins: GET ?after=&id= the staff list from the provider; POST { do: 'setup' | 'make' | 'revoke' | 'lift' | 'hide', … } → the same (B6: scim.mjs op_people)
   lockword: '/t/:t/lockword',           // GET   the words of freelancers' and guests' devices on their lock (admins: all; theirs: their own); POST { box } | { box: null } (B5d)
   clinks: '/t/:t/clinks',               // GET   the team's client links (admins: all; others: their own); POST { do: 'make' | 'put' | 'revoke' } (B5a, idea 18)
   clinkFile: '/t/:t/clinks/:cid/:i',   // PUT   one file of a client link, sealed under the link's key on the maker's device (B5a)

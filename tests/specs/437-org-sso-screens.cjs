@@ -59,7 +59,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
 
     /* -------------------------------------------- the words cover the reasons -------------------------------------------- */
     const W = await import(path.join(ROOT, 'js/org/company-words.js')), { WHY } = await import(path.join(ROOT, 'cloudflare/org/oidc.mjs'));
-    const own = ['unknown', 'off', 'primary', 'sso-relink', 'clock', 'link-expired', 'sso-only', 'port-taken', 'browser-late', 'no-window'];
+    const own = ['unknown', 'off', 'primary', 'sso-relink', 'clock', 'link-expired', 'sso-only', 'held', 'port-taken', 'browser-late', 'no-window'];
     ok('there are words for every reason the server can give, and for no other', JSON.stringify(Object.keys(W.SSO_WORDS).sort()) === JSON.stringify([...new Set([...WHY, ...own])].sort()), Object.keys(W.SSO_WORDS).filter(k => ![...WHY, ...own].includes(k)));
     ok('…each in plain words with a way on, none of them its code name', Object.entries(W.SSO_WORDS).every(([k, w]) => /\.$/.test(w.text) && ['again', 'fresh', 'other', 'code', 'company', 'close'].includes(w.next) && !(k.includes('-') && w.text.includes(k))) && W.ssoSay('nothing-known') === null);
     ok('…and a setup that has broken says how the one person who can still get in puts it right', /Only an admin can put this right: tell them\. If you are the team’s primary admin, use an email code to sign in and put it right\./.test(W.SSO_WORDS['client-refused'].text));

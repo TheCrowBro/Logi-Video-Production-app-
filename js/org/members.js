@@ -12,7 +12,7 @@ import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel
 import { scopesOf } from './log.js';
 import * as outbox from './outbox.js';
 import { safetyCode } from './keys.js';
-import { css, storeApp } from './where.js';
+import { css, storeApp, STOPPED } from './where.js';
 import * as D from './depts.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -123,6 +123,14 @@ const SERVER_WORDS = {
   timeout: () => 'Vdex’s server took too long to answer. ' + CONNECT,
   cancelled: () => 'That was stopped before it finished. Try again.',
 };
+// The same codes with a `why` that says more ('code why'): the staff list from a company's provider (B6, Part C).
+const WHY_WORDS = {
+  'seats open': () => `${LIMITS.invitationsOpen} invitations are out already, which is the most at once. Invite more as people join, or cancel some in Members.`,
+  'sso-strict scim': () => 'Your staff list needs an admin to approve each new device. Switch its token off first, in Staff list.',
+  'forbidden held': c => `${c.name ? c.name + ' is' : 'They are'} locked out. Let them back in first, in Staff list.`,
+  'conflict token': () => 'Another admin changed the token a moment ago. Look again first.',
+  'unauthorised held': c => STOPPED(teamName(c.team)), 'removed held': c => STOPPED(teamName(c.team)),
+};
 const LOG_WORDS = {
   chain: 'This device’s copy of the team’s history is behind. Wait a moment and try again.',
   time: 'This device’s clock is too far from the right time. Set the date and time to automatic, then try again.',
@@ -174,6 +182,8 @@ export function say(e, c = {}) {
   if (kind === 'CacheError') return code === 'locked' ? 'Unlock Vdex first, then try again.' : 'This device’s copy of the team could not be read. Close Vdex and open it again.';
   if (code === 'bad-request' && e && e.body && e.body.why) return BUY_WHY[e.body.why] || SERVER_WORDS['bad-request'](ctx);
   if (code === 'seats' && e && e.body && e.body.why === 'guests') return `${teamName(ctx.team)} has all the guests it can have (${LIMITS.guestsFree}; a guest takes no seat). ` + (ctx.admin ? 'Remove a guest, or make one a member, first.' : 'Ask your admin.');
+  const why = e && e.body && typeof e.body === 'object' ? e.body.why : '', more = typeof why === 'string' && Object.prototype.hasOwnProperty.call(WHY_WORDS, code + ' ' + why) && WHY_WORDS[code + ' ' + why];
+  if (more) return more(ctx);
   if (SERVER_WORDS[code]) return SERVER_WORDS[code](ctx);
   if (REFUSED_WORDS[code]) return 'Vdex did not take it: ' + REFUSED_WORDS[code] + '.';
   return 'Vdex could not do that. ' + CONNECT;
@@ -279,7 +289,7 @@ const keysSaid = (r, whom) => (r === 'done' ? KEYS_DONE.replace('them', whom) : 
 /* ------------------------------------------------ notices ------------------------------------------------ */
 // The notices of §22.5, each in words, with what can be done about it. A kind this build has no words for is shown
 // with its own text, or a line that names it: never dropped.
-const MAIL_WHAT = { invite: 'invitation email', device: 'new-device email', code: 'sign-in code email', 'trial-ending': 'email about the trial ending', 'trial-ended': 'email about the trial ending', 'unpaid-ending': 'email about the team being deleted', 'card-failing': 'email about a declined card', readonly: 'email about the team being read-only', 'last-week': 'email about the team being deleted', 'over-seats': 'email about seats', deleted: 'email about the team being deleted' };
+const MAIL_WHAT = { invite: 'invitation email', device: 'new-device email', code: 'sign-in code email', 'trial-ending': 'email about the trial ending', 'trial-ended': 'email about the trial ending', 'unpaid-ending': 'email about the team being deleted', 'card-failing': 'email about a declined card', readonly: 'email about the team being read-only', 'last-week': 'email about the team being deleted', 'over-seats': 'email about seats', deleted: 'email about the team being deleted', 'scim-left': 'email about people your provider has removed', 'scim-token': 'email about your staff list’s token' };
 const CHECK_FOUND = { shared: 'one member’s sign-in used from two countries in the same hours', devices: 'many new devices on one member’s sign-in', seats: 'members taken out and others let in, more than usual', paid: 'more used than is paid for' };
 export function noticeWords(team, n) {
   const name = who(team, n.mid), code = n.safety ? ` Its safety code is ${n.safety}.` : '';
@@ -293,6 +303,7 @@ export function noticeWords(team, n) {
       : `This device let ${name}’s new device in and gave it the keys to their pages.${code} If you did not expect a new device for ${nameOf(team, n.mid) || 'them'}, tell your admin: only your admin can shut it out.`;
     case 'handover': return `${name} asks you to take over as the team’s primary admin. Accepting makes you a new recovery key, which only you will hold.`;   // (B6)
     case 'join': return `${name} asks to add a device. Compare the code${n.safety ? ' ' + n.safety : ''} with them, then Let in or Refuse.`;
+    case 'scim': return staffWords(team, n);   // (B6: the staff list)
     case 'deleted-over': return 'Something you deleted had been changed by someone else. It stays deleted.';
     case 'lost-key': return `A new key for ${scopeLabel(n.s)} never reached this device. Vdex is making another.`;
     case 'wrap-refusals': return `${who(team, n.to, 'A member')}’s Vdex refused keys sent by ${who(team, n.by, 'another member')}’s ${plural(Number(n.n) || 1, 'time')}. One of their devices may not be what it says it is: compare their safety codes with them (Team → Members).`;
@@ -304,6 +315,19 @@ export function noticeWords(team, n) {
     }
     default: return (typeof n.text === 'string' && n.text.trim()) || `Your team has a notice for you (${String(n.kind || 'notice')}).`;
   }
+}
+// What the staff list a company's provider keeps asks of an admin (js/org/scim.js; B6, Part C). `what`: held, told, back,
+// waiting or token. Without a mid: more people than are named. Whoever is not locked out: that is said first.
+function staffWords(team, n) {
+  const name = n.mid ? who(team, n.mid, 'Someone') : '', more = 'More people were removed in your staff list: see Staff list.';
+  switch (n.what) {
+    case 'held': return name ? `${name} was removed in your staff list and is locked out. Finish in Staff list.` : more;
+    case 'told': return name ? `Vdex has not locked ${name} out. They were removed in your staff list: look in Staff list.` : more;
+    case 'back': return `${name || 'Someone'} is back in your staff list, and still locked out.`;
+    case 'waiting': return 'New people are waiting to be invited: see Staff list.';
+    case 'token': return 'Your provider can no longer reach Vdex: the token was switched off. See Staff list.';
+  }
+  return 'Something changed in your staff list: see Staff list.';
 }
 // The history alert (§7.6): why this device stopped syncing with the team, in words. The shell's own note follows it,
 // with Check again and Remove from this device (js/org/shell.js outNote()).
@@ -341,6 +365,14 @@ const problemText = (team, p) => {
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const joinLive = (team, n) => { const st = team.state, m = st && has(st.members, n.mid) ? st.members[n.mid] : null; return !!m && (m.state === 'member' || (m.state === 'invited' && !(Number(m.exp) && Date.now() > Number(m.exp)))) && !has(st.seen, n.did); };
 const tidyJoins = team => { for (const n of team.notices()) if (n.kind === 'join' && !n.seen && !joinLive(team, n)) { try { Promise.resolve(team.seen(n.id)).catch(() => {}); } catch { /* read next time */ } } };
+// Whoever is locked out by the staff list (`mids`) is let in by nobody meanwhile, and the server has forgotten their
+// requests: those of `was` (the notices as that was asked) are gone from here too, not only read, so that one the same
+// device makes once they are let back in is shown. → whether there was any
+export function dropJoins(team, mids, was) {
+  const x = team._, gone = x.notices.filter(n => n.kind === 'join' && !n.seen && mids.has(n.mid) && was.some(o => o.id === n.id)); if (!gone.length) return false;
+  for (const n of gone) { x.notices.splice(x.notices.indexOf(n), 1); x.waiting.delete(n.did); x.joinsSeen.delete(n.did); }
+  x.db.put('meta', 'notices', x.notices).catch(() => {}); return true;
+}
 const joinsWaiting = team => team.notices().filter(n => n.kind === 'join' && !n.seen && n.req && joinLive(team, n));
 // `extra`: rows of notices drawn elsewhere, as fresh ones (a guest's access ending: js/org/guest-ends.js, B2).
 export function noticesCard(team, redraw, extra = []) {
@@ -356,6 +388,7 @@ export function noticesCard(team, redraw, extra = []) {
     else if ((n.kind === 'device' || n.kind === 'gave-keys') && n.did && ((admin && (n.mid !== team.primary() || me.mid === team.primary())) || n.mid === me.mid) && n.did !== me.did && stillThere(team, n.did)) btns.push(h('button', { class: 'btn danger small', type: 'button', onclick: () => removeDevice(team, n.mid, n.did, redraw) }, 'Remove it'), seenBtn(n));
     else if (n.kind === 'wrap-refusals' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: async e => { e.target.disabled = true; try { await team._.req('wrapRefuse', { body: { clear: { by: n.by, to: n.to } } }); team.seen(n.id); redraw(); } catch (er) { e.target.disabled = false; toast(say(er, { team })); } } }, 'I have looked'));
     else if (n.kind === 'mail-failed' && n.what === 'invite' && admin && n.mid && (team.member(n.mid) || {}).state === 'invited') btns.push(h('button', { class: 'btn ghost small', type: 'button', onclick: () => memberSheet(team, n.mid, redraw) }, 'Open the invitation'), seenBtn(n));
+    else if (n.kind === 'scim' && admin) btns.push(h('button', { class: 'btn ghost small', type: 'button', 'aria-label': 'Open Staff list', onclick: () => import('./scim.js').then(S => S.show(), () => toast('That could not be loaded. Check the connection and try again.')) }, 'Open'), seenBtn(n));   // (B6)
     else if (n.kind !== 'join') btns.push(seenBtn(n));
     return h('li', { class: 'org-notice', 'data-kind': n.kind }, h('p', null, noticeWords(team, n)), btns.length ? h('div', { class: 'actions' }, btns) : null);
   };
@@ -491,22 +524,25 @@ export function memberSheet(team, mid, redraw = () => {}) {
   return F;
 }
 
-async function resend(team, F, m, after) {
+// `before`: awaited before anything is sent (inviteSheet()); it throws to stop that.
+async function resend(team, F, m, after, before = () => {}) {
+  await before();
   let r;
   try { r = await team.admin.resend(m.mid); } catch (e) {
     if (e && e.code === 'mail-cap') throw said(e.retry && e.retry < TIMES.day / 2 ? `This invitation was emailed a short time ago. It can be sent again in ${Math.max(1, Math.ceil(e.retry / 60000))} minutes. Or tell ${m.email} to open ${JOIN_AT} and sign in with that address.` : `This invitation can’t be emailed again today. Tell ${m.email} to open ${JOIN_AT} and sign in with that address.`);
     throw e;
   }
-  if (r.mail === 'full') { F.say(`This person has too many invitations waiting. Send them the link instead.`); offerLink(team, F, m, after); return; }
+  if (r.mail === 'full') { F.say(`This person has too many invitations waiting. Send them the link instead.`); offerLink(team, F, m, after, before); return; }
   toast(`The invitation was emailed to ${m.email} again.`);
   F.say(`The invitation was emailed to ${m.email} again.${Number.isFinite(r.left) ? ` It can be sent ${plural(r.left, 'more time')}.` : ''}`);
 }
 // The address holds too many invitations (`full`): this one goes by a link instead. The invitation without a link is
 // cancelled and made again with one, with the same pages.
-function offerLink(team, F, m, after) {
+function offerLink(team, F, m, after, before = () => {}) {
   F.step('Send them the link instead',
     h('p', null, `${m.email} has too many invitations waiting, so this one was not emailed. Send them the link instead: Vdex cancels this invitation and makes one with a join link, with the same pages.`),
     h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => {
+      await before();
       await team.admin.uninvite(m.mid);
       const r = await team.admin.invite({ email: m.email, name: m.name, pages: m.pages, link: true, mail: false, ...(ROLE_WORD[m.role] ? { role: m.role, chat: !!m.chat, days: 7 } : {}) });
       after(); showLink(team, F, { email: m.email, name: m.name }, r.link);
@@ -536,7 +572,11 @@ const ticks = (chosen, idp) => {
   }
   return { el: h('fieldset', { class: 'org-pages' }, h('legend', null, 'Pages they can see'), els), get: () => PAGES.filter(p => boxes[p].checked) };
 };
-export function inviteSheet(team, redraw = () => {}) {
+// `before` (B6, the staff list: scim.js): async ({ email, name, pages, role?, days? }, mid) → nothing, asked just
+// before each thing this sheet sends, with what it is about to send: the invitation, its email, its link, and the same
+// again by another button. `mid`: the invitation that stands for that address already ('' while there is none): it is sent
+// again, or cancelled for a link. Throwing (said('…')) stops it there: nothing more is sent, and the words show in the sheet.
+export function inviteSheet(team, redraw = () => {}, { before = () => {} } = {}) {
   if (refusedOut(team)) return null;
   css('people');
   const F = flow('Invite someone', { keeps: true });
@@ -556,34 +596,34 @@ export function inviteSheet(team, redraw = () => {}) {
   const ctx = () => { const e = email.value.trim().toLowerCase(), m = team.members().find(x => x.email === e); return { team, email: e, name: m ? m.name || m.email : '' }; };
   // (`act` takes ctx itself, read when a refusal comes, so the words name who was typed.)
   // A refusal of invite/prepare in words of its own; `invited` offers Send again.
-  const refused = e => {
+  const refused = (e, p) => {
     if (e && e.code === 'invited') {
       const m = team.members().find(x => x.state === 'invited' && (x.mid === (e.body && e.body.mid) || x.email === email.value.trim().toLowerCase()));
-      if (m) { F.step('Already invited', h('p', null, say(e, ctx())), h('div', { class: 'actions' }, act(F, 'Send again', () => resend(team, F, m, redraw), 'btn primary', ctx()), h('button', { class: 'btn ghost', type: 'button', onclick: () => memberSheetFrom(F, team, m.mid, redraw) }, 'Open the invitation'), closeBtn(F))); return true; }
+      if (m) { F.step('Already invited', h('p', null, say(e, ctx())), h('div', { class: 'actions' }, act(F, 'Send again', () => resend(team, F, m, redraw, () => before(p, m.mid)), 'btn primary', ctx()), h('button', { class: 'btn ghost', type: 'button', onclick: () => memberSheetFrom(F, team, m.mid, redraw) }, 'Open the invitation'), closeBtn(F))); return true; }
     }
     return false;
   };
   const viaEmail = async () => {
-    const p = read();
+    const p = read(); await before(p, '');
     let prep;
-    try { prep = await team._.req('invitePrepare', { body: { email: p.email, ...(p.role === 'guest' ? { role: 'guest' } : {}) } }); } catch (e) { if (refused(e)) return; throw e; }
+    try { prep = await team._.req('invitePrepare', { body: { email: p.email, ...(p.role === 'guest' ? { role: 'guest' } : {}) } }); } catch (e) { if (refused(e, p)) return; throw e; }
     if (!prep.mail) {
       F.step('The email can’t be sent today',
         h('p', null, `Vdex has sent all the invitation emails it can today, so no email will go to ${p.email}.`),
         h('p', null, `You can still make the invitation and tell ${p.email} yourself to open ${JOIN_AT} and sign in with that address. Or make a join link and send it to them.`),
         h('div', { class: 'actions' },
-          act(F, 'Make the invitation without an email', async () => { const r = await team.admin.invite({ ...p, mail: false }); redraw(); done(p, r); }, 'btn primary', ctx()),
-          act(F, 'Make a join link instead', async () => { const r = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, r.link); }, 'btn ghost', ctx()),
+          act(F, 'Make the invitation without an email', async () => { await before(p, ''); const r = await team.admin.invite({ ...p, mail: false }); redraw(); done(p, r); }, 'btn primary', ctx()),
+          act(F, 'Make a join link instead', async () => { await before(p, ''); const r = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, r.link); }, 'btn ghost', ctx()),
           closeBtn(F, 'Cancel')));
       return;
     }
-    let r;
-    try { r = await team.admin.invite({ ...p, mail: true }); } catch (e) { if (refused(e)) return; throw e; }
+    let r; await before(p, '');
+    try { r = await team.admin.invite({ ...p, mail: true }); } catch (e) { if (refused(e, p)) return; throw e; }
     redraw(); done(p, r);
   };
-  const viaLink = async () => { const p = read(); let r; try { r = await team.admin.invite({ ...p, link: true, mail: false }); } catch (e) { if (refused(e)) return; throw e; } redraw(); showLink(team, F, p, r.link); };
+  const viaLink = async () => { const p = read(); await before(p, ''); let r; try { r = await team.admin.invite({ ...p, link: true, mail: false }); } catch (e) { if (refused(e, p)) return; throw e; } redraw(); showLink(team, F, p, r.link); };
   const done = (p, r) => {
-    if (r.mail === 'full') { F.step('Invitation made', h('p', null, 'This person has too many invitations waiting. Send them the link instead.'), h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => { await team.admin.uninvite(r.mid); const again = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, again.link); }, 'btn primary', ctx()), closeBtn(F, 'Not now'))); return; }
+    if (r.mail === 'full') { F.step('Invitation made', h('p', null, 'This person has too many invitations waiting. Send them the link instead.'), h('div', { class: 'actions' }, act(F, 'Make a join link instead', async () => { await before(p, r.mid); await team.admin.uninvite(r.mid); const again = await team.admin.invite({ ...p, link: true, mail: false }); redraw(); showLink(team, F, p, again.link); }, 'btn primary', ctx()), closeBtn(F, 'Not now'))); return; }
     const words = r.mail === 'sent' ? `An invitation was emailed to ${p.email}. ${p.name || 'They'} will be added the next time someone in the team has Vdex open, after they sign in.`
       : `The invitation is made, but the email could not be sent today. Tell ${p.email} to open ${JOIN_AT} and sign in with that address.`;
     F.step('Invitation made', h('p', null, words), h('p', { class: 'muted small' }, `It runs ${LIMITS.invitationDays} days. You can send it again or cancel it from Members.`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
@@ -626,6 +666,13 @@ export function pagesSheet(team, mid, after = () => {}) {
 }
 
 /* ------------------------------------------------ removing ------------------------------------------------ */
+// (B6) On a sheet where an admin stops being one: what follows for the staff list (js/org/scim.js makerNote()), loaded only
+// then. The sheet never waits for it; when it cannot be known now, nothing is said.
+export function makerSlot(team, mid, o) {
+  const el = h('div', { hidden: true });
+  if ((team.member(mid) || {}).role === 'admin') import('./scim.js').then(S => S.makerNote(team, mid, o)).then(n => { if (n) el.replaceWith(n); }).catch(() => {});
+  return el;
+}
 export async function removeMember(team, mid, from, redraw = () => {}) {
   if (refusedOut(team)) return;
   const m = team.member(mid); if (!m) return;
@@ -638,7 +685,7 @@ export async function removeMember(team, mid, from, redraw = () => {}) {
   F.step(`Remove ${who}?`,
     h('p', null, `${who} leaves the team, with every device. Their devices stop syncing; what is already on them stays there, as it was.`),
     h('p', null, `Then the keys of ${who}’s pages are changed, so nothing written from then on can be read with the keys they had. That takes a few seconds, and this screen waits for it.`),
-    links,
+    links, makerSlot(team, mid),
     h('div', { class: 'actions' }, act(F, 'Remove', async () => {
       if (refusedOut(team) || !(await pinOk(`remove ${who} from the team`))) return;
       const since = team.head().n;
@@ -674,7 +721,7 @@ export async function removeDevice(team, mid, did, after = () => {}) {
 
 /* ------------------------------------------------ devices ------------------------------------------------ */
 // Letting a device in (strict mode, and the admin's own second device, §11.3, §11.4): the codes are compared first.
-// The request is no longer there (the invitation cancelled or run out, the person removed, or answered on another of
+// The request is no longer there (the invitation cancelled or run out, the person removed or locked out, or answered on another of
 // the admin's devices): said, and its notice read.
 const REQUEST_GONE = ['not-found', 'forbidden', 'not-invited', 'member', 'expired', 'known-device'];
 export function letIn(team, n, after = () => {}) {
@@ -687,7 +734,7 @@ export function letIn(team, n, after = () => {}) {
       if (!(e && REQUEST_GONE.includes(e.code))) throw e;
       try { await team.seen(n.id); } catch { /* read next time it is drawn */ }
       after();
-      F.step('That request is no longer there', h('p', { role: 'status' }, 'That request is no longer there: the invitation was cancelled or ran out, the person was removed, or the request was answered on another device. Nothing was changed.'), h('div', { class: 'actions' }, closeBtn(F)));
+      F.step('That request is no longer there', h('p', { role: 'status' }, 'That request is no longer there: the invitation was cancelled or ran out, the person was removed or locked out, or the request was answered on another device. Nothing was changed.'), h('div', { class: 'actions' }, closeBtn(F)));
       return false;
     }
   };
@@ -739,7 +786,8 @@ function renameSheet(team, d, after) {
 /* ------------------------------------------------ strict mode, the recovery key ------------------------------------------------ */
 // Approve each device myself (§11.4): turning it off asks for the PIN.
 export function strictRow(team, redraw) {
-  const on = team.state.admit === 'strict', held = on && !!(team._.company && team._.company.on);   // (company sign-in is on, which rests on it: js/org/sso.js)
+  // (what rests on it, and so locks it: company sign-in while it is on, js/org/sso.js; the staff list while it has a token, js/org/scim.js)
+  const on = team.state.admit === 'strict', rests = [team._.company && team._.company.on ? 'company sign-in' : '', team._.staffList ? 'your staff list' : ''].filter(Boolean).join(' and '), held = on && !!rests;
   const box = h('input', { type: 'checkbox', id: 'org-strict', checked: on, disabled: held, 'aria-describedby': 'org-strict-hint' });
   box.addEventListener('change', async () => {
     const want = box.checked; box.disabled = true;
@@ -752,7 +800,7 @@ export function strictRow(team, redraw) {
     } catch (e) { box.checked = !want; toast(say(e, { team })); } finally { box.disabled = false; }
   });
   return h('div', { class: 'org-setting' }, h('label', { class: 'check', for: 'org-strict' }, box, h('span', null, 'Approve each device myself')),
-    h('p', { class: 'muted small', id: 'org-strict-hint' }, held ? 'Company sign-in needs this. ' : '', on ? 'A new device waits on your Team page until you let it in. Compare its safety code with its owner first: that is what protects the team.' : 'Now any member’s open Vdex lets a new device in, and everyone concerned is told. Turn this on to let each one in yourself.'));
+    h('p', { class: 'muted small', id: 'org-strict-hint' }, held ? `${rests[0].toUpperCase()}${rests.slice(1)} ${rests.includes(' and ') ? 'need' : 'needs'} this. ` : '', on ? 'A new device waits on your Team page until you let it in. Compare its safety code with its owner first: that is what protects the team.' : 'Now any member’s open Vdex lets a new device in, and everyone concerned is told. Turn this on to let each one in yourself.'));
 }
 // A new recovery key (§6.6): asked for with the PIN, shown once, typed back; only then sent. Until then the old one works.
 export async function recoverySheet(team) {

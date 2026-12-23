@@ -277,6 +277,17 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const m1 = (await org.peek({ meter: 1 })).calls;
       ok('a signed-in device that asks again and again whether it may start a team reaches the one Meter at most once a minute, not each time', checks.every(r => r.status === 200 && r.body.trial === 'free') && m1 - m0 <= 1, J([checks.map(r => r.body.trial), m1 - m0]));
     }
+
+    /* ------------------------------- the staff list's address, which anyone may write to (B6) ------------------------------- */
+    {
+      const calls = async () => (await org.fetch('/_test/calls')).body, spent = async fn => { await org.settle(); const a = await calls(); await fn(); await org.settle(); const b = await calls(); return [b.team - a.team, b.mailbox - a.mailbox]; };
+      const cy = await adminOf(org, 'cy@cost14.example'), rid = 'ab'.repeat(16), scim = (id, ip, secret = 'A'.repeat(43)) => org.fetch('/org/scim/v2/' + id + '/Users', { ip, headers: { Authorization: 'Bearer vsc1.' + id + '.' + secret } }), none = await spent(() => scim(rid, '10.81.0.1'));
+      ok('a request to a staff list that is nobody\'s calls one object, the number\'s own, and no team\'s', J(none) === J([0, 1]), J(none));
+      await org.hooks({ ent: true }); const id = String((await cy.api('POST', '/t/' + cy.tid + '/people', { do: 'setup', provider: 'okta' })).body.base).split('/').pop(), bad = await spent(() => scim(id, '10.81.0.2')); ok('…one to a team\'s, with a token that is not its, that and one call of the team', /^[0-9a-f]{32}$/.test(id) && bad[0] === 1 && bad[1] === 1, J([id, bad])); await org.hooks({ reset: true });
+      await org.set({ limits: { scimBadMin: 5, scimLostMin: 7 } }); for (let i = 0; i < 7; i++) await scim(rid, '10.81.0.3'); for (let i = 0; i < 5; i++) await scim(id, '10.81.0.5'); const past = await spent(async () => { for (let i = 0; i < 10; i++) { await scim(rid, '10.81.0.3'); await scim(i.toString(16).repeat(32), '10.81.0.3'); await scim(id, '10.81.0.5'); } }), junk = await spent(async () => { for (let i = 0; i < 3; i++) await org.fetch('/org/scim/v2/' + rid + '/Users', { ip: '10.81.0.4', headers: { Authorization: 'Bearer x' } }); }); await org.set({ limits: { scimBadMin: null, scimLostMin: null } });
+      ok('…and past the minute\'s wrong tries at a team\'s, or at numbers that are nobody\'s whichever they are, or with no token at all, none', J([past, junk]) === J([[0, 0], [0, 0]]), J([past, junk]));
+      const code = await spent(() => org.fetch('/org/auth/start', { method: 'POST', ip: '10.81.0.5', body: { email: cy.email, purpose: 'join', terms: org.K.proto.ORG_TERMS_VERSION } })); ok('a code asked for asks the person\'s own team once how they stand (company sign-in only, locked out by the staff list), and no other', code[0] === 1, J(code));
+    }
   } catch (e) {
     console.log('FAIL spec crashed — ' + (e && e.stack || e));
     process.exitCode = 1;

@@ -29,7 +29,7 @@ const text = h => h.replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ').replace(/\s
   const all = [...new Set(Object.values(NEW).flat())];
   const unmapped = all.filter(id => !inMap(id)), unhanded = all.filter(id => noCode(id) && !inHand(id));
   ok('each new promise is in spec 80\'s map, with code behind it or on its list of undertakings done by hand', !unmapped.length && !unhanded.length, `not in the map: ${unmapped.join(', ')}; no code, not by hand: ${unhanded.join(', ')}`);
-  ok('the promises with no code yet are provisioning\'s, and the undertakings done by hand', all.filter(noCode).sort().join(',') === ['contact', 'dpa-subs-change', 'ent-scim'].sort().join(','), all.filter(noCode).join(', '));
+  ok('the promises with no code behind them are the undertakings done by hand, and no others', all.filter(noCode).sort().join(',') === ['contact', 'dpa-subs-change'].sort().join(','), all.filter(noCode).join(', '));
   // The price.
   const li = id => text((new RegExp(`<li data-p="${id}">([\\s\\S]*?)</li>`).exec(terms) || [])[1] || '');
   const price = /is ([\d,]+) US dollars a (month|year), billed (monthly|yearly), on top of the team plan/.exec(li('ent-price'));

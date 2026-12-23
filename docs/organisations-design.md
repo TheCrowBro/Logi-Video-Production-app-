@@ -498,6 +498,7 @@ with D1, in spec 50, beside the module count. `index.html` stays byte for byte a
 | `cloudflare/org/domains.mjs`, `cloudflare/org/domainlock.mjs` | A company's email domains: the proofs, and the lock that keeps one to one team (§12.11) |
 | `cloudflare/org/oidc.mjs` | Company sign-in's protocol: OpenID Connect, and nothing of Vdex's own (§12.11) |
 | `cloudflare/org/ssosetup.mjs`, `cloudflare/org/sso.mjs` | Company sign-in: its setup by an admin; start, callback and finish, and who is linked (§12.11) |
+| `cloudflare/org/scim-proto.mjs`, `cloudflare/org/scim.mjs`, `cloudflare/org/scimtell.mjs` | The staff list from a company's provider: SCIM 2.0 itself; the provider's road in, the lock-outs and the admins' side; how the admins hear of it (§12.11) |
 | `cloudflare/org/rid.mjs` | A team's routing number, which the addresses given to its company's provider carry (§12.11) |
 | `cloudflare/org/meter.mjs` | The `Meter` object |
 | `cloudflare/org/files.mjs` | R2 chunks |
@@ -2177,7 +2178,7 @@ All numbers are in `proto.js` (`LIMITS`, `QUOTA`, `EMAILS`).
 | A team | 50 open invitations; 30 waiting join requests; 20,000 log entries; invitation emails a day: trial 5, paid 10 | `seats`, `busy`, `mail-cap` |
 | A team | Pushed records a day: twice its requests a day in items (`writesPerRequest`: trial 10,000, paid 200,000) and 64 KiB a request in bytes (`writeBytesPerRequest`: trial about 312 MiB, paid about 6.1 GiB), team-wide, so a push counts its work and not only one request | `busy-day` with `why: 'writes'` |
 | A team | Keys changed a day that are not due: 60 (`rotatesPerDay`; each is a wrap for every holder, kept); a due key is always changed. Buy tickets: 20 a day, and one unused of a kind at a time (`buyTicketsDay`). Seat subscriptions: 20 (`seatSubsMax`); extra seats counted: 200 (`extraSeatsMax`). A room's unread count is first made among its newest 1,000 messages (`unreadCounted`), then kept for each member and changed by what comes, what is read and what is deleted (§9.4) | `busy` with `retry`; `bad-request` `seat-subs`, `seats-max` |
-| The Worker | A team's `busy-day` (and a braked unpaid team's) is remembered by the running copy of the Worker for that device and route, up to 10 minutes or the `retry`, so a device past its day is answered without waking the object (`busyKeptMs`, in code). Never for log writes, billing or Buy, nor a push refused for `writes` | `busy-day` |
+| The Worker | A team's `busy-day` (and a braked unpaid team's) is remembered by the running copy of the Worker for that device and route, up to 10 minutes or the `retry`, so a device past its day is answered without waking the object (`busyKeptMs`, in code). Never for log writes, what is sent to the staff list, billing or Buy, nor a push refused for `writes` | `busy-day` |
 | Cloudflare, in front of the Worker | The zone's rate-limiting rule (the owner's, in the dashboard, not in `proto.js`; `docs/organisations.md`, stage B): 600 requests a minute from one internet address to `/org/`, then blocked for a minute. The Worker's own limits live in each running copy; this one holds across them. It counts requests, not a socket's frames | Cloudflare's own block page (429) |
 | Everyone | 30 organisation emails a day, in four shares (§10.9); 10 trials at once; while `ORG_PLAN` is `free`, 20 trial starts in 30 days (a team past these starts `unpaid`, §12.2) | `mail-cap` |
 | Every unpaid team together, while `ORG_PLAN` is `free` | 8 GiB of files, 3 GiB of text, 60,000 requests a day | `quota-free`, `busy-day` |
@@ -3058,7 +3059,7 @@ long ago would not be taken with the length in the same value. Turning it off ne
 but an admin's device, so the primary admin's emailed code is always enough for it. While it is signed on, in force or paused, `off` and
 `clear` of the setup are refused (`sso-only`, why `on`): the admin's device turns the switch off first.
 
-Emailed codes while it is on (`auth.mjs companyOnly()`): the team refuses a covered person's token itself, so what follows is
+Emailed codes while it is on (`auth.mjs standing()`): the team refuses a covered person's token itself, so what follows is
 for the words. Somebody covered who asks for a code to sign in is sent one fixed email instead (`ssoOnlyMail`), which says to
 sign in with the company. It goes after the answer, takes its place in the same counts, and the address's `Mailbox` holds a
 code nobody knows, so neither the answer, its timing nor what a typed code is told says that the address is covered. Once a
@@ -3206,6 +3207,62 @@ code is let in as any other. And the primary admin adds a device,
 and takes the team back, with an emailed code only (`sso-link`, why `primary`), since whoever runs the company's sign-in
 is not them. A sign-in with a company tells nothing of the address outside that team: an address in another team is
 refused with nothing written (`ssoIn`).
+
+**The staff list from a provider** (`scim-proto.mjs`, `scim.mjs`, `scimtell.mjs`, `rid.mjs`; `js/org/scim.js`; `SCIM` in `proto.js`). A
+company's Okta or Entra sends Vdex the people it has assigned (SCIM 2.0, `Users` alone). Its word lets nobody in and signs
+nothing: only an admin's device can write the log. So it does two things. A new person waits until an admin invites them, as
+anyone is invited. And a member who is switched off or deleted there is locked out (`held`) in the same transaction as the
+write; an admin's device then signs the removal, or lets them back in.
+
+| Route | Who | What |
+|---|---|---|
+| `/scim/v2/:rid…` (GET, POST, PUT, PATCH, DELETE) | the provider, by its token | SCIM. Every answer is in SCIM's form, refusals too. No token, a wrong one, another team's, no such number and an ended team are one same 401. The part after the number is passed on undecoded. Too many wrong tries in a minute are 429, counted by requester and team (by requester alone where the token and the address name no one team), so that nobody else at an internet address a provider's customers share holds up a team's own |
+| `GET`/`POST /t/:t/people` | an admin's device | The list; `{ do: 'setup' }`, `make` and `revoke` a token, `lift` a lock-out, `hide` a person |
+
+The token (`vsc1.<rid>.<32 random bytes>`) is made on the admin's device, which shows it once and sends its hash alone,
+signed (`SIGN.policy` over `{ t, scim: { do, hash, was, revokeNow }, at }`), so other admins' devices can check who made it.
+Making one needs Enterprise, a proven domain and `admit: strict` (with automatic admission a mailbox made at the company
+would be let in with nobody looking), and `strict` cannot be left while one stands (`sso-strict`, why `scim`). An older one
+goes on for 7 days unless it is stopped at once. A token ends when the admin who made it stops being one: they may still have it; the
+older one ends so too, and the sheet where they stop being one says it while the new one has not been used. The
+provider is not counted against the team's day and goes on while the team is read-only; without Enterprise it is refused, after the 30 days.
+
+Who is locked out: somebody whose role is `member`, or who is invited as one, at an address whose domain is proven now. Everyone
+else switched off is `told`: the admins are asked to look, in words that say first that Vdex has not locked them out. An admin who is `told` and is
+then made a member is locked out in that same entry. So is a freelancer or guest; both sheets say so before it and after. A lock-out has an id of its own, apart from the provider's rows, so
+nothing the provider sends ends it, not even switching the person on again: only an admin's signed word that names the id
+(`SIGN.scimLift` over `{ t, mid, hold, at }`), or an entry of the log that takes them out. Hearing the same `off` again after that
+does nothing; it takes a new `on` and a new `off`. Somebody deleted there and made again, switched on, is switched on again:
+who was `told` is no more, and who was locked out stays so, with the admins told that they are back.
+
+At every door of the team the order is: membership, locked out (`heldGate`), a guest's end, the session, company sign-in only.
+The answer is `unauthorised`, why `held`, and not `removed`: a device believes `removed` only with the entry that proves it, and
+otherwise raises the history alert, and here there is no entry. `unauthorised` signs it out and keeps its copy and
+what it had not sent. Its sockets are closed with `removed`, the word on which every Vdex, older ones too, asks at once. At
+the end of signing in, by a code or a company, the answer is `removed`, why `held`: nothing there looks for proof, and an older Vdex has
+words for it. It comes only after a right code, or the company's own word. Asked for a code, the server sends such a person an email that says so in its
+place (`heldMail`), and neither the answer nor its timing tells anybody else. None of these refusals count towards the day's. Purpose `forget` still gets a code.
+An admin who lets a locked-out person's device in, promotes them or sends their invitation again is refused `forbidden`, why `held`.
+Their calendar feed is not served and their summary email not sent, and both go on after a lift. Client links they made stay open until they are removed.
+There is no word of it in a Mailbox: a renewed token opens nothing, as every door asks, and a word left there would
+stop a device that was offline through a lock-out and its lift.
+
+On the person's own device (`js/org/api.js` `signedOutWhy()` is `held`, kept in the cache for the next start and told to the other tabs): the
+line under the top bar, one sheet by itself, Account and the end of a sign-in say the same thing, from one place (`STOPPED`
+in `js/org/where.js`). None of them says that a sign-in ran out or that a code did not come. **Sign in again** stays, since it is
+the way in once an admin has let them back; nothing asks the server again by itself. They cannot leave the team or delete their sign-in meanwhile, and are pointed to
+their admin. A device that was waiting to be let in is told that its request has gone, and makes a new one with its next sign-in.
+Once a sign-in tells them that an admin has removed them, the device says that instead: there is nothing to be let back in to.
+Nobody is emailed about being locked out or let back in, but for the email in place of a code.
+
+The admins hear of it (`scimtell.mjs`) in their notes, in the activity log and, for the primary admin, by email: an hour after
+somebody first needs an admin, and again on the next two days while anyone still does; and once when a token stopped with its maker. An email says how many, never who. An admin
+it is about is sent none of it, and is not on the list they are shown.
+
+What a team keeps: the table `scim_users`, a row a person, with what the provider sent sealed (`sealText`, a key of the
+server's: the provider reads it back) and scrambled forms to find it by; in `kv`, `scim` (the token's record), `scimOff`,
+`scimAt`, `scimSet`, `scimMiss`, `scimSaid`, `held` and `told`. All of it goes at once when the team ends. How a row stands (waiting,
+invited, member, removed …) is worked out from the log each time and never kept.
 
 ## 13. Pages and permissions (decision 4)
 
@@ -5161,6 +5218,17 @@ for a usual team (22 devices, 10 hours a day), 0.18 at its caps (50 devices all 
 devices all day), within the figures above. A desktop code's notes go to the Meter only when its list changes past its
 first week, and its weekly check is one row read and written.
 
+The staff list from a provider (B6, §12.11), Enterprise's alone (worked out 22 December 2026 with the same prices, from rows and calls
+measured on the test server). A request from the provider is one request of the Worker and one call of the team's object, and one of the
+routing number's now and then; it does not count against the team's day. A change to a person writes 8 rows (the person's row
+with its indexes), one that adds, locks out or puts back somebody 8 to 22; looking somebody up reads about 5 rows, and a page of the list
+two for each person kept. Usual, 100 people with Entra asking every 40 minutes: under 0.01. A provider's address that is nobody's, or a token that is wrong, is
+one call of the number's object, and one of the team where there is such a team; after 30 wrong ones in a minute from one address, none (spec 139). The most
+that `SCIM.perMin` and `leaveMin` let through is 720 changes a minute. Kept up day and night for a month, which no provider does and only somebody
+with a team's own token could, that is about 31 million changes: about 290, nearly all of it rows written, against about 283 that
+the smallest team on Enterprise pays (83, and 200 for Enterprise). It is the one road on which such a team could cost more than it pays; the budget alert below shows it within
+a day or two.
+
 The owner's protection beyond these limits stays the account's budget alert (`docs/organisations.md`, stage B) and
 the owner's tools (`totals`, the Meter's figures). Other things the limits bound but do not charge to a team: wraps
 kept for keys changed (60 changes a day × each holder, not in the text quota), and the second object call of each
@@ -5171,7 +5239,8 @@ Each extra seat: 2 GiB of files, about 0.03 USD a month in R2 at its quota, agai
 Payment fees (Stripe Managed Payments, with Link as the seller of record): about 64 to 96 USD of each 1,000 USD,
 depending on the card's country and currency. So of 1,000 USD a team pays, about 400 USD is left after fees and a year
 at its caps used as a team would; the account's fixed 60 USD a year is covered by the first team many times over. A
-team costs less than it pays at its caps, used as a team would or in the worst way its admin can make, heavy teams included.
+team costs less than it pays at its caps, used as a team would or in the worst way its admin can make, heavy teams included
+(but for a staff list's token used without pause, above).
 
 ---
 
