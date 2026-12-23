@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="color-scheme" content="dark light">
+<meta name="description" content="How to set up company sign-in for a team in Vdex for Organisations, with a provider that offers only SAML.">
+<title>Company sign-in for Vdex, with SAML</title>
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<style>
+  :root { --bg: #14110f; --card: #25201b; --line: #3a332b; --text: #f1e6cf; --muted: #a09584; --accent: #e0a43a; --warn: #e07a3a; color-scheme: dark; }
+  @media (prefers-color-scheme: light) { :root { --bg: #efe8da; --card: #fbf7ec; --line: #d4c9b0; --text: #2a2118; --muted: #665c4b; --accent: #7d5106; --warn: #b4501a; color-scheme: light; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 17px/1.55 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-text-size-adjust: 100%; overflow-wrap: break-word; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  header { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+  header img { width: 56px; height: 56px; border-radius: 14px; flex: none; }
+  h1 { font-size: 1.7rem; line-height: 1.2; margin: 0; min-width: 0; }
+  .draft { border: 2px solid var(--warn); border-radius: 14px; padding: 12px 16px; margin: 0 0 16px; }
+  h2 { font-size: 1.25rem; line-height: 1.3; margin: 36px 0 10px; padding-top: 8px; border-top: 1px solid var(--line); }
+  h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+  h2, h3 { scroll-margin-top: 16px; }
+  :target { outline: 3px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+  p, li { max-width: 68ch; }
+  ul { padding-left: 1.2em; }
+  ol { padding-left: 1.6em; }
+  li { margin: 6px 0; }
+  a { color: var(--accent); overflow-wrap: anywhere; }
+  strong b { font-weight: inherit; }
+  .warning { border-left: 4px solid var(--warn); background: var(--card); border-radius: 0 10px 10px 0; padding: 10px 14px; margin: 12px 0; }
+  .go { font-size: 1.05rem; }
+  .toc { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 18px 8px; margin: 20px 0 8px; }
+  .toc h2 { border: 0; margin: 0 0 4px; padding: 0; font-size: 1.1rem; }
+  .toc ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); column-gap: 20px; }
+  .toc li { margin: 0; }
+  .toc a { display: flex; align-items: center; min-height: 44px; padding: 4px 0; }
+  code { font: 0.92em ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: var(--card); border: 1px solid var(--line); border-radius: 5px; padding: 0 4px; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all; }
+  pre { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; overflow-x: auto; }
+  pre code { background: none; border: 0; padding: 0; overflow-wrap: normal; }
+  blockquote { margin: 12px 0; padding: 12px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; max-width: 68ch; }
+  table { border-collapse: collapse; width: 100%; font-size: 0.95rem; margin: 12px 0; }
+  th, td { text-align: left; vertical-align: top; padding: 8px 12px 8px 0; border-bottom: 1px solid var(--line); }
+  th { color: var(--muted); font-weight: 600; }
+  td:first-child { width: 40%; }
+  @media (max-width: 560px) { table, thead, tbody, tr, th, td { display: block; } thead { display: none; } tr { padding: 10px 0; border-bottom: 1px solid var(--line); } td, td:first-child { width: auto; border: 0; padding: 2px 0; } td[data-h]::before { content: attr(data-h) ": "; color: var(--muted); } }
+  @media print {
+    :root { --bg: #fff; --card: #fff; --line: #999; --text: #000; --muted: #333; --accent: #000; --warn: #000; color-scheme: light; }
+    body { font-size: 11pt; } main { max-width: none; padding: 0; } .toc { display: none; }
+    h2, h3 { break-after: avoid; } tr, li, blockquote, pre, .warning, .draft { break-inside: avoid; } pre { white-space: pre-wrap; }
+    :target { outline: none; }
+  }
+</style>
+<body>
+<main>
+  <header>
+    <img src="icons/icon.svg" alt="">
+    <h1>Company sign-in for Vdex, with SAML</h1>
+  </header>
+  <p class="draft" data-held data-f="-"><strong>Not published yet.</strong> Company sign-in with SAML for Vdex for Organisations is not open yet. This page may change before it is.</p>
+
+  <p data-f="kinds">This guide is for a company whose sign-in speaks only SAML, such as OneLogin, JumpCloud, Ping or AD FS. It is part of Vdex for Organisations with Enterprise.</p>
+  <p data-f="-">It is for the newest Vdex. If you do not see something named here, update Vdex first.</p>
+
+  <nav class="toc" aria-labelledby="toc">
+    <h2 id="toc">On this page</h2>
+    <ul>
+      <li data-f="-"><a href="#what">What it does, and what it does not</a></li>
+      <li data-f="-"><a href="#passes">Whom it passes through</a></li>
+      <li data-f="-"><a href="#need">What you need</a></li>
+      <li data-f="-"><a href="#steps">Set it up</a></li>
+      <li data-f="-"><a href="#test">Test it, turn it on</a></li>
+      <li data-f="-"><a href="#certificate">When the signing certificate changes</a></li>
+      <li data-f="-"><a href="#length">How long a sign-in lasts</a></li>
+      <li data-f="-"><a href="#leaves">When someone leaves</a></li>
+      <li data-f="-"><a href="#ends">Turning it off, moving, and the end of Enterprise</a></li>
+      <li data-f="-"><a href="#trouble">Troubleshooting for admins</a></li>
+    </ul>
+  </nav>
+
+  <h2 id="what">What it does, and what it does not</h2>
+  <p data-f="-">SAML is an older way for a company’s sign-in to tell an app who somebody is. Vdex uses it only for a provider that cannot do OpenID Connect.</p>
+  <ul>
+    <li data-f="easier">Use Okta, Microsoft Entra ID or Google Workspace? Choose it by name in Vdex instead: see <a href="org-sso-setup.html">Company sign-in for Vdex</a>. It is quicker to set up, and your people’s details go to one company fewer.</li>
+    <li data-f="own-rules">Vdex sends a person to your company’s sign-in page, and your own rules apply there. Vdex does not check which of them were used.</li>
+    <li data-f="from-vdex">Signing in always starts from Vdex. Opening Vdex from your provider’s own page is not supported.</li>
+    <li data-f="nobody-added">It adds nobody to your team, and it lets no device in. An admin does both.</li>
+    <li data-f="first-code">The first time, each person also types a code that Vdex emails them. This ties their work account to their place in the team.</li>
+    <li data-f="proven">It works only for email addresses at a domain your team has proven.</li>
+  </ul>
+
+  <h2 id="passes">Whom it passes through</h2>
+  <p data-f="auth0">With SAML, Vdex uses Auth0 by Okta, in the European Union, to talk to your company’s sign-in. Each time someone signs in, Auth0 receives their email address, name and account identifier.</p>
+  <ul>
+    <li data-f="auth0-gone">Vdex has the person deleted at Auth0 about ten minutes after each sign-in. Auth0’s own records of sign-ins last a little longer.</li>
+    <li data-f="auth0-blind">Auth0 gets nothing of your team’s work. Vdex gives it your provider’s sign-in address and certificate, under a made-up name.</li>
+    <li data-f="sees-both">On the way people pass an address of this service. Vdex names it, and your company’s own, before it opens them.</li>
+    <li data-f="listed">Auth0 is on the <a href="org-subprocessors.html">sub-processor list</a>. The <a href="org-privacy.html#server">organisation privacy notice</a> says what Vdex itself keeps.</li>
+  </ul>
+
+  <h2 id="need">What you need</h2>
+  <ul>
+    <li data-f="need-ent">An admin of the team in Vdex, and Enterprise for that team.</li>
+    <li data-f="need-first">A proven email domain, and <b data-ui="js/org/members.js">Approve each device myself</b> turned on. Both are explained in <a href="org-sso-setup.html#start">Steps for everyone</a>.</li>
+    <li data-f="-">Someone who can add an app at your provider.</li>
+    <li data-f="-">The same person again when your provider’s signing certificate changes. Put its last day in your calendar.</li>
+  </ul>
+  <p data-f="-">Your provider has to be able to do all of this:</p>
+  <ul>
+    <li data-f="nameid-same">Send a Name ID that never changes for a person and is never given to anybody else. An employee or user ID is right. One made afresh each time (transient) is not.</li>
+    <li data-f="email-attr">Send an attribute called exactly <code data-set="saml.attribute">email</code>, with the person’s work email address.</li>
+    <li data-f="signed">Sign the assertion, with SHA-256, and not encrypt it. The assertion is the part of its answer that says who signed in.</li>
+    <li data-f="strong">Sign with a strong certificate. With an RSA key, that is 2048 bits or more.</li>
+  </ul>
+
+  <h2 id="steps">Set it up</h2>
+  <p class="warning" data-f="copy-only">Copy both addresses from Vdex itself, never from an email or another guide. They are your team’s own. This page does not print them for that reason.</p>
+  <h3>One: at your provider</h3>
+  <ol>
+    <li data-f="choose">In Vdex open the Team page, <b data-ui="js/org/sso.js">Company sign-in</b>, <b data-ui="js/org/sso.js">Your provider</b>. Choose <b data-ui="js/org/sso.js">Another provider (SAML)</b>, then <b data-ui="js/org/saml-ui.js">Use SAML</b>.</li>
+    <li data-f="two-addresses">At your provider, make a new SAML app called Vdex. Give it the two addresses Vdex shows. Providers have other names for them: see the table below.</li>
+    <li data-f="nameid-same">Set the Name ID to something that never changes for a person. Do not use the email address, as that can change.</li>
+    <li data-f="email-attr">Add the attribute <code data-set="saml.attribute">email</code>.</li>
+    <li data-f="signed">Have it sign the assertion with SHA-256, and leave encryption off.</li>
+    <li data-f="-">Choose who may use Vdex.</li>
+    <li data-f="from-vdex">Hide the app’s icon if your provider can. It would lead nowhere, as people start from Vdex.</li>
+  </ol>
+  <table>
+    <thead><tr><th>In Vdex</th><th>At your provider, it may be called</th></tr></thead>
+    <tbody>
+      <tr data-f="names-acs"><td data-h="In Vdex"><b data-ui="js/org/saml-ui.js">Where to send people back</b></td><td data-h="At your provider, it may be called">ACS URL, Assertion Consumer Service, Reply URL, Single sign-on URL, Recipient, Destination</td></tr>
+      <tr data-f="names-entity"><td data-h="In Vdex"><b data-ui="js/org/saml-ui.js">Who is asking</b></td><td data-h="At your provider, it may be called">Entity ID, Audience, Audience URI, Identifier, Service provider ID</td></tr>
+    </tbody>
+  </table>
+  <p data-f="extras">If your provider asks for more, open <b data-ui="js/org/saml-ui.js">It asks for a certificate from Vdex</b> or <b data-ui="js/org/saml-ui.js">It asks for a start address</b> in Vdex. The certificate is there once your provider’s details are saved.</p>
+  <p data-f="send-steps">If someone else looks after your provider, <b data-ui="js/org/saml-ui.js">Send these steps to someone</b> gives them both addresses and the steps. Nothing in it is secret.</p>
+  <h3>Two: back in Vdex</h3>
+  <p data-f="ways">Your provider now gives you its details. Choose how you have them:</p>
+  <ul>
+    <li data-f="way-link"><b data-ui="js/org/saml-ui.js">A link</b>: paste the <b data-ui="js/org/saml-ui.js">Metadata address</b>. This is the best way if you have it, because a new certificate can then be read from there. It has to open from the internet, over https, without signing in.</li>
+    <li data-f="way-file"><b data-ui="js/org/saml-ui.js">A file</b>: choose the metadata file, or paste its text. Vdex reads it on your device, and shows what it found before anything is sent.</li>
+    <li data-f="way-boxes"><b data-ui="js/org/saml-ui.js">Separate boxes</b>: type the <b data-ui="js/org/saml-ui.js">Sign-in address</b>, and paste or choose the <b data-ui="js/org/saml-ui.js">Signing certificate</b>.</li>
+  </ul>
+  <p class="warning" data-f="no-key">Never give Vdex a private key. If you paste one by mistake, Vdex empties the box, and neither keeps nor sends it. Make a new key at your provider then.</p>
+  <ol>
+    <li data-f="saves">Choose <b data-ui="js/org/saml-ui.js">Save and check</b>. It can take up to half a minute. Vdex then says where people sign in, and until when the certificate is good.</li>
+    <li data-f="two-certs">If the metadata has several certificates, Vdex takes the one that lasts longest. You can choose another.</li>
+    <li data-f="then-test">Then <a href="#test">test it</a>.</li>
+  </ol>
+  <ul>
+    <li data-f="kept-14">A setup that is saved but never turned on is kept for 14 days. <b data-ui="js/org/saml-ui.js">Forget this setup</b> gives it up at once, and its two addresses stop being used.</li>
+    <li data-f="three-a-day">A team can start 3 new SAML setups a day.</li>
+  </ul>
+
+  <h2 id="test">Test it, turn it on</h2>
+  <p class="warning" data-f="own-button">Do not use your provider’s own test button. It fails, because Vdex did not ask for that answer.</p>
+  <ol>
+    <li data-f="twice">Choose <b data-ui="js/org/sso.js">Test it</b> and sign in with your work account. Then do it once more, as the same person with the same account. The second time shows Vdex that your provider sends the same identifier each time.</li>
+    <li data-f="test-day">Choose <b data-ui="js/org/sso.js">Turn it on</b>. A test counts for one day, and only for exactly the settings that were tested.</li>
+    <li data-f="tell">Tell people. <b data-ui="js/org/sso.js">Tell your team</b> copies a message for them.</li>
+  </ol>
+  <p data-f="only">Wait until people have signed in this way once. Only then turn on <b data-ui="js/org/sso.js">Company sign-in only</b>, if you want it. Read <a href="org-sso-setup.html#before">Before you turn it on</a> first.</p>
+
+  <h2 id="certificate">When the signing certificate changes</h2>
+  <p class="warning" data-f="cert-one">Your provider can use only one certificate with Vdex at a time. For the minutes between the steps below, people may not be able to sign in. People already signed in are not affected.</p>
+  <ol>
+    <li data-f="-">At your provider, make the new certificate. Do not make it active yet, if your provider lets you wait.</li>
+    <li data-f="cert-in">In Vdex, on the <b data-ui="js/org/sso.js">Company sign-in</b> card, choose <b data-ui="js/org/saml-ui.js">New certificate</b>. If Vdex has your metadata address and the new one is there, choose <b data-ui="js/org/saml-ui.js">Read the link again</b>. Otherwise give it as before, and choose <b data-ui="js/org/saml-ui.js">Use this certificate</b>.</li>
+    <li data-f="-">Make the new certificate active at your provider straight away.</li>
+    <li data-f="cert-test">Choose <b data-ui="js/org/sso.js">Test it</b>. One sign-in is enough here.</li>
+  </ol>
+  <ul>
+    <li data-f="cert-code">Everyone types one emailed code at their next company sign-in. Vdex cannot tell by itself that a new certificate is your company’s.</li>
+    <li data-f="cert-link">Nobody needs a code if it was read again from the same metadata address, and that address is your company’s own. That means it is where your people sign in, or at a domain your team has proven.</li>
+    <li data-f="cert-paused"><b data-ui="js/org/sso.js">Company sign-in only</b> is paused until somebody has got in with the new certificate. Meanwhile people can use emailed codes.</li>
+    <li data-f="cert-back"><b data-ui="js/org/saml-ui.js">Put the old one back</b> works for 7 days. Make the old one active at your provider again too.</li>
+    <li data-f="cert-warn">Vdex emails the primary admin 30, 7 and 1 days before the certificate runs out.</li>
+  </ul>
+
+  <h2 id="length">How long a sign-in lasts</h2>
+  <p data-f="length">In Team settings, under <b data-ui="js/org/session-ui.js">Sign in again</b>, an admin chooses 1, 7 or 30 days. The days count from each time someone signs in to Vdex.</p>
+  <p data-f="asked-again">Your provider is asked again at each sign-in to Vdex. Whether people have to type a password there is your own setting.</p>
+  <p data-f="no-claim">A length sent by your company, as <code>vdex_session_days</code>, does not work over SAML.</p>
+
+  <h2 id="leaves">When someone leaves</h2>
+  <p data-f="leaves">On its own, company sign-in does not tell Vdex when you close someone’s work account. They keep their access until their sign-in runs out. Remove them on the Team page to stop it at once.</p>
+  <p data-f="never-reuse">Do this before their Name ID or their address is given to anybody else.</p>
+
+  <h2 id="ends">Turning it off, moving, and the end of Enterprise</h2>
+  <ul>
+    <li data-f="move">To move to another SAML provider, open <b data-ui="js/org/saml-ui.js">New certificate</b> and choose <b data-ui="js/org/saml-ui.js">Set it up beside this one</b>. People sign in as before until you turn the new one on. Then everyone types an emailed code once more.</li>
+    <li data-f="remove"><b data-ui="js/org/sso.js">Remove company sign-in</b> deletes what was made for you at Auth0. Setting SAML up again gives you new addresses. Delete the app at your provider too.</li>
+    <li data-f="lapse">If Enterprise ends, people go on signing in. For 30 days nothing changes. After that a new certificate can only be read from the metadata address you saved, and the old one put back.</li>
+  </ul>
+
+  <h2 id="trouble">Troubleshooting for admins</h2>
+  <p data-f="members">Is it one person who cannot get in? See <a href="org-sso-setup.html#locked-out">Someone cannot sign in</a>.</p>
+  <h3>When a test or a sign-in does not work</h3>
+  <table>
+    <thead><tr><th>What Vdex says</th><th>What to check</th></tr></thead>
+    <tbody>
+      <tr data-f="t-name"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Your provider gave you a different identifier this time</b></td><td data-h="What to check">Set the Name ID to an employee or user ID, not transient. Then test twice again.</td></tr>
+      <tr data-f="t-audience"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Your provider sent an answer meant for another app.</b></td><td data-h="What to check">Copy <b data-ui="js/org/saml-ui.js">Who is asking</b> from Vdex again. It has to match to the letter.</td></tr>
+      <tr data-f="t-certificate"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">The answer was signed with another certificate.</b></td><td data-h="What to check">Has your provider changed its certificate? See <a href="#certificate">When the signing certificate changes</a>.</td></tr>
+      <tr data-f="t-started"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">The answer did not match the question.</b></td><td data-h="What to check">Start from Vdex, not from your provider. If you did, check that your provider sends RelayState back unchanged.</td></tr>
+      <tr data-f="t-email"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">It nearly works: your provider signed you in but sent no email address.</b></td><td data-h="What to check">Add the attribute, named exactly <code data-set="saml.attribute">email</code>.</td></tr>
+      <tr data-f="t-denied"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Your provider did not let you in.</b></td><td data-h="What to check">Is the person given the Vdex app there?</td></tr>
+      <tr data-f="t-domain"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">You signed in with an address that is not at a domain your team has proven.</b></td><td data-h="What to check">Compare the part after the @ with your proven domains.</td></tr>
+      <tr data-f="t-none"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">You came back before it finished.</b></td><td data-h="What to check">Did your provider show an error? Copy <b data-ui="js/org/saml-ui.js">Where to send people back</b> again, whole.</td></tr>
+      <tr data-f="t-others"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Your provider’s answer could not be used.</b></td><td data-h="What to check">Check in this order: both addresses, the active certificate, that the assertion is signed, that it is not encrypted.</td></tr>
+      <tr data-f="t-ours"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Something is wrong on Vdex’s side, not yours.</b></td><td data-h="What to check">Try again later. If it stays, write to <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off--> with the time.</td></tr>
+      <tr data-f="t-down"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Vdex’s sign-in service did not answer.</b></td><td data-h="What to check">Nothing is lost. Try again in a few minutes.</td></tr>
+    </tbody>
+  </table>
+  <h3>When the details cannot be saved</h3>
+  <table>
+    <thead><tr><th>What Vdex says</th><th>What to check</th></tr></thead>
+    <tbody>
+      <tr data-f="s-page"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That is a web page, not your provider’s metadata.</b></td><td data-h="What to check">Look for a link or a file named metadata, meant for apps.</td></tr>
+      <tr data-f="s-app"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That file describes an app, not a sign-in.</b></td><td data-h="What to check">Download the metadata of the identity provider, not of the app.</td></tr>
+      <tr data-f="s-ours"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That is Vdex’s own address.</b></td><td data-h="What to check">This box takes your provider’s address. Vdex’s two go to your provider.</td></tr>
+      <tr data-f="s-address"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">The address must start with https:// and be your provider’s.</b></td><td data-h="What to check">For a metadata address that opens only inside your network, choose the file instead.</td></tr>
+      <tr data-f="s-unreachable"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Vdex could not read that address.</b></td><td data-h="What to check">Open it in a private window. If it asks you to sign in, choose the file instead.</td></tr>
+      <tr data-f="s-large"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That file is too large to be one provider’s metadata.</b></td><td data-h="What to check">Download the metadata of your own provider alone, not of a whole group of them.</td></tr>
+      <tr data-f="s-xml"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Vdex could not read that.</b></td><td data-h="What to check">Download it again and do not edit it, or use <b data-ui="js/org/saml-ui.js">Separate boxes</b>.</td></tr>
+      <tr data-f="s-cert"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That is not a whole certificate.</b></td><td data-h="What to check">Copy it with its first and last lines, or choose its file.</td></tr>
+      <tr data-f="s-weak"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That certificate is too weak to be safe.</b></td><td data-h="What to check">Make a new one at your provider, RSA with 2048 bits or more.</td></tr>
+      <tr data-f="no-key"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That is a private key.</b></td><td data-h="What to check">Give the certificate instead, and make a new key at your provider.</td></tr>
+      <tr data-f="s-refused"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Vdex could not use those details.</b></td><td data-h="What to check">Check that the certificate is whole, and that the sign-in address is right.</td></tr>
+      <tr data-f="s-full"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">Vdex can’t add another SAML team just now.</b></td><td data-h="What to check">We have been told. What you typed is kept, and people go on signing in as they do now.</td></tr>
+      <tr data-f="three-a-day"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">That is three new SAML setups today.</b></td><td data-h="What to check">Try again tomorrow.</td></tr>
+      <tr data-f="s-back"><td data-h="What Vdex says"><b data-ui="js/org/saml-ui.js">There is no old certificate to put back any more.</b></td><td data-h="What to check">Its 7 days are over. Put in a new one.</td></tr>
+    </tbody>
+  </table>
+  <p data-f="-">Still stuck? Write to <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off-->. Never send us a private key, a sign-in code or your recovery words.</p>
+
+  <p data-f="-"><a href="org-terms.html">Vdex for Organisations terms</a> · <a href="org-privacy.html">Organisation privacy notice</a> · <a href="org-subprocessors.html">Sub-processors</a></p>
+</main>
+</body>
+</html>
