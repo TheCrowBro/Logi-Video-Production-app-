@@ -70,7 +70,7 @@ const I = k => '#org-sso-' + k;
 
     /* ------------------------------------------------ without Enterprise ------------------------------------------------ */
     await page(ada); s = await is(ada, v => /Enterprise/.test(v.text || ''));
-    ok('a team without Enterprise: one line that says what it is and where to get it, and nothing to press', /Okta, Microsoft Entra, Google Workspace or another\. It comes with Enterprise: see Team settings, Subscription\./.test(s.text) && (await ada.page.locator('.org-sso button').count()) === 0, s);
+    ok('a team without Enterprise: one line that says what it is and what it comes with, and nothing to press; nobody is sent to buy what is not on sale', /Okta, Microsoft Entra, Google Workspace or another\. It comes with Enterprise\.$/.test(s.text.trim()) && (await ada.page.locator('.org-sso button').count()) === 0, s);
     await store(ada, true); s = await look(ada); ok('…in a store app nothing of it is shown', s.none === true, s); await store(ada, false);
     ok('…it stands straight after Team settings', await ada.page.evaluate(() => { const p = document.querySelector('.org-sso-slot'); return p.previousElementSibling.dataset.part === 'settings'; }));
 

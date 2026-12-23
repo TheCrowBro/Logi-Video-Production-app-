@@ -102,8 +102,9 @@ async function entHeld() {
       window.vdexTeam.sell = () => false; const trialShut = draw(); window.vdexTeam.sell = () => true;
       team = teamOf({ ...billing, sellEnt: false });
       const notSold = draw();
+      const where = [B.entWhere(teamOf({ ...billing, sellEnt: true })), B.entWhere(team)];
       host.remove();
-      return { before, flow, asked, after, ending, trial, trialShut, notSold };
+      return { before, flow, asked, after, ending, trial, trialShut, notSold, where };
     });
     ok('a paid team that may buy it: the card says Enterprise\'s price a month and has Add Enterprise beside Add seats', /Enterprise: 200 USD a month, on top of the plan, renewing each month until it is cancelled/.test(card.before.text) && card.before.buttons.includes('Add Enterprise') && card.before.buttons.includes('Add seats'), card.before);
     ok('…Add Enterprise opens a sheet of that name, which asks the server for an `ent` ticket and offers the payment page', !!card.flow && /Add Enterprise|Pay at Stripe/.test(card.flow.name) && card.asked.some(([n, b]) => n === 'buyTicket' && b && b.kind === 'ent') && /payment page/.test(card.flow.text), card);
@@ -113,6 +114,7 @@ async function entHeld() {
     ok('…and Add Enterprise has the colours of the app\'s other plain buttons', card.before.ghost, card.before);
     ok('a team on its trial has no Add Enterprise, and is told what it costs and that it comes once the team is paid for', !card.trial.buttons.includes('Add Enterprise') && /Enterprise, 200 USD a month on top of the plan, can be added once the team is paid for\./.test(card.trial.text), card.trial);
     ok('…but not while Enterprise cannot be bought', !/Enterprise/.test(card.trialShut.text), card.trialShut.text);
+    ok('the cards that come with it send an admin to Subscription only while it is sold there', card.where.join('|') === 'It comes with Enterprise: see Team settings, Subscription.|It comes with Enterprise.', card.where);
     ok('while Enterprise is not on sale, nothing of it is drawn', !card.notSold.buttons.includes('Add Enterprise') && !/Enterprise/.test(card.notSold.text), card.notSold);
 
     // Team Budget: the plan's running costs.
