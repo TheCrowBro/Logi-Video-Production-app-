@@ -28,6 +28,7 @@ module.exports = {
     'sso-proves': { spec: [['431-org-sso-config.cjs', 'address does not pass it (why domain)'], ['434-org-sso-linking.cjs', 'and then the account and the address are one'], ['434-org-sso-linking.cjs', 'the first link']] },
     'sso-rules': { run: async () => ['oidc', 'sso', 'ssosetup'].every(f => !/\b(amr|acr|acr_values)\b/.test(fs.readFileSync(path.join(__dirname, `../../cloudflare/org/${f}.mjs`), 'utf8'))) },   // the claims that would say how the person signed in: none is read
     'sso-no-more': { spec: [['434-org-sso-linking.cjs', 'a colleague nobody has invited is told so'], ['434-org-sso-linking.cjs', 'signing in lets no device into the team by itself'], ['434-org-sso-linking.cjs', 'the primary admin signs in with the company on a device the team knows, and not on a new one']] },
+    'sso-saml': { code: [['js/org/saml-ui.js', /Auth0 receives their email address, name and account identifier\./], [SUBS, /data-p="subs-auth0"/]], spec: [['450-org-auth0-config.cjs', 'nor with a tenant outside the European Union'], ['454-org-auth0-whole.cjs', 'one code, let in by the admin, in']] },
     'sso-provider': { spec: [['434-org-sso-linking.cjs', 'signing in lets no device into the team by itself: a new one still asks, and an admin answers'], ['431-org-sso-config.cjs', 'the team cannot go back to letting devices in by itself (sso-strict)']] },
 
     'device-keys': { code: [[PRIV, /A new device gets those keys from a teammate's device, never from the server/]] },

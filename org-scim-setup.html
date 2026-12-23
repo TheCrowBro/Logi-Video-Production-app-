@@ -96,7 +96,7 @@
   <h2 id="need">What you need</h2>
   <ul>
     <li data-f="need-admin">An admin of the team, on Enterprise. A second admin is wise: if the only admin leaves, nobody else can take over without the recovery key.</li>
-    <li data-f="need-domain">At least one email domain that your team has proven in Vdex. Without one, no token can be made and nobody can be locked out.</li>
+    <li data-f="need-domain">At least one email domain that your team has proven in Vdex. Without one, no token can be made and nobody can be locked out. To prove one, see <a href="org-sso-setup.html#dns">Prove a domain by a DNS record</a>: that part of company sign-in is enough.</li>
     <li data-f="need-strict"><b data-ui="js/org/members.js">Approve each device myself</b> turned on. It then stays on while there is a token, so nobody gets into the team on your provider’s word alone.</li>
     <li data-f="-">Someone who can add an app at your provider. In Entra that is at least an Application Administrator.</li>
   </ul>
@@ -116,6 +116,7 @@
   <p class="warning" data-f="token-secret"><strong>Treat the token like a password.</strong> Whoever has it can read the names and addresses your provider sent, and can lock staff out. They cannot read the team’s work, and cannot let anyone in. Put it only in your provider. We never ask for it.</p>
   <ol>
     <li data-f="token-card">In Vdex, open the Team page and find <b data-ui="js/org/scim.js">Staff list from your provider</b>. Once it is set up, the card carries your provider’s name.</li>
+    <li data-f="token-first">If the card shows <b data-ui="js/org/scim.js">Prove a domain</b> or <b data-ui="js/org/scim.js">Turn that on</b>, do that first. <b data-ui="js/org/scim.js">Set up</b> can be chosen only then.</li>
     <li data-f="token-setup">Choose <b data-ui="js/org/scim.js">Set up</b>, then your provider, then <b data-ui="js/org/scim.js">Carry on</b>. Read what will happen, and choose <b data-ui="js/org/scim.js">Make the token</b>. It may ask for your PIN.</li>
     <li data-f="token-once">Copy the address and the token. Vdex shows the token once and cannot show it again. You can always make a new one.</li>
     <li data-f="token-paste">Put both into your provider, as the steps below say. Then choose <b data-ui="js/org/scim.js">I have pasted them in</b> and press your provider’s test button. Vdex says when it has heard from your provider.</li>
@@ -168,15 +169,16 @@
     <li data-f="entra-3">Open <b data-by="entra">Provisioning</b>, then <b data-by="entra">New configuration</b>. Paste the address into <b data-by="entra">Tenant URL</b> and the token into <b data-by="entra">Secret Token</b>. If Entra offers several ways to sign in, take the one with a secret token.</li>
     <li data-f="entra-4">Choose <b data-by="entra">Test Connection</b>. When it has worked, choose <b data-by="entra">Create</b>.</li>
     <li data-f="entra-5">Open <b data-by="entra">Users and groups</b> and assign a test person. Assigning a group needs Entra ID P1 or P2. Only its direct members are sent: people in a group inside it are not.</li>
+    <li data-f="entra-scope">Leave the scope at assigned users and groups only. With all users, Entra sends everybody in your directory.</li>
     <li data-f="entra-6">Open <b data-by="entra">Attribute mapping</b>. Turn groups off. For people, keep <b data-by="entra" data-set="scim.on">Create</b>, <b data-by="entra" data-set="scim.on">Update</b> and <b data-by="entra" data-set="scim.on">Delete</b> on, and keep the row for <code data-set="scim.on">active</code>. Without them, Vdex is not told who leaves.</li>
     <li data-f="entra-7">Delete the row for <code data-set="scim.not-kept">displayName</code>. Vdex does not keep it, so Entra would send it again and again.</li>
-    <li data-f="entra-8">Check the row for <code data-set="scim.address">emails[type eq "work"].value</code>. It is the address Vdex invites, so it must be the one the person signs in to Vdex with. If their sign-in name is that address instead, map this row from <code>userPrincipalName</code>.</li>
-    <li data-f="entra-9">Open <b data-by="entra">Provision on-demand</b> and try the test person.</li>
-    <li data-f="entra-10">Open <b data-by="entra">Overview</b>, <b data-by="entra">Properties</b>, and edit them. Turn on notification emails, to an address someone reads, and accidental deletions prevention. Choose <b data-by="entra">Apply</b>.</li>
-    <li data-f="entra-11">Assign everyone who uses Vdex, and choose <b data-by="entra">Start provisioning</b>.</li>
+    <li data-f="entra-8">Check the row for <code data-set="scim.address">emails[type eq "work"].value</code>. It is the address Vdex invites, so it must be the one the person signs in to Vdex with. If their sign-in name is that address instead, map this row from <code>userPrincipalName</code>. Choose <b data-by="entra">Save</b> after each change to the mapping.</li>
+    <li data-f="entra-9">Open <b data-by="entra">Provision on-demand</b> and try the test person. If Entra says that they are not assigned, wait a few minutes and try again.</li>
+    <li data-f="entra-10">Open <b data-by="entra">Overview</b>, <b data-by="entra">Properties</b>, and edit them. Turn on notification emails, to an address someone reads. Turn on accidental deletions prevention, and give it a number well below the size of your team. A change that takes away more people than that is held back. Choose <b data-by="entra">Apply</b>.</li>
+    <li data-f="entra-11">When you have <a href="#rehearse">tried it with the test person</a>, assign everyone who uses Vdex. Then, in <b data-by="entra">Overview</b>, choose <b data-by="entra">Start provisioning</b>.</li>
   </ol>
   <p data-f="entra-leaves">In Entra, someone has left when the app is taken away from them, when their sign-in is blocked, or when they are deleted. Someone who was blocked before Entra first sent them is never sent.</p>
-  <p data-f="entra-accident">Accidental deletions prevention holds a large change back until somebody allows it in Entra. Until then those people are not locked out. If they have really left, remove them in Vdex meanwhile.</p>
+  <p data-f="entra-accident">Accidental deletions prevention holds a change larger than your number back until somebody allows it in Entra. Until then those people are not locked out. If they have really left, remove them in Vdex meanwhile.</p>
   <p data-f="-">To have Entra go through everyone again, use <b data-by="entra">Restart provisioning</b>. Do this after Enterprise has been off for a while, or once a mistake in Entra is put right.</p>
   <p data-f="-">If Entra’s calls keep failing, for example because the token has ended, it slows down to once a day. After more than four weeks it stops.</p>
   <p data-f="-">Microsoft’s own pages: <a href="https://learn.microsoft.com/en-us/entra/identity/app-provisioning/use-scim-to-provision-users-and-groups" rel="noopener noreferrer">connect an application that supports SCIM</a>, <a href="https://learn.microsoft.com/en-us/entra/identity/app-provisioning/provision-on-demand" rel="noopener noreferrer">provision on demand</a> and <a href="https://learn.microsoft.com/en-us/entra/identity/app-provisioning/accidental-deletions" rel="noopener noreferrer">accidental deletions</a>.</p>
@@ -196,7 +198,7 @@
   <h2 id="rehearse">Try it with one person</h2>
   <p class="warning" data-f="-"><strong>Do this before you rely on it.</strong> Use a test person at a proven domain who is not an admin.</p>
   <ol>
-    <li data-f="try-1">Give the app to the test person. They appear in Vdex under <b data-ui="js/org/scim.js">Waiting to be invited</b>. With Entra, allow 40 minutes or use <b data-by="entra">Provision on-demand</b>.</li>
+    <li data-f="try-1">Give the app to the test person. They appear in Vdex under <b data-ui="js/org/scim.js">Waiting to be invited</b>. With Entra, use <b data-by="entra">Provision on-demand</b> here and in step 3. Changes come by themselves, about every 40 minutes, only once provisioning is started.</li>
     <li data-f="try-2">Choose <b data-ui="js/org/scim.js">Invite</b>, and have them join.</li>
     <li data-f="try-3">Take the app away from them. Vdex shows them under <b data-ui="js/org/scim.js">To finish</b>, locked out, and their device says that their access has been stopped.</li>
     <li data-f="try-4">Finish: let them back in, or remove them from the team. To let them back in, put them right at your provider too.</li>

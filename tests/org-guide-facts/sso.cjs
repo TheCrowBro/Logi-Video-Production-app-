@@ -9,7 +9,8 @@
 //                    promised there). M: what `modules` names, each import()ed from its file.
 //                    Each has at least one of
 //       code: [[file, /words/], …]            the words are in that file
-//       num:  [[/words with groups/, value]]  the page's own words there; the groups are the value (a list: one for each)
+//       num:  [[/words with groups/, value]]  the page's own words there; the groups are the value (a list: one for each; []:
+//                                             no groups, and the words themselves have to be there: a step that is easily left out)
 //       run:  async () => true                asked of the real module
 //       spec: [[spec file, 'words'], …]       words of the name of a check in that spec, which proves it
 //   why              every reason of cloudflare/org/oidc.mjs WHY, and the three a test adds: the row (data-f) under
@@ -61,6 +62,7 @@ const facts = ({ proto, oidc, name }) => {
     callback: { run: async () => oidc.redirectUri('0'.repeat(32)).startsWith('https://vdex.crowmade.app/org/') },
     'shows-steps': { spec: [[S.admin, 'each provider has its numbered steps with a redirect address of its own, before the boxes']] },
     'send-steps': { spec: [[S.admin, 'Send these steps to someone: the steps, the redirect address and what to bring back']] },
+    'add-domain': { num: [[/after the @, and choose Add\. Then prove it/, []]], code: [[DOM, /'data-dom': 'add' \}, 'Add'\)/]], spec: [[S.domain, 'the code proves the domain, for a year']] },
     'dns-better': { code: [[DOM, /A DNS record does not run out\./]] },
     'dns-record': { code: [[DOM, /then type only _vdex-challenge\./]], run: async () => name.recordName('acme.example') === '_vdex-challenge.acme.example' },
     'dns-stays': { num: [[/every (\d+) days\. If it is missing for (\d+) days/, [DOMAIN.recheckDays, DOMAIN.lapseDays]]], spec: [[S.domain, 'missing for 14 days: no longer proven']] },
@@ -76,17 +78,20 @@ const facts = ({ proto, oidc, name }) => {
     // Entra
     'entra-name': { code: [[OIDC, /else \{ who = addressOf\(c\.preferred_username\)/]], spec: [[S.link, 'invited, they sign in, are in no team yet, and see the invitation']] },
     'entra-tenant': { run: async () => (await refused(() => setup({ provider: 'entra', tenant: 'common' }), 'tenant')) && (await refused(() => setup({ provider: 'entra', tenant: 'organizations' }), 'tenant')) && (await setup({ provider: 'entra', tenant: GUID })).tenant === GUID },
-    'entra-claims': { code: [[SSO, /optional claims to the ID token: auth_time and acct/]] },
+    'entra-who': { num: [[/to Yes, and choose Save\..*and choose Assign\. After this people cannot give consent themselves, so an administrator has to/, []]], code: [[SSO, /Check that you are given the Vdex app there\./]] },
+    'entra-claims': { num: [[/Tick these two, then choose Add/, []]], code: [[SSO, /optional claims to the ID token: auth_time and acct/]] },
     'entra-auth-time': { code: [[OIDC, /else if \(maxAge !== null\) no\('auth-time-missing'\)/]] },
     'entra-acct': { code: [[OIDC, /String\(c\.acct\) === '1'\) no\('guest'\)/]] },
-    'entra-manifest': { code: [[OIDC, /String\(c\.acct\) === '1'/], [OIDC, /has\(c, 'auth_time'\)/]] },
+    'entra-manifest': { num: [[/and choose Save\./, []]], code: [[OIDC, /String\(c\.acct\) === '1'/], [OIDC, /has\(c, 'auth_time'\)/]] },
     'entra-ends': { num: [[/from (\d+) days before/, 30]], code: [[SSO, /SOON = 30 \* DAY/]], spec: [[S.admin, 'the day its secret runs out is on the Notices card']] },
     // Google
     'google-domain': { run: async () => (await setup({ provider: 'google', hd: 'acme.example' })).hd === 'acme.example' && (await refused(() => setup({ provider: 'google', hd: 'other.example' }), 'hd')), spec: [[S.admin, 'Google: nothing to set up there, only the domain to choose']] },
+    'google-allow': { num: [[/then Continue\. Choose Limited .*go on to Finish/, []]], code: [[OIDC, /q\('scope', 'openid email profile'\)/]] },   // (nothing but who the person is: Limited is enough)
     'google-only': { code: [[OIDC, /c\.hd\.toLowerCase\(\) !== setup\.hd\)\) no\('other-company'\)/]] },
     'google-counts': { spec: [[S.token, 'Google cannot be asked to sign a person in again']] },
     // another provider
     'oidc-flow': { spec: [[S.token, 'a provider without codes, PKCE S256, a signature Vdex reads or a client secret it can send is refused']] },
+    'saml-instead': { code: [[SSO, /auth0: \{ name: 'Another provider \(SAML\)'/], [SSO, /k !== 'auth0' \|\| got\.saml/]] },
     'oidc-secret': { code: [[OIDC, /if \(!ways\.includes\('client_secret_' \+ auth\)\) no\('discovery-support'\)/]], run: async () => ['basic', 'post'].every(a => String(oidc.discover).includes(`'${a}'`)) },
     'oidc-algs': { code: [[OIDC, /RS256: \{ kty: 'RSA'/], [OIDC, /PS256: \{ kty: 'RSA'/], [OIDC, /ES256: \{ kty: 'EC'/], [OIDC, /if \(!text\(head\.kid, 512\)\) no\('kid'\)/]], num: [[/at least (\d+) bits/, 2048]], spec: [[S.token, 'a key for sealing, for another algorithm or shorter than 2048 bits makes no signature']] },
     'oidc-discovery': { code: [[OIDC, /\+ '\/\.well-known\/openid-configuration'/]] },
@@ -185,11 +190,11 @@ module.exports = {
     ...from('okta', OKTA, ['Applications and Resources', 'Applications', 'Create App Integration', 'Classic experience', 'OIDC - OpenID Connect', 'Web Application', 'Next', 'Sign-in redirect URIs', 'Assignments', 'Controlled access', 'Limit access to selected groups', 'Save', 'General', 'Client ID', 'Client authentication', 'Client secret', 'Client definition', 'Configure in Okta', 'Require DPoP header in token requests']),
     ...from('entra', MS + 'identity-platform/quickstart-register-app', ['Entra ID', 'App registrations', 'New registration', 'Supported account types', 'Single tenant only', 'Register', 'Overview', 'Application (client) ID', 'Directory (tenant) ID']),
     ...from('entra', MS + 'identity-platform/how-to-add-redirect-uri', ['Manage', 'Authentication', 'Redirect URI configuration', 'Add Redirect URI', 'Web', 'Configure']),
-    ...from('entra', MS + 'identity-platform/how-to-add-credentials', ['Certificates & secrets', 'Client secrets', 'New client secret', 'Add', 'Value']),
-    ...from('entra', MS + 'identity-platform/optional-claims', ['Token configuration', 'Add optional claim', 'ID', 'Manifest']),
-    ...from('entra', MS + 'identity/enterprise-apps/assign-user-or-group-access-portal', ['Enterprise apps', 'Properties', 'Assignment required?', 'Users and groups', 'Add user/group']),
+    ...from('entra', MS + 'identity-platform/how-to-add-credentials', ['Certificates & secrets', 'Client secrets', 'New client secret', 'Value']),
+    ...from('entra', MS + 'identity-platform/optional-claims', ['Token configuration', 'Add optional claim', 'ID', 'Add', 'Manifest', 'Save']),
+    ...from('entra', MS + 'identity/enterprise-apps/assign-user-or-group-access-portal', ['Enterprise apps', 'Properties', 'Assignment required?', 'Users and groups', 'Add user/group', 'Assign']),
     ...from('entra', MS + 'identity/enterprise-apps/configure-user-consent', ['API permissions']),
     ...from('entra', MS + 'identity/enterprise-apps/hide-application-from-user-portal', ['Visible to users?']),
-    ...from('google', GOOGLE, ['Security', 'Access and data control', 'API controls', 'Manage App Access', 'Configure new app', 'Limited']),
+    ...from('google', GOOGLE, ['Security', 'Access and data control', 'API controls', 'Manage App Access', 'Configure new app', 'Continue', 'Limited', 'Finish']),
   ],
 };

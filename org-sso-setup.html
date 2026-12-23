@@ -155,7 +155,7 @@
   <p class="warning" data-f="callback">Copy addresses and values from Vdex itself, never from an email or another guide. The redirect address always starts <code>https://vdex.crowmade.app/org/</code>. We never ask for your client secret, a sign-in code or your recovery words.</p>
   <ol>
     <li data-f="-">In Vdex open the Team page and find the card <b data-ui="js/org/sso.js">Company sign-in</b>. It has four parts: <b data-ui="js/org/sso.js">Your email domains</b>, <b data-ui="js/org/sso.js">Your provider</b>, <b data-ui="js/org/sso.js">Test it</b> and, once it is on, <b data-ui="js/org/sso.js">People</b>.</li>
-    <li data-f="-">Under <b data-ui="js/org/domains.js">Add an email domain</b>, type the part of your email addresses after the @. Then prove it, in one of the two ways below.</li>
+    <li data-f="add-domain">Under <b data-ui="js/org/domains.js">Add an email domain</b>, type the part of your email addresses after the @, and choose <b data-ui="js/org/domains.js">Add</b>. Then prove it, in one of the two ways below.</li>
     <li data-f="need-strict">If Vdex says that an admin has to let each new device in, choose <b data-ui="js/org/sso.js">Turn that on</b>.</li>
     <li data-f="shows-steps">Choose your provider. Vdex shows its steps, and the redirect address to copy.</li>
     <li data-f="send-steps">Follow the section of this guide for your provider. If someone else looks after it, <b data-ui="js/org/sso.js">Send these steps to someone</b> gives them the steps and the address.</li>
@@ -217,7 +217,7 @@
     <li data-f="entra-tenant">In the Microsoft Entra admin center open <b data-by="entra">Entra ID</b>, <b data-by="entra">App registrations</b>, <b data-by="entra">New registration</b>. Name it Vdex. Under <b data-by="entra">Supported account types</b> choose <b data-by="entra">Single tenant only</b>. Then <b data-by="entra">Register</b>.</li>
     <li data-f="callback">Under <b data-by="entra">Manage</b> open <b data-by="entra">Authentication</b>, then the tab <b data-by="entra">Redirect URI configuration</b>. Choose <b data-by="entra">Add Redirect URI</b>, then <b data-by="entra">Web</b>, not Single-page application. Put in the redirect address from Vdex, and choose <b data-by="entra">Configure</b>.</li>
     <li data-f="-">Open <b data-by="entra">Certificates &amp; secrets</b>, <b data-by="entra">Client secrets</b>, <b data-by="entra">New client secret</b>, and <b data-by="entra">Add</b>. Copy its <b data-by="entra">Value</b> at once: Microsoft shows it only then. The Secret ID beside it is not what Vdex needs. Note the day it runs out. A secret lasts at most 24 months, and Microsoft recommends less than 12.</li>
-    <li data-f="entra-claims">Open <b data-by="entra">Token configuration</b>, <b data-by="entra">Add optional claim</b>, and choose <b data-by="entra">ID</b>. Add these two:
+    <li data-f="entra-claims">Open <b data-by="entra">Token configuration</b>, <b data-by="entra">Add optional claim</b>, and choose <b data-by="entra">ID</b>. Tick these two, then choose <b data-by="entra">Add</b>:
       <ul>
         <li data-f="entra-auth-time"><code data-set="entra.claim" data-need="always">auth_time</code>, which says when the person signed in. Without it nobody can sign in to Vdex.</li>
         <li data-f="entra-acct"><code data-set="entra.claim" data-need="guests">acct</code>, which tells Vdex who is a guest in your directory. Guests cannot use company sign-in.</li>
@@ -228,7 +228,7 @@
     <li data-f="need-test">Choose <b data-ui="js/org/sso.js">Save and check</b>, then <a href="#test">test it</a>.</li>
   </ol>
   <h3>If one of the two claims is not offered</h3>
-  <p data-f="entra-manifest">Open <b data-by="entra">Manifest</b> and add it under <code>optionalClaims</code>, <code>idToken</code>. Keep what is there already. With both, that part reads:</p>
+  <p data-f="entra-manifest">Open <b data-by="entra">Manifest</b> and add it under <code>optionalClaims</code>, <code>idToken</code>. Keep what is there already, and choose <b data-by="entra">Save</b>. With both, that part reads:</p>
 <pre tabindex="0" role="region" aria-label="The optional claims in the manifest"><code data-set="entra.manifest">"optionalClaims": {
   "idToken": [
     { "name": "auth_time", "essential": false },
@@ -236,11 +236,11 @@
   ]
 }</code></pre>
   <h3>Choose who may use it</h3>
-  <p data-f="-">Open <b data-by="entra">Enterprise apps</b>, Vdex, <b data-by="entra">Properties</b>, and set <b data-by="entra">Assignment required?</b> to Yes. Then under <b data-by="entra">Users and groups</b> choose <b data-by="entra">Add user/group</b>. Giving it to a group needs Entra ID P1 or P2, and people in a group inside that group are not counted.</p>
+  <p data-f="entra-who">Open <b data-by="entra">Enterprise apps</b>, Vdex, <b data-by="entra">Properties</b>. Set <b data-by="entra">Assignment required?</b> to Yes, and choose <b data-by="entra">Save</b>. Then under <b data-by="entra">Users and groups</b> choose <b data-by="entra">Add user/group</b>, choose the people, and choose <b data-by="entra">Assign</b>. After this people cannot give consent themselves, so an administrator has to: see the next part. Giving it to a group needs Entra ID P1 or P2, and people in a group inside that group are not counted.</p>
   <h3>If people see “Need admin approval”</h3>
   <p data-f="-">An Entra administrator opens the app’s <b data-by="entra">API permissions</b> and grants admin consent for the company. This is always needed when <b data-by="entra">Assignment required?</b> is Yes.</p>
   <h3>If people see a Vdex tile that leads nowhere</h3>
-  <p data-f="sp-only">Sign-in always starts from Vdex. To hide the tile, open <b data-by="entra">Enterprise apps</b>, Vdex, <b data-by="entra">Properties</b>, and set <b data-by="entra">Visible to users?</b> to No.</p>
+  <p data-f="sp-only">Sign-in always starts from Vdex. To hide the tile, open <b data-by="entra">Enterprise apps</b>, Vdex, <b data-by="entra">Properties</b>, and set <b data-by="entra">Visible to users?</b> to No. Then choose <b data-by="entra">Save</b>.</p>
 
   <h2 id="google">Google Workspace</h2>
   <ol>
@@ -256,7 +256,7 @@
   <ol>
     <li data-f="-">Write to <!--email_off--><a href="mailto:support@crowmade.app">support@crowmade.app</a><!--/email_off--> for the client ID of Vdex at Google.</li>
     <li data-f="-">In the Google Admin console open <b data-by="google">Security</b>, <b data-by="google">Access and data control</b>, <b data-by="google">API controls</b>, <b data-by="google">Manage App Access</b>. You need the Service Settings privilege.</li>
-    <li data-f="-">Choose <b data-by="google">Configure new app</b>, find Vdex by that client ID, and choose <b data-by="google">Limited</b>. Trusted is not needed. The change can take up to 24 hours.</li>
+    <li data-f="google-allow">Choose <b data-by="google">Configure new app</b>, and find Vdex by that client ID. Choose whom it is for, then <b data-by="google">Continue</b>. Choose <b data-by="google">Limited</b> (Trusted is not needed), and go on to <b data-by="google">Finish</b>. The change can take up to 24 hours.</li>
   </ol>
 
   <h2 id="oidc">Another OpenID Connect provider</h2>
@@ -278,6 +278,7 @@
     <li data-f="need-test">Choose <b data-ui="js/org/sso.js">Save and check</b>, then <a href="#test">test it</a>.</li>
   </ol>
   <p data-f="oidc-named">For Google or Microsoft, choose them by name in Vdex. Their own addresses are refused here.</p>
+  <p data-f="saml-instead">If your provider cannot do all of this but can do SAML, look for <b data-ui="js/org/sso.js">Another provider (SAML)</b> in Vdex’s list. If it is there, choose it, and Vdex shows the steps.</p>
 
   <h2 id="test">Test it, turn it on, tell people</h2>
   <ol>

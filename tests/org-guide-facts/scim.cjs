@@ -6,6 +6,7 @@
 //   facts(M)         { <data-f>: { code?, num?, run?, spec? } }, at least one of code, run and spec
 //                      code  [[file, /words that must be in it/]]
 //                      num   [[/words on the page with (groups)/, value or [values]]]: what the groups say, commas left out
+//                            ([]: no groups, and the words themselves have to be there: a step that is easily left out)
 //                      run   an async function that is true
 //                      spec  [[spec file, words of the check in it that proves this]]
 //   provider         the labels of a provider's own screens (data-by), with the page they were read on and the day
@@ -44,7 +45,7 @@ module.exports = {
       ended: { num: [[/changes for (\d+) days/, 30]], code: [['cloudflare/org/billing.mjs', /Enterprise's 30 days' grace/]], spec: [[S3, 'without Enterprise the provider is refused and counted; whoever is locked out stays so'], [S4, 'in the days after Enterprise: until when it goes on'], [S4, 'Enterprise back: look for anyone who left meanwhile']] },
 
       'need-admin': { code: [[UI, /You are the only admin\. If you leave, nobody can lock you out or take over without your recovery key/]] },
-      'need-domain': { spec: [[S2, 'nor with no proven domain (409 domain-proof)']] },
+      'need-domain': { num: [[/To prove one, see Prove a domain by a DNS record/, []]], code: [[UI, /s\.show\('domains'\)/]], spec: [[S2, 'nor with no proven domain (409 domain-proof)']] },
       'need-strict': { spec: [[S2, 'no token while any device can be let in without an admin (409 strict-needed)'], [S3, 'automatic admission cannot be turned on while the token stands']] },
       'no-sso': { code: [[SRV, /if \(this\.log\(\)\.admit !== 'strict'\) refuse\('strict-needed'\);\s+if \(!this\.provenDomains\(\)\.length\) refuse\('domain-proof'/]] },
 
@@ -57,6 +58,7 @@ module.exports = {
 
       'token-secret': { code: [[UI, /Treat it like a password: anyone who has it can lock your staff out/]], spec: [[S1, 'and still found and read'], [S2, 'and is let into nothing'], [S0, 'refused at another team']] },
       'token-card': { code: [[UI, /title: `Staff list from \$\{p\}`/]], spec: [[S4, 'the card stands on the Team page straight after Company sign-in, once']] },
+      'token-first': { code: [[UI, /may = got\.ent && got\.strict && got\.domains\.length/], [UI, /'Prove a domain', 'dom', domains/], [UI, /'Turn that on', 'strict'/]] },
       'token-setup': { code: [[UI, /pinOk\(`make a token for/]], spec: [[S4, 'setup, first: who keeps the list']] },
       'token-once': { spec: [[S4, 'then the address and the token, shown once'], [S4, 'once the sheet is closed the token is nowhere on this device']] },
       'token-paste': { spec: [[S4, 'the server takes the token the app made: the sheet says Okta has reached Vdex']] },
@@ -90,12 +92,13 @@ module.exports = {
       'entra-3': { code: [[UI, /Paste the address into “Tenant URL” and the token into “Secret token”/]] },
       'entra-4': { code: [[UI, /Press “Test Connection”, then “Create”/]], spec: [[S1, 'its connection test passes']] },
       'entra-5': { code: [[UI, /People in a group inside a group are not sent/]] },
+      'entra-scope': { num: [[/assigned users and groups only/, []]], code: [[UI, /Assign only the people who need Vdex\./]] },
       'entra-6': { code: [[UI, /Under Attribute mapping turn groups off/]], run: async () => { const w = world(), e = entra(w.send), u = await e.sync(ada); await e.disable(u.id); return w.store.log.at(-1).change === 'off'; } },
       'entra-7': { code: [[UI, /delete the row for displayName/]], run: async () => !JSON.stringify((await person({ userName: 'a', displayName: 'Ada Reed' })).kept.u).includes('Ada Reed') },
-      'entra-8': { run: async () => (await person({ userName: 'x@acme.example', emails: [{ type: 'home', value: 'h@acme.example' }, { type: 'work', value: 'w@acme.example' }] })).address === 'w@acme.example', spec: [[S2, 'a company sign-in name other than the address is shown with it']] },
-      'entra-9': { code: [[UI, /Try one person with “Provision on demand”/]] },
-      'entra-10': { code: [[UI, /Under Overview, Properties, turn on notification emails and “accidental deletions prevention”/]] },
-      'entra-11': { code: [[UI, /Press “Start provisioning”/]] },
+      'entra-8': { num: [[/Choose Save after each change to the mapping/, []]], run: async () => (await person({ userName: 'x@acme.example', emails: [{ type: 'home', value: 'h@acme.example' }, { type: 'work', value: 'w@acme.example' }] })).address === 'w@acme.example', spec: [[S2, 'a company sign-in name other than the address is shown with it']] },
+      'entra-9': { num: [[/not assigned, wait a few minutes/, []]], code: [[UI, /Try one person with “Provision on demand”/]] },
+      'entra-10': { num: [[/give it a number well below the size of your team/, []]], code: [[UI, /Under Overview, Properties, turn on notification emails and “accidental deletions prevention”, with a number well below the size of your team\./]] },
+      'entra-11': { num: [[/When you have tried it with the test person, assign everyone/, []]], code: [[UI, /Press “Start provisioning”/]] },
       'entra-leaves': { spec: [[S2, 'someone switched off who was never in the team is not listed'], [S2, 'someone invited is held too, also by being deleted']] },
       'entra-accident': { code: [[UI, /If it holds back a real leaver, Entra emails you: allow it there, and remove the person in Vdex meanwhile/]] },
 
@@ -113,7 +116,7 @@ module.exports = {
       } },
       google: { code: [[UI, /Google Workspace: not offered yet/]] },
 
-      'try-1': { num: [[/allow (\d+) minutes/, 40]], spec: [[S4, 'someone Okta adds shows without anything pressed']] },
+      'try-1': { num: [[/about every (\d+) minutes, only once provisioning is started/, 40]], spec: [[S4, 'someone Okta adds shows without anything pressed']] },
       'try-2': { spec: [[S7, 'one tap: invited and emailed'], [S7, 'they sign in with the company, the admin lets the device in']] },
       'try-3': { spec: [[S7, 'and the card has them to finish'], [S7, 'their device is signed out and says why']], code: [['js/org/shell.js', /Your access has been stopped/]] },
       'try-4': { code: [[UI, /should be in, put that right in \$\{nameOf\(got\.provider\)\} too/]], spec: [[S7, 'let back in from the card']] },
@@ -169,7 +172,7 @@ module.exports = {
     ...from('okta', OKTA, ['Classic experience', 'General', 'App Settings', 'Edit', 'Provisioning', 'SCIM', 'Save', 'Integration', 'SCIM connector base URL', 'Unique identifier field for users', 'Supported provisioning actions', 'Push New Users', 'Push Profile Updates', 'Push Groups', 'Import New Users and Profile Updates', 'Authentication Mode', 'HTTP Header', 'Authorization']),
     ...from('okta', SWA, ['Applications and Resources', 'Applications', 'Create App Integration', 'SWA - Secure Web Authentication', 'Next', 'App’s login page URL', 'App visibility', 'Finish', 'Assignments']),
     ...from('okta', OKTA_DEV, ['To App', 'Create Users', 'Update User Attributes', 'Deactivate Users', 'Sync Password']),
-    ...from('entra', MS_SCIM, ['Entra ID', 'Enterprise apps', 'New application', 'Create your own application', 'Provisioning', 'New configuration', 'Tenant URL', 'Secret Token', 'Test Connection', 'Create', 'Users and groups', 'Attribute mapping', 'Provision on-demand', 'Overview', 'Properties', 'Apply', 'Start provisioning']),
+    ...from('entra', MS_SCIM, ['Entra ID', 'Enterprise apps', 'New application', 'Create your own application', 'Provisioning', 'New configuration', 'Tenant URL', 'Secret Token', 'Test Connection', 'Create', 'Users and groups', 'Attribute mapping', 'Save', 'Provision on-demand', 'Overview', 'Properties', 'Apply', 'Start provisioning']),
     ...from('entra', MS_HOW, ['Update', 'Delete', 'Restart provisioning']),
   ],
 };

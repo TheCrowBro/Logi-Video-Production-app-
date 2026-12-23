@@ -6,7 +6,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="robots" content="noindex">
 <meta name="color-scheme" content="dark light">
-<meta name="description" content="How to set up company sign-in for a team in Vdex for Organisations, with a provider that offers only SAML.">
+<meta name="description" content="How to set up company sign-in for a team in Vdex for Organisations, over SAML, where OpenID Connect does not work.">
 <title>Company sign-in for Vdex, with SAML</title>
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <style>
@@ -60,8 +60,9 @@
   </header>
   <p class="draft" data-held data-f="-"><strong>Not published yet.</strong> Company sign-in with SAML for Vdex for Organisations is not open yet. This page may change before it is.</p>
 
-  <p data-f="kinds">This guide is for a company whose sign-in speaks only SAML, such as OneLogin, JumpCloud, Ping or AD FS. It is part of Vdex for Organisations with Enterprise.</p>
+  <p data-f="kinds">This guide is for a company whose sign-in can use SAML, but not OpenID Connect in the way Vdex needs. It is part of Vdex for Organisations with Enterprise.</p>
   <p data-f="-">It is for the newest Vdex. If you do not see something named here, update Vdex first.</p>
+  <p data-f="both">OneLogin, JumpCloud, Ping and AD FS offer both. See first whether yours can do <a href="org-sso-setup.html#oidc">what Vdex needs for OpenID Connect</a>. If it can, use that instead.</p>
 
   <nav class="toc" aria-labelledby="toc">
     <h2 id="toc">On this page</h2>
@@ -80,7 +81,7 @@
   </nav>
 
   <h2 id="what">What it does, and what it does not</h2>
-  <p data-f="-">SAML is an older way for a company’s sign-in to tell an app who somebody is. Vdex uses it only for a provider that cannot do OpenID Connect.</p>
+  <p data-f="-">SAML is an older way for a company’s sign-in to tell an app who somebody is. Choose it only if OpenID Connect does not work with your provider.</p>
   <ul>
     <li data-f="easier">Use Okta, Microsoft Entra ID or Google Workspace? Choose it by name in Vdex instead: see <a href="org-sso-setup.html">Company sign-in for Vdex</a>. It is quicker to set up, and your people’s details go to one company fewer.</li>
     <li data-f="own-rules">Vdex sends a person to your company’s sign-in page, and your own rules apply there. Vdex does not check which of them were used.</li>

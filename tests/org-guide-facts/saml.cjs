@@ -16,6 +16,9 @@ module.exports = {
     const options = M.auth0.optionsFrom({ tenant: 'x', signin: 'x.example' }, 'vdex-1', { signIn: 'https://login.acme.example/saml', cert: 'AAAA', bind: 'redirect' });
     return {
       kinds: { code: [[SSO, /hint: 'OneLogin, JumpCloud, Ping, AD FS and others'/]], run: async () => LIMITS.providers.includes('auth0') },
+      // (all four say so of themselves: developers.onelogin.com/openid-connect, jumpcloud.com/support/sso-with-oidc,
+      // docs.pingidentity.com/pingone/applications/p1_edit_application_oidc.html and Microsoft's "AD FS OpenID Connect/OAuth concepts")
+      both: { num: [[/OneLogin, JumpCloud, Ping and AD FS offer both/, []]], code: [[UI, /If your provider offers OpenID Connect, choose Another \(OpenID Connect\)\./]] },
       // what it does
       easier: { code: [[UI, /It is quicker to set up, and your people’s details go to one company fewer\./]], spec: [[M3, 'chosen: the easier ways first, then who Auth0 is, what it receives and where']] },
       'own-rules': { run: async () => !/\bamr\b|\bacr\b/.test(String(M.oidc.checkClaims)) },
