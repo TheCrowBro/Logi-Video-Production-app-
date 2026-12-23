@@ -514,8 +514,8 @@ set it up:
 
 **If any team exists already, tell them first.** The terms' annex promises each team's admin an email at least 30 days
 before a sub-processor is added (**A new sub-processor**, above). In the licence generator, **Notice to every team**,
-choose the notice of a new sub-processor and a date at least 30 days ahead, and put the settings in on that date, not
-before. The same goes for any other change to the list (a different email service, say). With no team yet there is nobody
+choose the notice of a new sub-processor and a date at least 31 days ahead (later still if there are more teams than the
+day's notices have room for, as each admin must have 30 days), and put the settings in on that date, not before. The same goes for any other change to the list (a different email service, say). With no team yet there is nobody
 to tell.
 
 1. Make a tenant at Auth0 in the **European Union** region, used for nothing else, with a second factor on your account; and
