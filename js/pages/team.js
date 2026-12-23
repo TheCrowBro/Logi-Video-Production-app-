@@ -10,7 +10,8 @@ import * as store from '../store.js';
 import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
-import { css, storeApp } from '../org/where.js';
+import { signedOutWhy } from '../org/api.js';
+import { css, storeApp, STOPPED } from '../org/where.js';
 import { levelRow } from '../org/smaller-ui.js';
 import { guestsEnding } from '../org/log.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
@@ -264,7 +265,7 @@ function sessionSlot(T) {
 // into the new page as it stands, so what is half typed, an open part and a sheet over it last as long as the visit. It
 // stops once a page has gone and none has taken it on. `start(k, module)` draws it into k.el → how to stop it.
 let ssoMod = null; const kept = new Map();
-const outOf = (T, what) => (goneWhy() ? M.outWords(T) : signedOut() ? `This device is signed out of the team. Sign in again to ${what}.` : '');
+const outOf = (T, what) => (goneWhy() ? M.outWords(T) : signedOut() ? signedOutWhy() === 'held' ? STOPPED(T.name) : `This device is signed out of the team. Sign in again to ${what}.` : '');
 function keptSlot(T, offs, again, key, load, start) {
   const slot = () => h('div', { class: `org-${key}-slot`, 'data-part': key });
   if (!T.can('admin')) return slot();
@@ -278,7 +279,7 @@ function keptSlot(T, offs, again, key, load, start) {
   return k.el;
 }
 const ssoSlot = (T, offs, again) => keptSlot(T, offs, again, 'sso', () => import('../org/sso.js'), (k, m) => { ssoMod = m; return m.card(k.el, T, { out: () => outOf(T, 'change company sign-in'), changed: () => k.again('notices'), settled: () => k.again('settings') }); });
-const scimSlot = (T, offs, again) => keptSlot(T, offs, again, 'scim', () => import('../org/scim.js'), (k, m) => m.card(k.el, T, { out: () => outOf(T, 'see the staff list'), changed: () => k.again('notices'), settled: () => k.again('settings') }));
+const scimSlot = (T, offs, again) => keptSlot(T, offs, again, 'scim', () => import('../org/scim.js'), (k, m) => m.card(k.el, T, { out: () => outOf(T, 'see the staff list'), changed: () => k.again('notices', 'devices', 'banner'), settled: () => k.again('settings') }));
 
 // Team settings, the admin's (§15.4 point 8).
 function settingsCard(T, redraw) {

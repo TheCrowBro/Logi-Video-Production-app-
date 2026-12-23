@@ -365,6 +365,14 @@ const problemText = (team, p) => {
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const joinLive = (team, n) => { const st = team.state, m = st && has(st.members, n.mid) ? st.members[n.mid] : null; return !!m && (m.state === 'member' || (m.state === 'invited' && !(Number(m.exp) && Date.now() > Number(m.exp)))) && !has(st.seen, n.did); };
 const tidyJoins = team => { for (const n of team.notices()) if (n.kind === 'join' && !n.seen && !joinLive(team, n)) { try { Promise.resolve(team.seen(n.id)).catch(() => {}); } catch { /* read next time */ } } };
+// Whoever is locked out by the staff list (`mids`) is let in by nobody meanwhile, and the server has forgotten their
+// requests: those of `was` (the notices as that was asked) are gone from here too, not only read, so that one the same
+// device makes once they are let back in is shown. → whether there was any
+export function dropJoins(team, mids, was) {
+  const x = team._, gone = x.notices.filter(n => n.kind === 'join' && !n.seen && mids.has(n.mid) && was.some(o => o.id === n.id)); if (!gone.length) return false;
+  for (const n of gone) { x.notices.splice(x.notices.indexOf(n), 1); x.waiting.delete(n.did); x.joinsSeen.delete(n.did); }
+  x.db.put('meta', 'notices', x.notices).catch(() => {}); return true;
+}
 const joinsWaiting = team => team.notices().filter(n => n.kind === 'join' && !n.seen && n.req && joinLive(team, n));
 // `extra`: rows of notices drawn elsewhere, as fresh ones (a guest's access ending: js/org/guest-ends.js, B2).
 export function noticesCard(team, redraw, extra = []) {
@@ -713,7 +721,7 @@ export async function removeDevice(team, mid, did, after = () => {}) {
 
 /* ------------------------------------------------ devices ------------------------------------------------ */
 // Letting a device in (strict mode, and the admin's own second device, §11.3, §11.4): the codes are compared first.
-// The request is no longer there (the invitation cancelled or run out, the person removed, or answered on another of
+// The request is no longer there (the invitation cancelled or run out, the person removed or locked out, or answered on another of
 // the admin's devices): said, and its notice read.
 const REQUEST_GONE = ['not-found', 'forbidden', 'not-invited', 'member', 'expired', 'known-device'];
 export function letIn(team, n, after = () => {}) {
@@ -726,7 +734,7 @@ export function letIn(team, n, after = () => {}) {
       if (!(e && REQUEST_GONE.includes(e.code))) throw e;
       try { await team.seen(n.id); } catch { /* read next time it is drawn */ }
       after();
-      F.step('That request is no longer there', h('p', { role: 'status' }, 'That request is no longer there: the invitation was cancelled or ran out, the person was removed, or the request was answered on another device. Nothing was changed.'), h('div', { class: 'actions' }, closeBtn(F)));
+      F.step('That request is no longer there', h('p', { role: 'status' }, 'That request is no longer there: the invitation was cancelled or ran out, the person was removed or locked out, or the request was answered on another device. Nothing was changed.'), h('div', { class: 'actions' }, closeBtn(F)));
       return false;
     }
   };
