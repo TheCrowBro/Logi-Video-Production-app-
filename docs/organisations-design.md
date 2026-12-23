@@ -3193,6 +3193,8 @@ a metadata address nor the document.
   before the last change is `changed`, and its code is sent nowhere. A draft is tested twice in a row by one admin with one account: a
   provider that gives another identifier each time is `saml-name`, after which both tests begin again. What is wrong at Auth0 or with Vdex's app there is never told to the
   team's admins as their fault: `client-refused` goes to the owner (`auth0-tell`).
+- **With a staff list.** Whoever the company's staff list has locked out (below) is refused at the finish as with any other provider, before a code is
+  mailed. They are deleted at Auth0 like everyone else, and a new certificate they came with has been shown to work (`fresh` ends).
 - **People.** Auth0 notes everyone who passes. `samlSeen` has the Meter delete them there `SAML.forgetMin` minutes after each sign-in,
   successful or not, and an admin's test at once.
 - **The certificate's end.** The primary admin has an email 30, 7 and 1 days before (`saml-ends`; one only, if several are due), which names what can be done: without Enterprise only a saved link can be read again.
