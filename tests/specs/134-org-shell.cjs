@@ -464,7 +464,7 @@ async function joinGroup(browser, org) {
   await signIn(org, junk, 'gus@example.com');
   await sheetIs(junk.page, 'No invitation found');
   s = await look(junk.page);
-  ok('a right code for an address with nothing waiting: "No invitation was found for this address…", with a way to try another address', /No invitation was found for this address\. Ask your admin to check the address they typed\./.test(s.text) && s.buttons.join() === 'Use another address,Close', s);
+  ok('a right code for an address with nothing waiting: "No invitation was found for this address…", with a way to try another address', /No invitation was found for this address\. They may not have invited you yet\. Ask your admin to check the address they typed\./.test(s.text) && s.buttons.join() === 'Use another address,Close', s);
   await junk.ctx.unroute('**/org/auth/verify', none);
   await tap(junk.page, 'Use another address'); await sheetIs(junk.page, 'Join a team');
   await junk.page.fill('#org-email', 'gus@example.com'); await junk.page.check('#org-agree'); await tap(junk.page, 'Continue');

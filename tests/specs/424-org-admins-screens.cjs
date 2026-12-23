@@ -14,7 +14,15 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
 const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team, { why: 'test' }); await O.settle(); await new Promise(r => setTimeout(r, 200)); await O.team._.run(() => {}); });
 const click = async (d, text) => { await d.page.locator('.sheet').last().locator('button', { hasText: text }).first().click(); await sleep(150); };
 const sheetText = d => d.page.evaluate(() => { const s = document.querySelectorAll('.sheet'); return s.length ? s[s.length - 1].innerText : ''; });
-const closeAll = d => d.page.evaluate(() => { for (const b of document.querySelectorAll('.sheet button')) if (/^(Close|Done|Cancel|Not now)$/.test(b.innerText.trim())) b.click(); });
+const closeAll = d => d.page.evaluate(() => { for (const b of document.querySelectorAll('.sheet button')) if (/^(Close|Done|Cancel|Not now|Keep them)$/.test(b.innerText.trim())) b.click(); });
+
+// The staff list as the server would answer it (B6, Part C: js/org/scim.js), on one device: `list` null: the server's own.
+const staff = (d, list) => d.page.evaluate(v => {
+  const x = O.team._; window.STAFF = v; window.ASKED = 0; if (x.staffed) return; x.staffed = true; const real = x.req.bind(x);
+  x.req = async (name, o = {}) => { if (name !== 'people') return real(name, o); window.ASKED++; return window.STAFF ? structuredClone(window.STAFF) : real(name, o); };
+}, list && { provider: 'okta', base: null, off: null, missed: null, ent: true, entUntil: null, strict: true, domains: ['example.com'], counts: { waiting: 0, held: 0, told: 0, left: 0, all: 1 }, mailLeft: 9, openLeft: 9, floor: 0, rows: [], next: null, token: null, ...list });
+const tokenOf = mid => ({ by: mid, at: Date.now(), last: null, used: true, made: {} });
+const rowOf = (mid, over) => ({ id: '00000000-0000-4000-8000-000000000001', name: '', address: 'x@example.com', at: Date.now(), upd: Date.now(), proven: true, plain: true, mid, ...over });
 
 (async () => {
   let org = null, browser = null;
@@ -112,11 +120,27 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     await pull(a);
     btns = await sheetFor(a, cmid);
     ok('an admin other than the primary: Stop being admin, and Remove, and no Make admin', btns.includes('Stop being admin') && btns.includes('Remove from the team') && !btns.includes('Make admin'), btns);
+    // …and what that means for the staff list, when they made its token or the provider has removed them already.
+    const slot = async (d, open) => { await d.page.evaluate(open.fn, open.arg); await until(() => d.page.evaluate(() => !!([...document.querySelectorAll('.sheet')].pop() || document).querySelector('[data-scim-maker]')), 2500); const t = await sheetText(d); await closeAll(d); await until(() => d.page.evaluate(() => !document.querySelector('.sheet'))); return t; };
+    const MAKER = /made the token Okta uses\. When .* stops being an admin it stops working, and Okta cannot tell Vdex who leaves until it has a new one\./, LOCKS = /Okta has removed .*\. Once .* is a member, Vdex locks them out at once: see Staff list then\./;
+    await closeAll(a); await staff(a, { token: tokenOf(cmid), rows: [rowOf(cmid, { state: 'told' })] });
+    const unmake = { fn: async m => { (await import('./js/org/admins-ui.js')).unmakeSheet(O.team, m); }, arg: cmid }, remove = { fn: async m => { (await import('./js/org/members.js')).removeMember(O.team, m, null); }, arg: cmid }, over = { fn: async m => { (await import('./js/org/offboard.js')).handOverSheet(O.team, m, null); }, arg: cmid };
+    text = await slot(a, unmake); ok('Stop being admin says that the token they made stops with it, offers to make one first, and that they are locked out at once', MAKER.test(text) && LOCKS.test(text) && /Make a new token first/.test(text), text);
+    await a.page.evaluate(unmake.fn, unmake.arg); await until(async () => /Make a new token first/.test(await sheetText(a)), 3000); await click(a, 'Make a new token first'); r = await until(async () => { const n = await a.page.locator('.sheet').count(), t = await sheetText(a); return n === 1 && /The old one keeps working for 7 days/.test(t); }, 4000);
+    ok('…Make a new token first puts that sheet away and opens the token\'s', r === true, await sheetText(a)); await closeAll(a); await until(() => a.page.evaluate(() => !document.querySelector('.sheet')));
+    text = await slot(a, remove); ok('…removing them says it of the token alone', MAKER.test(text) && !LOCKS.test(text), text);
+    text = await slot(a, over); ok('…and so does removing and handing over', MAKER.test(text) && !LOCKS.test(text), text);
+    await staff(a, { token: tokenOf(cmid), strict: false }); text = await slot(a, unmake); ok('…with no offer to make one where none can be made now', MAKER.test(text) && !/Make a new token first/.test(text) && !LOCKS.test(text), text);
+    await staff(a, { rows: [rowOf(cmid, { state: 'told', proven: false, address: 'cal@other.example' })] }); text = await slot(a, unmake); ok('…and nothing at all for someone who made none and would not be locked out', !/Okta/.test(text), text);
+    await staff(a, { token: tokenOf(cmid) }); await a.page.evaluate(async m => { (await import('./js/org/members.js')).removeMember(O.team, m, null); }, bmid); await sleep(500); r = await a.page.evaluate(() => window.ASKED); ok('…nor is the server asked about a member who is no admin', r === 0, r); await closeAll(a);
+    await staff(a, { rows: [rowOf(cmid, { state: 'held', hold: { id: 'A'.repeat(12), at: Date.now() } })] }); await sheetFor(a, cmid);
     await click(a, 'Stop being admin');
     await click(a, 'Stop being admin');
     r = await until(() => a.page.evaluate(m => O.team.state.members[m].role === 'member', cmid), 15000);
     text = await until(async () => { const t = await sheetText(a); return /No longer an admin/.test(t) ? t : null; }, 20000);
     ok('Stop being admin: Cal is a member again, and the keys are changed', r === true && /is a member now/.test(text || '') && /keys are changed/.test(text || ''), text);
+    text = await until(async () => { const t = await sheetText(a); return /is locked out now/.test(t) ? t : null; }, 5000);
+    ok('…and that it locked him out, where the provider had removed him already', /Okta had removed .*, so .* is locked out now\. Finish in Staff list\./.test(text || ''), await sheetText(a));
     await closeAll(a);
     await pull(b); await pull(c);
     const calDids = await c.page.evaluate(() => Object.keys(O.team.state.members[O.team.me.mid].devices));
@@ -129,8 +153,10 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     await pull(b); await pull(a);
     btns = await sheetFor(a, amid);
     ok('the primary admin\'s own sheet offers Step down once there are two admins', btns.includes('Step down (choose who takes over)'), btns);
+    await staff(a, { token: tokenOf(amid) });
     await click(a, 'Step down (choose who takes over)');
-    text = await sheetText(a);
+    await until(async () => /made the token/.test(await sheetText(a)), 3000); text = await sheetText(a);
+    ok('Step down says that the token she made for the staff list stops with it', /You made the token Okta uses\. When you stop being an admin it stops working/.test(text) && !/has removed/.test(text), text);
     const heirs = await a.page.evaluate(() => [...document.querySelectorAll('#org-heir option')].map(o => o.value));
     ok('…with the other admins to choose from, and the pages Ada keeps as a member', heirs.length === 1 && heirs[0] === bmid && /You stay in the team as a member/.test(text), [heirs, text]);
     // Bea's Vdex is closed while Ada asks (no socket to hear the `handover` frame).
@@ -149,17 +175,21 @@ const closeAll = d => d.page.evaluate(() => { for (const b of document.querySele
     ok('an heir whose Vdex was closed when the primary admin asked gets the notice when they open Vdex again', !!notice && notice.mid === amid, notice);
     r = await b.page.evaluate(async () => { const M = await import('./js/org/members.js'); const el = M.noticesCard(O.team, () => {}); document.body.append(el); el.id = 'notices-test'; return el.innerText; });
     ok('Bea\'s notice asks her to take over as the primary admin', /asks you to take over as the team’s primary admin/.test(r), r);
-    await b.page.locator('#notices-test button', { hasText: 'Accept' }).first().click(); await sleep(400);
+    await staff(b, { token: tokenOf(amid), rows: [rowOf(amid, { state: 'told' })] });
+    await b.page.locator('#notices-test button', { hasText: 'Accept' }).first().click(); await until(async () => /made the token/.test(await sheetText(b)), 3000);
     text = await sheetText(b);
+    ok('…she is told that Ada\'s token stops as she accepts, and that Ada, whom the provider has removed, is locked out then', /made the token Okta uses\. When .* stops being an admin/.test(text) && LOCKS.test(text), text);
     ok('Accept explains what she takes on', /Take over as the primary admin\?/.test(text) && /new recovery key/.test(text), text);
     await click(b, 'Accept and make a new recovery key'); await sleep(300);
     const secret = await b.page.evaluate(() => [...document.querySelectorAll('.sheet .org-key-group')].map(g => g.textContent).join(' '));
     ok('…a new recovery key is shown', secret.split(' ').length === 8, secret);
     await click(b, 'I have written it down');
+    await staff(b, { rows: [rowOf(amid, { state: 'held', hold: { id: 'A'.repeat(12), at: Date.now() } })] });
     await b.page.fill('#org-new-key-back', secret);
     await click(b, 'Check it');
     text = await until(async () => { const t = await sheetText(b); return /You are the primary admin/.test(t) ? t : null; }, 20000);
     ok('typed back, the step-down and the new key go together: Bea is the primary admin', !!text, await sheetText(b));
+    ok('…and she is told that Ada is locked out now, to finish in the staff list', !!(await until(async () => /is locked out now\. Finish in Staff list\./.test(await sheetText(b)), 5000)), await sheetText(b));
     await pull(a);
     r = await a.page.evaluate(m => ({ primary: O.team.primary(), mine: O.team.me.role, admins: O.team.admins() }), bmid);
     ok('…and on Ada\'s device: Bea the primary, Ada a member', r.primary === bmid && r.mine === 'member' && r.admins.length === 1, r);

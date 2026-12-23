@@ -135,9 +135,21 @@ const BILL_WORDS = { trial: 'on its free trial', paid: 'paid', late: 'paid, a pa
 const DOM_WORDS = { proven: y => 'is proven' + (y === 'dns' ? ' by its DNS record' : ' by an emailed code'), failing: () => 'cannot be confirmed: its DNS record is missing', taking: () => 'was proven by another team by a DNS record', yours: () => 'is the team’s now', lapsed: y => ({ dns: 'is no longer proven: its DNS record was missing too long', mail: 'is no longer proven: the emailed code’s year ended', moved: 'is another team’s now', owner: 'was released by Crow Made' }[y] || 'is no longer proven') };
 // (k 'sso': something the server saw of company sign-in; `mid`: about whom)
 const SSO_SAW = { failing: () => ['Company sign-in', 'stopped working: the provider refused Vdex, or did not answer'], relink: who => [who, 'signed in with another company account than before, and was stopped'], 'primary-code': () => ['The primary admin', 'signed in with an email code while company sign-in only was on'] };
+// (k 'scim': the staff list a company's provider keeps, js/org/scim.js. `mid`: about whom; `by`: the admin who did it; `n`: how many)
+const LIST = 'Your provider', people = n => (n === 1 ? '1 person' : `${Number(n) || 'some'} people`);
+const SCIM_DID = {
+  held: () => [LIST, 'removed', 'locked out'], told: () => [LIST, 'removed', 'not locked out'], back: () => [LIST, 'put back', 'still locked out'],
+  lift: by => [by || 'An admin', 'let back in', ''], added: (by, n) => [LIST, `added ${people(n)} to the staff list`, ''],
+  token: by => [by || 'An admin', 'made a token for the staff list', ''],
+  off: by => (by ? [by, 'switched off the staff list’s token', ''] : ['The staff list’s token', 'was switched off', 'its maker is no longer an admin']),
+};
 function rowOfEvent(x, e) {
   const ev = e.ev, bits = [];
   if (ev.k === 'sso') { const [who, what] = (Object.prototype.hasOwnProperty.call(SSO_SAW, ev.w) ? SSO_SAW[ev.w] : () => ['Company sign-in', 'changed'])(nameOf(x, ev.mid)); return { at: e.at, who, mid: ev.mid, what, title: '', detail: '', group: 'settings', key: 'ev|' + e.seq }; }
+  if (ev.k === 'scim') {
+    const known = Object.prototype.hasOwnProperty.call(SCIM_DID, ev.w), [who, what, detail] = (known ? SCIM_DID[ev.w] : () => ['The staff list', 'changed', ''])(ev.by ? nameOf(x, ev.by) : '', ev.n), mid = ['held', 'told', 'back', 'lift'].includes(ev.w) ? ev.mid : '';
+    return { at: e.at, who, mid: ev.by || mid || '', what, title: mid ? nameOf(x, mid) : '', detail, group: known && !['token', 'off'].includes(ev.w) ? 'people' : 'settings', key: 'ev|' + e.seq };
+  }
   if (ev.k === 'dom') return { at: e.at, who: 'Domains', what: String(ev.d), title: '', detail: (DOM_WORDS[ev.w] || (() => 'changed'))(ev.y), group: 'settings', key: 'ev|' + e.seq };
   if (ev.state) bits.push('the team is now ' + (BILL_WORDS[ev.state[1]] || ev.state[1]));
   if (ev.paid) bits.push('a payment came: paid until ' + new Date(ev.paid).toISOString().slice(0, 10));
@@ -217,7 +229,7 @@ export async function page(team, { before = 0 } = {}) {
   const devs = await devicesOf(x), { ring } = await ringOf(x, got.mine, devs), rows = []; let unread = 0, last = before;
   for (const e of Array.isArray(got.entries) ? got.entries : []) {
     last = e.seq;
-    if (e.ev && ['bill', 'dom', 'sso'].includes(e.ev.k)) { rows.push(rowOfEvent(x, e)); continue; }
+    if (e.ev && ['bill', 'dom', 'sso', 'scim'].includes(e.ev.k)) { rows.push(rowOfEvent(x, e)); continue; }
     const its = itemsOf(e), bound = new Set(), wrong = new Set(); let checked = null;
     if (e.ct) try {
       const ct = b64u.dec(e.ct), n = boxN(ct, ACT.magic); let plain = null;

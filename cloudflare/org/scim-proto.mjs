@@ -118,7 +118,7 @@ export function tokenRevoke(record, mid) {
 // In the same step as tokenCheck, on the same record (above).
 export const tokenUsed = (record, now) => (record.last && now - record.last < 60e3 ? record : { ...record, last: now });
 // What an admin's screen is told: never a hash.
-export const tokenShown = (record, now) => (record ? { by: record.by, at: record.at, last: record.last, ...(record.prev && now < record.prevUntil ? { prevUntil: record.prevUntil } : {}) } : null);
+export const tokenShown = (record, now) => (record ? { by: record.by, at: record.at, last: record.last, ...(record.prev && now < record.prevUntil ? { prevBy: record.prevBy, prevUntil: record.prevUntil } : {}) } : null);
 
 /* ------------------------------------------------------ values ------------------------------------------------------ */
 // Attribute names are read in any casing (RFC 7643 §2.1), with or without the User schema's URN before them.

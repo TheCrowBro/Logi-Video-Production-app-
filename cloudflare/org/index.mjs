@@ -30,6 +30,7 @@ import { calFeed } from './feeds.mjs'; // (B4c: a calendar feed's public address
 import { clientGet, putClinkFile } from './clinks.mjs'; // (B5a: a client link's public address, and its files' uploads)
 import { bearer, checkSite, authStart, authVerify, authRefresh, authForget, noInvites, me, teamsCheck, teamsStart, join } from './auth.mjs';
 import { ssoStart, ssoCallback, ssoFinish } from './sso.mjs'; // (B6: company sign-in's open routes)
+import { scimRoute } from './scim.mjs'; // (B6: the staff list a company's provider keeps)
 import { madeBy } from './policy.mjs';
 import { ssoPage } from './mail.mjs';
 import { putChunk, getChunk, fileState, fileDone } from './files.mjs';
@@ -107,8 +108,9 @@ export async function orgStatus(env) { return modeOf(env) === 'on' && (await rea
 const STATUS_HEADERS = { 'Cache-Control': 'public, max-age=300' };
 // The refusals that count towards a sign-in's day (router.mjs countRefused). Not a session that ran out, nor one that must be
 // a company's (`unauthorised`, why `session` or `sso`; B6): a tab left open keeps asking, and would use up the day of the
-// good sign-in that follows on the same device.
-const counts = (code, why) => ['removed', 'forbidden', 'not-invited'].includes(code) || (code === 'unauthorised' && why !== 'session' && why !== 'sso');
+// good sign-in that follows on the same device. Nor that of someone the staff list has locked out (why `held`), who would
+// still be shut out for the day once let back in.
+const counts = (code, why) => why !== 'held' && (['removed', 'forbidden', 'not-invited'].includes(code) || (code === 'unauthorised' && why !== 'session' && why !== 'sso'));
 const WHILE_CLOSED = ['authStart', 'authVerify', 'authForget', 'end', 'admin'];
 
 /* ------------------------------------------------- team routes ------------------------------------------------- */
@@ -132,6 +134,7 @@ const TEAM_OPS = {
   policy: { op: 'policy' }, // (B6, A3: policy.mjs)
   domains: { op: 'domains' }, // (B6, B1: domains.mjs)
   sso: { op: 'sso' }, // (B6: ssosetup.mjs)
+  people: { op: 'people', q: ['after', 'id'] }, // (B6: scim.mjs)
 };
 async function teamRoute(request, env, ctx, name, params, auth, url) {
   const x = forTeam(auth, params.t), head = request.headers.get('X-Org-Head');
@@ -182,6 +185,10 @@ export async function handleOrg(request, env, ctx) {
     const info = { url, params, auth: null, who, mode, hook: (hookName, body, kind = '') => team(env, params.t || (body && body.tid), 'hook', { x: forTeam(info.auth, params.t || (body && body.tid)), b: body || {}, p: { name: hookName, auth: kind } }) };
     if (name === 'webhook' && request.method === 'POST') return await hooks.routes.webhook(request, env, ctx, info);
     if (mode === 'off') return no('not-ready'); // dark: not logged, nothing looked at
+    // A company's provider (B6) is answered in SCIM's form whatever is wrong, closed and a method that is none included, so
+    // it is handed over before the rules below: they answer as Vdex's own devices are answered. No device signs it in, no
+    // page of a browser's sends it, and its limits are its own (scim.mjs).
+    if (name === 'scim') return await scimRoute(request, env, { params, url, who, mode });
     // While closed, what lets people leave stays open, as the terms promise they always can (review 36): a code to
     // delete (auth/start and auth/verify answer `closed` for any other purpose: auth.mjs), Delete my organisation
     // sign-in, and an admin's delete of their team; and the owner's signed tools, which the wind-down needs.
@@ -213,7 +220,7 @@ export async function handleOrg(request, env, ctx) {
       if (!auth) { openLimit(who); return refusal('unauthorised'); }
       info.auth = auth;
       { const rd = request.headers.get('X-Org-Reads'); if (rd !== null && /^\d{1,2}$/.test(rd)) auth.reads = Number(rd); } // (what its Vdex reads, on every road to the team, its billing and joining too: B6, the admins gate)
-      if (auth.only === 'forget' && name !== 'authForget') return auth.onlyWhy === 'sso' ? refusal('sso-only') : refusal('banned', { contact: 'support@crowmade.app' }); // a sign-in to delete it, of a banned person or of one who signs in with their company (auth.mjs)
+      if (auth.only === 'forget' && name !== 'authForget') return auth.onlyWhy === 'sso' ? refusal('sso-only') : auth.onlyWhy === 'held' ? refusal('removed', { why: 'held' }) : refusal('banned', { contact: 'support@crowmade.app' }); // a sign-in to delete it, of a banned person, of one who signs in with their company or of one whom its staff list has locked out (auth.mjs)
       if (!ownRoute(auth, name, params)) return refusal('forbidden'); // a company's sign-in, at anything but its own team (B6; the team's object asks again: team.mjs fetch())
       deviceLimit(auth.did, !!route.bulk);
       if (route.needs === 'team' || name === 'join') refusedLimit(auth);

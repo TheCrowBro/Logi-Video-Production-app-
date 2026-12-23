@@ -82,6 +82,10 @@ export const policyOps = {
   // A request's token of a person `mid` who must sign in with their company, made another way: refused at once. It stands
   // beside every sessionGate(), after it. (x.via: a company's token has been held to this team already, team.mjs fetch().)
   ssoGate(x, st, mid) { if (x.via !== 'sso' && covered(st, mid, x.dom, this.ssoNow())) refuse('unauthorised', { why: 'sso' }); },
+  // Somebody the company's staff list has locked out (scim.mjs): refused at once, whatever their sign-in. It stands before the
+  // two above at every door, and before a guest's end: they are told what is so, and never to sign in another way. Not
+  // `removed`: they are in the team's log still, and a device takes that word only with the entry that took it out.
+  heldGate(mid) { if (this.isHeld(mid)) refuse('unauthorised', { why: 'held' }); },
   // A socket's attachment past its session (its ticket carried the sign-in's `aat`, `via` and `cd`). `days`: the team's.
   pastSession(a, days = this.sessionDays()) { return !!a && isInt(a.aat) && now() > sessionEnd(a.aat, this.daysOf(a, days)); },
   // Why a socket is to be closed: `session` or `sso`, by the same two rules, or ''. cutter(): for many at once, with what
@@ -133,11 +137,11 @@ export const policyOps = {
   ssoSwitched() { const p = this.policy(); return !!p && p.ssoOnly === true; },
   // Inside the Worker only (auth.mjs, at a sign-in and a renewal): what the team's policy says for the address `ah`.
   // `covered`: whether "company sign-in only" holds for that address, at the domain `dom`, in the role it has or is
-  // invited to. No route reaches it (index.mjs TEAM_OPS names none). An id that is no team, or one that ended: the defaults.
+  // invited to. `held`: whether the company's staff list has locked it out (scim.mjs). No route reaches it (index.mjs TEAM_OPS names none). An id that is no team, or one that ended: the defaults.
   op_policyFor(b) {
     if (!this.exists() || !this.log() || this.log().ended) return { session: SESSION.dflt };
     const st = this.log(), mid = typeof b.ah === 'string' ? Object.keys(st.members).find(m => st.members[m].ah === b.ah && st.members[m].state !== 'gone') : null;
     const e = this.effective(); // (A4: "company sign-in only" only as it applies now, paused after Enterprise's grace)
-    return { session: e.session, ...(e.ssoOnly !== undefined ? { ssoOnly: e.ssoOnly } : {}), ...(mid ? { role: st.members[mid].role, primary: st.admin === mid, covered: covered(st, mid, typeof b.dom === 'string' ? b.dom : undefined, this.ssoNow()) } : {}) };
+    return { session: e.session, ...(e.ssoOnly !== undefined ? { ssoOnly: e.ssoOnly } : {}), ...(mid ? { ...(this.isHeld(mid) ? { held: true } : {}), role: st.members[mid].role, primary: st.admin === mid, covered: covered(st, mid, typeof b.dom === 'string' ? b.dom : undefined, this.ssoNow()) } : {}) };
   },
 };

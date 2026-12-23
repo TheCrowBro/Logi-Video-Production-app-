@@ -37,6 +37,8 @@ export const TABLE = {
   domains: R(['GET', 'POST'], 'team'), // (B6, B1: domains.mjs, the team's email domains)
   ssoStart: R(['POST'], 'open', { sso: 1 }), ssoCallback: R(['GET'], 'open', { sso: 1, page: 1 }), ssoFinish: R(['POST'], 'open', { sso: 1 }), // (B6, company sign-in: sso.mjs. sso: counted by ssoLimit(); page: a person's browser asks, so it is answered with a page, never JSON)
   sso: R(['GET', 'POST'], 'team'), // (B6: ssosetup.mjs, the company sign-in's setup)
+  scim: R(['GET', 'POST', 'PUT', 'PATCH', 'DELETE'], 'scim'), // (B6: scim.mjs scimRoute(), the staff list's provider. It answers everything itself, in SCIM's form; index.mjs hands it the request before any other rule)
+  people: R(['GET', 'POST'], 'team'), // (B6: scim.mjs op_people, the admins' side of the staff list)
   lockword: R(['GET', 'POST'], 'team', { max: LOCK.boxes * (LOCK.wordChars + 64) + 1024 }), // (B5d: lockword.mjs, a freelancer's or guest's word on their lock)
   clinks: R(['GET', 'POST'], 'team', { max: CLINK.snapBytes + CLINK.metaSealed + 8192 }), clinkFile: R(['PUT'], 'team', { bulk: true }), client: R(['GET'], 'link'), clientFile: R(['GET', 'HEAD'], 'link'), // (B5a: clinks.mjs; client, clientFile: the client page, by the link's proof)
 };
@@ -44,15 +46,18 @@ const PARAM = { t: 't_[A-Za-z0-9_-]{22}', mid: 'm_[A-Za-z0-9_-]{16}', fid: '[A-Z
 PARAM.k = '[A-Za-z0-9_-]{' + FEED.key + '}'; // (a calendar feed's secret: B4c)
 PARAM.cid = '[A-Za-z0-9_-]{' + CLINK.id + '}'; // (a client link's id: B5a)
 PARAM.cfg = '[0-9a-f]{32}'; // (a company sign-in setup's own redirect address: B6, oidc.mjs newCfg)
+PARAM.rid = '[0-9a-f]{32}'; // (a team's routing number: B6, rid.mjs)
+PARAM.rest = '(?:/.*)?'; // (the provider's path after it, whatever it is: B6, scim.mjs)
 const COMPILED = Object.keys(ROUTES).map(name => {
   const keys = [], re = new RegExp('^' + ROUTES[name].replace(/:([a-z]+)/g, (m, k) => { keys.push(k); return '(' + PARAM[k] + ')'; }) + '$');
   return { name, re, keys };
 });
 // A path under /org → { name, params }, or null. A path can be a longer route's start (files/:fid and files/:fid/done),
-// so every template is tried whole.
+// so every template is tried whole. `rest` is given as it was sent: scim-proto.mjs reads it and answers for one that
+// cannot be read (a `%` alone would throw here). No other parameter's pattern takes a `%`.
 export function match(pathname) {
   const p = pathname.slice(PREFIX.length) || '/';
-  for (const r of COMPILED) { const m = r.re.exec(p); if (m) return { name: r.name, params: Object.fromEntries(r.keys.map((k, i) => [k, decodeURIComponent(m[i + 1])])) }; }
+  for (const r of COMPILED) { const m = r.re.exec(p); if (m) return { name: r.name, params: Object.fromEntries(r.keys.map((k, i) => [k, k === 'rest' ? m[i + 1] : decodeURIComponent(m[i + 1])])) }; }
   return null;
 }
 
@@ -165,11 +170,11 @@ export function countRefused(auth) {
 }
 // A device its team's object has told `busy-day` (the team's day, the member's quarter, the brake) is told so by the
 // Worker for a while after (10 minutes, never past the retry it was given), for that route, without calling the
-// object: every call that reaches it is billed. Not a log post: an admin's entries that put a team right are never
-// refused for the day, whatever else was. (Per running copy of the Worker, as every count here: the Cloudflare rate
+// object: every call that reaches it is billed. Not a log post, nor one to the staff list: an admin's entries that put a
+// team right, and what stops its token or lets somebody back in, are never refused for the day, whatever else was. (Per running copy of the Worker, as every count here: the Cloudflare rate
 // limiting rule on /org/* in docs/organisations.md is the bound across them.)
 const busy = new Map();
-const busyKey = (auth, tid, name, method) => (name === 'log' && method !== 'GET' ? '' : auth.did + '|' + tid + '|' + name);
+const busyKey = (auth, tid, name, method) => ((name === 'log' || name === 'people') && method !== 'GET' ? '' : auth.did + '|' + tid + '|' + name);
 export function busyKnown(auth, tid, name, method) {
   const key = busyKey(auth, tid, name, method), r = key ? busy.get(key) : null, t = now();
   if (r && r.until > t) refuse('busy-day', { retry: r.retry - (t - r.at) });

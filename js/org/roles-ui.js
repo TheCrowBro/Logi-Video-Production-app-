@@ -45,6 +45,9 @@ export function rolePicker(team, { role = 'member', pages = [], chat = false, un
 }
 export const roleLine = m => (m.role === 'guest' && m.until ? `Guest until ${dateOf(m.until)}` : ROLE_LABEL[m.role] || 'Member');
 
+// Somebody the staff list a company's provider keeps has removed is locked out as they become a plain member: what it says of
+// that before and after (js/org/scim.js), put in once it is known.
+const listSlot = ask => { const el = h('div', { hidden: true }); import('./scim.js').then(ask).then(n => { if (n) el.replaceWith(n); }).catch(() => {}); return el; };
 // The admin's sheet for one person's role, crew card and shared bookings.
 export function roleSheet(team, mid, after = () => {}) {
   if (refusedOut(team)) return null;
@@ -58,7 +61,7 @@ export function roleSheet(team, mid, after = () => {}) {
   F.step(`Role of ${who}`,
     picker.el,
     field('org-rs-crew', 'Their crew card', card, 'A freelancer sees every booking this card is on.'),
-    list,
+    list, m.role === 'freelancer' || m.role === 'guest' ? listSlot(S => S.makerNote(team, mid, { stays: true })) : null,
     h('div', { class: 'actions' }, act(F, 'Save', async () => {
       const g = picker.get(), since = team.head().n, same = g.role === (m.role || 'member') && g.chat === !!m.chat && String(g.pages) === String(m.pages) && (g.role !== 'guest' || g.until === m.until);
       if (!same) await team.admin.role(mid, g);
@@ -67,7 +70,7 @@ export function roleSheet(team, mid, after = () => {}) {
       if (!same && m.state !== 'invited') {
         F.step('Changing the keys', h('p', { role: 'status' }, `${who} is now ${ROLE_LABEL[g.role].toLowerCase()}. Changing the keys…`));
         const r = await keysChange(team, F, since);
-        F.step('Role changed', h('p', { role: 'status' }, `${who} is now ${ROLE_LABEL[g.role].toLowerCase()}. ${keysSaid(r, who)}`), h('div', { class: 'actions' }, closeBtn(F, 'Done')));
+        F.step('Role changed', h('p', { role: 'status' }, `${who} is now ${ROLE_LABEL[g.role].toLowerCase()}. ${keysSaid(r, who)}`), g.role === 'member' ? listSlot(S => S.lockedNote(team, mid)) : null, h('div', { class: 'actions' }, closeBtn(F, 'Done')));
       } else { toast(`${who}’s role is saved.`); F.close(); }
     }, 'btn primary', { team, name: who }), closeBtn(F, 'Cancel')));
   return F;

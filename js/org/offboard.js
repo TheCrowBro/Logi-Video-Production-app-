@@ -10,7 +10,7 @@
 // Loaded only when the admin opens it, from js/org/members.js.
 import { h, announce } from '../util.js';
 import * as store from '../store.js';
-import { flow, act, said, field, closeBtn, keysChange, keysSaid, pinOk, refusedOut, plural } from './members.js';
+import { flow, act, said, field, closeBtn, keysChange, keysSaid, pinOk, refusedOut, plural, makerSlot } from './members.js';
 import { css } from './where.js';
 
 const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
@@ -98,7 +98,7 @@ export function handOverSheet(team, mid, from, redraw = () => {}) {
     field('org-ho-from', `${who}’s crew card`, fromCard),
     field('org-ho-card', 'The crew card that takes their place', toCard),
     count,
-    links,
+    links, makerSlot(team, mid),
     h('div', { class: 'actions' }, act(F, 'Remove and hand over', async () => {
       if (refusedOut(team) || !(await pinOk(`remove ${who} from the team`))) return;
       const to = toSel.value, toName = (team.member(to) || {}).name || (team.member(to) || {}).email || 'them';

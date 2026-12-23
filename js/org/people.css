@@ -63,6 +63,7 @@
 .org-dom-value .muted { flex: 1 0 100%; }
 .org-dom-text { flex: 1 1 12rem; min-width: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; user-select: all; -webkit-user-select: all; }
 .org-dom summary { min-height: var(--hit); display: list-item; align-content: center; cursor: pointer; }
+.org-card[data-part="scim"] > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } .org-card[data-part="scim"] h3 { margin-bottom: 0; }
 /* Company sign-in (js/org/sso.js, B6). */
 .org-sso, .org-sso .stack { min-width: 0; overflow-wrap: anywhere; }
 .org-sso-part { border-top: 1px solid var(--line); }

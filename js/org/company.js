@@ -70,6 +70,12 @@ export function step(F, to, text = '') {
 }
 // The person typed an emailed code, and their team takes the company's sign-in only.
 export const only = F => failed(F, 'sso-only');
+// The company has stopped this person's access (js/org/where.js STOPPED), as an emailed code, or a request to join, was
+// told. In a team, this device says so from then on, once it was its own member who asked.
+export function stopped(F) {
+  const { again, steps, team, email } = F.S, mine = again && same(email, steps.mine); if (mine) api.stopped();
+  failed(F, 'held', { team: mine ? team.name : '' });
+}
 // To the provider (also from js/org/first-use.js, for a device that waits). The address is asked for at the press, so it has its whole life left; if it leads somewhere else than
 // was said, that is said first. `again` as js/org/api.js has it: with nothing
 // else said, what these screens were opened for (F.S.anew, js/org/first-use.js signInAgain).
@@ -341,10 +347,12 @@ async function refused(F, e, g = null) {
   if (g && [...PASSING, 'mail-cap', 'clock'].includes(code)) throw code === 'clock' ? said(ssoSay('clock').text) : e;
   await note.drop();
   if (code === 'forbidden') { elsewhere(F); return; }
-  const reason = code === 'sso-link' ? (['primary', 'changed'].includes(body.why) ? body.why : 'off') : code === 'expired' && g ? 'link-expired' : code;
+  const held = code === 'removed' && body.why === 'held';
+  const reason = code === 'sso-link' ? (['primary', 'changed'].includes(body.why) ? body.why : 'off') : code === 'expired' && g ? 'link-expired' : held ? 'held' : code;
   const S = F.S, email = typeof body.email === 'string' ? body.email : '', typed = (S.again && S.steps.mine) || S.email;
   if (code === 'not-invited' && S.again && same(email, S.steps.mine)) { S.email = email; S.steps.noLonger({ tid: null, invitations: [] }); return; }   // (this device's member, removed since)
-  if (['expired', 'link-expired', 'off', 'changed', 'primary', 'sso-relink', 'clock', 'not-invited', 'other-team'].includes(reason)) failed(F, reason, { email, typed: email && !same(email, typed) ? typed : '' }); else trouble(F, e);
+  if (held && (!email || same(email, typed))) { S.email = typed; stopped(F); return; }
+  if (['held', 'expired', 'link-expired', 'off', 'changed', 'primary', 'sso-relink', 'clock', 'not-invited', 'other-team'].includes(reason)) failed(F, reason, { email, typed: email && !same(email, typed) ? typed : '' }); else trouble(F, e);
 }
 const TITLE = 'Your sign-in did not finish';
 // Anything the rest of Vdex has words for (banned, the terms, a busy server).
@@ -353,14 +361,15 @@ function trouble(F, e) {
 }
 // reason: a word of js/org/company-words.js; any other is `unknown`, and never repeated.
 // typed: the address the person gave, where the company signed in another (`email`).
-function failed(F, reason, { email = '', typed = '', twice = false } = {}) {
-  const w = ssoSay(reason, { email, typed, twice, to: F.S.to }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
+// Where the company has stopped the person's access neither another try nor a code can work: there is only Close.
+function failed(F, reason, { email = '', typed = '', team = '', twice = false } = {}) {
+  const shut = reason === 'held' && !typed, w = ssoSay(reason, { email, typed, team, twice, to: F.S.to }) || ssoSay('unknown'), on = k => (w.next === k ? 'btn primary' : ghost);
   const kids = [
     ['fresh', () => act(F, 'Sign in there again', () => leave(F, 'fresh'), on('fresh'))], ['other', () => another(F, on('other'))],
     ['again', () => act(F, 'Try again', () => leave(F, twice && !F.S.to ? 'fresh' : undefined), on('again'))],
     ['company', () => act(F, 'Sign in with your company', () => leave(F), on('company'))],
     ['code', () => codeInstead(F, on('code'))], ['close', () => h('button', { class: on('close'), type: 'button', onclick: () => F.close() }, 'Close')],
-  ].filter(([k]) => k === w.next || (k === 'code' && w.next !== 'company') || k === 'close' || (k === 'again' && !['fresh', 'company'].includes(w.next) && reason !== 'port-taken' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again && !F.S.to)).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
+  ].filter(([k]) => (!shut || k === 'close') && (k === w.next || (k === 'code' && w.next !== 'company') || k === 'close' || (k === 'again' && !['fresh', 'company'].includes(w.next) && reason !== 'port-taken' && !typed) || (k === 'other' && reason === 'primary' && !F.S.again && !F.S.to))).sort((x, y) => (y[0] === w.next) - (x[0] === w.next));
   F.step(TITLE, h('p', { role: 'alert' }, w.text),
     w.ref ? h('p', { class: 'muted small' }, `Tell your admin: ${w.ref}`) : null,
     w.copy ? actions(h('button', { class: ghost, type: 'button', onclick: async () => { try { await navigator.clipboard.writeText(w.copy); toast('Address copied'); } catch { toast('Could not copy. Select the address and copy it yourself.'); } } }, 'Copy the address')) : null,
