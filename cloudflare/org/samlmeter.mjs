@@ -109,6 +109,8 @@ export async function auth0Alarm(m, t) {
   if (modeOf(m.env) === 'off') return Infinity;
   m.sql.exec('DELETE FROM auth0_told WHERE day < ?', dayOf(t)); m.sql.exec('DELETE FROM auth0_new WHERE day < ?', dayOf(t));
   const next = () => { const a = m.one('SELECT MIN(next) AS n FROM auth0 WHERE gone IS NOT NULL').n, w = m.one('SELECT MIN(next) AS n FROM auth0_who').n; return Math.min(a === null ? Infinity : a, w === null ? Infinity : w); };
+  // Somebody not deleted there in the two weeks is given up on whether or not Auth0 can be asked: their id is not kept for ever.
+  if (!auth0(m.env)) m.sql.exec('DELETE FROM auth0_who WHERE at <= ?', t - GIVE_UP);
   if (!auth0(m.env)) return next() === Infinity ? Infinity : Math.max(next(), t + DAY); // the settings are not there: kept, and looked at again tomorrow
   let stop = false, last = 0, left = limit('auth0RunMax', 50);
   const on = { tell: (kind, name) => m.auth0Tell(kind, name), busy: () => { stop = true; }, pace: async () => { const ms = last + limit('auth0PaceMs', 600) - Date.now(); if (ms > 0) await sleep(ms); last = Date.now(); } };

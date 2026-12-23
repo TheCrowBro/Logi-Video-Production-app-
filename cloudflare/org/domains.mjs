@@ -4,7 +4,7 @@
 //                                             signature (SIGN.policy over { t, domains: { do: 'add', domain }, at })
 //                 how, proven, until,         'dns' or 'mail' and since when; a mailed proof's end (a year on)
 //                 checked, next, ad,          when it was last looked at and is next; whether the answer was DNSSEC-signed
-//                 fails, failing,             how often in a row its DNS record was not there, and since when
+//                 fails, failing, untold,     how often in a row its DNS record was not there, since when, and its email not sent yet
 //                 lapsed: { at, why },        no longer proven: why 'dns', 'mail', 'moved' or 'owner'
 //                 taking: { id, from },       another team proved it by DNS: this one's mailed proof stands until `from`
 //                 pending: { id, from },      this team proved it by DNS while another holds it by a mailed code
@@ -22,7 +22,7 @@
 import { DOMAIN, FRAMES, LIMITS, TIMES } from '../../js/org/proto.js';
 import { cleanDomain, recordName, recordText } from '../../js/org/domain-name.js';
 import { b64u, sha256, utf8, verify as verifySig } from '../../js/org/keys.js';
-import { now, DAY, limit, refuse, randomId, same, meter, team as inTeam, PUBLIC_MAIL } from './secrets.mjs';
+import { now, DAY, limit, refuse, randomId, same, meter, team as inTeam, publicMail } from './secrets.mjs';
 import { domBox } from './domainlock.mjs';
 import { send, domainMail } from './mail.mjs';
 import { hooks } from './index.mjs';
@@ -45,7 +45,7 @@ const OURS = 'crowmade.app';
 export function cannot(domain) {
   if (typeof domain !== 'string' || !domain || cleanDomain(domain) !== domain) return 'name';
   if (domain === OURS || domain.endsWith('.' + OURS)) return 'ours';
-  if (PUBLIC_MAIL.has(domain)) return 'public';
+  if (publicMail(domain)) return 'public';
   return SUFFIXES.has(domain) ? 'suffix' : '';
 }
 
@@ -91,7 +91,7 @@ const LAPSED = {
 // is one the server itself took as a plain domain name (cannot()).
 export function domainNoticeMail(kind, { domain: d, at, why } = {}) {
   if (cannot(d)) return null;
-  const where = 'Open Vdex and go to Team, Domains.', stops = `Company sign-in for addresses at ${d} is off until you prove it again.`;
+  const where = 'Open Vdex and go to Team, Company sign-in, Your email domains.', stops = `Company sign-in for addresses at ${d} is off until you prove it again.`;
   const [subject, words] = kind === 'domain-renew' ? [`Prove ${d} again by ${day(at)}`, `Your team proved ${d} by an emailed code, which is good for a year. It ends on ${day(at)}. Prove it again before then, by a new code or by a DNS record, or company sign-in for addresses at ${d} stops.`]
     : kind === 'domain-failing' ? [`The DNS record for ${d} is missing`, `Vdex can no longer find the DNS record that proves ${d} belongs to your company. Put it back by ${day(at)}, or company sign-in for addresses at ${d} stops.`]
       : kind === 'domain-taking' ? [`Another team has proven ${d}`, `Your team proved ${d} by an emailed code. Another team has now proved it by a DNS record, which is a stronger proof. It becomes theirs on ${day(at)}, unless you add the DNS record Vdex shows you, and press Check, before then.`]
@@ -124,7 +124,7 @@ export const domainOps = {
   domPub() {
     const t = now(), all = this.domains(), out = {};
     for (const d of Object.keys(all)) {
-      const { code, sig, warned, next, ...r } = all[d]; // eslint-disable-line no-unused-vars
+      const { code, sig, warned, next, untold, ...r } = all[d]; // eslint-disable-line no-unused-vars
       out[d] = { ...r, sig, stands: stands(r, t), record: { name: recordName(d), text: recordText(r.tok) }, ...(r.failing ? { lapse: r.failing + DOMAIN.lapseDays * DAY } : {}), ...(code && t <= code.exp ? { code: { box: code.box, exp: code.exp } } : {}) };
     }
     return { domains: out, max: DOMAIN.perTeam, ent: !!hooks.isEnterprise(this.face()) };
@@ -134,7 +134,7 @@ export const domainOps = {
   async domNotice(kind, domain, data = {}) {
     this.domTell(domain, kind.slice(7));
     if (kind !== 'domain-renew' && this.actNote) this.actNote({ k: 'dom', d: domain, w: kind.slice(7), ...(data.why ? { y: data.why } : {}) });
-    await this.mailAdmin(kind, { domain, ...data });
+    return this.mailAdmin(kind, { domain, ...data });
   },
   async domRelease(domain) {
     const r = await domBox(this.env, domain, 'domainRelease', { tid: this.tid }); if (r.status !== 200) return false;
@@ -145,7 +145,7 @@ export const domainOps = {
     return true;
   },
   async domLapse(domain, tok, why) {
-    if (!this.domSet(domain, tok, { proven: null, until: null, failing: null, fails: null, taking: null, next: null, warned: null, lapsed: { at: now(), why } })) return;
+    if (!this.domSet(domain, tok, { proven: null, until: null, failing: null, untold: null, fails: null, taking: null, next: null, warned: null, lapsed: { at: now(), why } })) return;
     await this.domNotice('domain-lapsed', domain, { why });
   },
 
@@ -210,7 +210,11 @@ export const domainOps = {
     if (!dns) { this.domSet(d, r.tok, { checked: t, ...(r.pending ? { next: t + DAY } : {}) }); return q; }
     const failing = r.failing || t, end = failing + DOMAIN.lapseDays * DAY;
     if (t >= end) { if (await this.domRelease(d)) await this.domLapse(d, r.tok, 'dns'); else this.domSet(d, r.tok, { next: t + HOUR }); return q; }
-    if (this.domSet(d, r.tok, { checked: t, failing, fails: (r.fails || 0) + 1, next: Math.min(t + DAY, end) }) && !r.failing) await this.domNotice('domain-failing', d, { at: end });
+    if (this.domSet(d, r.tok, { checked: t, failing, fails: (r.fails || 0) + 1, next: Math.min(t + DAY, end) }) && (!r.failing || r.untold)) {
+      // (With no address to write to, a new primary admin's not being known yet, it is to be told still, at the next look.)
+      const told = r.failing ? await this.mailAdmin('domain-failing', { domain: d, at: end }) : await this.domNotice('domain-failing', d, { at: end });
+      if (told === !!r.untold) this.domSet(d, r.tok, { untold: told ? null : true });
+    }
     return q;
   },
   // A code to one of the fixed mailboxes at the domain, which only whoever runs its mail has.
@@ -269,7 +273,7 @@ export const domainOps = {
   async domTaken(d, tok, how, seen, t) {
     const was = this.dom(d), again = !!was && !!was.proven;
     const r = this.domSet(d, tok, { ...seen, how, proven: again ? was.proven : t, until: how === 'mail' ? t + DOMAIN.mailYears * YEAR : null, next: how === 'dns' ? t + DOMAIN.recheckDays * DAY : null,
-      fails: null, failing: null, lapsed: null, pending: null, code: null, warned: null, ...(how === 'dns' ? { taking: null } : { ad: null }) });
+      fails: null, failing: null, untold: null, lapsed: null, pending: null, code: null, warned: null, ...(how === 'dns' ? { taking: null } : { ad: null }) });
     if (!r) { await this.domRelease(d); return {}; }
     if (!again || was.how !== how) { this.domTell(d, 'proven'); if (this.actNote) this.actNote({ k: 'dom', d, w: 'proven', y: how }); }
     return {};
@@ -305,7 +309,7 @@ export const domainOps = {
     let at = Infinity; const due = x => { if (x && x < at) at = x; }, all = this.domains();
     for (const d of Object.keys(all)) {
       const r = all[d]; if (r.next && looks(r)) due(r.next);
-      if (r.proven && r.how === 'mail') { due(r.until); const w = DOMAIN.warnDays.filter(n => !(r.warned <= n)).map(n => r.until - n * DAY); for (const x of w) due(Math.max(t, x)); }
+      if (r.proven && r.how === 'mail') { due(r.until); const w = DOMAIN.warnDays.filter(n => !(r.warned <= n)).map(n => r.until - n * DAY); for (const x of w) due(x > t ? x : this.kv('admin') ? t : t + DAY); } // (no address to write to yet: tried again in a day)
       if (r.taking) due(r.taking.from + DOMAIN.lapseDays * DAY);
     }
     return at === Infinity ? t + 30 * DAY : at;
@@ -320,7 +324,7 @@ export const domainOps = {
         if (r.proven && r.how === 'mail') {
           if (t >= r.until) { if (await this.domRelease(d)) await this.domLapse(d, r.tok, 'mail'); continue; }
           const n = Math.min(...DOMAIN.warnDays.filter(w => t >= r.until - w * DAY)); // (Infinity: none yet) one that was missed is not made up for
-          if (n !== Infinity && !(r.warned <= n) && this.domSet(d, r.tok, { warned: n })) await this.domNotice('domain-renew', d, { at: r.until });
+          if (n !== Infinity && !(r.warned <= n) && this.kv('admin') && this.domSet(d, r.tok, { warned: n })) await this.domNotice('domain-renew', d, { at: r.until });
           // Its time came and nobody took it: the other team left without a word.
           if (r.taking && t >= r.taking.from + DOMAIN.lapseDays * DAY) { const g = await domBox(this.env, d, 'domainGet'); if (g.status === 200 && !(g.body.next && g.body.next.id === r.taking.id)) this.domSet(d, r.tok, { taking: null }); }
           continue;

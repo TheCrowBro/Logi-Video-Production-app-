@@ -268,6 +268,9 @@ async function theMeter() {
       const s1 = `samlp|${A.newName()}|z`; await ask('auth0-forget', { who: (await ask('seal', { sub: s1 })).who, k: crypto.createHash('sha256').update(s1).digest('base64url'), at: there() + 20 * MIN }); const slow = await during(() => later(10 * MIN)); await later(DAY); await alarm();
       ok('while Auth0 is being asked, an alarm set for sooner stays, and the next is reckoned from when it has answered', sooner <= 20e3 && slow <= 10 * MIN && slow > 9 * MIN, J([sooner, slow])); }
 
+    a.users.set(jo, {}); await ask('auth0-forget', { who, k, at: there() }); await ask('set', { vars: { ORG_AUTH0_MGMT_CLIENT_SECRET: '' } }); a.asked.length = 0; await later(13 * DAY); await alarm(); const kept13 = (await peek()).who.length; await later(2 * DAY); r = await alarm();
+    ok('with the settings taken out it asks Auth0 nothing, and still forgets by itself who was waiting, after the same two weeks', kept13 === 1 && (await peek()).who.length === 0 && a.asked.length === 0, J([kept13, await peek(), r])); await ask('set', { vars: { ORG_AUTH0_MGMT_CLIENT_SECRET: a.mgmtSecret } }); a.users.clear();
+
     /* ---- what may be sent to it, and what it says ---- */
     const kept = await take(T2); r = []; for (const [op, v] of [['auth0-take', { tid: 'x', name: A.newName() }], ['auth0-take', { tid: T1, name: 'acme' }], ['auth0-ids', { tid: T1, name: A.newName(), con: 'con_1/../2' }], ['auth0-ids', { tid: T1, name: A.newName() }], ['auth0-ids', { tid: T1, name: kept.name, con: 'con_1' }], ['auth0-keep', { tid: T1 }], ['auth0-keep', { tid: T1, names: ['x'] }], ['auth0-forget', { who: 1, k, at: 1 }], ['auth0-forget', { who, k, at: 'x' }]]) r.push((await ask(op, v)).status);
     ok('anything not written as it should be is refused', r.every(s => s >= 400 && s < 500), J(r));

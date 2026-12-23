@@ -3,7 +3,8 @@
 // given every key they lacked (bad-wrap `missing`); only the primary admin ends the team (`primary-only`); the primary's
 // step-down waits in the handover slot (7 days, for any admin to read, the heir told by a `handover` frame) and is taken
 // only in one batch with the heir's new recovery key (`handover`); the Mailbox's role follows promote, demote and
-// step-down, and the primary's sealed address is dropped and kept again from the heir's next sign-in; seats are taken by
+// step-down, and the primary's sealed address is dropped for the one the heir's device sends with the acceptance (or, sent
+// none, kept again from the heir's next sign-in); seats are taken by
 // every admin but the primary (team.mjs, billing.mjs and check.mjs count alike); and a new device of any admin waits for
 // another admin (strict), its request shown only to admins' devices.
 const path = require('path'), fs = require('fs');
@@ -11,6 +12,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const { promote: makeAdmin, stepDown } = require(path.join(REPO, 'tests/org-step.cjs'));
 const J = v => String(JSON.stringify(v)).slice(0, 800);
 const ROOMY = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, codesPerAddressDay: 100, codesPerAddressHour: 100, joinsPerRequesterHour: 500, joinsPerRequesterDay: 500, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000 };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
@@ -157,6 +159,19 @@ const DAY = 86400e3;
     await org.skew(0);
     r = await bea.api('POST', T + '/handover', { entry: stepB });
     ok('a step-down signed at an older head is not taken into the slot (bad-request)', r.status === 400, J(r));
+
+    // Left there and not answered, it is deleted by the team's own alarm once its 7 days are over.
+    const stepC = await bea.entry('admins', { mid: bea.mid, admin: false, pages: ['bookings'], heir: cal.mid }), held = async () => (await org.peek({ team: ada.tid })).handover;
+    r = await bea.api('POST', T + '/handover', { entry: stepC }); const lies = await held(); await org.skew(6 * DAY); await org.alarm({ team: ada.tid }); const sixth = await held();
+    await org.skew(7 * DAY + 60e3); await org.alarm({ team: ada.tid }); const eighth = await held(); await org.skew(0);
+    ok('a step-down nobody accepts is deleted from the server after its 7 days, and not before', r.status === 200 && !!lies && !!sixth && eighth === null, J([r.body, !!lies, !!sixth, eighth]));
+
+    // The team's notices go to the new primary admin from the moment they accept: their device sends the address it signed in with.
+    const pair = async n => { const a = await person(`a${n}@step${n}.example`); await a.signIn('start'); await a.startTeam(); const inv = await a.invite(`b${n}@step${n}.example`, ['bookings']); if (!inv.mid) throw new Error('no invitation ' + J(inv.res)); const b = await person(`b${n}@step${n}.example`); await b.signIn('join'); await b.join(a.tid, inv.mid); await a.sync(); await a.admit(b.req, 'auto'); await b.joined(); await makeAdmin(org, a, b); return [a, b]; };
+    const has = async p => (await org.peek({ team: p.tid })).admin, [a1, b1] = await pair(1), [a2, b2] = await pair(2);
+    r = [await stepDown(org, a1, b1, { email: b1.email }), await stepDown(org, a2, b2, { email: 'someone.else@step.example' })];
+    ok('the address the heir\'s device sends with the acceptance is the team\'s for its notices at once, with no new sign-in', r[0].status === 200 && b1.state.admin === b1.mid && (await has(b1)) === true, J([r[0].body, await has(b1)]));
+    ok('…and one that is not the heir\'s own is not taken: the step-down is, and the team waits for their sign-in', r[1].status === 200 && b2.state.admin === b2.mid && (await has(b2)) === false, J([r[1].body, await has(b2)]));
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (org) await org.stop();
 })();

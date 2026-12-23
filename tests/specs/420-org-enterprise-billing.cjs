@@ -9,10 +9,11 @@ const crypto = require('crypto');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + extra : ''));
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
+const { promote, stepDown } = require(path.join(REPO, 'tests/org-step.cjs'));
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const codes = require(path.join(ROOT, 'desktop/licence-codes.js'));
 const J = v => String(JSON.stringify(v)).slice(0, 800);
-const DAY = 86400e3, YEAR = 365 * DAY, MONTH = 30 * DAY;
+const DAY = 86400e3, HOUR = 3600e3, YEAR = 365 * DAY, MONTH = 30 * DAY;
 const rnd = n => crypto.randomBytes(n).toString('hex');
 const sec = ms => Math.floor(ms / 1000);
 
@@ -161,7 +162,31 @@ function standIn(key) {
     b = await bill(dan);
     ok('…and once the late base stops counting, Enterprise reads false and is cancelled at Stripe by the alarm', b.state === 'readonly' && b.ent === false && S.cancelled.includes(ed.s.id), J([b, S.cancelled]));
 
-    // 4. The owner's wind-down: every team ends, Enterprise with the rest.
+    // 4. Enterprise paid for once the base has ended (a page opened before): it is on top of nothing, so it buys nothing.
+    const fay = await newTeam(), bf = await pays(fay, 'base'), kf = await ticket(fay, 'ent'); await send(S.end(S.subs.get(bf.s.id))); await sleep(200);
+    const lone = await pays(fay, 'ent', kf); await sleep(300); const owedL = (await owedList()).find(r => r.sub === lone.s.id), twice = await pays(fay, 'ent', kf); b = await bill(fay);
+    ok('Enterprise paid for after the base ended buys nothing: ignored as ent-alone, cancelled at Stripe at once and owed, and its reference is spent', lone.hook.status === 200 && lone.hook.body.ignored === 'ent-alone' && b.ent === false && S.cancelled.includes(lone.s.id) && !!owedL && owedL.why === 'ent-alone' && owedL.amount === 20000 && twice.hook.body.ignored !== 'ent-alone' && !!twice.hook.body.ignored, J([lone.hook.body, b, S.cancelled, owedL, twice.hook.body]));
+
+    // 5. Two admins, more members than seats, and a new primary admin.
+    const READS = org.K.proto.ADMINS_READS, withReads = p => { p.reads = READS; return p; }, joins = async (a, email) => { const v = await a.invite(email, ['bookings']), p = withReads(await org.person(email)); await p.signIn('join'); await p.join(a.tid, v.mid); await a.sync(); await a.admit(p.req, 'admin'); await p.joined(); await p.sync(); return p; };
+    const gil = withReads(await newTeam()); await gil.sync(); await pays(gil, 'base'); await pays(gil, 'ent'); const hal = await joins(gil, 'hal@ent-two.example'); const ida = await joins(gil, 'ida@ent-two.example'); await promote(org, gil, hal);
+    await org.set({ limits: { baseSeats: 1 } }); await tick(gil.tid); const over = (await bill(gil)).over; await go(15 * DAY); await tick(gil.tid);
+    const fresh = async p => { await p.signIn('join'); await p.sync(); };
+    await fresh(gil); await fresh(hal); const byHal = await hal.post('settings', { admit: 'strict' }); await hal.sync(); const byGil = await gil.post('settings', { admit: 'strict' });
+    await hal.sync(); const other = await hal.post('admins', { mid: ida.mid, admin: true }), stops = await hal.post('admins', { mid: hal.mid, admin: false, pages: ['bookings'] });
+    ok('past the 14 days with more members than seats only the primary admin writes: the second admin is refused over-seats', !!over && byHal.status === 402 && byHal.body.error === 'over-seats' && byGil.status === 200, J([over, byHal.body, byGil.body]));
+    ok('…who may still stop being an admin, and make nobody one', other.status === 402 && stops.status === 200, J([other.body, stops.body]));
+    await org.set({ limits: { baseSeats: null } }); await tick(gil.tid);
+
+    // The payment fails once the primary admin has stepped down: the email goes to the new one, or waits for their address.
+    for (const [n, sends] of [['jan', true], ['kit', false]]) {
+      const a = withReads(await newTeam()); await a.sync(); const base = await pays(a, 'base'); await pays(a, 'ent'); const heir = await joins(a, n + '@ent-three.example'); await promote(org, a, heir);
+      const took = await stepDown(org, a, heir, sends ? { email: heir.email } : {}), n0 = org.mail.length, got = () => org.mail.slice(n0).filter(m => m.to === heir.email && /payment/i.test(m.subject)).length;
+      await send(S.lapse(base.s)); await tick(a.tid); await go(HOUR); await tick(a.tid); const at0 = got(); await heir.signIn('join'); await org.settle(); await sleep(200); await go(DAY + HOUR); await tick(a.tid); await go(DAY + HOUR); await tick(a.tid); const at1 = got();
+      ok(sends ? 'a payment that fails right after a step-down is said to the new primary admin at once, and once' : '…and with no address of theirs yet it is not lost: it goes, once, when they have signed in', took.status === 200 && at0 === (sends ? 1 : 0) && at1 === 1, J([took.body, at0, at1, org.mail.slice(n0).map(m => [m.to, m.subject])]));
+    }
+
+    // 6. The owner's wind-down: every team ends, Enterprise with the rest.
     const eve = await newTeam(); await pays(eve, 'base'); const ee = await pays(eve, 'ent');
     const marks = [];
     for (let i = 0, after = null; i < 10; i++) { const r = await admin({ op: 'wind-down', confirm: 'end every team', n: 10, ...(after ? { after } : {}) }); marks.push(r.status); if (r.status !== 200 || !r.body.next) break; after = r.body.next; }
