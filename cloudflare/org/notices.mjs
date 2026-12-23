@@ -23,6 +23,8 @@
 //                   a last day, at least 60 days ahead (the terms' promise)
 //   breach          the owner's notice that the server's security may have   once for a day found (admin.mjs notice-all)
 //                   been breached: what the server could and could not read
+//   subprocessor    the owner's notice that a company is added to those that    once for a day (admin.mjs notice-all)
+//                   handle teams' information, or takes another's place
 //   deleted         when the team is deleted for not being paid for; and       once (sent by alarms.mjs itself)
 //                   when its admin deletes it and Stripe will not let the
 //                   server cancel its subscription, to say what still runs
@@ -36,7 +38,7 @@ import { DAY } from './secrets.mjs';
 import { SITE } from './mail.mjs';
 import { load, save, view, clock, untrue, dayAfter, PAYING } from './billing.mjs';
 
-const APP = SITE + '/index.html', PRIVACY = SITE + '/org-privacy.html';
+const APP = SITE + '/index.html', PRIVACY = SITE + '/org-privacy.html', SUBS = SITE + '/org-subprocessors.html';
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 export const dateOf = t => { const d = new Date(t); return d.getUTCDate() + ' ' + MONTHS[d.getUTCMonth()] + ' ' + d.getUTCFullYear(); };
 const lastDayOf = t => dateOf(t - DAY);
@@ -105,6 +107,10 @@ const WORDS = {
     `On ${dateOf(d.found)} we found that the security of Vdex's team server may have been breached, and that what it holds of your team may have been reached by someone who should not have.`,
     'What your team writes is sealed on your team\'s devices, with keys only those devices hold, so what the server holds of it cannot be read there: records, messages, files and the pages\' keys. What the server can read of a team (its members\' scrambled addresses, the admin\'s address, kept sealed, counts, dates and billing) is listed in section 3 of the organisation privacy notice: ' + PRIVACY,
     'To be safe, open Vdex, go to Team and check the members and devices listed there; remove any you do not know. Questions go to the address in section 1 of that notice.'],
+  // (No word of the company itself: which it is, what it gets and why is on the page, which is changed first.)
+  subprocessor: d => [`The companies that handle your team's information for Vdex will change on ${dateOf(d.from)}`,
+    `From ${dateOf(d.from)} a company is added to those that handle teams' information for us (our sub-processors), or takes the place of one of them. The list, with what each company gets and why, is at ${SUBS}`,
+    'Nothing is asked of you. If your organisation objects, reply to this email before that day. If we cannot resolve it, you can delete the team, and we refund the unused part of the year paid for.'],
   'wound-down': d => ['Vdex for Organisations has closed: your team has been deleted',
     'Vdex for Organisations has now closed, as we wrote to you before, so your team has been deleted from Vdex\'s server with everything in it.',
     d.charged ? CHARGED : 'Its subscriptions have been cancelled, so nothing more will be charged for it. The unused part of any year paid for will be refunded to the card it was paid with.',
@@ -115,7 +121,7 @@ export const NOTICES = Object.keys(WORDS);
 export function noticeMail(kind, data = {}) {
   if (!Object.prototype.hasOwnProperty.call(WORDS, kind)) return null;
   const [subject, ...lines] = WORDS[kind](data || {});
-  const link = text => [APP, PRIVACY].reduce((h, u) => h.split(u).join(`<a href="${u}">${u}</a>`), esc(text));
+  const link = text => [APP, PRIVACY, SUBS].reduce((h, u) => h.split(u).join(`<a href="${u}">${u}</a>`), esc(text));
   return { subject, text: lines.join('\n\n') + '\n', html: lines.map(l => `<p>${link(l)}</p>`).join('') };
 }
 // What a warning says of the team as it is now. `queued`: what was worked out when it was queued (only which of the
@@ -131,6 +137,7 @@ function words(team, kind, queued, bill, v, t) {
   if (kind === 'wound-down') return { charged: !!(queued && queued.charged) };
   if (kind === 'service-notice') { const day = dayOf(queued && queued.date); return day === null || t >= day + DAY ? null : { last: day }; } // (past the last day it is no longer news)
   if (kind === 'breach') { const day = dayOf(queued && queued.date); return day === null ? null : { found: day }; }
+  if (kind === 'subprocessor') { const day = dayOf(queued && queued.date); return day === null || t >= day ? null : { from: day }; }
   if (kind === 'over-seats') {
     if (t >= v.over.readonlyOn) return null;
     const last = !!(queued && queued.last);
