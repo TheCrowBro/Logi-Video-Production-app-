@@ -183,7 +183,7 @@ export async function request(name, o = {}) {
   const began = Date.now(), free = OPEN.includes(name); let reread = false;
   for (;;) {
     const s = free ? null : await fresh();
-    if (!free && !s) throw new ApiError('unauthorised', { status: 401 });
+    if (!free && !s) throw new ApiError('unauthorised', { status: 401, ...(outWhy ? { body: { why: outWhy } } : {}) }); // (why this device was signed out, as the server said it then)
     try { return await send(name, o, s); } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       // Busy: wait as long as the server says and ask again, for half a minute at most in all.

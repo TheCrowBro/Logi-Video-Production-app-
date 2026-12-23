@@ -2178,7 +2178,7 @@ All numbers are in `proto.js` (`LIMITS`, `QUOTA`, `EMAILS`).
 | A team | 50 open invitations; 30 waiting join requests; 20,000 log entries; invitation emails a day: trial 5, paid 10 | `seats`, `busy`, `mail-cap` |
 | A team | Pushed records a day: twice its requests a day in items (`writesPerRequest`: trial 10,000, paid 200,000) and 64 KiB a request in bytes (`writeBytesPerRequest`: trial about 312 MiB, paid about 6.1 GiB), team-wide, so a push counts its work and not only one request | `busy-day` with `why: 'writes'` |
 | A team | Keys changed a day that are not due: 60 (`rotatesPerDay`; each is a wrap for every holder, kept); a due key is always changed. Buy tickets: 20 a day, and one unused of a kind at a time (`buyTicketsDay`). Seat subscriptions: 20 (`seatSubsMax`); extra seats counted: 200 (`extraSeatsMax`). A room's unread count is first made among its newest 1,000 messages (`unreadCounted`), then kept for each member and changed by what comes, what is read and what is deleted (§9.4) | `busy` with `retry`; `bad-request` `seat-subs`, `seats-max` |
-| The Worker | A team's `busy-day` (and a braked unpaid team's) is remembered by the running copy of the Worker for that device and route, up to 10 minutes or the `retry`, so a device past its day is answered without waking the object (`busyKeptMs`, in code). Never for log writes, billing or Buy, nor a push refused for `writes` | `busy-day` |
+| The Worker | A team's `busy-day` (and a braked unpaid team's) is remembered by the running copy of the Worker for that device and route, up to 10 minutes or the `retry`, so a device past its day is answered without waking the object (`busyKeptMs`, in code). Never for log writes, what is sent to the staff list, billing or Buy, nor a push refused for `writes` | `busy-day` |
 | Cloudflare, in front of the Worker | The zone's rate-limiting rule (the owner's, in the dashboard, not in `proto.js`; `docs/organisations.md`, stage B): 600 requests a minute from one internet address to `/org/`, then blocked for a minute. The Worker's own limits live in each running copy; this one holds across them. It counts requests, not a socket's frames | Cloudflare's own block page (429) |
 | Everyone | 30 organisation emails a day, in four shares (§10.9); 10 trials at once; while `ORG_PLAN` is `free`, 20 trial starts in 30 days (a team past these starts `unpaid`, §12.2) | `mail-cap` |
 | Every unpaid team together, while `ORG_PLAN` is `free` | 8 GiB of files, 3 GiB of text, 60,000 requests a day | `quota-free`, `busy-day` |
@@ -3216,14 +3216,15 @@ write; an admin's device then signs the removal, or lets them back in.
 
 | Route | Who | What |
 |---|---|---|
-| `/scim/v2/:rid…` (GET, POST, PUT, PATCH, DELETE) | the provider, by its token | SCIM. Every answer is in SCIM's form, refusals too. No token, a wrong one, another team's, no such number and an ended team are one same 401. The part after the number is passed on undecoded |
+| `/scim/v2/:rid…` (GET, POST, PUT, PATCH, DELETE) | the provider, by its token | SCIM. Every answer is in SCIM's form, refusals too. No token, a wrong one, another team's, no such number and an ended team are one same 401. The part after the number is passed on undecoded. Too many wrong tries in a minute are 429, counted by requester and team (by requester alone where the token and the address name no one team), so that nobody else at an internet address a provider's customers share holds up a team's own |
 | `GET`/`POST /t/:t/people` | an admin's device | The list; `{ do: 'setup' }`, `make` and `revoke` a token, `lift` a lock-out, `hide` a person |
 
 The token (`vsc1.<rid>.<32 random bytes>`) is made on the admin's device, which shows it once and sends its hash alone,
 signed (`SIGN.policy` over `{ t, scim: { do, hash, was, revokeNow }, at }`), so other admins' devices can check who made it.
 Making one needs Enterprise, a proven domain and `admit: strict` (with automatic admission a mailbox made at the company
 would be let in with nobody looking), and `strict` cannot be left while one stands (`sso-strict`, why `scim`). An older one
-goes on for 7 days unless it is stopped at once. A token ends when the admin who made it stops being one: they may still have it. The
+goes on for 7 days unless it is stopped at once. A token ends when the admin who made it stops being one: they may still have it; the
+older one ends so too, and the sheet where they stop being one says it while the new one has not been used. The
 provider is not counted against the team's day and goes on while the team is read-only; without Enterprise it is refused, after the 30 days.
 
 Who is locked out: somebody whose role is `member`, or who is invited as one, at an address whose domain is proven now. Everyone
@@ -3231,7 +3232,8 @@ else switched off is `told`: the admins are asked to look, in words that say fir
 then made a member is locked out in that same entry. So is a freelancer or guest; both sheets say so before it and after. A lock-out has an id of its own, apart from the provider's rows, so
 nothing the provider sends ends it, not even switching the person on again: only an admin's signed word that names the id
 (`SIGN.scimLift` over `{ t, mid, hold, at }`), or an entry of the log that takes them out. Hearing the same `off` again after that
-does nothing; it takes a new `on` and a new `off`.
+does nothing; it takes a new `on` and a new `off`. Somebody deleted there and made again, switched on, is switched on again:
+who was `told` is no more, and who was locked out stays so, with the admins told that they are back.
 
 At every door of the team the order is: membership, locked out (`heldGate`), a guest's end, the session, company sign-in only.
 The answer is `unauthorised`, why `held`, and not `removed`: a device believes `removed` only with the entry that proves it, and

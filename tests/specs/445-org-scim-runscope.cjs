@@ -71,6 +71,13 @@ const J = JSON.stringify, MIN = 60e3;
     ok('wrong tries from one address are stopped after a few (429, with when to come back), in SCIM\'s form', J(r.map(x => x.status)) === J([401, 401, 401, 429, 429]) && isScim(r[4], 429) && Number(r[4].headers['retry-after']) > 0 && Number(r[4].headers['retry-after']) <= 60, r);
     ok('…but a good token from that address goes on: Okta\'s customers share theirs', (await send('GET', '/Users', { ip: near })).status === 200);
     ok('…while another address is not held up', (await send('GET', '/Users', { token: 'x', ip: from() })).status === 401);
+    // A token this copy of the Worker has never seen used, as a provider's that calls once a month is: whoever else is at its address.
+    await fresh(); r = []; for (let i = 0; i < 6; i++) { const rid = crypto.randomBytes(16).toString('hex'); r.push((await send('GET', '/Users', { rid, token: `vsc1.${rid}.${rand()}`, ip: near })).status); }
+    for (let i = 0; i < 4; i++) r.push((await send('GET', '/Users', { auth: 'Bearer hello', ip: near })).status, (await O.send('GET', '/Users', { token: `vsc1.${O.rid}.${rand()}`, ip: near })).status);
+    const made0 = await T.make(), first = (await send('GET', '/Users', { ip: near })).status;
+    ok('a good token that is used for the first time is taken too, whatever wrong ones came from its address: for numbers no team has, for another team, or none at all', J(r) === J([401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 401, 429, 429]) && made0.r.status === 200 && first === 200, [r, made0.r.status, first]);
+    await fresh(); await org.set({ limits: { scimLostMin: 4 } }); r = []; for (let i = 0; i < 6; i++) { const rid = crypto.randomBytes(16).toString('hex'); r.push((await send('GET', '/Users', { rid, token: `vsc1.${rid}.${rand()}`, ip: near })).status); }
+    ok('…numbers no team has have a bound of their own', J(r) === J([401, 401, 401, 401, 429, 429]) && (await send('GET', '/Users', { ip: near })).status === 200, r); await org.set({ limits: { scimLostMin: null } });
     await org.set({ limits: { scimBadMin: null, scimPerMin: 5, scimLeaveMin: 3 } }); await fresh();
     r = []; for (let i = 0; i < 7; i++) r.push((await send('GET', '/Users')).status);
     ok('a team\'s own requests past the minute\'s are 429', J(r) === J([200, 200, 200, 200, 200, 429, 429]), r);
@@ -81,6 +88,10 @@ const J = JSON.stringify, MIN = 60e3;
     const n0 = (await T.inside()).counted; for (let i = 0; i < 5; i++) await send('GET', '/Users');
     ok('none of it is taken from the team\'s own requests of the day', (await T.inside()).counted === n0);
     await org.set({ limits: { requestsDay: 1 } }); ok('…nor stopped when those are used up', (await okta.unassign(made.id)).active === false); await org.set({ limits: { requestsDay: null } });
+    // An admin on such a day: what is refused for it stops nothing else of the staff list.
+    { const jo = await T.member('jo@acme.example'), id = (await okta.assign({ userName: 'jo@acme.example', givenName: 'Jo', familyName: 'Poe', externalId: 'jo' })).id; await okta.unassign(id); const hold = (await T.inside()).kv.held[jo.mid].id;
+      await org.set({ limits: { requestsDay: 1 } }); const no = (await T.make()).r, lift = await T.lift(jo.mid, hold), no2 = (await T.make()).r, revoke = await T.revoke(), list = await T.people(); await org.set({ limits: { requestsDay: null } });
+      r = [no, no2, lift, revoke, list].map(a => [a.status, a.body.error || '']); ok('with the day used up a new token is refused, and straight after it somebody is let back in, the token is switched off and the list is read all the same', J(r) === J([[429, 'busy-day'], [429, 'busy-day'], [200, ''], [200, ''], [200, '']]) && list.body.token === null, r); await T.make({ was: 0 }); }
     await org.hooks({ ent: true, mayWrite: 'read-only' }); ok('…nor while the team is read-only: someone who has left is still locked out', (await okta.reassign(made.id)).active === true); await org.hooks({ ent: true });
 
     /* ----------------------------------------- what is no request ----------------------------------------- */

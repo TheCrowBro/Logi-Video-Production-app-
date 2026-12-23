@@ -50,9 +50,13 @@ const scimOf = (env, kind, text) => subOf(env, 'scim', kind, text);
 // A token is taken as `Bearer vsc1.…`, alone, or with the word twice: whether a provider's box adds the word is not the
 // same everywhere, and the token says the same either way.
 const bearerOf = header => readBearer('Bearer ' + String(header || '').trim().replace(/^(?:Bearer +)+/i, ''));
-// Counted in the Worker's memory, as router.mjs's are. Wrong tries, by requester and minute; and for each routing number
-// the hashes last found good (two: while a token is changed over both are in use), so a request with one of those is
-// never held up by guesses from the same address: Okta's customers share theirs, and so do Entra's.
+// Counted in the Worker's memory, as router.mjs's are. Wrong tries, by requester and minute. Okta's customers share their
+// internet addresses, and so do Entra's, so one company's wrong tries never hold up another's: a whole token at the
+// address it names is counted with that team's number (where there is such a team), and only the rest (no token, one that
+// is cut, another address's) by requester alone. Numbers that no team has are looked up, so they have a bound of their
+// own, far above what a mistake makes. And for each routing number the hashes last found good (two: while a token is
+// changed over both are in use), so a request with one of those is never held up at all.
+const LOST = 600; // numbers no team has, a requester and minute
 const tries = new Map(), good = new Map();
 const triesOf = who => { const m = Math.floor(now() / MIN), r = tries.get(who); return r && r.m === m ? r.n : 0; };
 const countTry = who => { if (tries.size > 20000) tries.clear(); tries.set(who, { m: Math.floor(now() / MIN), n: triesOf(who) + 1 }); };
@@ -69,15 +73,16 @@ export async function scimRoute(request, env, { params, url, who, mode }) {
     if (mode === 'closed') return say('closed', { retry: 10 * MIN });
     if (!(await ready(env))) return say('not-ready');
     if (!['GET', 'POST', 'PUT', 'PATCH', 'DELETE'].includes(request.method)) return say('method');
-    const b = await bearerOf(request.headers.get('Authorization')), bad = () => { countTry(who); return say('unauthorised'); };
-    if (!(b && isGood(b)) && triesOf(who) >= limit('scimBadMin', SCIM.badMin)) return say('busy', { retry: MIN - (now() % MIN) });
-    if (!b || b.rid !== params.rid) return bad();
+    const b = await bearerOf(request.headers.get('Authorization')), whole = !!b && b.rid === params.rid, bad = by => { countTry(by); return say('unauthorised'); };
+    const by = whole ? who + '|' + b.rid : who, lost = who + '|';
+    if (!(whole && isGood(b)) && (triesOf(by) >= limit('scimBadMin', SCIM.badMin) || (whole && triesOf(lost) >= limit('scimLostMin', LOST)))) return say('busy', { retry: MIN - (now() % MIN) });
+    if (!whole) return bad(by);
     const body = await readText(request, SCIM.bodyBytes);
-    const tid = await teamOfRid(env, b.rid); if (!tid) return bad();
+    const tid = await teamOfRid(env, b.rid); if (!tid) return bad(lost);
     const r = await inTeam(env, tid, 'scim', { x: { tid }, b: { rid: b.rid, hash: b.hash, method: request.method, path: params.rest || '', search: url.search, type: request.headers.get('Content-Type') || '', body } });
     if (r.status !== 200) {
       const code = r.body.error;
-      if (code === 'unauthorised') { noteGood(b, false); return bad(); }
+      if (code === 'unauthorised') { noteGood(b, false); return bad(by); }
       return say(code, { retry: r.body.retry });
     }
     noteGood(b, true);
@@ -217,8 +222,10 @@ export const scimOps = {
     const theirs = mid => at.find(([h]) => h && h === st.members[mid].ah), had = mid => { const a = theirs(mid); return a ? this.scimProven(a[1]) : mid === tied && dom ? this.scimProven('x@' + dom) : ''; };
     if (who.length) { row.mid = who[0]; row.dom = had(who[0]) || (theirs(who[0]) ? '' : dom || ''); }
     if (f.change === 'on' || f.change === 'off') row.quiet = 0;
+    // Deleted there and made again, switched on, is switched on again: but not while another row still has them off.
+    const anew = mid => f.change !== 'off' && row.rev === 1 && row.active && !this.scimRows(mid, st.members[mid].ah).some(r => r.id !== row.id && !r.active && this.scimPeople(r, st).includes(mid));
     for (const mid of who) {
-      if (f.change === 'on') { if (this.isHeld(mid)) { this.scimNote('back', mid); this.scimLog('back', { mid }); } else this.scimUnnote(mid); this.scimTold(mid, null); after.push(() => this.scimDone()); }
+      if (f.change === 'on' || anew(mid)) { if (this.isHeld(mid)) { this.scimNote('back', mid); this.scimLog('back', { mid }); } else this.scimUnnote(mid); this.scimTold(mid, null); after.push(() => this.scimDone()); }
       else if (f.change === 'off') {
         if (st.members[mid].role === 'member' && had(mid)) this.scimHold(mid, t, after);
         else { this.scimTold(mid, { at: t, dom: had(mid) }); this.scimUnnote(mid); this.scimNote('told', mid); this.scimLog('told', { mid }); this.scimOwed(); after.push(() => this.scimGone(mid)); }
@@ -383,12 +390,13 @@ export const scimOps = {
   },
   // What an admin's device is shown:
   //   { provider, base, token, off, missed, ent, entUntil, strict, domains, counts, mailLeft, openLeft, floor, rows, next }
-  // token: { by, at, last, used, prevUntil?, oldAt?, made } or null; `made` is the signed word for it, which the device checks
+  // token: { by, at, last, used, prevBy?, prevUntil?, oldAt?, made } or null (prev…: the one before, while it still works); `made` is the signed word for it, which the device checks
   // before it names who made it. floor: a new token must be signed at a later time than this. counts: held (`back` among
   // them), told, waiting, left (left out, or no longer in the team), all. The asking admin's own row is neither shown nor
   // counted: nobody learns from Vdex that their own provider has let them go.
   // rows: { id, name, address, state, at, upd, mid?, hold?, twin?, proven, plain, moved?, was?, how?, also?, late? }, those that
-  // need something first, then the newest. `id` '' for someone held or told whose row the provider has deleted, or whose row
+  // need something first (whoever has another address there by now, `moved`, is after them), then those waiting, then the
+  // rest, each the newest first. `id` '' for someone held or told whose row the provider has deleted, or whose row
   // stands for another member too. was, how: when and how (remove, leave; uninvite: never in the team) they went. late: told
   // of because they were switched off already when they were invited. state: as scimState().
   async scimList(me, { after, id } = {}) {
@@ -409,7 +417,8 @@ export const scimOps = {
     const n = (...s) => list.filter(r => s.includes(r.state)).length;
     const counts = { waiting: n('waiting'), held: n('held', 'back'), told: n('told'), left: n('left-out', 'removed'), all: raw.length };
     list = id !== undefined ? list.filter(r => r.id && r.id === id) : list.filter(r => r.state !== 'gone');
-    const key = r => [RANK[r.state], -r.at, r.id || r.m], less = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
+    for (const r of list) r.moved = !!(r.m && r.ah && ![r.ah, r.uh].includes(st.members[r.m].ah));
+    const key = r => [r.moved && r.state === 'member' ? MOVED : RANK[r.state], -r.at, r.id || r.m], less = (a, b) => { for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1; return 0; };
     list.sort((a, b) => less(key(a), key(b)));
     if (after !== undefined) { const c = cursor(after); list = list.filter(r => less(key(r), c) > 0); }
     const max = limit('scimList', SCIM.list), page = list.slice(0, max), rows = [];
@@ -418,7 +427,7 @@ export const scimOps = {
       const address = u ? addressOf(u) : '', name = u ? nameOf(u) : '', signs = u ? userKey(u.userName).trim() : '', gone = r.state === 'removed' || (r.state === 'waiting' && r.mid) ? this.scimWent(r.mid) : null;
       rows.push({
         id: r.id, name, address, state: r.state, at: r.at, upd: r.upd, ...(r.m ? { mid: r.m } : {}), ...(own(held, r.m) ? { hold: held[r.m] } : {}), ...(r.twin ? { twin: true } : {}),
-        proven: !!this.scimProven(address), plain: /^[\x21-\x7e]+$/.test(address), ...(r.m && r.ah && ![r.ah, r.uh].includes(st.members[r.m].ah) ? { moved: true } : {}), ...(gone && (gone.was || r.state === 'removed') ? gone : {}), ...(r.late ? { late: true } : {}),
+        proven: !!this.scimProven(address), plain: /^[\x21-\x7e]+$/.test(address), ...(r.moved ? { moved: true } : {}), ...(gone && (gone.was || r.state === 'removed') ? gone : {}), ...(r.late ? { late: true } : {}),
         ...(signs !== address && /^[^\s@]+@[^\s@]+$/.test(signs) && this.scimProven(signs) ? { also: signs } : {}),
       });
     }
@@ -438,7 +447,7 @@ export const scimOps = {
     return e && ['remove', 'leave', 'lapse'].includes(e.op) ? { was: e.at, how: e.op } : null;
   },
 };
-const RANK = { held: 0, back: 1, told: 2, waiting: 3, invited: 4, member: 4, removed: 4, 'left-out': 4, gone: 5 };
+const RANK = { held: 0, back: 1, told: 2, waiting: 4, invited: 5, member: 5, removed: 5, 'left-out': 5, gone: 6 }, MOVED = 3;
 function cursor(text) {
   let c; try { c = JSON.parse(new TextDecoder().decode(b64u.dec(String(text)))); } catch { c = null; }
   return Array.isArray(c) && c.length === 3 && isInt(c[0]) && isInt(c[1]) && typeof c[2] === 'string' ? c : refuse('bad-request');

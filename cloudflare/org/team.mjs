@@ -650,6 +650,7 @@ export class Team {
           const m = st.members[body.mid], nm = next.members[body.mid], had = scopesFor(m.role, m.pages, m.chat), has = scopesFor(nm.role, nm.pages, nm.chat);
           if (body.admin && !hooks.isEnterprise(this.face())) refuse('enterprise');
           if (body.admin && this.isHeld(body.mid)) refuse('forbidden', { why: 'held' }); // (an admin is never locked out, so someone who is cannot be made one: B6, scim.mjs)
+          if (body.admin) tx.push(() => { if (this.isHeld(body.mid)) refuse('forbidden', { why: 'held' }); }); // (nor one whom an entry before this, in the same batch, locks out)
           if (!this.adminsAt() && !adminsSeen) { const low = this.notReady(st); if (low.length) refuse('proto', { why: 'admins', min: ADMINS_READS, devices: low.slice(0, 50) }); adminsSeen = true; }
           for (const did of Object.keys(m.devices)) for (const sc of has) if (next.scopes[sc] && !had.includes(sc)) expect.push({ s: sc, e: next.scopes[sc].e, to: did, key: true });
           const lost = had.filter(sc => !has.includes(sc)), dids = Object.keys(m.devices);

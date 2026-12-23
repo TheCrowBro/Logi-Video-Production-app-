@@ -205,6 +205,11 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     ok('a long list comes in pages, each person once', seen.length === 7 && new Set(seen).size === 7 && n === 4, [seen, n]);
     r = [(await U.people('?id=' + eli.id)).body.rows, (await U.people('?after=nonsense')).status];
     ok('one person can be asked for by id, and a cursor that is none is refused', r[0].length === 1 && r[0][0].address === 'eli@uno.example' && r[1] === 400, r);
+    // Whoever has another address at the provider by now comes before the many who are as they were.
+    const mov = await U.member('mov@uno.example'), movRow = await ou.assign(who('mov@uno.example', 'Mo')); await ou.change(movRow.id, { userName: 'mov.new@uno.example', emails: [{ primary: true, value: 'mov.new@uno.example', type: 'work' }] }); for (let i = 0; i < 3; i++) { const inv = await U.admin.invite('late' + i + '@uno.example', ['bookings']); void inv; await ou.assign(who('late' + i + '@uno.example', 'L' + i)); }
+    r = (await U.people()).body; const allOf = []; at = ''; do { const p = (await U.people(at ? '?after=' + encodeURIComponent(at) : '')).body; allOf.push(...p.rows.map(x => x.id || x.mid)); at = p.next; } while (at && allOf.length < 60);
+    const firstOf = r.rows.findIndex(x => x.id === movRow.id), needing = r.counts.held + r.counts.told; ok('someone whose address at the provider is another now is on the first page, right after those to finish, and still listed once', firstOf === needing && r.rows[firstOf].moved === true && r.rows[firstOf].state === 'member' && r.rows[firstOf].mid === mov.mid && new Set(allOf).size === allOf.length && allOf.length === r.counts.all, [firstOf, needing, r.counts, allOf.length, r.rows]);
+    await ou.unassign(movRow.id);
     await org.set({ limits: { scimList: null, scimUsers: 7 } });
     r = await U.send('POST', '/Users', { type: M.TYPE, body: { schemas: [M.URN.user], userName: 'one-too-many' } });
     ok('past the most a team can have the provider is refused (403)', r.status === 403, r); await org.set({ limits: { scimUsers: null } });
@@ -232,7 +237,7 @@ const who = (address, givenName, externalId = 'x-' + address) => ({ userName: ad
     await go(1000); const second = await V.make();
     r = [await V.send('GET', '/Users', { token: first }), await V.send('GET', '/Users')];
     ok('a new token: the one before still works for a week, and the answer says until when', r.every(x => x.status === 200) && second.r.body.token.prevUntil > org.now() + 6.9 * DAY, r);
-    r = (await V.people()).body.token; ok('…and that it is still in use', r.oldAt > 0 && r.used === true, r);
+    r = (await V.people()).body.token; ok('…and that it is still in use, and who made it', r.oldAt > 0 && r.used === true && r.prevBy === V.admin.mid, r);
     // made twice before it was pasted in
     const X = await S.team(org, D, 'xan@xen.example'); await X.setup(); await X.make(); const one = X.token; await X.send('GET', '/Users');
     await go(1000); await X.make(); const spare = X.token; await go(1000); r = await X.make();
