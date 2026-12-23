@@ -137,8 +137,9 @@ export const samlOps = {
       if (same) this.put('sso', { ...live, ...said });
       else {
         // The details before it can be put back; but never ones that nobody has got in with, in place of ones that somebody has.
-        // (While Auth0 has not said that it has them, whoever got in may have done so with the ones before.)
-        const was = live.was && live.was.until > t && (live.fresh || live.open) ? live.was : { saml: old, until: t + BACK };
+        // (While Auth0 has not said that it has them, whoever got in may have done so with the ones before.) Where there are none
+        // that worked, these say so of themselves (`fresh`), and are still to be tried when they are put back.
+        const was = live.was && live.was.until > t && (live.fresh || live.open) ? live.was : { saml: old, until: t + BACK, ...(live.fresh || live.open ? { fresh: true } : {}) };
         await this.samlPut({ ...without(live, 'testedAt', 'testedBy', 'last'), saml: { ...got, key: this.samlTheirs(old, got) ? old.key : newKey(), since: t }, fresh: true, open: true, was, ...said });
         this.samlCalm();
       }
@@ -185,7 +186,7 @@ export const samlOps = {
         throw f;
       }
       await this.serial(async () => {
-        await this.samlPut({ ...without(mine() || refuse('conflict'), 'fresh', 'open', 'was', 'last', 'testedAt', 'testedBy'), saml: { ...was.saml, since: now() } });
+        await this.samlPut({ ...without(mine() || refuse('conflict'), 'fresh', 'open', 'was', 'last', 'testedAt', 'testedBy'), saml: { ...was.saml, since: now() }, ...(was.fresh ? { fresh: true } : {}) });
         this.samlCalm();
       });
     });

@@ -3184,7 +3184,7 @@ a metadata address nor the document.
   save that broke off is taken up where it stopped. A change of the live details writes the record, with its new key, before Auth0 is asked; putting
   the old ones back asks Auth0 first. So whatever Auth0 has when an answer is lost, no link counts with a certificate it
   was not made for. `open` says that Auth0 has not said yes; `fresh` that nobody has signed in since Auth0 took the change (it is set again as Auth0 says so, since whoever got in before may have done so with the old certificate), during
-  which "company sign-in only" is paused. Nothing of this waits in the team's queue, so a slow Auth0 holds up no one else; the work at Auth0
+  which "company sign-in only" is paused. Details nobody ever got in with keep that mark while they are the ones to go back to, and when they are back. Nothing of this waits in the team's queue, so a slow Auth0 holds up no one else; the work at Auth0
   itself is done one act after another.
 - **Removal.** A team tells the Meter which names it has (`auth0-keep`), after every change and once a day; what is no longer
   among them the Meter deletes, again and again until it is gone. A saved draft that was never turned on goes after 14 days (`SAML.draftDays`).

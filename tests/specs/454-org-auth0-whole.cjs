@@ -70,6 +70,13 @@ async function theServer() {
     firm.cert = bare('rsa-2031'); is(ada.email); r = [await test(true), (await now_()).ssoOnly]; site.set('/m', xml('rsa-2028')); a.fault('con-set', async () => { firm.cert = bare('rsa-2031'); is(ada.email); r.push(await test(true)); a.named(name).con.options.signingCert = Buffer.from(pem('rsa-2028')).toString('base64'); return new Response('{}', { status: 200 }); }); r.push((await act('renew', { saml: { url: U('/m') } })).status, (await now_()).paused, (await get()).recent);
     ok('…also when that is while Auth0 is being asked, and it is no test of the new one', J(r) === J(['t', true, 't', 200, 'setup', false]), J(r));
 
+    // One nobody ever got in with, and the seven days of the one that worked go by: what can be put back is no better.
+    const box = n => ({ signIn: `https://${AT}/saml`, cert: pem(n) }), stands = async () => { const e = await now_(), l = (await get()).live.saml; return [e.ssoOnly, e.paused || '', l.fresh === true]; };
+    firm.cert = bare('rsa-2028'); is(ada.email); r = [await test(true), await stands(), (await act('renew', { saml: box('p256') })).status]; await org.skew(7.1 * DAY); r.push((await act('renew', { saml: box('rsa-2055') })).status, (await act('back')).status, await stands()); is(bea.email); r.push((await S.arrive(bea)).why);
+    ok('a wrong certificate, a week, another, and "put the old one back": that is the wrong one again, so the switch goes on waiting, and nobody is shut out by it', J(r) === J(['t', [true, '', false], 200, 200, 200, [false, 'setup', true], 'saml-certificate']), J(r));
+    firm.cert = bare('p256'); is(ada.email); r = [await test(true), await stands(), (await act('renew', { saml: box('rsa-2055') })).status, await stands(), (await act('back')).status, await stands()];
+    ok('…until somebody has got in with it; and from then on it is one that worked, with which the switch holds as soon as it is back', J(r) === J(['t', [true, '', false], 200, [false, 'setup', true], 200, [true, '', false]]), J(r));
+
     /* ---- a metadata address that is anybody's ---- */
     await policy(false); const F = 'https://files.stranger.example/m'; site.set('/m', xml('rsa-2031')); firm.cert = bare('rsa-2031'); await act('renew', { saml: { url: F } }); const shown = (await get()).live.saml; is(bea.email); const mine2 = [said(await S.link(bea)), said(await comes(bea))];
     site.set('/m', xml('rsa-2055')); firm.cert = bare('rsa-2055'); r = await act('renew', { saml: { url: F } }); const then = said(await comes(await S.person(bea.email), bea.email));
