@@ -5089,21 +5089,24 @@ about 0.17 more, a team at its caps about 6 more). To be checked in the account'
 |---|---|---|---|
 | Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and four small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.50 (about 6 a year) | rows written (0.22), logs, R2 |
 | Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 2 rows each); 40,000 messages; 20,000 read marks; syncs of 200 rooms; 500 MiB of text, 25 GiB of files | about 39, against about 83 it pays | rows written (about 28), logs, rows read, R2 operations |
-| Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them, a third read marks that move every message's room for every member | about 56, against about 83 it pays | rows written (about 47) |
+| Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them before anybody reads them, a third read marks that pass them one at a time for every member | about 69, against about 83 it pays | rows written (about 59) |
 | Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 14,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month; the object never idle | about 95, against about 1,750 it pays | rows read (about 46), rows written (about 15), R2 operations (about 14) |
-| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them, a third read marks that move every message's room for every member | about 494, against about 1,750 it pays | rows written (about 456) |
-| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 1.20 for its life (about 3 if the object were never idle) | rows written (about 1) |
+| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them before anybody reads them, a third read marks that pass them one at a time for every member | about 761, against about 1,750 it pays | rows written (about 724) |
+| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 1.30 for its life (about 3 if the object were never idle) | rows written (about 1) |
 
-A mark takes a message out of a member's kept count, so a deletion after it writes nothing there: each message costs
-each member 2 rows at the most. By the same sums, with the rows as they were written before and the prices of today, the
-ten-seat worst case came to about 88, more than the 83 such a team pays; it is about 56 now.
+Each message costs each member at most 3 rows: 1 when it is deleted while it is counted and not yet read, and 2 when the
+mark then passes it (a mark moves over a deleted message too; one deleted after the mark writes nothing there). The two
+worst cases count these 3, and 1 more for every 4 messages, when a sync keeps the count again. By the same sums, with the
+rows as they were written before and the prices of today, the ten-seat worst case came to about 100, more than the 83 such
+a team pays; it is about 69 now.
 
 **The additions below** were each worked out on the date they give, on the table and the prices as they then were (usual
 about 0.75, paid at its caps about 40, paid worst about 65, heavy about 105 and 756, an unpaid team about 2.50). What
 each adds stands, as the most it can be: rows changed in place only lower it, and R2 storage has been put right where it is
-named. The totals they give are from that table and not made again; with today's they are lower. Every addition for a
-ten-seat team at its own worst together, on top of the worst case above, is about 80, against about 83 it pays; they
-share the same day's requests, so they cannot all happen at once.
+named. The totals they give are from that table and not made again: with today's the two worst cases for writes are about 3
+and 5 higher, the others lower. The largest single addition for a ten-seat team (8.41, the shoot days' chats) on top of
+the worst case above is about 77, against about 83 it pays, before the payment fees below. All of them added up would be
+about 97, more than it pays; most of them share the same day's requests and writes, so they cannot all happen at once.
 
 What B1's ideas add to these rows (recalculated 10 December 2026 with the same prices; one team among a thousand):
 
