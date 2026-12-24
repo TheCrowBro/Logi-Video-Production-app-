@@ -170,7 +170,7 @@ function standIn(key) {
     // 5. Two admins, more members than seats, and a new primary admin.
     const READS = org.K.proto.ADMINS_READS, withReads = p => { p.reads = READS; return p; }, joins = async (a, email) => { const v = await a.invite(email, ['bookings']), p = withReads(await org.person(email)); await p.signIn('join'); await p.join(a.tid, v.mid); await a.sync(); await a.admit(p.req, 'admin'); await p.joined(); await p.sync(); return p; };
     const gil = withReads(await newTeam()); await gil.sync(); await pays(gil, 'base'); await pays(gil, 'ent'); const hal = await joins(gil, 'hal@ent-two.example'); const ida = await joins(gil, 'ida@ent-two.example'); await promote(org, gil, hal);
-    await org.set({ limits: { baseSeats: 1 } }); await tick(gil.tid); const over = (await bill(gil)).over; await go(15 * DAY); await tick(gil.tid);
+    await org.set({ limits: { baseSeats: 1 } }); await tick(gil.tid); const over = (await bill(gil)).over; await go(16 * DAY); await tick(gil.tid);
     const fresh = async p => { await p.signIn('join'); await p.sync(); };
     await fresh(gil); await fresh(hal); const byHal = await hal.post('settings', { admit: 'strict' }); await hal.sync(); const byGil = await gil.post('settings', { admit: 'strict' });
     await hal.sync(); const other = await hal.post('admins', { mid: ida.mid, admin: true }), stops = await hal.post('admins', { mid: hal.mid, admin: false, pages: ['bookings'] });
