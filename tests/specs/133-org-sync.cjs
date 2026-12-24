@@ -1729,7 +1729,7 @@ async function tabsGroup(browser, org) {
   // channel of its own to ask (X3a, 2).
   r = await one.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'cy.h@example.com', name: 'TEAM-SECRET cy', pages: ['gear'], mail: false }); return { mid: inv.mid, n: O.team.head().n }; });
   const inv2 = r;
-  r = await two.evaluate(async ({ mid, n }) => { const got = await O.wait(() => O.team.head().n === n && !!O.team.members().find(m => m.mid === mid && m.state === 'invited'), 8000); return { got, n: O.team.head().n, logEv: O.heard.ev.filter(e => e[0] === 'change' && e[1] && e[1].log).length }; }, inv2);
+  r = await two.evaluate(async ({ mid, n }) => { const got = await O.wait(() => O.team.head().n === n && !!O.team.members().find(m => m.mid === mid && m.state === 'invited'), 8000); return { got, n: O.team.head().n, logEv: await O.wait(() => O.heard.ev.filter(e => e[0] === 'change' && e[1] && e[1].log).length, 4000) }; }, inv2);
   ok('a change of the log made in the leading tab (an invitation) reaches the following tab by itself: its head and its members follow, and it hears `change` with `log` (X3a, 2)', r.got === true && r.logEv >= 1, [inv2, r]);
   await two.evaluate(() => { O.heard.ev = []; });
   r = await one.evaluate(async mid => { await O.team.admin.uninvite(mid); return O.team.head().n; }, inv2.mid);
