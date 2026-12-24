@@ -43,6 +43,14 @@ async function joinTeam(org, a, b, email, pages) {
   await b.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.space.show(true); await O.settle(); }, [i.tid, i.mid]);
   return inv.mid;
 }
+// Waits, on the admin's device `a`, until every device of the team has said that it reads freelancers and guests: only
+// then may one be invited. Past `ms` it goes on, and the invitation is refused as it would be for a person.
+async function rolesReady(a, ms = 30000) {
+  for (const end = Date.now() + ms; ;) {
+    const ready = await a.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); return O.team.rolesReady; }).catch(() => false);
+    if (ready || Date.now() > end) return ready; await new Promise(r => setTimeout(r, 100));
+  }
+}
 const LIMITS = { authStartMs: 0, codesPerRequesterDay: 500, startCodesPerRequesterDay: 500, codesPerTrialTeamDay: 500, joinsPerRequesterHour: 500, joinsPerRequesterDay: 500, openPerMinute: 5000, openPerDay: 50000, deviceBurst: 5000 };
 const VARS = { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' };
-module.exports = { device, signIn, startTeam, joinTeam, LIMITS, VARS };
+module.exports = { device, signIn, startTeam, joinTeam, rolesReady, LIMITS, VARS };
