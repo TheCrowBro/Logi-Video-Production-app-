@@ -412,8 +412,9 @@ async function updatesFromTheCopy() {
 
     // a file the server does not have: no update, and nothing lost
     edit('js/clock.js', s => s + nl); publish('4444444'); fs.renameSync(live + '/js/clock.js', live + '/js/clock.held');
+    // (looked for with has() alone: opening a cache that is deleted at that moment makes it again)
     const whole = await a.has('3333333'); asked = []; await a.look();
-    const gone = await until(15000, async () => asked.includes('/js/clock.js') && (await a.has('4444444')) === -1 && !(await a.page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r.installing))));
+    const gone = await until(15000, async () => asked.includes('/js/clock.js') && !(await a.page.evaluate(() => caches.has('logi-4444444'))) && !(await a.page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r.installing))));
     ok('an update with a file missing on the server is given up whole: its cache goes, the old one stays', gone && (await a.has('3333333')) === whole, JSON.stringify([gone, await a.has('3333333'), whole]));
     ok('…and Vdex still opens without a connection', await a.opens('venues'));
     fs.renameSync(live + '/js/clock.held', live + '/js/clock.js'); await a.look(); took = await a.taken('4444444'); wrong = await a.wrong('4444444');
@@ -441,6 +442,12 @@ async function updatesFromTheCopy() {
     // a worker without sums after one with them, as the repository's own is
     publish('8888888'); fs.writeFileSync(live + '/sw.js', swNow().replace(/const SUMS = \{[^\n]*\n/, 'const SUMS = {};\n')); asked = []; await a.look(); took = await a.taken('8888888'); wrong = await a.wrong('8888888');
     ok('a build without sums fetches every file, as before', took && wrong.length === 0 && got().length === listIn('SHELL').length, JSON.stringify([took, wrong, got().length]));
+
+    // the same number published again with another worker, and a file the server does not have: the cache of that number is the one Vdex runs from
+    fs.appendFileSync(live + '/sw.js', "\nvoid 'again';\n"); fs.renameSync(live + '/js/clock.js', live + '/js/clock.held'); asked = [];
+    const failed = await a.page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()).then(r => new Promise(res => { const w = r.installing; if (!w) return res('none'); w.onstatechange = () => res(w.state); }))); fs.renameSync(live + '/js/clock.held', live + '/js/clock.js');
+    wrong = await a.wrong('8888888');
+    ok('an install that fails under the number already here leaves that copy, the one Vdex runs from, whole', failed === 'redundant' && asked.includes('/js/clock.js') && wrong.length === 0 && await a.opens('venues'), JSON.stringify([failed, wrong]));
     await a.ctx.close();
   } finally { await browser.close(); server.closeAllConnections(); server.close(); fs.rmSync(lab, { recursive: true, force: true }); }
 }
