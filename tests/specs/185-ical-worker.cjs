@@ -107,6 +107,9 @@ const NM = path.join(REPO, 'cloudflare/node_modules');
     ok('…and nothing was fetched for them', calls.length === n0);
     const n0b = calls.length, flood = await ask(null, { body: JSON.stringify({ url: G, pad: 'x'.repeat(2 * 1024 * 1024) }) });
     ok('a body of megabytes is refused without being read whole, and nothing is fetched', flood.status === 400 && flood.error === 'bad-url' && calls.length === n0b && /reader\.read\(\)[\s\S]*4096|4096[\s\S]*getReader/.test(fs.readFileSync(path.join(ROOT, 'cloudflare/ical.mjs'), 'utf8').split('export async function handleIcal')[1].split('const first =')[0]), `${flood.status} ${flood.error}`);
+    // (the runtime closes the connection it dropped the rest of that body on, now and then only once the next ask is on it:
+    // this one finds that out, so that no check does)
+    await ask('not a link').catch(() => {});
 
     /* ---------------------------- only Vdex's own page ---------------------------- */
     const n1 = calls.length;
