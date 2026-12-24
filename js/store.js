@@ -228,7 +228,7 @@ function change(db, fn, { keepTimes = false } = {}) {
   if (own ? gate && !gate() : !space.gate()) return false;
   const seen = Number(db.updatedAt) || 0, ahead = !keepTimes && seen > Date.now();
   const before = ahead ? new Map([...stamps(db)].map(([k, o, f]) => [k, o[f]])) : null, top = ahead ? newestOf(db) : null;
-  fn(db);
+  used = null; changing++; try { fn(db); } finally { changing--; }
   const now = Date.now(), high = ahead ? outrank(db, top, (k, v) => before.get(k) !== v, now) : 0;
   db.updatedAt = Math.max(now, Number(db.updatedAt) || 0, high, keepTimes ? newestIn(db) : 0);
   if (own) persistLocal(); else { rev++; teamRev++; space.changed(); }
@@ -291,11 +291,24 @@ export const bookingsOn = date =>
 
 export const activeBookings = () => db.bookings.filter(b => b.status !== 'Cancelled');
 
-export const gearBookings = id =>
-  activeBookings().filter(b => (b.gear || []).includes(id)).sort((a, b) => a.date.localeCompare(b.date));
-
-export const crewBookings = id =>
-  activeBookings().filter(b => (b.crew || []).includes(id)).sort((a, b) => a.date.localeCompare(b.date));
+// The active bookings an item ('gear') or a person ('crew') is on, in the order of the list. A page asks this for every
+// card it draws, so all the answers are worked out in one go and kept until the end of the task, for this copy and this
+// list of bookings alone (a team's sync puts new lists into the same copy). While a change is being made, also one
+// inside another, nothing is kept: each question reads the bookings as they are at that moment.
+let used = null, changing = 0;
+const listOf = (b, k) => (Array.isArray(b[k]) ? b[k] : []);
+const usedOn = (k, id) => {
+  if (changing) return activeBookings().filter(b => listOf(b, k).includes(id));
+  if (!used || used.db !== db || used.list !== db.bookings) {
+    const all = { db, list: db.bookings, gear: new Map(), crew: new Map() };
+    for (const b of activeBookings()) for (const x of ['gear', 'crew']) for (const i of new Set(listOf(b, x))) { const on = all[x].get(i); if (on) on.push(b); else all[x].set(i, [b]); }
+    used = all; queueMicrotask(() => { used = null; });
+  }
+  return used[k].get(id) || [];
+};
+const byDate = list => [...list].sort((a, b) => a.date.localeCompare(b.date));
+export const gearBookings = id => byDate(usedOn('gear', id));
+export const crewBookings = id => byDate(usedOn('crew', id));
 
 // Quantities: an item can be owned in several units (g.qty); bookings and kits record how many they use.
 export const qtyOf = g => Math.max(1, Math.floor(Number(g && g.qty)) || 1);
@@ -307,7 +320,7 @@ export const totalValue = g => unitValue(g) * qtyOf(g);
 // more units than you own (so 4 lights shared 2 + 2 is fine, 2 + 3 is a clash).
 export const gearClash = (booking, gearId) => {
   const g = byId('gear', gearId);
-  const others = activeBookings().filter(b => b.id !== booking.id && overlaps(b, booking) && (b.gear || []).includes(gearId));
+  const others = usedOn('gear', gearId).filter(b => b.id !== booking.id && overlaps(b, booking));
   const need = usedQty(booking, gearId) + others.reduce((s, b) => s + usedQty(b, gearId), 0);
   return need > qtyOf(g) ? others : [];
 };
@@ -874,7 +887,7 @@ async function pushNow() {
   if (sealed) { pendingSync = true; return; }
   try {
     setStatus('saving');
-    await a.write(exportJSON());
+    await a.write(serialize());
     lsSet('logi-sync-at', String(Date.now()));
     if (cloud.paused) { if (cloud.adapter === a) setStatus('paused'); return; } // paused meanwhile: no backup or feed after it
     await autoBackup(a);
@@ -918,7 +931,7 @@ async function autoBackup(a = cloud.adapter) {
   const names = [`vdex-backup-${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][now.getDay()]}.json`];
   if (last.month !== month) names.push(`vdex-backup-${month}.json`);
   try {
-    const text = exportJSON();
+    const text = serialize();
     for (const name of names) await a.writeExtra(name, text);
     lsSet('logi-backup-cloud', JSON.stringify({ day, month, at: Date.now(), name: names[0], provider: a.id }));
     cloud.backupError = '';
@@ -956,7 +969,7 @@ export async function createCloudFile() {
   mustBePaid();
   const handle = await window.showSaveFilePicker({ suggestedName: 'vdex-production-db.json', types: [{ description: 'Vdex database', accept: { 'application/json': ['.json'] } }] });
   const a = fileAdapter(handle);
-  await a.write(exportJSON()); // new file starts from the current data
+  await a.write(serialize()); // new file starts from the current data
   await link(a, null, handle);
 }
 
