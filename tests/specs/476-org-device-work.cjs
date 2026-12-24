@@ -129,6 +129,43 @@ const seed = async ([L, R, C]) => {
       ok('…but where a scope\'s blind key is not the one this tab knew, every record is opened afresh', r.verify >= RECS && r.gear === RECS, r);
       await a.close(); await b.close();
     }
+    /* ---- taking records in ---- */
+    await home.evaluate(() => O.plant({ records: false }));
+    {
+      const p = await open(); await p.evaluate(tid => O.open(tid), tid);
+      // The server: its records in pages of 200. While the second page is taken in, the person changes something.
+      const r = await p.evaluate(async () => {
+        const t = O.team, x = t._, R = TOLD.recs, at = []; let pages = 0, all = false;
+        const store = await import('./js/store.js'); O.space.show(true); O.api = await import('./js/org/api.js');
+        x.req = async (name, o = {}) => { if (name !== 'sync') throw new O.api.ApiError('offline'); pages++; const from = Number(o.query.since) || 0, recs = R.slice(from, from + 200), to = from + recs.length;
+          at.push({ from, cursor: ((await x.db.get('meta', 'cursor')) || {}).c || '', held: (await x.db.all('recs', { keys: true })).length });
+          if (all && pages === 2) setTimeout(() => { store.upsert('gear', { id: 'mine', name: 'Added meanwhile', category: 'Camera', qty: 1 }); store.upsert('gear', { ...t.db.gear.find(g => g.id === 'id3'), name: 'Changed meanwhile' }); }, 0);
+          return { log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs, more: all && to < R.length, cursor: String(to), rooms: [] }; };
+        await O.sync.pull(t, { why: 't' }); all = true; pages = 0; at.length = 0;   // (the first page, so there is something to change)
+        zero(); await O.sync.pull(t, { why: 't' }); const n = { ...count(), pages };
+        await O.wait(() => !x.out.busy());
+        const disk = (await x.db.all('recs')).map(r => r.value);
+        return { n, at, gear: t.db.gear.length, disk: disk.length, sealed: disk.filter(d => d.ver === 1 && d.ok).length, mine: disk.filter(d => d.local && d.rid.startsWith('gear:')).map(d => d.local.body.name).sort(), shown: ['mine', 'id3'].map(id => (t.db.gear.find(g => g.id === id) || {}).name) };
+      });
+      ok(`${RECS} records come in pages of 200 and all are shown and kept, with at most two writes for each page beside what the person changes meanwhile`, r.gear === RECS + 1 && r.sealed === RECS && r.n.pages === 3 && r.n.writes <= 2 * r.n.pages + 4, r);
+      ok('…a page is on the disk before the cursor stands past it', r.at.every((a, i) => a.cursor === String(a.from) && a.held >= a.from), r.at);
+      ok('…and what the person added and changed while a page was coming in is on the disk with it, and shown', r.mine.join() === 'Added meanwhile,Changed meanwhile' && r.shown.join() === 'Added meanwhile,Changed meanwhile', r);
+      await p.close();
+    }
+    // A pull that is stopped in the middle of a page keeps what it had taken, and does not move the cursor.
+    await home.evaluate(() => O.plant({ records: false }));
+    {
+      const p = await open(); await p.evaluate(tid => O.open(tid), tid);
+      const twice = await home.evaluate(() => O.rec(5, SEED.mem[1], SEED.st.n, 1, '', 'Another first version'));
+      const r = await p.evaluate(async twice => {
+        const x = O.team._; x.req = async () => ({ log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs: [...TOLD.recs.slice(0, 20), twice, ...TOLD.recs.slice(20, 40)], more: false, cursor: '40', rooms: [] });
+        await O.sync.pull(O.team, { why: 't' });
+        const disk = (await x.db.all('recs')).map(r => r.value), five = disk.find(d => d.rid === 'gear:id5');
+        return { gone: x.gone, disk: disk.length, five: five && [five.ok, five.bad && five.bad.why], cursor: ((await x.db.get('meta', 'cursor')) || {}).c || '' };
+      }, twice);
+      ok('two versions under one number in the middle of a page stop syncing: what came before is kept, the refusal with it, and the cursor has not moved', r.gone === 'alert' && r.disk === 20 && J(r.five) === '[true,"chain"]' && r.cursor === '', r);
+      await p.close();
+    }
     ok('no script error on any page', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await browser.close();

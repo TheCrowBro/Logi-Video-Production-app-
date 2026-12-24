@@ -318,7 +318,8 @@ async function keysFor(x, state, did) {
 const floorOf = (x, k) => Math.max(x.floors[k] || 0, (x.rows.get(k) || {}).ver || 0);
 const ctxFor = (x, over = {}) => ({ tid: x.tid, ring: x.ring, stateAt: n => stateAt(x, n), floor: k => floorOf(x, k), held: k => { const r = x.rows.get(k); return r && r.ver > 0 && r.ct ? { ver: r.ver, hn: r.hn, ct: r.ct, ...(r.ok && r.body && typeof r.body.by === 'string' ? { maker: r.body.by } : {}) } : null; }, ...over });
 const rowOut = (x, row) => { const l = row.rid ? x.local.get(row.rid) : null; return { s: row.s, rid: row.rid || '', ver: row.ver || 0, e: row.e || 0, f: row.f || 0, hn: row.hn || 0, ct: row.ct || '', ok: !!row.ok, ...(row.bad ? { bad: row.bad } : {}), ...(l ? { local: { body: l.body, over: !!l.over }, base: l.base || null } : {}) }; };
-const saveRow = (x, row, t = null) => (t ? t.put('recs', row.k, rowOut(x, row)) : x.db.put('recs', row.k, rowOut(x, row)));
+// While a page of a pull is taken in, its records wait to be written together (doPull); one with an edit of this device waiting is written at once.
+const saveRow = (x, row, t = null) => (!t && x.saves && !(row.rid && x.local.has(row.rid)) ? void x.saves.add(row.k) : t ? t.put('recs', row.k, rowOut(x, row)) : x.db.put('recs', row.k, rowOut(x, row)));
 // Codes for which a device that holds a good earlier version writes it again on top (§8.3): a bad write does not stand.
 const OVER = ['format', 'sig', 'writer', 'kind', 'shape', 'stale-head', 'size', 'epoch-old'];
 
@@ -503,7 +504,7 @@ export function pull(team, { why = '' } = {}) { const x = wire(team); return x.r
 async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
   if (x.gone || x.locked || !x.leader || x.shut) return out;   // (x.shut: closed on this device by the device lock rule, B5d review)
-  const quiet = why === 'poll' || why === 'timer'; let whole = false;
+  const quiet = why === 'poll' || why === 'timer', got = new Set(); let whole = false;
   x.supplied.clear();
   try {
     for (let page = 0; page < 100; page++) {
@@ -519,7 +520,12 @@ async function doPull(x, why) {
       await takeWraps(x, a.wraps);
       if (since && !x.cursor) continue;                                                // a page was given back by this answer's log: asked again from the start
       if (x.out) { await supply(x, a.needs); await takeJoins(x, a.joins); }
-      for (const rec of Array.isArray(a.recs) ? a.recs : []) { const rid = await takeRec(x, rec); if (rid && !out.recs.includes(rid)) out.recs.push(rid); }
+      // In one write, and always before the cursor moves past them, also when something in the page stops the pull.
+      x.saves = new Set();
+      try { for (const rec of Array.isArray(a.recs) ? a.recs : []) { const rid = await takeRec(x, rec); if (rid) got.add(rid); } } finally {
+        const keys = x.saves; x.saves = null; out.recs = [...got];
+        await x.db.tx(['recs'], t => { for (const k of keys) { const row = x.rows.get(k); if (row) saveRow(x, row, t); } });
+      }
       const done = !a.more;
       if (done) for (const s of scopesOf(x.state, x.me.did)) x.full[s] = x.state.scopes[s].e;
       x.cursor = typeof a.cursor === 'string' ? a.cursor : x.cursor;
