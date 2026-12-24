@@ -120,7 +120,7 @@ export const settings = {
     import('../licence.js').then(m => { if (gone) return; licence = m.licencePanel(); licenceSlot.replaceChildren(licence.el); }).catch(() => {});
     const display = displayPanel({ onTour: () => startTour() });
     // While a team shows (docs/organisations-design.md §15.2): what is the team's and what stays the person's own.
-    const team = store.spaceShown ? store.spaceShown() : null, can = w => (store.can ? store.can(w) : true);
+    const team = store.spaceShown ? store.spaceShown() : null, can = w => (store.can ? store.can(w) : true), backups = !team && backupPanel();
     // Its contents (js/org/account.js) are fetched when it is first opened, not when Settings is.
     const account = () => {
       if (!window.vdexOrg) return null;
@@ -196,7 +196,7 @@ export const settings = {
       team ? '' : section('Calendar & email', calStatus, panels[1].el),
       section('Field tool defaults', [l ? `${l.lat.toFixed(2)}°, ${l.lon.toFixed(2)}°` : 'no location', LS.get('logi-units') === 'ft' ? 'feet' : 'metres'].join(' · '), fieldDefaults()),
       team ? section(STORAGE, 'on the team’s server', h('div', { class: 'stack org-storage' }, h('p', null, 'Your team’s copy is kept on the team’s server. Your own Vdex’s storage and backups are under My Vdex.'), window.vdexTeam && window.vdexTeam.everythingButton()))
-        : section(STORAGE, storageStatus(), h('div', { class: 'stack' }, panels[0].el, h('h3', { class: 'ss-sub' }, 'Backups'), backupPanel())),
+        : section(STORAGE, storageStatus(), h('div', { class: 'stack' }, panels[0].el, h('h3', { class: 'ss-sub' }, 'Backups'), backups)),
       section('Security', lockEnabled() ? `PIN set${(lockConfig() || {}).bio ? ' · fingerprint / face' : ''}` : '⚠ no PIN', panels[2].el),
       installState().standalone ? '' : section('Install', installState().canPrompt ? 'ready to install' : 'see how', h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, 'Vdex runs in the browser as it is. Installing adds an icon to your home screen or desktop, opens it full-screen and keeps it available offline.'),
@@ -207,7 +207,7 @@ export const settings = {
       const s = [...root.querySelectorAll('details.settings-section')].find(x => x.querySelector('.ss-title')?.textContent === STORAGE);
       const st = s && s.querySelector('.ss-status'); if (st) st.textContent = storageStatus();
     });
-    return () => { gone = true; unPaid(); removeEventListener('org-change', told); panels.forEach(p => p.destroy && p.destroy()); if (licence) licence.destroy(); };
+    return () => { gone = true; unPaid(); removeEventListener('org-change', told); panels.forEach(p => p.destroy && p.destroy()); if (backups && backups.destroy) backups.destroy(); if (licence) licence.destroy(); };
   },
 };
 

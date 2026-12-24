@@ -10,6 +10,7 @@
 //     it is open.
 //  5. With 600 contacts the cards out of sight are not laid out until they come near the screen, and the search still
 //     lands on the last one, in sight and with the focus, at the smallest and the largest text size.
+//  6. Settings lets go of its page when it is left, and its backup lines still follow a change while it is open.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -161,6 +162,23 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     }, size);
     ok(`600 contacts, text ${size} (${r.size}): only the cards near the screen are laid out; a list of 200 is laid out whole`, r.cards === 600 && r.long && !r.first && !r.short, r);
     ok('…the search opens the last one in sight, drawn and with the focus, and one in the middle is reached too', r.seen && r.focus && r.drawn && r.middle, r);
+    await page.context().close();
+  }
+
+  // --- 6. Settings, left again and again ---
+  {
+    const page = await open(), cdp = await page.context().newCDPSession(page); await cdp.send('Performance.enable'); await cdp.send('HeapProfiler.enable');
+    const visit = () => page.evaluate(async () => { const w = n => new Promise(r => setTimeout(r, n)); await window.logiGo('settings'); await w(80); await window.logiGo('me'); await w(80); });
+    const held = async () => { for (let i = 0; i < 3; i++) await cdp.send('HeapProfiler.collectGarbage'); const m = Object.fromEntries((await cdp.send('Performance.getMetrics')).metrics.map(x => [x.name, x.value])); return [m.Nodes, m.JSEventListeners]; };
+    await visit(); await visit(); const a = await held(); for (let i = 0; i < 10; i++) await visit(); const b = await held();
+    ok('ten visits to Settings leave none of its pages behind', b[0] - a[0] < 500 && b[1] - a[1] < 50, `${b[0] - a[0]} nodes and ${b[1] - a[1]} listeners more`);
+    const r = await page.evaluate(async () => {
+      const S = await import('/js/store.js'), w = n => new Promise(r => setTimeout(r, n)), out = {}; await window.logiGo('settings'); await w(80);
+      const line = () => document.querySelector('.health-line').textContent, slot = () => document.querySelector('.restore-slot'); out.before = line();
+      localStorage.setItem('logi-backup-export', String(Date.now() - 1000)); S.cloud.adapter = { id: 'x', label: 'Test storage', readExtra: async () => null }; S.redraw(); await w(80);
+      out.after = line(); out.restore = !slot().hidden && slot().children.length === 1; S.cloud.adapter = null; return out;
+    });
+    ok('…and while it is open the backup line and the Restore button follow a change', r.before !== r.after && r.restore, r);
     await page.context().close();
   }
 
