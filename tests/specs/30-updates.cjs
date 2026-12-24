@@ -344,15 +344,17 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });
 
 // An update takes the files that have not changed from the copy already on the device (SUMS in sw.js, written by
-// tools/stage-site.mjs). Run on the site as a deploy makes it, stamped and staged, served at an address of its own.
+// tools/stage-site.mjs). Run on the site as a deploy makes it, stamped, staged and without its comments, at an address
+// of its own.
 async function updatesFromTheCopy() {
   const path = require('path'), http = require('http'), crypto = require('crypto');
   const lab = fs.mkdtempSync(path.join(require('os').tmpdir(), 'vdex-update-')), live = lab + '/live';
   for (const n of fs.readdirSync(ROOT)) if (/^(js|vendor|icons|tools|\.well-known)$|\.(html|css|webmanifest)$|^sw\.js$/.test(n)) fs.cpSync(`${ROOT}/${n}`, `${lab}/${n}`, { recursive: true });
+  fs.mkdirSync(lab + '/cloudflare'); fs.symlinkSync(path.resolve(__dirname, '../../cloudflare/node_modules'), lab + '/cloudflare/node_modules', 'junction'); // (esbuild, for the comments)
   const edit = (f, fn) => fs.writeFileSync(`${lab}/${f}`, fn(fs.readFileSync(`${lab}/${f}`, 'utf8')));
   // publish: the site as it stands in lab, under a build number
   const publish = build => {
-    for (const [tool, ...args] of [['stamp-build.mjs'], ['stage-site.mjs', 'live']]) { const r = spawnSync(process.execPath, [`${lab}/tools/${tool}`, ...args], { env: { ...process.env, BUILD_SHA: build + 'def', GITHUB_SHA: '' }, encoding: 'utf8' }); if (r.status) throw new Error(r.stdout + r.stderr); }
+    for (const [tool, ...args] of [['stamp-build.mjs'], ['stage-site.mjs', 'live', '--no-comments']]) { const r = spawnSync(process.execPath, [`${lab}/tools/${tool}`, ...args], { env: { ...process.env, BUILD_SHA: build + 'def', GITHUB_SHA: '' }, encoding: 'utf8' }); if (r.status) throw new Error(r.stdout + r.stderr); }
   };
   const swNow = () => fs.readFileSync(live + '/sw.js', 'utf8'), listIn = name => [...swNow().match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
   const { serve } = await import('../lib.mjs'), files = await serve(live), answer = files.listeners('request')[0]; files.close();
@@ -384,7 +386,7 @@ async function updatesFromTheCopy() {
     await sleep(3500); asked = []; // (the page's own "cleanup" has gone out)
     return d;
   };
-  const nl = "\n// a fix\n", pages = () => ['/', ...listIn('SHELL').filter(f => f.endsWith('.html')).map(f => '/' + f)];
+  const nl = "\nvoid 'a fix';\n", pages = () => ['/', ...listIn('SHELL').filter(f => f.endsWith('.html')).map(f => '/' + f)];
   const got = () => asked.filter(f => f !== '/sw.js' && !/^\/(licence|org|google|ical)/.test(f)).sort(), same = (a, b) => JSON.stringify(a) === JSON.stringify([...b].sort());
   try {
     // The first build here has the worker as it was before the sums: what an app installed until now meets.
@@ -458,13 +460,13 @@ function sameBuild() {
   };
   const today = () => new Date().toISOString().slice(0, 10), n = sha => sha.slice(0, 7);
   try {
-    for (const f of ['sw.js', 'js/version.js', 'tools/stamp-build.mjs', 'tools/stage-site.mjs', 'tools/site-files.mjs']) put(f, fs.readFileSync(ROOT + '/' + f, 'utf8'));
+    for (const f of ['sw.js', 'js/version.js', 'tools/stamp-build.mjs', 'tools/stage-site.mjs', 'tools/site-files.mjs', 'tools/strip-comments.mjs']) put(f, fs.readFileSync(ROOT + '/' + f, 'utf8'));
     for (const f of ['js/a.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'tests/t.js']) put(f, 'one\n');
     git('init', '-q'); const first = commit('2025-01-02'), s1 = stamp(first);
     const test = commit('2025-02-03', 'tests/t.js', 'two\n'), s2 = stamp(test);
     ok('a deploy that changed only a test is the build before, to the byte: its number and its date', s1.build === n(first) && s1.day === '2025-01-02' && test !== first && s2.all === s1.all, JSON.stringify([s1.build, s2.build, s2.day, s2.said]));
     let day = 10; const moved = [];
-    for (const f of ['js/a.js', 'js/new.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'sw.js', 'tools/stage-site.mjs', 'tools/site-files.mjs']) { const c = commit('2025-03-' + day++, f, (fs.existsSync(lab + '/' + f) ? fs.readFileSync(lab + '/' + f, 'utf8') : '') + '// more\n'), s = stamp(c); if (s.build !== n(c) || s.day !== '2025-03-' + (day - 1)) moved.push(f); }
+    for (const f of ['js/a.js', 'js/new.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'sw.js', 'tools/stage-site.mjs', 'tools/site-files.mjs', 'tools/strip-comments.mjs']) { const c = commit('2025-03-' + day++, f, (fs.existsSync(lab + '/' + f) ? fs.readFileSync(lab + '/' + f, 'utf8') : '') + '// more\n'), s = stamp(c); if (s.build !== n(c) || s.day !== '2025-03-' + (day - 1)) moved.push(f); }
     fs.rmSync(lab + '/js/new.js'); const less = commit('2025-04-01'); if (stamp(less).build !== n(less)) moved.push('a file removed');
     ok('…one that changed anything the site is made of is a new build', moved.length === 0, moved.join(', '));
     const last = commit('2025-05-06', 'tests/t.js', 'three\n'); ok('…and one after it that did not is that same build', stamp(last).build === n(less), stamp(last).build);

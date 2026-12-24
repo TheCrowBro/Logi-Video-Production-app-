@@ -18,7 +18,7 @@ const git = (...args) => execFileSync('git', args, { cwd: root, stdio: ['ignore'
 // that changed any of it, or null (the caller then takes `from` itself, with today's date) unless that is certain: the
 // files here must be that commit's to the letter, with none git does not know. So a changed file never goes out under
 // an old number. No git, no history, or a number that is no commit: null too.
-const MADE_OF = [...PAGES, ...ROOT_FILES, ...DIRS, '.well-known', 'sw.js', ...['stamp-build', 'stage-site', 'site-files'].map(t => `tools/${t}.mjs`)];
+const MADE_OF = [...PAGES, ...ROOT_FILES, ...DIRS, '.well-known', 'sw.js', ...['stamp-build', 'stage-site', 'site-files', 'strip-comments'].map(t => `tools/${t}.mjs`)];
 const lastChange = from => {
   try {
     const last = /^[0-9a-f]{40}$/.test(from) && git('log', '-1', '--format=%H', from, '--', ...MADE_OF);

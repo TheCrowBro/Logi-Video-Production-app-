@@ -11,7 +11,7 @@ const REPO = path.resolve(__dirname, '../..');
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => (e.isDirectory() ? walk(path.join(dir, e.name)) : [path.join(dir, e.name)]));
 
-try {
+(async () => { try {
   // ---- the staged website ----
   const out = 'stage-test-' + process.pid;
   execFileSync(process.execPath, ['tools/stage-site.mjs', out], { cwd: ROOT, stdio: 'pipe' });
@@ -57,6 +57,28 @@ try {
   refused = stageWith(swWas.replace('const SUMS = {};', 'const SUMS = [];'));
   ok('a worker with no line for the sums stops the deploy', /no line "const SUMS/.test(refused), refused.slice(0, 160));
 
+  // ---- the copy without comments, as it is published ----
+  // esbuild comes with Wrangler, which the runner's scratch copy leaves out: the repository's own is lent to it here.
+  const lent = path.join(ROOT, 'cloudflare/node_modules'), bare = 'stage-bare-' + process.pid;
+  fs.symlinkSync(path.join(REPO, 'cloudflare/node_modules'), lent, 'junction');
+  let bareSaid = ''; try { bareSaid = execFileSync(process.execPath, ['tools/stage-site.mjs', bare, '--no-comments'], { cwd: ROOT, stdio: 'pipe' }).toString(); } catch (e) { bareSaid = String(e.stderr); }
+  fs.rmSync(lent);
+  const at = f => fs.readFileSync(path.join(ROOT, bare, f), 'utf8'), scripts = walk(path.join(ROOT, 'js')).filter(f => /\.(js|css)$/.test(f)).map(f => path.relative(ROOT, f).split(path.sep).join('/'));
+  ok('without comments: every script and stylesheet is stripped, none published as it is', bareSaid.includes(`out of ${scripts.length + 2} files\n`), bareSaid.trim());
+  ok('…with every line where it was, and nothing longer', [...scripts, 'styles.css', 'sw.js'].every(f => at(f).split('\n').length === read(f).split('\n').length && (f === 'sw.js' || at(f).length <= read(f).length)));
+  ok('…vendor/ and the pages are untouched, and a licence is still named', ['vendor/ed25519.js', 'vendor/jsQR.js', 'vendor/qrcode.js', 'vendor/LICENSES.md', 'index.html', 'crew.html'].every(f => at(f) === read(f)) && /BSD-2, Vladimir Agafonkin/.test(at('js/suncalc.js')));
+  const bareSums = JSON.parse(at('sw.js').match(/^const SUMS = (\{.*\});$/m)[1]);
+  ok('…and the sums are of the files as published', Object.keys(bareSums).length > 40 && Object.entries(bareSums).every(([f, v]) => require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, bare, f))).digest('base64').slice(0, 16) === v));
+  fs.rmSync(path.join(ROOT, bare), { recursive: true, force: true });
+  const { strip } = await import(require('url').pathToFileURL(path.join(ROOT, 'tools/strip-comments.mjs')));
+  const hard = [
+    ["a = '// no'; // yes\nb = \"/* no */\"; /* yes */", "a = '// no';\nb = \"/* no */\";"],
+    ['x = `// no ${a /* yes */ + `/* no */${{ b: 1 }.b}`} // no`; // yes', 'x = `// no ${a + `/* no */${{ b: 1 }.b}`} // no`;'],
+    ['r = /[/*]\\/\\/ x/g; q = a / b; // yes\nreturn /\\/\\*/.test(s)', 'r = /[/*]\\/\\/ x/g; q = a / b;\nreturn /\\/\\*/.test(s)'],
+    ['n = 2 * i++ / all; // yes, 1/2', 'n = 2 * i++ / all;'], ['a/* one\ntwo */b', 'a\nb'], ['return/**/x', 'return x'], ['/*! kept */ a // © somebody', '/*! kept */ a // © somebody'],
+  ].filter(([from, to]) => strip(from) !== to);
+  ok('a comment is told from a string, a template, a regular expression and a division', hard.length === 0 && strip('a { background: url(//x/y.png) } /* yes */', true) === 'a { background: url(//x/y.png) }', JSON.stringify(hard.map(([f]) => [f, strip(f)])));
+
   // ---- the Cloudflare copy ----
   const cf = 'stage-cf-' + process.pid;
   execFileSync(process.execPath, ['tools/stage-site.mjs', cf, '--cloudflare'], { cwd: ROOT, stdio: 'pipe' });
@@ -78,7 +100,7 @@ try {
   const lock = JSON.parse(read('cloudflare/package-lock.json'));
   ok('Wrangler is pinned to an exact version with its checksum', /^\d+\.\d+\.\d+$/.test(JSON.parse(read('cloudflare/package.json')).devDependencies.wrangler) && /^sha512-/.test(lock.packages['node_modules/wrangler'].integrity));
   const yml = fs.readFileSync(path.join(REPO, '.github/workflows/pages.yml'), 'utf8');
-  ok('only Cloudflare publishes now (GitHub Pages stopped when the repository went private), from the staged site', !/upload-pages-artifact|deploy-pages|configure-pages|pages: write/.test(yml) && /stage-site\.mjs cloudflare\/site --cloudflare/.test(yml));
+  ok('only Cloudflare publishes now (GitHub Pages stopped when the repository went private), from the staged site', !/upload-pages-artifact|deploy-pages|configure-pages|pages: write/.test(yml) && /stage-site\.mjs cloudflare\/site --cloudflare --no-comments\n/.test(yml));
   ok('each change is tested once: on the working branch, not again on main', /\n  test:\n(?:.*\n){0,3}\s+if: github\.ref != 'refs\/heads\/main'/.test(yml));
   const cfJob = (yml.split('\n  cloudflare:\n')[1] || '').split(/\n  [a-z-]+:\n/)[0];
   ok('the Cloudflare job is skipped until its secrets exist, and its action is pinned by commit', /\n  cloudflare-ready:\n/.test(yml) && /needs: cloudflare-ready\n/.test(cfJob) && /if: github\.ref == 'refs\/heads\/main' && needs\.cloudflare-ready\.outputs\.go == '1'/.test(cfJob) && /cloudflare\/wrangler-action@[0-9a-f]{40} /.test(cfJob));
@@ -114,4 +136,4 @@ try {
 } catch (e) {
   console.log('FAIL spec crashed — ' + (e.stderr ? String(e.stderr) : e.message));
   process.exit(1);
-}
+} })();
