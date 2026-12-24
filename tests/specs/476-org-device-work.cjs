@@ -83,6 +83,52 @@ const seed = async ([L, R, C]) => {
       ok('the state at any entry is still the one of that entry, asked one by one or together, and none above the head', s.at.every(Boolean) && s.many.join() === '5,500,77,5,300,1' && s.over === null && s.head && s.size <= 65, s);
       await p.close();
     }
+    /* ---- a second tab ---- */
+    await home.evaluate(() => O.plant());
+    {
+      const a = await open(), b = await open();
+      const lead = [await a.evaluate(async t => (await O.open(t))._.leader, tid), await b.evaluate(async t => (await O.open(t))._.leader, tid)];
+      for (let i = 0; i < 20; i++) await a.evaluate(i => O.frame(TOLD.msgs[i]), i);
+      // Once the following tab has read what the leader said of its messages, and nothing more of it waits.
+      const settled = async seq => b.evaluate(async seq => { const x = O.team._; const got = await O.wait(() => ((x.chats.get('g') || {}).hi || 0) >= seq && !x.toRead); await x.run(() => {}); return got; }, seq);
+      await settled(20); await new Promise(r => setTimeout(r, 500)); await b.evaluate(() => O.team._.run(() => {}));
+      await b.evaluate(() => zero());
+      for (let i = 20; i < 25; i++) { await a.evaluate(i => O.frame(TOLD.msgs[i]), i); await settled(i + 1); }
+      let r = await b.evaluate(() => ({ ...count(), hi: O.team._.chats.get('g').hi, gear: O.team.db.gear.length }));
+      ok('five chat messages come to the first tab: the second, with the chat shut, opens nothing of the team again', lead.join() === 'true,false' && r.verify === 0 && r.hi === 25 && r.gear === RECS, [lead, r]);
+      const seen = async () => b.evaluate(async () => { const m = await O.sync.room(O.team, 'g'); return m.map(x => x.text); });
+      const first = await seen(); await b.evaluate(() => zero());
+      for (let i = 25; i < 30; i++) { await a.evaluate(i => O.frame(TOLD.msgs[i]), i); await settled(i + 1); await seen(); }
+      r = await b.evaluate(() => count()); const now = await seen();
+      ok('…with the chat open there, one signature is checked for each new message', first.length === 25 && now.length === 30 && now[29] === 'Message 30' && r.verify === 5, [first.length, now.length, r]);
+      // A message changed: the same number, another version. It is opened again, and only it.
+      await b.evaluate(() => zero());
+      const edit = await home.evaluate(() => O.say(10, SEED.mem[1 + (10 % 4)], { id: SEED.msgs[9].id, ver: 2, after: O.afters[10], text: 'Message 10, changed', edited: { by: SEED.mem[1 + (10 % 4)].mid, at: Date.now() } }));
+      await a.evaluate(m => O.frame(m), edit);
+      const changed = await b.evaluate(async () => O.wait(async () => { const m = (await O.sync.room(O.team, 'g')).find(x => x.seq === 10); return m && m.text === 'Message 10, changed' && m.ver === 2; }));
+      r = await b.evaluate(() => count());
+      ok('…and one for a message that was changed, which the second tab then shows as changed', changed === true && r.verify === 1, [changed, r]);
+      // One record changed by another member: one check in the second tab, and it shows.
+      const rec = await home.evaluate(async () => { const s = SEED.recs[7]; return { ...(await O.rec(7, SEED.mem[1], SEED.st.n, 2, await O.envelope.pvOf(s.ct), 'Camera 7, renamed')) }; });
+      await b.evaluate(() => zero());
+      await a.evaluate(async rec => { O.team._.req = async name => { if (name !== 'sync') throw new Error('no ' + name); return { log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs: [rec], more: false, cursor: '1', rooms: [] }; }; await O.sync.pull(O.team, { why: 't' }); }, rec);
+      const renamed = await b.evaluate(async () => { const got = await O.wait(() => O.team.db.gear.some(g => g.id === 'id7' && g.name === 'Camera 7, renamed')); await O.team._.run(() => {}); return got; });
+      r = await b.evaluate(() => count());
+      ok('one changed record costs the second tab one check, and it shows there', renamed === true && r.verify === 1, [renamed, r]);
+      // Words that come while the tab is busy are met by one read, and each is still passed on.
+      r = await b.evaluate(async () => { const x = O.team._; let go; const held = x.run(() => new Promise(res => { go = res; })); O.heard.length = 0; const all = x.db.all; let reads = 0; x.db.all = (s, o) => { if (s === 'recs') reads++; return all(s, o); }; O.goOn = async () => { go(); await held; await x.run(() => {}); await O.wait(() => O.heard.filter(h => h[0] === 'change').length >= 4, 5000); x.db.all = all; return { reads, words: O.heard.filter(h => h[0] === 'change').map(h => [h[1].rids.length, h[1].rooms.length, !!h[1].log]) }; }; return true; });
+      await a.evaluate(() => { const x = O.team._; x.tell({ t: 'in', rooms: ['g'] }); x.tell({ t: 'in', recs: ['gear:id1'] }); x.tell({ t: 'in', log: true }); x.tell({ t: 'in', rooms: ['g'] }); });
+      await new Promise(res => setTimeout(res, 400));
+      r = await b.evaluate(() => O.goOn());
+      ok('four words from the first tab while the second is busy are met by one read of the records, and each is passed on', r.reads === 1 && JSON.stringify(r.words) === '[[0,1,false],[1,0,false],[0,0,true],[0,1,false]]', r);
+      // The team's blind keys put right: nothing opened before stands.
+      await b.evaluate(() => zero());
+      await b.evaluate(async () => { const x = O.team._; x.ring = { ...x.ring, gear: { ...x.ring.gear, blind: x.ring.gear.blind.map(v => v ^ 1) } }; });
+      await a.evaluate(() => O.team._.tell({ t: 'in', rooms: ['g'] }));
+      r = await b.evaluate(async () => { await O.wait(() => N.verify >= 700); await O.team._.run(() => {}); return { ...count(), gear: O.team.db.gear.length }; });
+      ok('…but where a scope\'s blind key is not the one this tab knew, every record is opened afresh', r.verify >= RECS && r.gear === RECS, r);
+      await a.close(); await b.close();
+    }
     ok('no script error on any page', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   await browser.close();

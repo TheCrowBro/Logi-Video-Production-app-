@@ -52,7 +52,7 @@ const textOf = (kind, body) => { if (body === null || body === undefined) return
 
 function wire(team) {
   const x = team._;
-  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: () => reopen(x), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), billing: (b, o) => keepBilling(x, b, o), retry: rooms => retryShared(x, rooms), drop: room => dropRoom(x, room), Stop };
+  if (!x.sync) x.sync = { pull: why => doPull(x, why), takeLog: (entries, head) => takeLog(x, entries, head), applyOwn: (entry, next) => logTurn(x, () => (entry.n === x.head.n + 1 ? applyLog(x, [[entry, next]]) : null)), out: e => refusedOut(x, e), conflict: (rid, cur) => takeConflict(x, rid, cur), confirm: (rid, row) => confirm(x, rid, row), keep: wraps => takeWraps(x, wraps), supply: needs => supply(x, needs), joins: list => takeJoins(x, list), wrapsFor: (state, list, ring) => wrapsFor(x, state, list, ring), stateAt: n => stateAt(x, n), reopen: all => reopen(x, all), assemble: () => doAssemble(x), alert: (why, detail) => raise(x, why, detail), notice: n => notice(x, n), text: textOf, frame: f => frame(x, f), rebase: rid => rebase(x, rid), keepConflict: (rid, fields) => keepConflict(x, rid, fields), archived: () => dropArchived(x), chat: name => loadRoom(x, name), unread: name => unreadOf(x, name), tail: name => fetchPage(x, name, 0), billing: (b, o) => keepBilling(x, b, o), retry: rooms => retryShared(x, rooms), drop: room => dropRoom(x, room), Stop };
   return x;
 }
 
@@ -491,8 +491,9 @@ async function reopenRow(x, row) {
   } catch (e) { if (!(e instanceof EnvelopeError)) throw e; row.ok = false; row.body = undefined; return false; }
 }
 // In the order of the log entries they name, so the states they are judged against are worked out once, going up.
-async function reopen(x) {
-  const rows = [...x.rows.values()].filter(r => r.ver > 0 && r.ct).sort((a, b) => (a.hn || 0) - (b.hn || 0));
+// all false: only what is not open already from the same sealed bytes (a tab reading the cache again, space.js load()).
+async function reopen(x, all = true) {
+  const rows = [...x.rows.values()].filter(r => r.ver > 0 && r.ct && (all || !r.ok)).sort((a, b) => (a.hn || 0) - (b.hn || 0));
   for (let i = 0; i < rows.length; i += 24) await Promise.all(rows.slice(i, i + 24).map(r => reopenRow(x, r)));
 }
 
@@ -736,8 +737,12 @@ const msgCtx = (x, room, over = {}) => { const c = chatOf(x, room); return { tid
 // The messages this device keeps of a room, opened again from its own cache (once a visit).
 async function loadRoom(x, room) {
   const c = chatOf(x, room); if (c.loaded) return c; c.loaded = true; if (!c.sealed) c.sealed = new Map();
+  const was = c.was; c.was = null; c.from = new Map();                              // a tab that read the cache again: what it had opened from these same bytes stays open
   for (const { value: row } of await x.db.all('msgs', { from: [room, 0], to: [room, Number.MAX_SAFE_INTEGER] })) {
     if (!row.ok) { if (row.why === 'epoch') c.sealed.set(row.seq, row.e); else if (row.why) c.bad.set(row.seq, { id: row.id, mid: row.mid, ver: row.ver, why: row.why }); continue; }   // waiting for its key, or refused: its place remembered either way
+    if (!x.leader) c.from.set(row.seq, row);
+    const had = was && was.from.get(row.seq), kept = had && ['id', 'ver', 'mid', 'e', 'f', 'ct'].every(k => had[k] === row[k]) && was.msgs.get(row.seq);
+    if (kept) { c.msgs.set(row.seq, kept); c.ids.set(row.id, row.seq); continue; }
     try { const inner = await openMessage({ room, ...row }, msgCtx(x, room, { heldAt: () => undefined, heldMsg: () => null, floorMsg: () => row.ver - 1 })); c.msgs.set(row.seq, shown(x, room, row, inner)); c.ids.set(row.id, row.seq); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; }
   }
   return c;
@@ -819,7 +824,7 @@ async function retrySealed(x) {
 async function retryShared(x, rooms) {
   for (const room of rooms) {
     const c = x.chats.get(room);
-    if (c) { c.loaded = false; c.msgs.clear(); c.ids.clear(); c.bad.clear(); if (c.sealed) c.sealed.clear(); }
+    if (c) { c.loaded = false; c.was = null; c.msgs.clear(); c.ids.clear(); c.bad.clear(); if (c.sealed) c.sealed.clear(); }
   }
   let moved = [];
   if (rooms.length) { x.newKeys = new Set([...(x.newKeys || []), ...rooms]); moved = await retrySealed(x); }
