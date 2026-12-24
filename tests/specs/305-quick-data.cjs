@@ -1,6 +1,10 @@
 // The same answers, worked out with less: what the app reads and writes again and again.
 //  1. A day in words and an amount of money read exactly as the browser's own one-off formatting gives them, in
 //     several languages and time zones, also for dates and amounts that are not real ones.
+//  2. Which bookings an item or a person is on, worked out once for a page's draw, is never an old answer: not after a
+//     change, inside one or inside one within another, not when another copy or another list of bookings is shown,
+//     and not when a booking's own list is damaged. One draw of Equipment reads the bookings as often for 10 items as
+//     for 200.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -35,6 +39,66 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       return { n, bad, say: U.fmtShort('2026-03-04') };
     });
     ok(`${locale}, ${timezoneId}: dates and amounts read as the browser writes them (${r.n} compared, e.g. ${r.say})`, r.bad.length === 0 && r.n > 2000, r.bad.length ? r.bad : '');
+    await page.context().close();
+  }
+
+  // --- 2. who uses this item or person ---
+  {
+    const page = await open();
+    const r = await page.evaluate(async () => {
+      const S = await import('/js/store.js'), out = {}, tick = () => new Promise(r => setTimeout(r, 0));
+      // the plain scan each answer has to equal
+      const has = (b, k, id) => Array.isArray(b[k]) && b[k].includes(id), live = () => S.db.bookings.filter(b => b.status !== 'Cancelled'), on = (k, id) => live().filter(b => has(b, k, id));
+      const ids = l => l.map(b => b.id).join(), sorted = l => ids([...l].sort((a, b) => a.date.localeCompare(b.date)));
+      const clash = (bk, id) => { const o = on('gear', id).filter(b => b.id !== bk.id && S.overlaps(b, bk)); return S.usedQty(bk, id) + o.reduce((n, b) => n + S.usedQty(b, id), 0) > S.qtyOf(S.byId('gear', id)) ? ids(o) : ''; };
+      const same = () => S.db.gear.every(g => ids(S.gearBookings(g.id)) === sorted(on('gear', g.id)) && live().every(b => ids(S.gearClash(b, g.id)) === clash(b, g.id))) && S.db.crew.every(c => ids(S.crewBookings(c.id)) === sorted(on('crew', c.id)));
+      let seed = 5; const R = k => (seed = (seed * 48271) % 2147483647) % k, pick = (p, n) => Array.from({ length: R(5) }, () => p + R(n));
+      const booking = i => ({ id: 'b' + i, title: 'Job ' + i, date: `2027-0${1 + R(9)}-1${R(9)}`, ...(R(3) ? {} : { endDate: '2027-09-28' }), status: R(6) ? 'Confirmed' : 'Cancelled', gear: pick('g', 30), crew: pick('c', 20), gearQty: { g1: 2 }, updatedAt: 1 });
+      const fill = d => { d.bookings = Array.from({ length: 60 }, (_, i) => booking(i)); d.gear = Array.from({ length: 30 }, (_, i) => ({ id: 'g' + i, name: 'Item ' + i, qty: 1 + i % 3, updatedAt: 1 })); d.crew = Array.from({ length: 20 }, (_, i) => ({ id: 'c' + i, name: 'Person ' + i, updatedAt: 1 })); };
+      S.update(fill);
+      out.busiest = Math.max(...S.db.gear.map(g => S.gearBookings(g.id).length)); out.all = same(); await tick(); out.allLater = same();
+      const own = S.gearBookings('g1'); own.length = 0; out.copy = same();
+      // a read, a change and a read in one go
+      const put = (id, gear, crew) => S.update(d => { const b = d.bookings.find(x => x.id === id); Object.assign(b, { gear, crew, status: 'Confirmed' }); });
+      const n = () => [S.gearBookings('g7').length, S.crewBookings('c7').length], one = n(); put('b1', [], []); const two = n(); put('b1', ['g7'], ['c7']); const three = n();
+      out.after = three[0] === two[0] + 1 && three[1] === two[1] + 1 && one[0] <= three[0] && same();
+      // the same inside one change, and after a change inside another
+      n(); S.update(d => {
+        const b = d.bookings.find(x => x.id === 'b2'); Object.assign(b, { gear: [], crew: [], status: 'Confirmed' });
+        const a = n(); b.gear = ['g7']; b.crew = ['c7']; const c = n(); out.inside = c[0] === a[0] + 1 && c[1] === a[1] + 1 && same();
+        put('b3', ['g7'], ['c7']); const e = n(); b.gear = []; b.crew = []; const f = n(); out.nested = f[0] === e[0] - 1 && f[1] === e[1] - 1 && same();
+      }); out.nestedAfter = same();
+      // a change that fails half-way: what it did is seen, and what follows is kept again
+      n(); try { S.update(d => { d.bookings.find(x => x.id === 'b2').gear = ['g7', 'g8']; n(); throw new Error('stop'); }); } catch { /* meant */ } out.failed = same();
+      // another copy shown, and new lists put into that same copy (as a team's sync does), with a read before each
+      n(); const team = JSON.parse(S.serialize()); fill(team); S.showSpace({ id: 'team', db: team, gate: () => true, changed() {} }); out.team = S.db === team && same();
+      n(); team.bookings = team.bookings.slice(0, 20).map(b => ({ ...b, gear: ['g7'], crew: ['c7'], status: 'Confirmed' })); out.lists = same() && n().join() === '20,20';
+      n(); S.showSpace(null); out.back = S.db !== team && same();
+      // damaged lists count as empty
+      await tick(); const B = S.db.bookings; B[4].gear = 'g7'; B[5].gear = { g7: 1 }; B[6].gear = null; B[7].crew = 7; delete B[8].crew; B[9].crew = ['c7', 'c7', null];
+      try { out.damaged = same() && !S.gearBookings('g7').some(b => ['b4', 'b5', 'b6'].includes(b.id)); } catch (e) { out.damaged = e.message; }
+      S.reload(); // (B was changed by hand: back to what is stored)
+      return out;
+    });
+    ok('for every item and person, the bookings and the clashes are those a plain scan finds', r.all && r.allLater && r.busiest > 3, r);
+    ok('…what a caller does to its list changes no other answer', r.copy);
+    ok('…a read, a change and a read in one go: the second read has the change', r.after);
+    ok('…also inside one change, and with one change inside another', r.inside && r.nested && r.nestedAfter, r);
+    ok('…also after a change that failed half-way', r.failed);
+    ok('…another copy shown: its own bookings; new lists put into it: those; back again: one’s own', r.team && r.lists && r.back, r);
+    ok('…a gear or crew that is not a list counts as empty', r.damaged === true, r.damaged);
+
+    const reads = await page.evaluate(async () => {
+      const S = await import('/js/store.js'), tick = () => new Promise(r => setTimeout(r, 60)), out = [];
+      for (const items of [10, 200]) {
+        await window.logiGo('me'); S.update(d => { d.gear = Array.from({ length: items }, (_, i) => ({ id: 'g' + i, name: 'Item ' + i, updatedAt: 1 })); }); await tick();
+        let n = 0; for (const b of S.db.bookings) { const gear = b.gear; Object.defineProperty(b, 'gear', { configurable: true, enumerable: true, get() { n++; return gear; } }); }
+        await window.logiGo('gear'); await tick(); out.push([document.querySelectorAll('#page .gear-card').length, n]);
+        S.reload();
+      }
+      return out;
+    });
+    ok(`one draw of Equipment reads the bookings as often for 10 items as for 200 (${reads.map(x => x.join(' cards: ')).join('; ')})`, reads[0][0] === 10 && reads[1][0] === 200 && reads[0][1] === reads[1][1] && reads[0][1] > 0, reads);
     await page.context().close();
   }
 
