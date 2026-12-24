@@ -8,6 +8,7 @@
 // can never drift apart; frame-ancestors is added because it only works as a header. Run after tools/stamp-build.mjs,
 // so the copied js/version.js and sw.js carry this build.
 import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PAGES, ROOT_FILES, DIRS as WEB_DIRS, WORKER_ROUTES } from './site-files.mjs';
@@ -39,6 +40,12 @@ if (missing.length) { console.error('The offline file list names files that are 
 const isOrg = p => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(p); // as tools/stamp-build.mjs sorts them
 const misplaced = [...shell.filter(isOrg), ...orgShell.filter(f => !isOrg(f) || shell.includes(f))];
 if (misplaced.length) { console.error('Files on the wrong offline list (organisation files belong in ORG_SHELL, and nothing else does): ' + misplaced.join(', ')); process.exit(1); }
+// The sum of every file of the offline copy but the pages (always fetched), from the files as published: an update then
+// fetches only what changed (sw.js, 'install').
+const SUMS_LINE = /^const SUMS = \{\};$/m;
+if (!SUMS_LINE.test(sw)) { console.error('sw.js has no line "const SUMS = {};" to put the sums in'); process.exit(1); }
+const sums = Object.fromEntries([...shell, ...orgShell].filter(f => !f.endsWith('.html')).map(f => [f, createHash('sha256').update(readFileSync(path.join(out, f))).digest('base64').slice(0, 16)]));
+writeFileSync(path.join(out, 'sw.js'), sw.replace(SUMS_LINE, () => `const SUMS = ${JSON.stringify(sums)};`));
 // Every local file a page or the manifest points at must be published too.
 const refs = [...PAGES.flatMap(p => [...readFileSync(path.join(out, p), 'utf8').matchAll(/(?:href|src)="([^"#?]+)/g)].map(m => [p, m[1]])),
   ...JSON.parse(readFileSync(path.join(out, 'manifest.webmanifest'), 'utf8')).icons.map(i => ['manifest.webmanifest', i.src])];

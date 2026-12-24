@@ -25,6 +25,9 @@ try {
   const orgShell = [...read('sw.js').match(/const ORG_SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
   const orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
   ok('…and so is every file a device in a team keeps offline, which are the files of Vdex for Organisations and no others', orgShell.length > 0 && orgShell.every(f => files.includes(f) && orgFile(f)) && !shell.some(orgFile) && !orgShell.some(f => shell.includes(f)), orgShell.filter(f => !files.includes(f) || !orgFile(f)).concat(shell.filter(orgFile)).join(', '));
+  // The sums an update goes by (SUMS in sw.js): one wrong or missing sum only costs a download, but a page must have none.
+  const sum = f => require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, out, f))).digest('base64').slice(0, 16), sums = JSON.parse(fs.readFileSync(path.join(ROOT, out, 'sw.js'), 'utf8').match(/^const SUMS = (\{.*\});$/m)[1]);
+  ok('the published worker carries the sum of every file of the offline copy, as published, and none for a page', JSON.stringify(sums) === JSON.stringify(Object.fromEntries([...shell, ...orgShell].filter(f => !f.endsWith('.html')).map(f => [f, sum(f)]))) && Object.keys(sums).length > 40 && /^const SUMS = \{\};$/m.test(read('sw.js')), Object.keys(sums).length + ' sums');
   ok('no _headers or _redirects in the plain copy', !files.includes('_headers') && !files.includes('_redirects'));
   const WORKER_ROUTES = JSON.parse(read('tools/site-files.mjs').match(/export const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
   const swRoutes = JSON.parse(read('sw.js').match(/const WORKER_ROUTES = (\[[^\]]*\]);/)[1].replace(/'/g, '"'));
@@ -51,6 +54,8 @@ try {
   ok('an organisation file on the offline list that is not published stops the deploy', /not published: js\/org\/nowhere\.js/.test(refused), refused.slice(0, 120));
   refused = stageWith(swWas.replace("const SHELL = [", "const SHELL = [\n  'js/org/proto.js',"));
   ok('an organisation file on the list everyone downloads stops the deploy', /wrong offline list[^\n]*js\/org\/proto\.js/.test(refused), refused.slice(0, 160));
+  refused = stageWith(swWas.replace('const SUMS = {};', 'const SUMS = [];'));
+  ok('a worker with no line for the sums stops the deploy', /no line "const SUMS/.test(refused), refused.slice(0, 160));
 
   // ---- the Cloudflare copy ----
   const cf = 'stage-cf-' + process.pid;

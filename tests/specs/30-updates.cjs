@@ -339,4 +339,105 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const bad = stamp();
   ok('…and when a line it stamps is no longer there, it stops with an error and writes nothing, instead of publishing a half-stamped build', bad.status === 1 && /SHELL list in sw\.js/.test(bad.stderr) && fs.readFileSync(verPath, 'utf8') === origVer && !fs.readFileSync(swPath, 'utf8').includes('abc1234'), `exit ${bad.status}: ${(bad.stdout + bad.stderr).trim()}`);
   restore();
+  await updatesFromTheCopy();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });
+
+// An update takes the files that have not changed from the copy already on the device (SUMS in sw.js, written by
+// tools/stage-site.mjs). Run on the site as a deploy makes it, stamped and staged, served at an address of its own.
+async function updatesFromTheCopy() {
+  const path = require('path'), http = require('http'), crypto = require('crypto');
+  const lab = fs.mkdtempSync(path.join(require('os').tmpdir(), 'vdex-update-')), live = lab + '/live';
+  for (const n of fs.readdirSync(ROOT)) if (/^(js|vendor|icons|tools|\.well-known)$|\.(html|css|webmanifest)$|^sw\.js$/.test(n)) fs.cpSync(`${ROOT}/${n}`, `${lab}/${n}`, { recursive: true });
+  const edit = (f, fn) => fs.writeFileSync(`${lab}/${f}`, fn(fs.readFileSync(`${lab}/${f}`, 'utf8')));
+  // publish: the site as it stands in lab, under a build number
+  const publish = build => {
+    for (const [tool, ...args] of [['stamp-build.mjs'], ['stage-site.mjs', 'live']]) { const r = spawnSync(process.execPath, [`${lab}/tools/${tool}`, ...args], { env: { ...process.env, BUILD_SHA: build + 'def', GITHUB_SHA: '' }, encoding: 'utf8' }); if (r.status) throw new Error(r.stdout + r.stderr); }
+  };
+  const swNow = () => fs.readFileSync(live + '/sw.js', 'utf8'), listIn = name => [...swNow().match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  const { serve } = await import('../lib.mjs'), files = await serve(live), answer = files.listeners('request')[0]; files.close();
+  let asked = [], held = null, down = false; // held: a file whose answer waits, its connection open, until held is null again
+  const server = http.createServer((req, res) => {
+    if (down) return req.socket.destroy();
+    const f = req.url.split('?')[0]; asked.push(f);
+    if (f !== held) return answer(req, res);
+    const wait = setInterval(() => { if (f !== held) { clearInterval(wait); answer(req, res); } }, 50);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const site = `http://localhost:${server.address().port}/`, browser = await chromium.launch();
+  const until = async (ms, test) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await test().catch(() => false)) return true; await sleep(100); } return false; };
+  const device = async team => {
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 860 } }); await ctx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); }); await ctx.addInitScript(acceptTerms());
+    await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
+    const page = await ctx.newPage(), d = { ctx, page };
+    d.has = build => page.evaluate(async b => ((await caches.has('logi-' + b)) ? (await (await caches.open('logi-' + b)).keys()).length : -1), build);
+    // the files of a build's cache that are missing, or not byte for byte the published ones
+    d.wrong = async build => {
+      const have = new Map(await page.evaluate(async b => { const c = await caches.open('logi-' + b), out = []; for (const q of await c.keys()) out.push([new URL(q.url).pathname, [...new Uint8Array(await crypto.subtle.digest('SHA-256', await (await c.match(q)).arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('')]); return out; }, build));
+      return [...listIn('SHELL'), ...(team ? listIn('ORG_SHELL') : [])].filter(f => have.get('/' + f.replace(/^\.\/$/, '')) !== crypto.createHash('sha256').update(fs.readFileSync(`${live}/${f === './' ? 'index.html' : f}`)).digest('hex')).concat([...have.keys()].filter(k => !team && k.startsWith('/js/org/')));
+    };
+    d.look = () => page.evaluate(() => { navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => {}); });
+    d.taken = build => until(40000, async () => (await page.evaluate(async b => { const r = await navigator.serviceWorker.getRegistration(), w = navigator.serviceWorker.controller; return !r.installing && !r.waiting && !!w && w.state === 'activated' && (await caches.keys()).filter(k => /^logi-/.test(k) && !/^logi-(org|share)$/.test(k)).join() === 'logi-' + b; }, build)));
+    d.opens = async section => { down = true; const r = await page.goto(site).then(async () => { await page.waitForSelector('#rolodex .drum-btn', { timeout: 15000 }); await page.evaluate(s => window.logiGo(s), section); await page.waitForSelector('.page-card', { timeout: 8000 }); return true; }).catch(() => false); down = false; return r; };
+    await page.goto(site); await page.waitForSelector('#rolodex .drum-btn'); await page.waitForFunction(() => navigator.serviceWorker.controller != null, null, { timeout: 30000 });
+    if (team) { await page.evaluate(() => caches.open('logi-org').then(() => navigator.serviceWorker.controller.postMessage('org'))); const n = listIn('SHELL').length + listIn('ORG_SHELL').length, b = /const BUILD = '(\w+)'/.exec(swNow())[1]; await until(30000, async () => (await d.has(b)) === n); }
+    await sleep(3500); asked = []; // (the page's own "cleanup" has gone out)
+    return d;
+  };
+  const nl = "\n// a fix\n", pages = () => ['/', ...listIn('SHELL').filter(f => f.endsWith('.html')).map(f => '/' + f)];
+  const got = () => asked.filter(f => f !== '/sw.js' && !/^\/(licence|org|google|ical)/.test(f)).sort(), same = (a, b) => JSON.stringify(a) === JSON.stringify([...b].sort());
+  try {
+    // The first build here has the worker as it was before the sums: what an app installed until now meets.
+    publish('1111111');
+    const before = "self.addEventListener('install', e => {\n  e.waitUntil(caches.open(CACHE).then(async c => c.addAll((await wanted()).map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));\n});\n";
+    fs.writeFileSync(live + '/sw.js', swNow().replace(/const SUMS = \{[^\n]*\n/, '').replace(/const sumOf = [\s\S]*?\n\}\);\n/, () => before));
+    ok('(the first build has the worker of before: no sums)', !/SUMS\[|sumOf/.test(swNow()) && swNow().includes('addAll'));
+    const a = await device(false), t = await device(true);
+    edit('js/clock.js', s => s + nl); edit('js/pages/gear.js', s => s + nl); publish('2222222');
+    const changed = ['/js/clock.js', '/js/pages/gear.js', '/js/version.js'];
+    asked = []; await a.look(); let took = await a.taken('2222222'), list = got(), wrong = await a.wrong('2222222');
+    ok('an update that changes two files asks the server for those, the stamp and the pages, and for nothing else', took && same(list, [...pages(), ...changed]), JSON.stringify(list));
+    ok('…and every file of the new offline copy is the published one, byte for byte', took && wrong.length === 0, wrong.join(', '));
+    ok('…so Vdex opens without a connection, with a section never opened', await a.opens('insurance'));
+    asked = []; await t.look(); took = await t.taken('2222222'); list = got(); wrong = await t.wrong('2222222');
+    ok('on a device in a team the same: only what changed, and the whole of both lists in the copy', took && wrong.length === 0 && same(list.filter(f => !f.endsWith('.html') && f !== '/'), changed) && (await t.has('2222222')) === listIn('SHELL').length + listIn('ORG_SHELL').length, JSON.stringify([took, wrong, list]));
+    await t.ctx.close();
+
+    // a wrong byte in the copy already here
+    await a.page.evaluate(async () => { const c = await caches.open('logi-2222222'), u = new URL('js/money.js', location.href).href, was = await (await c.match(u)).text(); await c.put(u, new Response(was.replace('a', 'b'), { headers: { 'Content-Type': 'text/javascript' } })); });
+    edit('js/clock.js', s => s + nl); publish('3333333'); asked = []; await a.look(); took = await a.taken('3333333'); wrong = await a.wrong('3333333');
+    ok('a file of the old copy with a wrong byte is fetched afresh, not carried over', took && wrong.length === 0 && same(got(), [...pages(), '/js/clock.js', '/js/money.js', '/js/version.js']), JSON.stringify([took, wrong, got()]));
+
+    // a file the server does not have: no update, and nothing lost
+    edit('js/clock.js', s => s + nl); publish('4444444'); fs.renameSync(live + '/js/clock.js', live + '/js/clock.held');
+    const whole = await a.has('3333333'); asked = []; await a.look();
+    const gone = await until(15000, async () => asked.includes('/js/clock.js') && (await a.has('4444444')) === -1 && !(await a.page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r.installing))));
+    ok('an update with a file missing on the server is given up whole: its cache goes, the old one stays', gone && (await a.has('3333333')) === whole, JSON.stringify([gone, await a.has('3333333'), whole]));
+    ok('…and Vdex still opens without a connection', await a.opens('venues'));
+    fs.renameSync(live + '/js/clock.held', live + '/js/clock.js'); await a.look(); took = await a.taken('4444444'); wrong = await a.wrong('4444444');
+    ok('…and once the server has the file, the next check brings the update', took && wrong.length === 0, JSON.stringify([took, wrong]));
+
+    // an update cut short: the browser stops the worker while it installs, twice
+    const cdp = await a.ctx.newCDPSession(a.page); await cdp.send('ServiceWorker.enable');
+    edit('js/clock.js', s => s + nl); publish('5555555');
+    for (let i = 0; i < 2; i++) {
+      held = '/js/clock.js'; asked = []; await a.look();
+      const half = await until(15000, async () => asked.includes(held) && (await a.has('5555555')) > 100);
+      await cdp.send('ServiceWorker.stopAllWorkers'); await sleep(500); held = null;
+      ok(i ? '…and cut short a second time, the same' : 'an update cut short half way leaves the old copy whole, and Vdex opens without a connection', half && await a.opens('field') && (await a.has('4444444')) >= whole, JSON.stringify([half, await a.has('4444444')]));
+    }
+    await a.look(); took = await a.taken('5555555'); wrong = await a.wrong('5555555');
+    ok('…and the next check finishes it, whole', took && wrong.length === 0, JSON.stringify([took, wrong]));
+
+    // two updates in a row: the second is published while the first is being installed
+    edit('js/clock.js', s => s + nl); publish('6666666'); held = '/js/clock.js'; asked = []; await a.look(); await until(15000, async () => asked.includes(held));
+    edit('js/money.js', s => s + nl); publish('7777777'); await a.look(); await sleep(500); held = null; await sleep(300); await a.look();
+    took = await a.taken('7777777'); wrong = await a.wrong('7777777');
+    ok('two updates in a row, the second while the first installs: Vdex ends with the second, whole', took && wrong.length === 0, JSON.stringify([took, wrong, await a.page.evaluate(() => caches.keys())]));
+    ok('…and opens without a connection', await a.opens('insurance'));
+
+    // a worker without sums after one with them, as the repository's own is
+    publish('8888888'); fs.writeFileSync(live + '/sw.js', swNow().replace(/const SUMS = \{[^\n]*\n/, 'const SUMS = {};\n')); asked = []; await a.look(); took = await a.taken('8888888'); wrong = await a.wrong('8888888');
+    ok('a build without sums fetches every file, as before', took && wrong.length === 0 && got().length === listIn('SHELL').length, JSON.stringify([took, wrong, got().length]));
+    await a.ctx.close();
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); fs.rmSync(lab, { recursive: true, force: true }); }
+}
