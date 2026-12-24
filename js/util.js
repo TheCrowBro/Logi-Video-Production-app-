@@ -38,9 +38,10 @@ export const fmtLong = dayIn({ weekday: 'long', day: 'numeric', month: 'long', y
 export const fmtShort = dayIn({ weekday: 'short', day: 'numeric', month: 'short' });
 export const fmtTime = d => d instanceof Date && !isNaN(d) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
 // Text in a calendar file (RFC 5545): a backslash before a backslash, a semicolon and a comma, and \n for a new line;
-// and a line folded at 75 bytes, counted over whole characters, so no letter or emoji is ever cut in half.
+// and a line folded at 75 bytes, counted over whole characters, so no letter or emoji is ever cut in half
+// (what a character takes in UTF-8 follows from its number; under 25 of them always fit).
 export const icsText = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-export const icsFold = line => { const out = [], te = new TextEncoder(); let cur = '', bytes = 0; for (const ch of line) { const n = te.encode(ch).length; if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; } cur += ch; bytes += n; } out.push(cur); return out.join('\r\n'); };
+export const icsFold = line => { if (line.length < 25) return line; const out = []; let cur = '', bytes = 0; for (const ch of line) { const c = ch.codePointAt(0), n = c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4; if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; } cur += ch; bytes += n; } out.push(cur); return out.join('\r\n'); };
 export const daysUntil = s => Math.round((parseISO(s) - parseISO(todayISO())) / 864e5);
 
 let WHOLE = null;

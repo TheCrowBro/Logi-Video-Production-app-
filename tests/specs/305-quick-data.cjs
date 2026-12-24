@@ -5,6 +5,7 @@
 //     change, inside one or inside one within another, not when another copy or another list of bookings is shown,
 //     and not when a booking's own list is damaged. One draw of Equipment reads the bookings as often for 10 items as
 //     for 200.
+//  3. A line of the calendar feed is folded where it was when each character was encoded to count its bytes.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -99,6 +100,21 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       return out;
     });
     ok(`one draw of Equipment reads the bookings as often for 10 items as for 200 (${reads.map(x => x.join(' cards: ')).join('; ')})`, reads[0][0] === 10 && reads[1][0] === 200 && reads[0][1] === reads[1][1] && reads[0][1] > 0, reads);
+    await page.context().close();
+  }
+
+  // --- 3. the calendar feed's lines ---
+  {
+    const page = await open();
+    const r = await page.evaluate(async () => {
+      const { icsFold } = await import('/js/util.js'), te = new TextEncoder(), bad = [];
+      const encoded = line => { const out = []; let cur = '', bytes = 0; for (const ch of line) { const n = te.encode(ch).length; if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; } cur += ch; bytes += n; } out.push(cur); return out.join('\r\n'); };
+      const parts = ['a', 'b', ' ', ',', 'é', '\u07ff', '\u0800', '漢', '\uffff', '👍', '\ud83d', '\udc4d', '👨‍👩‍👧', 'Z'.repeat(9)]; let seed = 7, folded = 0; const R = k => (seed = (seed * 48271) % 2147483647) % k;
+      for (let i = 0; i < 20000; i++) { let s = ''; for (let j = R(90); j > 0; j--) s += parts[R(parts.length)]; const a = icsFold(s); if (a !== encoded(s)) bad.push(s); if (a !== s) folded++; }
+      for (const s of ['', '漢'.repeat(24), '漢'.repeat(25), 'a'.repeat(74), 'a'.repeat(75)]) if (icsFold(s) !== encoded(s)) bad.push(s);
+      return { bad: bad.length, first: bad[0], folded };
+    });
+    ok(`20,000 made-up lines are folded as before, each at a whole character (${r.folded} of them folded)`, r.bad === 0 && r.folded > 5000, r.bad ? r : '');
     await page.context().close();
   }
 
