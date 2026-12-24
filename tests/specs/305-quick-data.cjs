@@ -8,6 +8,8 @@
 //  3. A line of the calendar feed is folded where it was when each character was encoded to count its bytes.
 //  4. The pipeline's counts are those of each booking's own checklist, also after a template or a tick is changed while
 //     it is open.
+//  5. With 600 contacts the cards out of sight are not laid out until they come near the screen, and the search still
+//     lands on the last one, in sight and with the focus, at the smallest and the largest text size.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -136,6 +138,29 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     });
     ok('the pipeline counts what each booking’s own checklist holds', r.open, r);
     ok('…also after a checklist template is changed while it is open, and after a tick', r.template && r.tick, r);
+    await page.context().close();
+  }
+
+  // --- 5. a long Contacts list ---
+  for (const size of ['normal', 'xlarge']) {
+    const page = await open();
+    const r = await page.evaluate(async size => {
+      const S = await import('/js/store.js'), tick = n => new Promise(r => setTimeout(r, n)), out = {};
+      document.documentElement.dataset.text = size; out.size = getComputedStyle(document.documentElement).fontSize;
+      const person = i => ({ id: 'c' + i, name: 'Person ' + String(i).padStart(3, '0'), role: 'Camera operator', phone: '555 01' + i, email: `p${i}@x.example`, notes: 'A note that takes a few words. '.repeat(i % 5), updatedAt: 1 });
+      S.update(d => { d.crew = Array.from({ length: 200 }, (_, i) => person(i)); }); await window.logiGo('crew'); await tick(60);
+      const skipped = id => !document.querySelector(`#page [data-id="${id}"] .card-row`).checkVisibility({ contentVisibilityAuto: true });
+      out.short = skipped('c199');
+      S.update(d => { d.crew = Array.from({ length: 600 }, (_, i) => person(i)); }); await tick(120);
+      out.cards = document.querySelectorAll('#page .crew-card').length; out.long = skipped('c599'); out.first = skipped('c0');
+      await window.logiGo('me'); await (await import('/js/search.js')).openRecord('crew', 'c599'); await tick(400);
+      const el = document.querySelector('#page [data-id="c599"]'), b = el.getBoundingClientRect();
+      out.seen = b.top >= 0 && b.bottom <= innerHeight; out.focus = document.activeElement === el; out.drawn = !skipped('c599'); out.at = [Math.round(b.top), Math.round(b.bottom), innerHeight];
+      window.scrollTo(0, 0); await tick(200); const mid = document.querySelector('#page [data-id="c300"]'); mid.scrollIntoView({ block: 'center' }); await tick(200); const m = mid.getBoundingClientRect(); out.middle = m.top >= 0 && m.bottom <= innerHeight;
+      return out;
+    }, size);
+    ok(`600 contacts, text ${size} (${r.size}): only the cards near the screen are laid out; a list of 200 is laid out whole`, r.cards === 600 && r.long && !r.first && !r.short, r);
+    ok('…the search opens the last one in sight, drawn and with the focus, and one in the middle is reached too', r.seen && r.focus && r.drawn && r.middle, r);
     await page.context().close();
   }
 

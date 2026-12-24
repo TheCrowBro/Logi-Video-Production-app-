@@ -147,7 +147,7 @@ export const crew = {
       const newPerson = () => edit(S.kind === 'client' ? { kind: 'client' } : {});
       const fromBookings = clients ? CT.unsavedClients() : [], unsaved = S.kind === 'client' ? fromBookings : [];
 
-      root.replaceChildren(h('div', null,
+      root.replaceChildren(h('div', { class: people.length > 200 ? 'crew-many' : null }, // a long list is laid out as it scrolls into view (styles.css)
         h('div', { class: 'page-head' }, h('h1', null, 'Contacts'), h('div', { class: 'actions' },
           moreOr([
             { ico: '🔗', label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink },
