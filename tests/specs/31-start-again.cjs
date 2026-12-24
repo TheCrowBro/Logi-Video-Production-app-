@@ -14,9 +14,9 @@ const URL0 = process.env.VDEX_URL || 'http://localhost:8123/', sleep = ms => new
       page.on('request', q => { if (q.isNavigationRequest()) loads++; });
       return { ctx, page, loads: () => loads, start: () => page.goto(URL0 + at), up: ms => page.waitForSelector('#rolodex .drum-btn', { timeout: ms }).then(() => true, () => false) };
     };
-    let a = await open('block', 'index.html?x=1#keep'), n = 0;   // (asked for twice in a start: early, and by what needs it)
+    let a = await open('block', 'index.html?x=1#keep');   // (asked for once or twice in a start, early and by what needs it: every ask of the first load is refused)
     const terms = u => u.pathname.endsWith('/js/terms.js');
-    await a.page.route(terms, r => (n++ < 2 ? r.abort() : r.fallback())); await a.page.addInitScript(() => { window.__at = location.href; }); await a.start();
+    await a.page.route(terms, r => (a.loads() < 2 ? r.abort() : r.fallback())); await a.page.addInitScript(() => { window.__at = location.href; }); await a.start();
     ok('a file of the start that does not come: Vdex loads once more and starts', await a.up(15000) && a.loads() === 2, a.loads());
     ok('…at the same address', /\?x=1#keep$/.test(await a.page.evaluate(() => window.__at)), await a.page.evaluate(() => window.__at)); await a.ctx.close();
     a = await open('block'); await a.page.route(terms, r => r.abort()); await a.start(); await sleep(4000);
