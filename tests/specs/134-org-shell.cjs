@@ -1336,6 +1336,17 @@ async function heldGroup(browser, org) {
   await mount(m.page); await tryFor(async () => (await account(m.page)).buttons.includes('Leave team'), 10000);
   await leaveOffline();
   await closeSheet(m.page); await noSheet(m.page);
+  // The page being closed was opened before that block, so it is given one of its own (which counts nothing: the count
+  // is the next start's). page.close() returns while Chromium can still run the closed page for a moment, and no longer
+  // offline (the emulation goes with the page's DevTools session): it hears `online`, its held leave goes out, and the
+  // member is out of the team before the next start opens. A closed tab does not do that in a real browser.
+  await m.page.evaluate(() => {
+    const f0 = window.fetch;
+    window.fetch = function (input, init) {
+      const url = String((input && input.url) || input).split('?')[0], method = String((init && init.method) || (input && input.method) || 'GET').toUpperCase();
+      return method === 'POST' && /\/org\/.*\/log$/.test(url) ? Promise.reject(new TypeError('Failed to fetch')) : f0.apply(this, arguments);
+    };
+  });
   await m.page.evaluate(() => localStorage.setItem('test-no-log', '1')); await m.page.close();   // (Vdex is closed while the leave waits)
   await m.ctx.setOffline(false);
   await openPage(m); await m.page.waitForSelector('#orgSwitch', { timeout: 20000 }).catch(() => {});
