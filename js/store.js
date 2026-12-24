@@ -887,7 +887,7 @@ async function pushNow() {
   if (sealed) { pendingSync = true; return; }
   try {
     setStatus('saving');
-    await a.write(exportJSON());
+    await a.write(serialize());
     lsSet('logi-sync-at', String(Date.now()));
     if (cloud.paused) { if (cloud.adapter === a) setStatus('paused'); return; } // paused meanwhile: no backup or feed after it
     await autoBackup(a);
@@ -931,7 +931,7 @@ async function autoBackup(a = cloud.adapter) {
   const names = [`vdex-backup-${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][now.getDay()]}.json`];
   if (last.month !== month) names.push(`vdex-backup-${month}.json`);
   try {
-    const text = exportJSON();
+    const text = serialize();
     for (const name of names) await a.writeExtra(name, text);
     lsSet('logi-backup-cloud', JSON.stringify({ day, month, at: Date.now(), name: names[0], provider: a.id }));
     cloud.backupError = '';
@@ -969,7 +969,7 @@ export async function createCloudFile() {
   mustBePaid();
   const handle = await window.showSaveFilePicker({ suggestedName: 'vdex-production-db.json', types: [{ description: 'Vdex database', accept: { 'application/json': ['.json'] } }] });
   const a = fileAdapter(handle);
-  await a.write(exportJSON()); // new file starts from the current data
+  await a.write(serialize()); // new file starts from the current data
   await link(a, null, handle);
 }
 

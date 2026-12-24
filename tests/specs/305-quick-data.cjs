@@ -11,6 +11,8 @@
 //  5. With 600 contacts the cards out of sight are not laid out until they come near the screen, and the search still
 //     lands on the last one, in sight and with the focus, at the smallest and the largest text size.
 //  6. Settings lets go of its page when it is left, and its backup lines still follow a change while it is open.
+//  7. The copies written to a linked storage are compact text that says the same as before; a backup file saved by hand
+//     stays indented; and an indented copy an older Vdex left there is not written again for its spaces alone.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -179,6 +181,32 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       out.after = line(); out.restore = !slot().hidden && slot().children.length === 1; S.cloud.adapter = null; return out;
     });
     ok('…and while it is open the backup line and the Restore button follow a change', r.before !== r.after && r.restore, r);
+    await page.context().close();
+  }
+
+  // --- 7. the copies in a linked storage ---
+  {
+    const page = await open();
+    const r = await page.evaluate(async () => {
+      const S = await import('/js/store.js'), out = {}, files = {}; let writes = 0;
+      const dir = await navigator.storage.getDirectory(), handle = await dir.getFileHandle('vdex-production-db.json', { create: true }), inFile = async () => (await handle.getFile()).text();
+      const flat = t => t === JSON.stringify(JSON.parse(t)) && !t.includes('\n');
+      S.update(d => { d.bookings = [{ id: 'k1', title: 'Job', notes: 'two\nlines, "quoted" é 漢 👍', date: '2027-01-02', status: 'Confirmed', gear: [], crew: [], updatedAt: 1 }]; });
+      // a database file made here starts as compact text
+      window.showSaveFilePicker = async () => handle; await S.createCloudFile(); let t = await inFile(); out.made = flat(t) && JSON.parse(t).bookings[0].id === 'k1'; await S.unlinkCloud();
+      // the database and the day's backups
+      localStorage.removeItem('logi-backup-cloud');
+      S.cloud.adapter = { id: 'x', label: 'Test', ready: async () => true, read: async () => (files.db ? JSON.parse(files.db) : null), write: async x => { writes++; files.db = x; }, writeExtra: async (n, x) => { files[n] = x; }, readExtra: async () => null };
+      await S.sync(); const names = Object.keys(files); out.names = names.length;
+      out.flat = names.length === 3 && names.every(n => flat(files[n])); out.sameData = names.every(n => files[n] === JSON.stringify(JSON.parse(S.exportJSON())));
+      // an older Vdex's copy: the same, indented
+      files.db = S.exportJSON(); out.indented = files.db.includes('\n  "bookings"'); const n = writes; await S.sync(); await S.sync({ quiet: true }); out.quiet = writes === n && S.cloud.status === 'synced';
+      S.updatePersonal(d => { d.bookings[0].title = 'Job, changed'; d.bookings[0].updatedAt = Date.now(); }); await S.sync(); out.next = writes === n + 1 && flat(files.db) && JSON.parse(files.db).bookings[0].title === 'Job, changed';
+      S.cloud.adapter = null; return out;
+    });
+    ok('the copy in a linked storage, its dated backups and a new database file are compact text', r.made && r.flat && r.names === 3, r);
+    ok('…that says just what the backup file saved by hand says, which stays indented', r.sameData && r.indented, r);
+    ok('…an indented copy from an older Vdex is not written again until something changes', r.quiet && r.next, r);
     await page.context().close();
   }
 
