@@ -6,6 +6,8 @@
 //     and not when a booking's own list is damaged. One draw of Equipment reads the bookings as often for 10 items as
 //     for 200.
 //  3. A line of the calendar feed is folded where it was when each character was encoded to count its bytes.
+//  4. The pipeline's counts are those of each booking's own checklist, also after a template or a tick is changed while
+//     it is open.
 const { chromium } = require('playwright');
 const { acceptTerms } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/';
@@ -115,6 +117,25 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       return { bad: bad.length, first: bad[0], folded };
     });
     ok(`20,000 made-up lines are folded as before, each at a whole character (${r.folded} of them folded)`, r.bad === 0 && r.folded > 5000, r.bad ? r : '');
+    await page.context().close();
+  }
+
+  // --- 4. the pipeline ---
+  {
+    const page = await open();
+    const r = await page.evaluate(async () => {
+      const S = await import('/js/store.js'), W = await import('/js/workflow.js'), tick = () => new Promise(r => setTimeout(r, 60)), out = {};
+      const types = ['wedding', 'corporate', 'music', 'nothing known', ''], stages = W.STAGES.map(s => s[0]);
+      S.update(d => { d.bookings = Array.from({ length: 24 }, (_, i) => ({ id: 'p' + i, title: 'Job ' + i, date: `2027-02-${10 + i % 9}`, type: types[i % 5], status: stages[i % stages.length], checks: {}, ...(i % 4 ? {} : { extraChecks: [{ id: 'x:' + i, stage: stages[0], text: 'One more' }] }), updatedAt: 1 })); });
+      const same = () => { const cards = [...document.querySelectorAll('.pipeline .card')]; return cards.length === 24 && cards.every(c => { const b = S.db.bookings.find(x => x.title === c.querySelector('strong').textContent), p = stages.map(s => W.progress(b, s)); return c.querySelector('.pill').textContent === `${p.reduce((n, x) => n + x.done, 0)}/${p.reduce((n, x) => n + x.total, 0)}`; }); };
+      const text = () => document.querySelector('.pipeline').textContent;
+      W.openPipeline(() => {}); await tick(); out.open = same(); let was = text();
+      S.update(d => { d.templates = { ...d.templates, wedding: { [stages[1]]: ['Only this line', 'И эта', '???'] }, updatedAt: Date.now() }; }); out.template = same() && text() !== was; was = text();
+      const b = S.byId('bookings', 'p0'); W.setCheck(b, W.itemsFor(b, stages[1])[1].id, true); out.tick = same() && text() !== was;
+      return out;
+    });
+    ok('the pipeline counts what each booking’s own checklist holds', r.open, r);
+    ok('…also after a checklist template is changed while it is open, and after a tick', r.template && r.tick, r);
     await page.context().close();
   }
 
