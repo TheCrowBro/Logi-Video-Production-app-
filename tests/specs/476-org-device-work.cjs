@@ -46,7 +46,7 @@ const seed = async ([L, R, C]) => {
   O.rec = (i, w, n, ver = 1, pv = '', name = 'Camera ' + i) => { const s = X.states[n]; return E.sealRecord({ tid: X.tid, me: w.d.me, head: { n: s.n, h: s.head }, ring, rid: 'gear:id' + i, ver, pv, body: { id: 'id' + i, name, category: 'Camera', serial: 'SN' + i, updatedAt: s.at }, at: s.at }); };
   for (let i = 0; i < R; i++) { const n = from + (i % (L - from)), r = await O.rec(i, mem[i % 5], n); X.recs.push(r); X.hns[r.k] = n; }
   // say(seq, …) → a message as the server would hold it, signed by one of the members.
-  O.say = async (seq, w, over = {}) => { const id = over.id || rid(''), m = await E.sealMessage({ tid: X.tid, me: (over.as || w).d.me, head: { n: st.n, h: st.head }, ring, room: 'g', id, ver: 1, after: [0, '', ''], mid: w.mid, text: 'Message ' + seq, at: at + seq * 1000, ...over }); return { ...m, seq, mid: w.mid, at: at + seq * 1000 }; };
+  O.say = async (seq, w, over = {}) => { const id = over.id || rid(''), m = await E.sealMessage({ tid: X.tid, me: w.d.me, head: { n: st.n, h: st.head }, ring, room: 'g', id, ver: 1, after: [0, '', ''], mid: w.mid, text: 'Message ' + seq, at: at + seq * 1000, ...over }); return { ...m, seq, mid: w.mid, at: at + seq * 1000 }; };
   let prev = [0, '', '']; O.afters = [];
   for (let i = 1; i <= C; i++) { const w = mem[1 + (i % 4)], m = await O.say(i, w, { after: prev }); X.msgs.push(m); O.afters[i] = prev; prev = [i, m.id, w.mid]; }
   const text = r => ({ blind: K.b64u.enc(r.blind), keys: Object.fromEntries(Object.entries(r.keys).map(([e, k]) => [e, K.b64u.enc(k)])) });
@@ -183,6 +183,113 @@ const seed = async ([L, R, C]) => {
       ok('ten frames, nine of them while the first is being answered, make two syncs, and the last change shows', r.burst.at === 1 && r.burst.asked === 2 && r.burst.gear === 10, r);
       ok('…the next frame makes one of its own, and a sync asked for otherwise is never folded into another', r.one.asked === 3 && r.one.gear === 11 && r.other === 5, r);
       await p.close();
+    }
+    /* ---- earlier messages, once the device has let them go ---- */
+    // The server's room is what S holds (one version of each message, as a server keeps them) and what S.twist makes of
+    // an answer. Every message is really signed: only which of them is given, and where, is the server's to choose.
+    await home.evaluate(() => O.plant({ records: false }));
+    {
+      const chat = async p => p.evaluate(async () => {
+        const x = O.team._, S = window.S = { rooms: { g: new Map(TOLD.msgs.map(m => [m.seq, m])) }, twist: l => l, asked: 0 };
+        S.sync = () => ({ log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs: [], more: false, cursor: '1', rooms: Object.entries(S.rooms).map(([room, l]) => ({ room, seq: Math.max(...l.keys()), read: 0, n: 0 })) });
+        S.page = (room, before) => [...S.rooms[room].values()].filter(m => m.seq < (before || Infinity)).sort((a, b) => a.seq - b.seq).slice(-50);
+        x.req = async (name, o = {}) => { if (name === 'sync') return S.sync(); if (name === 'room') { S.asked++; return { msgs: S.twist(S.page(o.params.room, o.query.before), o.query.before), more: true }; } throw new O.api.ApiError('offline'); };
+        S.pull = () => O.sync.pull(O.team, { why: 't' });
+        S.held = (room = 'g') => { const c = x.chats.get(room); return { lo: c.lo, hi: c.hi, n: c.msgs.size, floors: Object.keys(c.floors).length }; };
+        S.why = () => O.heard.filter(h => h[0] === 'refused').map(h => h[1].why);
+        // "Show earlier messages", from what is held down to `to`, as the thread asks for it.
+        S.earlier = async (to = 1, room = 'g') => { const got = []; let from = x.chats.get(room).lo; for (let i = 0; i < 20 && from > to; i++) { const l = await O.sync.room(O.team, room, { before: from }); if (!l.length) break; got.unshift(...l); from = l[0].seq; } return got; };
+        S.at = (list, seq) => { const m = list.find(z => z.seq === seq); return m ? [m.ver, m.gone ? 'deleted' : m.text] : null; };
+        // Everything taken off again: a sync with something new in it lets go of all but the newest 200.
+        S.shed = async () => { const c = x.chats.get('g'), next = window.NEW.shift(); S.rooms.g.set(next.seq, next); await S.pull(); return c.lo; };
+      });
+      // Two messages changed while the device holds them, one deleted, and what else the cases below need, all signed by their writers.
+      const more = await home.evaluate(async C => {
+        const w = i => SEED.mem[1 + (i % 4)], id = i => SEED.msgs[i - 1].id, ed = i => ({ id: id(i), ver: 2, after: O.afters[i], edited: { by: w(i).mid, at: Date.now() } }), out = {};
+        out.edit = await O.say(40, w(40), { ...ed(40), text: 'Message 40, changed' });
+        out.other = await O.say(40, w(40), { ...ed(40), text: 'Message 40, in other words' });
+        out.gone = await O.say(41, w(41), { id: id(41), ver: 2, after: O.afters[41], text: undefined, gone: true });
+        out.e42 = await O.say(42, w(42), { ...ed(42), text: 'Message 42, changed' }); out.e5 = await O.say(5, w(5), { ...ed(5), text: 'Message 5, changed' }); out.e300 = await O.say(300, w(300), { ...ed(300), text: 'Message 300, changed' });
+        out.fresh = []; let prev = [C, id(C), w(C).mid]; for (let i = C + 1; i <= C + 75; i++) { const m = await O.say(i, w(i), { after: prev }); out.fresh.push(m); prev = [i, m.id, w(i).mid]; }
+        return out;
+      }, MSGS);
+      const setUp = p => p.evaluate(m => { window.M = m; window.NEW = m.fresh.slice(); }, more);
+      const p = await open(); await p.evaluate(tid => O.open(tid), tid); await chat(p); await setUp(p);
+      let r = await p.evaluate(async () => {
+        for (const m of TOLD.msgs.slice(0, 100)) await O.frame(m);
+        for (const m of [M.edit, M.gone]) { S.rooms.g.set(m.seq, m); await O.frame(m); }
+        for (const m of TOLD.msgs.slice(100)) await O.frame(m);
+        const before = S.held(); await S.shed(); return { before, after: S.held(), why: S.why() };
+      });
+      ok('a busy chat: the device lets go of all but its newest 200 messages, and keeps the mark of every one', r.before.n === MSGS && r.after.n === 200 && r.after.lo === MSGS + 1 - 199 && r.after.floors === MSGS + 1 && r.why.length === 0, r);
+      r = await p.evaluate(async () => { const got = await S.earlier(); return { seqs: got.map(m => m.seq), words: got.every(m => m.seq === 40 || m.seq === 41 || m.text === 'Message ' + m.seq), edit: S.at(got, 40), gone: S.at(got, 41), why: S.why(), held: S.held() }; });
+      ok('"Show earlier messages" brings every one of them back, down to the first, in its place and in its words, and nothing is refused', r.seqs.length === MSGS + 1 - 200 && r.seqs.every((s, i) => s === i + 1) && r.words && r.why.length === 0 && r.held.lo === 1 && r.held.floors === MSGS + 1, r);
+      ok('…the changed one as it was last changed, the deleted one as deleted', J(r.edit) === '[2,"Message 40, changed"]' && J(r.gone) === '[2,"deleted"]', r);
+      r = await p.evaluate(async () => { const lo = await S.shed(); const again = await S.earlier(); return { lo, n: again.length, first: again[0].text, why: S.why().length }; });
+      ok('…and let go once more, they come back once more', r.lo === MSGS + 2 - 199 && r.n === MSGS + 2 - 200 && r.first === 'Message 1' && r.why === 0, r);
+
+      // What a server could try with messages the device has seen and let go. `serve` gives one list in answer to every page.
+      const tries = async (q, tag) => {
+        let t = await q.evaluate(async () => {
+          await S.shed(); O.heard.length = 0; const x = O.team._, c = x.chats.get('g'), hi = c.hi, old = TOLD.msgs[49];
+          await O.frame({ ...old, seq: hi + 1 }); const frame = c.msgs.has(hi + 1);
+          S.twist = (l, before) => (before ? l : [...l, { ...old, seq: hi + 1 }]); S.rooms.g.set(hi + 1, { ...old, seq: hi + 1 }); await S.pull(); const page = c.msgs.has(hi + 1), newest = (await O.sync.room(O.team, 'g')).map(m => m.text);
+          S.rooms.g.delete(hi + 1); S.twist = l => l;
+          // …far above, as a whole newest page of old messages
+          const kept = S.held().lo; S.twist = (l, before) => (before ? l : TOLD.msgs.slice(20, 70).map((m, i) => ({ ...m, seq: hi + 100 + i }))); S.rooms.g.set(hi + 149, { ...old, seq: hi + 149 }); await S.pull(); const far = [...c.msgs.keys()].some(s => s > hi), lo = S.held().lo === kept;
+          S.rooms.g.delete(hi + 149); S.twist = l => l; return { frame, page, far, lo, newest: newest.includes('Message 50'), last: newest[newest.length - 1], why: [...new Set(S.why())], gone: x.gone };
+        });
+        ok(tag + 'an old message given again under a new number is never shown: not by itself, not at the end of the newest page, not as a whole newest page', !t.frame && !t.page && !t.far && t.lo && !t.newest && /^Message \d{3}$/.test(t.last) && t.why.join() === 'replay' && !t.gone, t);
+        t = await q.evaluate(async () => {
+          // The older versions, at their own places.
+          const put = f => { S.twist = l => l.map(m => f(m) || m); }, one = TOLD.msgs;
+          put(m => (m.seq === 40 ? one[39] : m.seq === 41 ? one[40] : null)); let got = await S.earlier(31); const older = [S.at(got, 40), S.at(got, 41), S.at(got, 39)];
+          await S.shed();
+          put(m => (m.seq === 40 ? M.other : m.seq === 45 ? { ...one[46], seq: 45 } : m.seq === 47 ? { ...one[44], seq: 47 } : null)); got = await S.earlier(31); const other = [S.at(got, 40), S.at(got, 45), S.at(got, 47), S.at(got, 44)];
+          await S.shed(); S.twist = l => l; got = await S.earlier(31); return { older, other, honest: [40, 41, 45, 47].map(s => S.at(got, s)), gone: O.team._.gone, why: [...new Set(S.why())] };
+        });
+        ok(tag + 'a changed message\'s older version, and a deleted message as it was before, are never shown, though they are given at their own places', t.older[0] === null && t.older[1] === null && J(t.older[2]) === '[1,"Message 39"]', t);
+        ok(tag + '…nor the same version in other words by the same writer, nor two messages with their places exchanged', t.other[0] === null && t.other[1] === null && t.other[2] === null && J(t.other[3]) === '[1,"Message 44"]', t);
+        ok(tag + '…and what was refused comes back when it is given as it was', J(t.honest) === '[[2,"Message 40, changed"],[2,"deleted"],[1,"Message 45"],[1,"Message 47"]]' && !t.gone && !t.why.includes('chain'), t);
+      };
+      await tries(p, '');
+      // The marks and the notes are on the disk: the same device started again refuses the same.
+      const given = await p.evaluate(() => [[...S.rooms.g.values()], NEW]); await p.close();
+      const q = await open(); await q.evaluate(tid => O.open(tid), tid); await chat(q); await setUp(q); await q.evaluate(([g, left]) => { S.rooms.g = new Map(g.map(m => [m.seq, m])); window.NEW = left; }, given);
+      await tries(q, 'started again: ');
+      // An old message changed after it was let go comes by itself, far below what is held.
+      r = await q.evaluate(async () => { await S.shed(); S.rooms.g.set(5, M.e5); await O.frame(M.e5); const lo = S.held().lo, got = await S.earlier(); return { lo, five: S.at(got, 5), n: got.length, whole: got.every((m, i) => m.seq === i + 1) }; });
+      ok('an old message changed since it was let go does not hide those between: "Show earlier messages" brings them all, and it as changed', r.lo > 100 && r.n === r.lo - 1 && r.whole && J(r.five) === '[2,"Message 5, changed"]', r);
+      // A newer version that could not be taken: the one before it is not the newest any more.
+      r = await q.evaluate(async () => {
+        await S.shed(); const bend = m => ({ ...m, ct: m.ct.slice(0, -8) + (m.ct.endsWith('AAAAAAAA') ? 'BBBBBBBB' : 'AAAAAAAA') }), c = O.team._.chats.get('g');
+        await O.frame(bend(M.e42)); await O.frame(bend(M.e300)); const still = c.msgs.get(300).text;       // 42 is let go, 300 is held
+        const lone = S.at(await S.earlier(31), 42); S.rooms.g.set(42, M.e42);
+        // The room goes on by more than a page while the device is away: what it held is let go, 300 with it.
+        for (const m of window.NEW.splice(0, 55)) S.rooms.g.set(m.seq, m);
+        await S.pull(); const lo = S.held().lo, got = await S.earlier(31), gone300 = S.at(got, 300), near = [S.at(got, 299)], now = S.at(got, 42);
+        S.rooms.g.set(300, M.e300); await O.frame(M.e300);
+        return { still, lone, now, lo, gone300, near, then: S.at(await O.sync.room(O.team, 'g', { before: 310 }), 300), alone: got.every((m, i) => i === 0 || m.seq > got[i - 1].seq) };
+      });
+      ok('a message of which a newer version came that could not be opened does not come back as it was before; the newer one does, once it opens', r.still === 'Message 300' && r.lone === null && J(r.now) === '[2,"Message 42, changed"]' && r.lo > 301 && r.gone300 === null && J(r.near[0]) === '[1,"Message 299"]' && J(r.then) === '[2,"Message 300, changed"]' && r.alone, r);
+
+      // A booking's chat whose messages were sealed again under the room's own key meanwhile (js/org/shares.js): the same
+      // messages, signed as they were, in other bytes.
+      const room = await home.evaluate(async () => {
+        const X = SEED, room = 'b.' + O.keys.b64u.enc(crypto.getRandomValues(new Uint8Array(16))), old = [], again = []; let prev = [0, '', ''];
+        for (let i = 1; i <= 70; i++) { const w = X.mem[1 + (i % 4)], m = await O.say(i, w, { room, after: prev }); old.push(m); prev = [i, m.id, w.mid]; }
+        const ctx = { tid: X.tid, ring: X.ring, stateAt: n => X.states[n], floor: () => 0, held: () => null, heldAt: () => undefined, heldMsg: () => null, floorMsg: () => 0 };
+        for (const m of old.slice(0, 15)) again.push({ ...m, ...(await O.envelope.resealMessage({ room, ...m }, ctx)) });
+        return { room, old, again };
+      });
+      r = await q.evaluate(async ({ room, old, again }) => {
+        O.heard.length = 0; S.rooms = { [room]: new Map(old.slice(0, 15).map(m => [m.seq, m])) }; await S.pull(); const first = S.held(room);
+        for (const m of old) S.rooms[room].set(m.seq, m); for (const m of again) S.rooms[room].set(m.seq, m);
+        await S.pull(); const lo = S.held(room).lo, got = await S.earlier(1, room);
+        return { first, lo, same: again.every((m, i) => m.ct !== old[i].ct && m.f === 2), seqs: got.map(m => m.seq).join(), words: got.every(m => m.text === 'Message ' + m.seq), why: S.why() };
+      }, room);
+      ok('a booking\'s messages sealed again under the room\'s own key after the device let them go come back too: the same messages, signed as they were', r.first.n === 15 && r.lo === 21 && r.same && r.seqs === Array.from({ length: 20 }, (_, i) => i + 1).join() && r.words && r.why.length === 0, r);
+      await q.close();
     }
     ok('no script error on any page', errors.length === 0, errors);
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }

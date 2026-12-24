@@ -760,8 +760,23 @@ async function loadRoom(x, room) {
 }
 const unreadOf = (x, room) => { const c = chatOf(x, room); if (c.read >= Math.max(c.seq, c.hi)) return 0; if (!c.loaded || c.hi < c.seq || c.lo > c.read + 1) return c.n; let n = 0; for (const m of c.msgs.values()) if (m.seq > c.read && !m.mine && !m.gone) n++; return n; };
 const tellUnread = (x, room) => { const c = chatOf(x, room); x.emit('unread', { room, n: unreadOf(x, room), mention: c.mention, seq: Math.max(c.seq, c.hi), read: c.read }); };
+// What was let go to keep the device small may come back when an earlier page is asked for, and only as it was: of each
+// message a note stays ([room, 'l', id]: its place, version, author and signature), and the version last seen is taken
+// again only where all four are the same. The floors stay as they are, so whatever else is at or under them is refused.
+const letGo = (room, id) => [room, 'l', id];
+async function mayReturn(x, room, m) {
+  const c = chatOf(x, room); if (c.floors[m.id] !== m.ver || c.ids.has(m.id)) return null;
+  const n = await x.db.get('msgs', letGo(room, m.id));
+  return n && n.seq === m.seq && n.ver === m.ver && n.mid === m.mid ? n : null;
+}
+// A newer version came that could not be taken: the one before it is the newest no more, and does not come back.
+async function noReturn(x, room, id) {
+  const seq = chatOf(x, room).ids.get(id), row = seq ? await x.db.get('msgs', [room, seq]) : null;
+  await x.db.tx(['msgs'], t => { t.del('msgs', letGo(room, id)); if (row && row.sig) { const { sig, ...rest } = row; t.put('msgs', [room, seq], rest); } });
+}
 // One message from the server (a frame, or a row of a room's page). → the message as it is shown, or null.
-async function takeMsg(x, room, m, again = false) {
+// `older`: it is of an earlier page that was asked for, where what this device let go may come back.
+async function takeMsg(x, room, m, again = false, older = false) {
   const c = await loadRoom(x, room);
   if (!m || typeof m !== 'object' || !Number.isSafeInteger(m.seq) || m.seq < 1 || typeof m.id !== 'string') return null;
   const row = { seq: m.seq, id: m.id, ver: m.ver, mid: m.mid, e: m.e, f: m.f, at: m.at, ct: m.ct, ok: true };
@@ -772,11 +787,16 @@ async function takeMsg(x, room, m, again = false) {
   // Another message where this device holds one: the server reordered or swapped (§3.4).
   if (held && held.id !== m.id) raise(x, 'chain', 'another message at a place this device holds');
   if (!held && c.anchor && c.anchor.seq === m.seq && c.anchor.id !== m.id) raise(x, 'chain', 'another message at a place this device held');   // the anchor of what was let go
+  const back = older && !held ? await mayReturn(x, room, m) : null;
   let inner;
-  try { inner = await openMessage({ room, ...row }, msgCtx(x, room)); } catch (e) {
+  try {
+    inner = await openMessage({ room, ...row }, msgCtx(x, room, back ? { floorMsg: () => m.ver - 1 } : {}));
+    if (back && inner.sig !== back.sig) throw new EnvelopeError('replay', 'not the message this device let go');
+  } catch (e) {
     if (!(e instanceof EnvelopeError)) throw e;
-    if (e.code === 'hole' && !again && !known) { await fetchPage(x, room, m.seq, true); return takeMsg(x, room, m, true); }   // fetch that part again, then open again
-    if (e.code === 'ahead') { if (!again) { await aheadLog(x); return takeMsg(x, room, m, true); } await aheadNotice(x, { ...row, room }, 'msg'); return null; }
+    if (c.floors[m.id] && m.ver > c.floors[m.id]) await noReturn(x, room, m.id);
+    if (e.code === 'hole' && !again && !known) { await fetchPage(x, room, m.seq, true); return takeMsg(x, room, m, true, older); }   // fetch that part again, then open again
+    if (e.code === 'ahead') { if (!again) { await aheadLog(x); return takeMsg(x, room, m, true, older); } await aheadNotice(x, { ...row, room }, 'msg'); return null; }
     if (e.code === 'epoch') {                                                     // no key for it yet: it waits sealed in its place, and opens when the key comes (retrySealed)
       if (!held) { c.sealed.set(m.seq, m.e); spanned(c, m.seq); await x.db.tx(['msgs', 'meta'], t => { t.put('msgs', [room, m.seq], { ...row, ok: false, why: 'epoch' }); saveChat(x, room, t); }); }
       return null;
@@ -795,7 +815,7 @@ async function takeMsg(x, room, m, again = false) {
     }
     return null;
   }
-  c.sealed.delete(m.seq);
+  c.sealed.delete(m.seq); row.sig = inner.sig;                       // (kept for the note, if it is let go)
   const msg = shown(x, room, row, inner);
   c.msgs.set(m.seq, msg); c.ids.set(m.id, m.seq); c.floors[m.id] = Math.max(c.floors[m.id] || 0, m.ver);
   if (bad) c.bad.delete(m.seq);
@@ -822,7 +842,7 @@ async function retrySealed(x) {
       const row = await x.db.get('msgs', [room, seq]);
       if (!row || row.ok) { c.sealed.delete(seq); continue; }
       c.sealed.delete(seq);
-      if (await takeMsg(x, room, { seq, id: row.id, ver: row.ver, mid: row.mid, e: row.e, f: row.f, at: row.at, ct: row.ct })) shownNow = true;
+      if (await takeMsg(x, room, { seq, id: row.id, ver: row.ver, mid: row.mid, e: row.e, f: row.f, at: row.at, ct: row.ct }, false, true)) shownNow = true;
     }
     if (shownNow) { tellUnread(x, room); x.emit('change', { rids: [], rooms: [room] }); x.tell({ t: 'in', rooms: [room] }); moved.push(room); }
   }
@@ -881,7 +901,7 @@ async function fetchPage(x, room, before, again = false, gap = 0) {
   const joins = list.length && c.lo > 0 && list[list.length - 1].seq >= c.lo - 1;
   const outer = c.span;
   if (list.length) c.span = [Math.min(list[0].seq, outer ? outer[0] : Infinity), Math.max(list[list.length - 1].seq, outer ? outer[1] : 0)];   // within the pages in hand, a number they do not hold is a hole
-  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again); if (msg) out.push(msg); } } finally {
+  try { for (const m of list) { if (again && c.msgs.has(m.seq)) continue; const msg = await takeMsg(x, room, m, again, before > 0); if (msg) out.push(msg); } } finally {
     c.span = outer || null;
     if (apart && (x.gone || !list.some(m => { const h = c.msgs.get(m.seq); return !!h && h.id === m.id; }))) { c.lo = was.lo; c.hi = was.hi; await saveChat(x, room); down = !x.gone && gap < GAP_PAGES; }   // nothing of it verified (or syncing stopped: then nothing is deleted)
     else if (apart) {
@@ -902,10 +922,10 @@ async function forgetBelow(x, room, seq) {
   for (const s of dels) { const m = c.msgs.get(s); c.msgs.delete(s); if (m) c.ids.delete(m.id); }
   for (const s of [...c.bad.keys()]) if (s < seq) c.bad.delete(s);
   if (c.sealed) for (const s of [...c.sealed.keys()]) if (s < seq) c.sealed.delete(s);
-  const keys = (await x.db.all('msgs', { from: [room, 0], to: [room, seq - 1], keys: true })).map(k => k.key);
-  if (keys.length) await x.db.tx(['msgs'], t => { for (const k of keys) t.del('msgs', k); });
+  const rows = await x.db.all('msgs', { from: [room, 0], to: [room, seq - 1] });
+  if (rows.length) await x.db.tx(['msgs'], t => { for (const { key, value: r } of rows) { t.del('msgs', key); if (r.ok && r.sig) t.put('msgs', letGo(room, r.id), { seq: r.seq, ver: r.ver, mid: r.mid, sig: r.sig }); } });
 }
-// The newest 200 messages of a room are kept on the device (§9.9); older ones are let go, their floors kept.
+// The newest 200 messages of a room are kept on the device (§9.9); older ones are let go, their floors and a note kept.
 async function prune(x, room) {
   const c = chatOf(x, room), below = c.hi - LIMITS.roomKept + 1;
   if (c.lo && below > c.lo) { await forgetBelow(x, room, below); c.lo = below; await saveChat(x, room); }
@@ -976,8 +996,10 @@ export function room(team, name, { before = 0, limit = LIMITS.roomPage } = {}) {
     const c = await loadRoom(x, name), n = Math.min(Math.max(1, limit), LIMITS.roomPage);
     const top = before || Infinity, have = () => [...c.msgs.values()].filter(m => m.seq < top).sort((a, b) => a.seq - b.seq).slice(-n);
     let list = have();
-    const short = list.length < n && (list.length ? list[0].seq : Math.min(top, c.seq + 1)) > 1 && (!c.lo || !list.length || list[0].seq <= c.lo);
-    if (short && x.leader && !x.gone && !x.locked) { try { await fetchPage(x, name, list.length ? list[0].seq : before || 0); if (!before) await prune(x, name); list = have(); } catch (e) { if (!(e instanceof ApiError) && !(e instanceof Stop)) throw e; } }
+    // A message below the part held stands alone (an old one changed since, say): what lies between is asked for.
+    const alone = c.lo > 0 && list.length > 0 && list[0].seq < c.lo;
+    const short = alone || (list.length < n && (list.length ? list[0].seq : Math.min(top, c.seq + 1)) > 1 && (!c.lo || !list.length || list[0].seq <= c.lo));
+    if (short && x.leader && !x.gone && !x.locked) { try { await fetchPage(x, name, alone ? Math.min(top, c.lo) : list.length ? list[0].seq : before || 0); if (!before) await prune(x, name); list = have(); } catch (e) { if (!(e instanceof ApiError) && !(e instanceof Stop)) throw e; } }
     const out = list.map(m => ({ ...m }));
     if (!before) for (const { value: p } of (await x.db.all('msgs', { from: [name, 'p'], to: [name, 'p', '\uffff'] })).sort((a, b) => (a.value.q || 0) - (b.value.q || 0))) out.push({ room: name, seq: 0, id: p.id, ver: p.ver, mid: p.mid, at: p.at, text: p.gone ? '' : p.text || '', mentions: p.mentions || [], files: p.files || [], reply: p.reply || null, edited: p.edited || null, gone: !!p.gone, sys: null, mine: true, pending: true, failed: !!p.failed });
     return out;
