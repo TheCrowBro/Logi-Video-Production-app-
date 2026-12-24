@@ -35,6 +35,7 @@ export function healthLine() {
   const draw = () => el.replaceChildren(...nodes(healthText(), backupTrouble()));
   draw();
   const un = store.subscribe(() => { if (!el.isConnected && el.dataset.drawn) return un(); el.dataset.drawn = '1'; draw(); });
+  el.destroy = un; // (for a page that goes before the next change is told)
   return el;
 }
 // The dated backup of the day could not be written (no room in the storage, as a rule): said where backups are spoken of.

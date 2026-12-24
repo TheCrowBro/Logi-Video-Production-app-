@@ -1723,6 +1723,8 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   message names. An admin's edit shows "edited by <admin>"; a deletion shows "Message deleted", or "deleted by <admin>".
 - **No going back** (SEC-10): a device keeps the highest version it has seen of every message (`floors`), for as long
   as it holds the room. A version at or under it is refused. A deleted message cannot be shown again by the server.
+  What a device lets go to stay small leaves a note (its place, version, author and signature): the version last seen is
+  taken again only when an earlier page is asked for and all four are the same. The floors stay.
 
 ### 9.6 Photos, files and size limits
 

@@ -185,7 +185,12 @@ export const defaultLines = (type, stage) => [...(BASE[stage] || []), ...((EXTRA
 // (a line ticked before the update is ticked after it) until the booking's ticks are next changed. Then each such
 // line gets its tick written under its own id (ownTicks), the booking says so (ticksOwn), and from there on every
 // line answers for itself alone.
+let kept = null; // while the pipeline draws: each job type's lines for each stage, worked out once
 function linesOf(b, stage) {
+  const key = stage + '|' + b.type, had = kept && kept.get(key); if (had) return had;
+  const lines = freshLines(b, stage); if (kept) kept.set(key, lines); return lines;
+}
+function freshLines(b, stage) {
   const tpl = templateFor(b.type)[stage] || [], used = new Set();
   const idOf = t => { const plain = itemId(stage, t); let id = plain; if (id.endsWith(':') || used.has(id)) id += '~' + shortHash(t); used.add(id); return { id, plain }; };
   return tpl.map(x => ({ ...x, ...idOf(x.t) }));
@@ -268,7 +273,8 @@ const ALL_OPEN = new Set();
 export function openPipeline(onOpen) {
   const body = h('div', { class: 'pipeline' });
   let closeSheet = () => {};
-  const draw = () => {
+  const draw = () => { kept = new Map(); try { fill(); } finally { kept = null; } };
+  const fill = () => {
     const groups = STAGES.map(([s]) => [s, db.bookings.filter(b => b.status === s).sort((a, b) => a.date.localeCompare(b.date))]).filter(([, l]) => l.length);
     body.replaceChildren(...nodes(groups.length ? groups.map(([s, list]) => h('div', { class: 'pipe-col' }, h('h3', null, `${s} (${list.length})`),
       list.map(b => { const t = STAGES.reduce((acc, [st]) => { const p = progress(b, st); acc.d += p.done; acc.t += p.total; return acc; }, { d: 0, t: 0 }); const due = (b.deliverables || []).filter(x => x.due && x.status !== 'Delivered').sort((x, y) => x.due.localeCompare(y.due))[0];

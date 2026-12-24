@@ -19,6 +19,9 @@ const ORG_SHELL = [
   'js/org/proto.js',
 ];
 const ORG = 'logi-org';
+// The sum of each file of the build: the start of its SHA-256, written by tools/stage-site.mjs from the published
+// files. An update takes a file that has not changed from the copy already on the device (see 'install').
+const SUMS = {};
 const href = p => new URL(p, self.registration.scope).href;
 const shellKeys = new Set(SHELL.map(href)), orgKeys = new Set(ORG_SHELL.map(href));
 const inTeam = () => caches.has(ORG).catch(() => false);
@@ -30,8 +33,29 @@ const keyOf = req => { const u = new URL(req.url); u.search = ''; u.hash = ''; r
 
 // Precache with cache: 'no-cache': every file is revalidated with the server (a cheap 304 when the page just fetched it),
 // never taken from the browser's HTTP cache on trust, so a build is never a mix and nothing is downloaded twice.
+// A file with a sum is first looked for in the caches already here (the build before, or this one's own if its install
+// was cut short) and used only if its bytes are the published ones. Pages have no sum: they are always asked for.
+const sumOf = async r => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256', await r.arrayBuffer())))).slice(0, 16);
+const older = async () => {
+  const out = [];
+  for (const k of await caches.keys()) if (k.startsWith('logi-') && k !== 'logi-share' && k !== ORG && await caches.has(k)) out.push(await caches.open(k)); // (has: one deleted meanwhile is not made again)
+  return out;
+};
+const bring = async (c, from, p) => {
+  if (SUMS[p]) for (const o of from) {
+    try { const hit = await o.match(href(p)); if (hit && await sumOf(hit.clone()) === SUMS[p]) return await c.put(href(p), hit); } catch { /* fetched below */ }
+  }
+  return c.add(new Request(p, { cache: 'no-cache' }));
+};
+// All or nothing: with one file missing the install fails, once every other file has settled, and the cache it began is
+// deleted. One that was there before is left: it may be the copy Vdex is running from.
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(CACHE).then(async c => c.addAll((await wanted()).map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));
+  e.waitUntil((async () => {
+    const mine = await caches.has(CACHE), from = await older().catch(() => []), c = await caches.open(CACHE);
+    const bad = (await Promise.allSettled((await wanted()).map(p => bring(c, from, p)))).find(r => r.status === 'rejected');
+    if (bad) { if (!mine) await caches.delete(CACHE); throw bad.reason; }
+    await self.skipWaiting();
+  })());
 });
 // Old caches are dropped as this build takes over and at each tidy, but never while a newer build is installing or
 // waiting: the cache that build is filling is not an old one, and deleting it would leave it to take over with nothing.
