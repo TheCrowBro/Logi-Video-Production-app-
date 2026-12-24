@@ -48,7 +48,10 @@
 //   POST /_test/bill   ?team=<tid> { sub, set }: changes fields of one subscription in a team's billing record, as no
 //                      route can (a state an older server could leave behind, to show a guard that stands against it)
 //   POST /_test/old    ?team=<tid>: the team as one made before the cancellation queue, the staff list and the later
-//                      indexes, woken afresh: they are dropped, and the object has not yet made them again
+//                      indexes, woken afresh: they are dropped, and the object has not yet made them again; with
+//                      &index=1 the team keeps its unread counts, found by the index they had first
+//   GET  /_test/puts   ?team=<tid>: each table whose rows this team has changed in place → { keys, was, now }: a row of
+//                      made-up values and the same row written a second time (nothing is kept)
 //   POST /_test/flush  ?within=<ms>: runs now every team's alarm that is set to go off within that many milliseconds
 //                      (the ones a change sets a second or two ahead), as Cloudflare would have run it by then; again
 //                      for any that sets another, until none is left. A spec that moves the server's clock calls it
@@ -96,11 +99,11 @@ export class Team extends RealTeam {
     const st = state.storage, key = state.id.toString(), set = st.setAlarm.bind(st), del = st.deleteAlarm.bind(st);
     try { st.setAlarm = (at, o) => { alarms.set(key, Number(at)); return set(at, o); }; st.deleteAlarm = o => { alarms.delete(key); return del(o); }; } catch { /* then flush finds nothing */ }
   }
-  // What this object's own queries read (peek's `tally`): rows read as Cloudflare bills them, and the bytes of blobs
-  // loaded into memory. Every query the object makes goes through `sql`, and is read whole there, as the object reads it.
+  // What this object's own queries read and write (peek's `tally`): rows read and written as Cloudflare bills them (an
+  // index row counts too; its alarms, one more each, do not come this way), and the bytes of blobs loaded into memory. Every query the object makes goes through `sql`, and is read whole there, as the object reads it.
   get sql() {
-    const real = this.state.storage.sql, t = this.tally || (this.tally = { rows: 0, bytes: 0 });
-    return this.sqlT || (this.sqlT = { exec: (q, ...a) => { const c = real.exec(q, ...a), out = [...c]; t.rows += c.rowsRead || 0; for (const r of out) for (const v of Object.values(r)) if (v instanceof ArrayBuffer) t.bytes += v.byteLength; return out; } });
+    const real = this.state.storage.sql, t = this.tally || (this.tally = { rows: 0, bytes: 0, written: 0 }), put = this.puts || (this.puts = new Set());
+    return this.sqlT || (this.sqlT = { exec: (q, ...a) => { const c = real.exec(q, ...a), out = [...c]; t.rows += c.rowsRead || 0; t.written += c.rowsWritten || 0; if (/ON CONFLICT .* excluded\./.test(q)) put.add(q); for (const r of out) for (const v of Object.values(r)) if (v instanceof ArrayBuffer) t.bytes += v.byteLength; return out; } });
   }
   // What the sign-in told the SAML setup of (peek's `samlTold`), beside what it does with it.
   samlSeen(rec, sub, test) { (this.samlTold || (this.samlTold = [])).push(['seen', sub, !!test]); return super.samlSeen(rec, sub, test); }
@@ -177,6 +180,19 @@ export class Team extends RealTeam {
       }
       return json({ rows: rows(this, 'SELECT * FROM scim_users ORDER BY at, id'), kv: Object.fromEntries(SCIM_KV.map(k => [k, this.kv(k)])), counted: this.daily().n, ...more });
     }
+    if (p === '/_puts') { // each row changed in place that this object has written: every column its table has now, before and after a second write of the same key, in a transaction taken back
+      const out = {}, sql = this.state.storage.sql, undo = new Error('undo');
+      for (const q of this.puts || []) {
+        const [, name, cols, key] = /INTO (\w+) \(([^)]*)\).*CONFLICT \(([^)]*)\)/.exec(q), named = cols.split(', '), keys = key.split(', '), args = n => named.map((c, i) => (keys.includes(c) ? '_' + c : n + i)), at = keys.map(k => k + ' = ?').join(' AND ');
+        const read = () => rows(this, 'SELECT * FROM ' + name + ' WHERE ' + at, ...keys.map(k => '_' + k))[0];
+        try { this.state.storage.transactionSync(() => { sql.exec(q, ...args(100)); const was = read(); sql.exec(q, ...args(200)); out[name] = { keys, was, now: read() }; throw undo; }); } catch (e) { if (e !== undo) throw e; }
+      }
+      return json(out);
+    }
+    if (p === '/_old' && new URL(request.url).searchParams.get('index')) { // as a team whose kept counts are found by the index they had first
+      for (const q of ['DROP INDEX IF EXISTS unread_by_room', 'CREATE INDEX unread_room ON unread (room, lo)']) this.state.storage.sql.exec(q);
+      this.indexed = false; return json({ ok: true });
+    }
     if (p === '/_old') { // as a team made before the cancellation queue, the unread counts and the later indexes, woken afresh (nothing has run indexes())
       for (const q of ['DROP TABLE IF EXISTS cancelq', 'DROP TABLE IF EXISTS unread', 'DROP TABLE IF EXISTS scim_users', 'DROP INDEX IF EXISTS wraps_did', 'DROP INDEX IF EXISTS tickets_kind']) this.state.storage.sql.exec(q);
       try { this.state.storage.sql.exec('ALTER TABLE joins DROP COLUMN via'); } catch { /* it has none */ }
@@ -190,6 +206,7 @@ export class Team extends RealTeam {
       return json({ exists: true, calls: this.calls || 0, chk: kv('chk'), counted: this.mem ? this.mem.n : (kv('daily') || { n: 0 }).n, writes: this.mem ? this.mem.w || 0 : 0, tables: t, count, made: kv('made'), usage: kv('usage'), counter: kv('counter'), daily: kv('daily'), gone: kv('gone'), going: kv('going'), pausedAt: kv('pausedAt'), unsoldAt: kv('unsoldAt'), admin: !!kv('admin'), notes: kv('notes'), brake: kv('brake'), tally: { ...(this.tally || { rows: 0, bytes: 0 }) },
         head: st ? { n: st.n, h: st.head } : null, ended: st ? st.ended : null, sockets: this.state.getWebSockets().length, alarm: await this.state.storage.getAlarm(),
         devs: t.includes('devs') ? rows(this, 'SELECT did, mid, kind, seen, since, out FROM devs') : [], rds: t.includes('devs') ? Object.fromEntries(rows(this, 'SELECT * FROM devs').map(r => [r.did, r.rd === undefined ? null : r.rd])) : {}, handover: kv('handover'), adminsAt: kv('adminsAt'), domains: kv('domains'), sso: kv('sso'), ssoNext: kv('ssoNext'), samlUsed: kv('samlUsed'), samlTold: this.samlTold || [], ssoTest: kv('ssoTest'), ssoFail: kv('ssoFail'), jwks: rows(this, "SELECT k FROM kv WHERE k LIKE 'jwks:%'").map(r => r.k), ssoMails: kv('ssoMails'), rid: kv('rid'), ...Object.fromEntries(SCIM_KV.map(k => [k, kv(k)])), scimUsers: t.includes('scim_users') ? rows(this, 'SELECT * FROM scim_users ORDER BY at, id') : [], ssoIds: t.includes('sso_ids') ? rows(this, 'SELECT * FROM sso_ids') : [], ssoback: t.includes('ssoback') ? rows(this, 'SELECT h, exp, stage, tries, sends, done FROM ssoback') : [], mailq: t.includes('mailq') ? rows(this, 'SELECT kind, tries, due FROM mailq') : [],
+        indexes: rows(this, "SELECT name FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name").map(r => r.name),
         kept: Object.fromEntries(['unread', 'reads'].filter(n => t.includes(n)).map(n => [n, Object.fromEntries(rows(this, 'SELECT mid, COUNT(*) AS n FROM ' + n + ' GROUP BY mid').map(r => [r.mid, r.n]))])),
         files: t.includes('files') ? rows(this, 'SELECT fid, room, msg, mid, size, n, done FROM files') : [], joins: t.includes('joins') ? rows(this, 'SELECT * FROM joins').map(({ did, mid, kind, via }) => ({ did, mid, kind, ...(via ? { via } : {}) })) : [] });
     }
@@ -272,7 +289,8 @@ async function test(url, request, env) {
     if (!env[binding]) return json({ exists: false, bound: false });
     return stubOf(env, binding, name).fetch('https://object' + path, { method: 'POST' });
   }
-  if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old', { method: 'POST' });
+  if (p === '/_test/puts') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_puts');
+  if (p === '/_test/old') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_old' + (q.get('index') ? '?index=1' : ''), { method: 'POST' });
   if (p === '/_test/policy') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_policy', { method: 'POST', body: await request.text() });
   if (p === '/_test/domains') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_domains', { method: 'POST', body: await request.text() });
   if (p === '/_test/bill') return stubOf(env, 'TEAM', q.get('team') || '').fetch('https://object/_bill', { method: 'POST', body: await request.text() });

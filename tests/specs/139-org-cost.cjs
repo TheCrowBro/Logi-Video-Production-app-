@@ -10,6 +10,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const WRITES = { message: 8, deletion: 6, changed: 104, marks: 58 }; // the most rows each may write (marks: one in each of 29 rooms)
 const J = v => String(JSON.stringify(v)).slice(0, 400);
 
 (async () => {
@@ -35,6 +36,12 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       const pays = r => { const m = /against about ([\d,]+) it pays/.exec(r[3]); return m ? Number(m[1].replace(/,/g, '')) : NaN; };
       const unpaidRow = rowOf('Unpaid, started by an outsider');
       ok('§16.3 is the monthly cost of a team with the limits as they are: each worst case at its caps costs less than it pays, an unpaid trial a few USD, and the two terms the review found (unread counts, socket frames) are bounded', /USD a month/.test(s16) && !/No\s+team can cost more than it pays/.test(s16) && worst.every(r => r && usd(r[3]) < pays(r)) && !!unpaidRow && usd(unpaidRow[3]) <= 5 && /\*\*A room's unread count\*\* is kept for each member and room/.test(s16) && /`1008 bad-frame`/.test(s16) && !/does not yet bound them/.test(s16), J([worst.map(r => r && [usd(r[3]), pays(r)]), unpaidRow && usd(unpaidRow[3])]));
+      // The rows written that the figures count with are the most the cases below allow (WRITES), and the prices say whose page they are from and when they were read.
+      const said = name => Number((/^\d+/.exec((rowOf(name) || [])[2] || '') || [])[0]);
+      ok('§16.3 counts with the rows written this spec holds, names Cloudflare\'s pages and the day they were read, and the price of R2 storage from 2027; the kept counts\' index is named as it is made', said('A message') === WRITES.message && said('50 changed records in one push') === WRITES.changed && said('A read mark that moves') * 29 === WRITES.marks && said('A deletion') + 1 === WRITES.deletion && /all read on \d+ \w+ 20\d\d/.test(s16) && ['/workers/platform/pricing/', '/durable-objects/platform/pricing/', '/r2/pricing/', '/observability/pricing/'].every(u => s16.includes(u)) && s16.includes('0.0185 USD a GB-month') && !design.includes('`unread_room`') && design.includes('`unread_by_room`'), J([rowOf('A message'), rowOf('A deletion')]));
+      // The ten-seat worst case counts what those rows can come to: a message deleted while a member has it unread, and then passed by their mark, costs that member both.
+      const each = (WRITES.deletion - 5) + WRITES.marks / 29, rowsUsd = Number((/rows written \(about (\d+)\)/.exec(worst[0][4]) || [])[1]);
+      ok('§16.3\'s ten-seat worst case counts every message deleted unread and then passed by each member\'s mark (one row and two), with the day\'s changed records', new RegExp('costs each member at most ' + each + ' rows').test(s16) && rowsUsd >= 30 * (200e3 * WRITES.changed / 50 + 34e3 * (WRITES.message + 5) + 340e3 * each) / 1e6, J([each, rowsUsd]));
       // B1's ideas: each names what it adds, and each worst case with it still costs less than the team pays.
       const b1 = (s16.split("What B1's ideas add")[1] || '').split('The two terms')[0], b1Pairs = [...b1.matchAll(/about ([\d.]+(?:,\d{3})*)\)?,?\s+against\s+about ([\d,]+)/g)].map(m => [m[1], m[2]].map(x => Number(x.replace(/,/g, ''))));
       ok('§16.3 says what B1\'s ideas add (keeping, extra storage, the email summary), each still costing less than the team pays', /\*\*Keeping \(idea 25/.test(b1) && /\*\*Extra storage \(idea 24/.test(b1) && /\*\*The email summary \(idea 19/.test(b1) && b1Pairs.length >= 3 && b1Pairs.every(([c, p]) => c < p), J(b1Pairs));
@@ -187,6 +194,28 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       await ivy.sync(); const rm = await ivy.post('remove', { mid: jo.mid }), left = await kim.sync().then(() => kim.post('leave', {})), gone = (await ipeek()).kept;
       ok('…and a member removed, or one who leaves, takes their kept counts and read marks along: nobody else\'s go', rm.status === 200 && left.status === 200 && had.unread[jo.mid] > 60 && had.reads[jo.mid] > 0 && had.unread[kim.mid] > 60 && had.reads[kim.mid] > 0 && !gone.unread[jo.mid] && !gone.reads[jo.mid] && !gone.unread[kim.mid] && !gone.reads[kim.mid] && J(gone.unread[ivy.mid] || 0) === J(had.unread[ivy.mid] || 0), J([rm.status, left.status, had, gone]));
       await org.set({ limits: { deviceBurst: null, devicePerSecond: null } });
+    }
+
+    /* ----------------- rows written, as Cloudflare bills them (an index row counts too): the most each may be ----------------- */
+    {
+      const ann = await adminOf(org, 'ann@cost17.example'), A = '/t/' + ann.tid, apeek = () => org.peek({ team: ann.tid }), ben = await memberOf(org, ann, 'ben@cost18.example', ['bookings']);
+      const wrote = async fn => { const t0 = (await apeek()).tally.written, r = await fn(); return [(await apeek()).tally.written - t0, r]; };
+      const rooms = Array.from({ length: 29 }, (_, i) => (i ? 'b.' + String(i).padStart(22, 'R') : 'g')), said = {};
+      for (const r of rooms) { await ann.say(r, 'one'); said[r] = await ann.say(r, 'two'); } await ben.sync(); await ben.api('POST', A + '/read', { marks: Object.fromEntries(rooms.map(r => [r, 1])) });
+      const [message] = await wrote(() => ann.say('g', 'three')), [deletion, del] = await wrote(() => ann.say('g', '', { id: said.g.id, ver: 2, gone: true, edited: { by: ann.mid, at: org.now() } }));
+      const batch = async title => { const items = []; for (let i = 0; i < 50; i++) items.push(await ann.seal('booking:w' + i, { id: 'w' + i, title, date: '2026-12-10' })); return ann.api('POST', A + '/push', { items }); };
+      const first = await batch('first'); await ann.sync(); const [changed, second] = await wrote(() => batch('second')), okAll = r => r.status === 200 && r.body.results.every(x => x.ok);
+      const [marks, read] = await wrote(() => ben.api('POST', A + '/read', { marks: Object.fromEntries(rooms.map(r => [r, 2])) }));
+      ok(`a message writes at most ${WRITES.message} rows, a deletion ${WRITES.deletion} (with one member who had it unread), 50 changed records ${WRITES.changed}, and a read mark moved in 29 rooms ${WRITES.marks}`, del.status === 200 && okAll(first) && okAll(second) && read.status === 200 && message > 0 && message <= WRITES.message && deletion > 0 && deletion <= WRITES.deletion && changed >= 50 && changed <= WRITES.changed && marks >= 29 && marks <= WRITES.marks, J({ message, deletion, changed, marks, first: first.body.results && first.body.results[0], second: second.body.results && second.body.results[0] }));
+      // A row changed in place takes every column of the second write: one a table gained later, and that a write forgot,
+      // would keep what the first left there.
+      await ann.api('POST', A + '/number', { kind: 'quote' });
+      const puts = (await org.fetch('/_test/puts?team=' + ann.tid)).body, left = Object.entries(puts).flatMap(([t, { keys, was, now }]) => Object.keys(now).filter(c => (keys.includes(c) ? now[c] !== was[c] : now[c] === was[c] || now[c] === null || was[c] === null)).map(c => t + '.' + c));
+      ok('a row changed in place takes every column its table has from the second write, in each table written so (kv, num, reads, recs, rooms, unread)', J(Object.keys(puts).sort()) === J(['kv', 'num', 'reads', 'recs', 'rooms', 'unread']) && left.length === 0, J([Object.keys(puts), left]));
+      // A team from before the index on the room alone: its first request makes that one and takes the old one out.
+      await ben.sync(); const nOf = () => J(ben.last.rooms.map(r => [r.room, r.n]).sort()), n0 = nOf();
+      await org.fetch('/_test/old?index=1&team=' + ann.tid, { method: 'POST' }); const i0 = (await apeek()).indexes; await ben.sync(); const i1 = (await apeek()).indexes;
+      ok('a team whose unread counts were found by the index they had first gets the one on the room alone in its place, and counts the same', i0.includes('unread_room') && !i0.includes('unread_by_room') && i1.includes('unread_by_room') && !i1.includes('unread_room') && nOf() === n0, J([i0, i1]));
     }
 
     /* ------------------------------ Buy tickets: one unused at a time, so many a day (review 4) ------------------------------ */
