@@ -37,6 +37,7 @@ const dirOf = b => ({ name: b.name || '', email: b.email || '', ...(Array.isArra
   ...(isId(b.crew) ? { crew: b.crew } : {}), ...(Array.isArray(b.shares) ? { shares: b.shares.filter(isId).slice(0, LIMITS.sharesPerMember) } : {}) });
 
 const STEP = 32;            // every 32nd log entry is kept with the state after it, so an old head is never far to replay
+const STATES = 64;          // how many of those states are held in memory at once
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const clone = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const kindOf = rid => rid.slice(0, rid.indexOf(':')), idOf = rid => rid.slice(rid.indexOf(':') + 1);
@@ -99,18 +100,29 @@ const signKeyOf = (state, did) => { const mid = memberOf(state, did); return mid
 /* ---------------------------------------------------- the log ---------------------------------------------------- */
 // The state as it was at entry n, for judging what an old writer held. States are kept by number in memory; in the
 // cache every 32nd entry carries its state, so any other is at most 31 verified entries away.
-async function stateAt(x, n) {
+// They are worked out one at a time, so records opened side by side share the walk: nothing in here may ask for a state.
+function stateAt(x, n) {
   if (!Number.isSafeInteger(n) || n < 0 || n > x.head.n) return null;
+  if (x.states.has(n)) return x.states.get(n);
+  const p = (x.stateq || Promise.resolve()).then(() => walkTo(x, n)); x.stateq = p.catch(() => {}); return p;
+}
+async function walkTo(x, n) {
   if (x.states.has(n)) return x.states.get(n);
   let from = n; while (from % STEP !== 0 && !x.states.has(from)) from--;
   let st = x.states.get(from) || null;
-  for (const { key, value } of await x.db.all('log', { from, to: n })) {
+  // The whole stretch of 32 is read at once: the next number asked for is most often in it too.
+  if (!x.walk || x.walk.from > from || x.walk.to < n) { const to = Math.min(x.head.n, n - (n % STEP) + STEP - 1); x.walk = { from, to, rows: await x.db.all('log', { from, to }) }; }
+  for (const { key, value } of x.walk.rows) {
+    if (key < from) continue;
+    if (key > n) break;
     if (key === from) { if (!st) st = value.s || (key === 0 ? await reduce(null, value.e) : null); } else if (st) st = await reduce(st, value.e);
     if (st) x.states.set(key, st);
   }
-  if (x.states.size > 600) { const keep = x.states.get(x.head.n); x.states.clear(); x.states.set(x.head.n, keep); if (st) x.states.set(n, st); }
+  fewStates(x, n);
   return st && st.n === n ? st : null;
 }
+// The oldest in memory go first; never the head's, nor the one asked for.
+function fewStates(x, n) { for (const k of x.states.keys()) { if (x.states.size <= STATES) break; if (k !== n && k !== x.head.n) x.states.delete(k); } }
 // New entries are verified on top of this device's own head, and only then kept. `head`: what the server says its
 // head is (a sync answer); a proof that this device is out is taken without one.
 // One at a time: the head is read, entries are verified on it, and the new head is kept, with nothing in between.
@@ -140,7 +152,7 @@ async function applyLog(x, fresh) {
     t.put('meta', 'state', last); t.put('meta', 'head', { n: last.n, h: last.head });
   });
   for (const [e, s] of fresh) x.states.set(e.n, s);
-  x.state = last; x.head = { n: last.n, h: last.head };
+  x.state = last; x.head = { n: last.n, h: last.head }; fewStates(x, last.n);
   await afterLog(x, before, fresh.map(f => f[0]));
   if (x.leader) x.tell({ t: 'in', log: true });                    // every tab of this browser reads the log again (§5.7)
 }
@@ -478,8 +490,9 @@ async function reopenRow(x, row) {
     return true;
   } catch (e) { if (!(e instanceof EnvelopeError)) throw e; row.ok = false; row.body = undefined; return false; }
 }
+// In the order of the log entries they name, so the states they are judged against are worked out once, going up.
 async function reopen(x) {
-  const rows = [...x.rows.values()].filter(r => r.ver > 0 && r.ct);
+  const rows = [...x.rows.values()].filter(r => r.ver > 0 && r.ct).sort((a, b) => (a.hn || 0) - (b.hn || 0));
   for (let i = 0; i < rows.length; i += 24) await Promise.all(rows.slice(i, i + 24).map(r => reopenRow(x, r)));
 }
 
@@ -646,7 +659,7 @@ function doAssemble(x) {
         if (kind === 'gear' && !x.vals) { const vs = VALS.filter(f => has(body, f)); if (vs.length) { j.dropped = j.dropped.filter(f => !VALS.includes(f)); if (money) for (const f of vs) if (!(mp && has(mp, f))) rec[f] = body[f]; legacyV.push(rid); } } /* (a value or price an older Vdex kept in the item's record: shown with Money only, until moved) */ if (kind === 'gear' && j.dropped.includes('log.cost') && !x.ridKey.has('gmoney:' + id) && !x.local.has('gmoney:' + id)) { j.dropped = j.dropped.filter(f => f !== 'log.cost'); if (money) rec = keepRows(kind, rec, body); legacy.push(rid); } if (j.dropped.length && !x.planted.has(rid)) { x.planted.add(rid); x.emit('refused', { rid, why: 'shape', detail: j.dropped.join(', ') }); } } // money found in a core record: dropped, and said
       unbilled(kind, rec);
       if (kind === 'booking' && lastDay(rec) && lastDay(rec) <= limit) { due.push(rec); continue; }    // 12 months back: on no list (§14.1)
-      fresh[list].push(rec); raw.set(rid, JSON.stringify(rec));
+      fresh[list].push(rec);
       if (Number(rec.updatedAt) > newest) newest = Number(rec.updatedAt);
     } else if (SINGLES[rid]) {
       const field = SINGLES[rid]; fresh[field] = field === 'profile' ? { ...fresh.profile, ...clone(body) } : clone(body);
