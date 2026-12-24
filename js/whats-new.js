@@ -17,6 +17,18 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.8.1', date: '2026-12-24', big: false,
+    changed: [
+      'Vdex is quicker with a lot in it: the search, the Equipment and Money pages and the pipeline open sooner, and Vdex no longer pauses for a moment after a change when your calendar feed is on.',
+      'Updates arrive faster and use less data: after this one, Vdex fetches only the files that changed.',
+      'The copy of your data in your linked storage is about 40% smaller, so it uploads sooner. It holds the same data, and a backup you save yourself is as before.',
+    ],
+    fixed: [
+      'If some of Vdex’s files did not arrive while it was starting, it now tries once more instead of staying on an empty screen.',
+      'With hundreds of contacts, the Contacts page opens faster and stays where you were reading when something changes.',
+    ],
+  },
+  {
     version: '1.8.0', date: '2026-12-18', big: true,
     new: [
       'Crew is now Contacts: your crew and your clients in one place. Each contact is Crew, Client, or both, for the director who also hires you. The chips at the top show All, Crew or Clients, and the department and role chips still work within your crew.',

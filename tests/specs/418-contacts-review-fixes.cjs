@@ -155,7 +155,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const tAll = await timeIt('document.querySelector(\'[data-chip="k:all"]\').click()');
   const tKey = await timeIt('const i = document.querySelector(\'#page .search\'); i.value = "Perf"; i.dispatchEvent(new Event("input", { bubbles: true }))');
   ok('4. with 200 clients, 40 companies and 500 bookings, Contacts draws under Clients, All and at a search keystroke in well under a second each', tClients < 800 && tAll < 800 && tKey < 800, `${tClients.toFixed(0)} ms, ${tAll.toFixed(0)} ms, ${tKey.toFixed(0)} ms`);
-  const onCard = await page.locator('.crew-card[data-id="pp7"] .ct-client-on').innerText().catch(() => '');
+  const onCard = await page.locator('.crew-card[data-id="pp7"] .ct-client-on').textContent().catch(() => '');
   ok('4. …and a client\'s card still lists the bookings they are client on', /Client on:/.test(onCard), onCard);
   const fromIdx = await S(() => import('./js/contacts.js').then(CT => { return ['pp7', 'pp0', 'pp123'].map(id => { const per = CT.clientBookings({ id, companies: ['pc' + (Number(id.slice(2)) % 40)] }); return per.length; }); }));
   ok('4. …each client\'s bookings counted once (their own and their company\'s)', fromIdx.every(n => n > 0), fromIdx.join());
