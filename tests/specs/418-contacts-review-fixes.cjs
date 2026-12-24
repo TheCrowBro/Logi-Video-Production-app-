@@ -37,6 +37,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const db = () => S(() => import('./js/store.js').then(s => JSON.parse(JSON.stringify(s.db))));
   const go = async () => { await S(() => window.logiGo('crew')); await sleep(400); };
   const submit = async () => { await page.locator('.sheet form button[type=submit]').click(); await sleep(400); };
+  // a new name asks about the bookings that name the contact as their client, if there are any, in the same breath as the save
+  const keepOld = async () => { const b = page.locator('.sheet').getByRole('button', { name: 'Keep the old name' }); if (await b.count()) await b.click(); await sleep(200); };
   const who = (d, n) => d.crew.find(p => p.name === n);
   const active = () => S(() => { const a = document.activeElement; return a ? (a.getAttribute('aria-label') || a.textContent || a.tagName).trim().slice(0, 80) + '|' + a.tagName : ''; });
 
@@ -82,7 +84,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.sheet form [data-key="name"]').fill('Ana Ruiz-Lopez');
   await page.locator('.sheet form [data-key="phone"]').fill('+1 555 0188');
   await submit();
-  await page.locator('.sheet').getByRole('button', { name: 'Keep the old name' }).click().catch(() => {}); await sleep(200);
+  await keepOld();
   rows = await linkRows(); anaRow = rows.find(r => r.contactId === ana.id);
   ok('2. a contact renamed on Contacts does not rename the row a link brought; the phone still flows', anaRow && anaRow.name === 'Ana Ruiz' && anaRow.linkedAs === 'Ana Ruiz' && anaRow.phone === '+1 555 0188', JSON.stringify(rows));
   await apply(await pack(snap(Date.now() + 2000, [{ name: 'Ana Ruiz', role: 'Marketing lead', phone: '+1 555 0143', email: '' }])));
@@ -92,7 +94,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const handId = await S(a => import('./js/store.js').then(s => { const id = 'hand-ana'; s.upsert('bookings', { id, title: 'Hand job', client: 'Someone', date: new Date(Date.now() + 9 * 864e5).toISOString().slice(0, 10), status: 'Confirmed', stakeholders: [{ name: 'Ana Ruiz-Lopez', role: '', phone: '', contactId: a, linkedAs: 'Ana Ruiz-Lopez' }], crew: [], gear: [] }); return id; }), ana.id);
   await page.locator(`.crew-card[data-id="${ana.id}"]`).getByRole('button', { name: 'Edit Ana Ruiz-Lopez' }).click(); await page.waitForSelector('.sheet form');
   await page.locator('.sheet form [data-key="name"]').fill('Ana Ruiz'); await submit();
-  await page.locator('.sheet').getByRole('button', { name: 'Keep the old name' }).click().catch(() => {}); await sleep(200);
+  await keepOld();
   d = await db();
   ok('2. a row added by hand still follows the rename', d.bookings.find(b => b.id === handId).stakeholders[0].name === 'Ana Ruiz', JSON.stringify(d.bookings.find(b => b.id === handId).stakeholders));
 
