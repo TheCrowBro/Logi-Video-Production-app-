@@ -19,7 +19,7 @@ const counters = () => {
 };
 const tools = async () => {
   const O = window.O = { heard: [] };
-  for (const m of ['idb', 'keys', 'log', 'envelope', 'proto', 'space', 'sync', 'outbox', 'live']) O[m] = await import('./js/org/' + m + '.js');
+  for (const m of ['api', 'idb', 'keys', 'log', 'envelope', 'proto', 'space', 'sync', 'outbox', 'live']) O[m] = await import('./js/org/' + m + '.js');
   O.open = async tid => { localStorage.setItem('logi-space', JSON.stringify({ v: 1, tid })); const t = O.team = await O.space.resume(); O.live.close(); for (const e of ['change', 'refused', 'alert', 'sync']) t.on(e, d => O.heard.push([e, d])); await t._.run(() => {}); return t; };
   O.wait = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) { const v = await fn(); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 30)); } };
   O.frame = m => O.team._.run(() => O.team._.sync.frame({ t: 'msg', ...m }));
@@ -136,7 +136,7 @@ const seed = async ([L, R, C]) => {
       // The server: its records in pages of 200. While the second page is taken in, the person changes something.
       const r = await p.evaluate(async () => {
         const t = O.team, x = t._, R = TOLD.recs, at = []; let pages = 0, all = false;
-        const store = await import('./js/store.js'); O.space.show(true); O.api = await import('./js/org/api.js');
+        const store = await import('./js/store.js'); O.space.show(true);
         x.req = async (name, o = {}) => { if (name !== 'sync') throw new O.api.ApiError('offline'); pages++; const from = Number(o.query.since) || 0, recs = R.slice(from, from + 200), to = from + recs.length;
           at.push({ from, cursor: ((await x.db.get('meta', 'cursor')) || {}).c || '', held: (await x.db.all('recs', { keys: true })).length });
           if (all && pages === 2) setTimeout(() => { store.upsert('gear', { id: 'mine', name: 'Added meanwhile', category: 'Camera', qty: 1 }); store.upsert('gear', { ...t.db.gear.find(g => g.id === 'id3'), name: 'Changed meanwhile' }); }, 0);
@@ -164,6 +164,24 @@ const seed = async ([L, R, C]) => {
         return { gone: x.gone, disk: disk.length, five: five && [five.ok, five.bad && five.bad.why], cursor: ((await x.db.get('meta', 'cursor')) || {}).c || '' };
       }, twice);
       ok('two versions under one number in the middle of a page stop syncing: what came before is kept, the refusal with it, and the cursor has not moved', r.gone === 'alert' && r.disk === 20 && J(r.five) === '[true,"chain"]' && r.cursor === '', r);
+      await p.close();
+    }
+    /* ---- a burst of changes ---- */
+    await home.evaluate(() => O.plant({ records: false }));
+    {
+      const p = await open(); await p.evaluate(tid => O.open(tid), tid);
+      const r = await p.evaluate(async () => {
+        const t = O.team, x = t._, R = TOLD.recs; let on = 1, asked = 0, let1; const first = new Promise(res => { let1 = res; });
+        x.req = async (name, o = {}) => { if (name !== 'sync') throw new O.api.ApiError('offline'); asked++; const from = Number(o.query.since) || 0, recs = R.slice(from, on), to = String(on); if (asked === 1) await first; return { log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs, more: false, cursor: to, rooms: [] }; };
+        const all = [O.sync.pull(t, { why: 'frame' })]; await O.wait(() => asked === 1);
+        for (let i = 0; i < 9; i++) { on++; all.push(O.sync.pull(t, { why: 'frame' })); }          // nine more frames while the first is on its way
+        const at = asked; let1(); await Promise.all(all); const burst = { at, asked, gear: t.db.gear.length };
+        on++; await O.sync.pull(t, { why: 'frame' }); const one = { asked, gear: t.db.gear.length };
+        const two = [O.sync.pull(t, { why: 'a' }), O.sync.pull(t, { why: 'b' })]; await Promise.all(two);
+        return { burst, one, other: asked };
+      });
+      ok('ten frames, nine of them while the first is being answered, make two syncs, and the last change shows', r.burst.at === 1 && r.burst.asked === 2 && r.burst.gear === 10, r);
+      ok('…the next frame makes one of its own, and a sync asked for otherwise is never folded into another', r.one.asked === 3 && r.one.gear === 11 && r.other === 5, r);
       await p.close();
     }
     ok('no script error on any page', errors.length === 0, errors);

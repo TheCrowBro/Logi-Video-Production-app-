@@ -500,7 +500,12 @@ async function reopen(x, all = true) {
 
 /* ----------------------------------------------------- the pull ----------------------------------------------------- */
 // pull(team, { why }) → { recs: [rid], rooms: [room], log: n }. One at a time, in step with the outbox.
-export function pull(team, { why = '' } = {}) { const x = wire(team); return x.run(() => doPull(x, why)); }
+// A frame's pull that has not begun stands for the frames that come until it does (an import is many pushes, a frame each).
+export function pull(team, { why = '' } = {}) {
+  const x = wire(team);
+  if (why !== 'frame') return x.run(() => doPull(x, why));
+  return x.waits || (x.waits = x.run(() => { x.waits = null; return doPull(x, why); }));
+}
 async function doPull(x, why) {
   const out = { recs: [], rooms: [], log: x.head.n };
   if (x.gone || x.locked || !x.leader || x.shut) return out;   // (x.shut: closed on this device by the device lock rule, B5d review)
