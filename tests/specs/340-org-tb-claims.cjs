@@ -13,6 +13,7 @@ const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 const until = async (fn, ms = 25000) => { const end = Date.now() + ms; for (;;) { const v = await fn().catch(() => false); if (v || Date.now() > end) return v; await new Promise(r => setTimeout(r, 150)); } };
 const pull = d => d.page.evaluate(async () => { await O.sync.pull(O.team); await O.settle(); });
 async function joinAs(org, a, d, email, more) {
+  await B.rolesReady(a);   // (a role is given only then)
   const inv = await a.page.evaluate(([e, m]) => O.team.admin.invite({ email: e, name: 'TEAM-SECRET ' + e.split('@')[0], pages: [], ...m }), [email, more]);
   const s = await B.signIn(org, d, email, 'join'), i = s.invitations.find(x => x.mid === inv.mid) || {};
   await d.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.space.show(true); await O.settle(); }, [i.tid, i.mid]);
