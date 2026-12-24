@@ -17,7 +17,8 @@ const lanes = [];
 // A run that ends early must not leave its 40 MB scratch copies behind in the temp folder, nor a spec still running
 // against them: whichever way the runner goes (to its end, Ctrl-C, a killed process, a crash, or its output pipe closed
 // by whoever was reading it, as in `… | head`), the specs in hand are stopped and the copies removed on the way out.
-const clean = () => { for (const l of lanes) { try { if (l.running) l.running.kill(); } catch { /* already gone */ } try { rmSync(l.root, { recursive: true, force: true }); } catch { /* already gone */ } } };
+// With more than one lane, what those specs had said is then printed: a spec that hangs can be told by it.
+const clean = () => { for (const l of lanes) { try { if (l.running) l.running.kill(); } catch { /* already gone */ } try { rmSync(l.root, { recursive: true, force: true }); } catch { /* already gone */ } } for (const l of lanes) if (l.held) process.stdout.write(l.held); };
 process.on('exit', clean);
 process.on('SIGINT', () => process.exit(130)); process.on('SIGTERM', () => process.exit(143));
 process.stdout.on('error', () => process.exit(1)); // nobody is reading any more: end quietly instead of crashing on the next line
@@ -26,8 +27,8 @@ const specs = readdirSync(join(here, 'specs')).filter(n => /\.(c?js|mjs)$/.test(
 const queue = [...specs]; if (!alone) queue.sort((a, b) => statSync(at(b)).size - statSync(at(a)).size); // the long ones first, so none is left running by itself at the end
 // With one lane a spec's lines show as they come; with more, all together when it ends, so that no two specs' lines mix.
 async function run(lane, f) {
-  let text = '', held = '';
-  const say = t => { if (alone) process.stdout.write(t); else held += t; };
+  let text = ''; lane.held = '';
+  const say = t => { if (alone) process.stdout.write(t); else lane.held += t; };
   say(`\n=== ${f} ===\n`);
   const code = await new Promise(res => {
     const child = lane.running = spawn(process.execPath, [at(f)], { env: { ...process.env, S: lane.out, VDEX_ROOT: lane.root, VDEX_URL: lane.url, VDEX_STATUS_KEY: lane.key }, stdio: ['ignore', 'pipe', alone ? 'inherit' : 'pipe'] });
@@ -37,11 +38,11 @@ async function run(lane, f) {
   });
   passed += (text.match(/^PASS /gm) || []).length; failed += (text.match(/^FAIL /gm) || []).length;
   if (code !== 0) { failed++; say(`(spec exited with code ${code})\n`); }
-  if (held) process.stdout.write(held);
+  if (lane.held) process.stdout.write(lane.held); lane.held = '';
   ran.add(f);
 }
 await Promise.all(Array.from({ length: Math.min(jobs, specs.length) }, async (_, i) => {
-  const lane = { root: scratchCopy(repo), out: alone ? out : join(out, String(i + 1)), running: null }; lanes.push(lane); mkdirSync(lane.out, { recursive: true });
+  const lane = { root: scratchCopy(repo), out: alone ? out : join(out, String(i + 1)), held: '', running: null }; lanes.push(lane); mkdirSync(lane.out, { recursive: true });
   lane.key = await testKey(lane.root); // licences off, with a note signed by a key of this lane's own (tests/lib.mjs)
   const server = await serve(lane.root, 0, lane.key); lane.url = `http://localhost:${server.address().port}/`;
   while (queue.length) await run(lane, queue.shift());
