@@ -162,7 +162,7 @@ export class Team extends RealTeam {
       }
       const rid = await this.rid(true); if (b.rid) return json({ rid });
       const cfg = b.setup.cfg || (await newCfg(b.setup.provider, b.setup.clientId)), t = Date.now() + testing.skew;
-      this.put('sso', { ...b.setup, cfg, secret: b.secret ? await sealSecret(this.env, this.tid || this.kv('tid'), b.secret) : null, meta: b.meta, metaAt: t, testedAt: t, testedBy: 'test', at: t, by: 'test', sig: 'test' });
+      this.put('sso', { ...b.setup, cfg, secret: b.secret ? await sealSecret(this.env, this.tid || this.kv('tid'), b.secret) : null, meta: b.meta, metaAt: t, testedAt: t, testedBy: 'test', at: t - 1, by: 'test', sig: 'test' }); // (`at` just before: an admin's change in this same millisecond is later than it, not a replay)
       return json({ rid, cfg });
     }
     if (p === '/_scim') { // B6: the staff list, as /_test/scim says
