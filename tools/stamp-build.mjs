@@ -4,16 +4,32 @@
 // a device in a team keeps offline), so every deploy is one versioned set of files and installed apps notice
 // it. The workflows run this before publishing; the repository itself stays unstamped ("dev"). Exits with 1, having
 // written nothing, when a line it stamps cannot be found.
+// The commit is the last one that changed anything the website is made of (lastChange, below), not simply today's: a
+// deploy that changed only a test or a document is then the same build to the byte, and nobody is asked to reload for it.
 import { readFileSync, writeFileSync, readdirSync, statSync } from 'node:fs';
-import { execSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PAGES, ROOT_FILES, DIRS, WORKER_ROUTES } from './site-files.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const git = (...args) => execFileSync('git', args, { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+// What the website is made of: its files and the tools that build it. → { sha, day } of the last commit up to `from`
+// that changed any of it, or null (the caller then takes `from` itself, with today's date) unless that is certain: the
+// files here must be that commit's to the letter, with none git does not know. So a changed file never goes out under
+// an old number. No git, no history, or a number that is no commit: null too.
+const MADE_OF = [...PAGES, ...ROOT_FILES, ...DIRS, '.well-known', 'sw.js', ...['stamp-build', 'stage-site', 'site-files'].map(t => `tools/${t}.mjs`)];
+const lastChange = from => {
+  try {
+    const last = /^[0-9a-f]{40}$/.test(from) && git('log', '-1', '--format=%H', from, '--', ...MADE_OF);
+    if (!last || git('ls-files', '--others', '--', ...MADE_OF)) return null;
+    git('diff', '--quiet', last, '--', ...MADE_OF); // (throws when something differs)
+    return { sha: last, day: new Date(git('show', '-s', '--format=%cI', last)).toISOString().slice(0, 10) };
+  } catch { return null; }
+};
 let sha = process.env.BUILD_SHA || process.env.GITHUB_SHA || '';
-if (!sha) { try { sha = execSync('git rev-parse HEAD', { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { sha = Date.now().toString(36); } }
-const build = sha.slice(0, 7), built = new Date().toISOString().slice(0, 10);
+if (!sha) { try { sha = git('rev-parse', 'HEAD'); } catch { sha = Date.now().toString(36); } }
+const last = lastChange(sha), build = (last ? last.sha : sha).slice(0, 7), built = last ? last.day : new Date().toISOString().slice(0, 10);
 
 const walk = dir => readdirSync(dir).sort().flatMap(n => { const p = path.join(dir, n); return statSync(p).isDirectory() ? walk(p) : [p]; });
 const rel = p => path.relative(root, p).split(path.sep).join('/');

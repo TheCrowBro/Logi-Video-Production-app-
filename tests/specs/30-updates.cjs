@@ -339,6 +339,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const bad = stamp();
   ok('…and when a line it stamps is no longer there, it stops with an error and writes nothing, instead of publishing a half-stamped build', bad.status === 1 && /SHELL list in sw\.js/.test(bad.stderr) && fs.readFileSync(verPath, 'utf8') === origVer && !fs.readFileSync(swPath, 'utf8').includes('abc1234'), `exit ${bad.status}: ${(bad.stdout + bad.stderr).trim()}`);
   restore();
+  sameBuild();
   await updatesFromTheCopy();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });
 
@@ -440,4 +441,37 @@ async function updatesFromTheCopy() {
     ok('a build without sums fetches every file, as before', took && wrong.length === 0 && got().length === listIn('SHELL').length, JSON.stringify([took, wrong, got().length]));
     await a.ctx.close();
   } finally { await browser.close(); server.closeAllConnections(); server.close(); fs.rmSync(lab, { recursive: true, force: true }); }
+}
+
+// The number a deploy gets: the last commit that changed the site, so that one which changed nothing on it is the same
+// build to the byte (tools/stamp-build.mjs). Tried in a small repository of its own.
+function sameBuild() {
+  const lab = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'vdex-number-')), env = { ...process.env, GITHUB_SHA: '', BUILD_SHA: '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }; for (const k of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE)$/.test(k)) delete env[k];
+  const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: lab, env, encoding: 'utf8' }); if (r.status) throw new Error('git ' + a[0] + ': ' + r.stderr); return r.stdout.trim(); };
+  const put = (f, text) => { fs.mkdirSync(lab + '/' + f.replace(/[^/]*$/, ''), { recursive: true }); fs.writeFileSync(lab + '/' + f, text); };
+  const commit = (day, f, text) => { if (f) put(f, text); git('add', '-A'); env.GIT_AUTHOR_DATE = env.GIT_COMMITTER_DATE = day + 'T12:00:00Z'; git('commit', '-qm', 'x'); return git('rev-parse', 'HEAD'); };
+  // what a deploy of this commit (or of another number) would publish; the two files are then as they were
+  const stamp = (sha, dir = lab) => {
+    const files = [dir + '/sw.js', dir + '/js/version.js'], was = files.map(f => fs.readFileSync(f)), r = spawnSync(process.execPath, [dir + '/tools/stamp-build.mjs'], { env: { ...env, BUILD_SHA: sha }, encoding: 'utf8' });
+    const texts = files.map(f => fs.readFileSync(f, 'utf8')); files.forEach((f, i) => fs.writeFileSync(f, was[i]));
+    return { build: (/const BUILD = '(\w+)'/.exec(texts[0]) || [])[1], day: (/BUILT = '([^']*)'/.exec(texts[1]) || [])[1], all: texts.join('\n'), said: r.stderr };
+  };
+  const today = () => new Date().toISOString().slice(0, 10), n = sha => sha.slice(0, 7);
+  try {
+    for (const f of ['sw.js', 'js/version.js', 'tools/stamp-build.mjs', 'tools/stage-site.mjs', 'tools/site-files.mjs']) put(f, fs.readFileSync(ROOT + '/' + f, 'utf8'));
+    for (const f of ['js/a.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'tests/t.js']) put(f, 'one\n');
+    git('init', '-q'); const first = commit('2025-01-02'), s1 = stamp(first);
+    const test = commit('2025-02-03', 'tests/t.js', 'two\n'), s2 = stamp(test);
+    ok('a deploy that changed only a test is the build before, to the byte: its number and its date', s1.build === n(first) && s1.day === '2025-01-02' && test !== first && s2.all === s1.all, JSON.stringify([s1.build, s2.build, s2.day, s2.said]));
+    let day = 10; const moved = [];
+    for (const f of ['js/a.js', 'js/new.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'sw.js', 'tools/stage-site.mjs', 'tools/site-files.mjs']) { const c = commit('2025-03-' + day++, f, (fs.existsSync(lab + '/' + f) ? fs.readFileSync(lab + '/' + f, 'utf8') : '') + '// more\n'), s = stamp(c); if (s.build !== n(c) || s.day !== '2025-03-' + (day - 1)) moved.push(f); }
+    fs.rmSync(lab + '/js/new.js'); const less = commit('2025-04-01'); if (stamp(less).build !== n(less)) moved.push('a file removed');
+    ok('…one that changed anything the site is made of is a new build', moved.length === 0, moved.join(', '));
+    const last = commit('2025-05-06', 'tests/t.js', 'three\n'); ok('…and one after it that did not is that same build', stamp(last).build === n(less), stamp(last).build);
+    put('js/a.js', 'not committed\n'); const s3 = stamp(last); git('checkout', '-q', '--', 'js/a.js'); put('js/stray.js', 'x\n'); const s4 = stamp(last); fs.rmSync(lab + '/js/stray.js');
+    ok('a file changed and not committed, or one git does not know, never goes out under the older number', [s3, s4].every(s => s.build === n(last) && s.day === today()), JSON.stringify([s3.build, s4.build, n(last)]));
+    const other = lab + '/shallow'; git('clone', '-q', '--depth', '1', 'file://' + lab, other); const s5 = stamp(last, other); fs.rmSync(other, { recursive: true, force: true });
+    fs.renameSync(lab + '/.git', lab + '/.held'); const s6 = stamp(last); fs.renameSync(lab + '/.held', lab + '/.git'); const s7 = stamp('ccc3333ddd');
+    ok('with no history, no repository, or a number that is no commit, it is the number it was given', s5.build === n(last) && s6.build === n(last) && s6.day === today() && s7.build === 'ccc3333' && s7.day === today(), JSON.stringify([s5.build, s6.build, s7.build]));
+  } finally { fs.rmSync(lab, { recursive: true, force: true }); }
 }

@@ -83,6 +83,9 @@ try {
   const cfJob = (yml.split('\n  cloudflare:\n')[1] || '').split(/\n  [a-z-]+:\n/)[0];
   ok('the Cloudflare job is skipped until its secrets exist, and its action is pinned by commit', /\n  cloudflare-ready:\n/.test(yml) && /needs: cloudflare-ready\n/.test(cfJob) && /if: github\.ref == 'refs\/heads\/main' && needs\.cloudflare-ready\.outputs\.go == '1'/.test(cfJob) && /cloudflare\/wrangler-action@[0-9a-f]{40} /.test(cfJob));
   ok('the live check only calls a missing address "not attached yet", and fails on a broken deploy', /6\|7\|35\|60\)/.test(cfJob) && /answered HTTP \$code after the deploy/.test(cfJob));
+  // The number is the last commit that changed the site (tools/stamp-build.mjs), which takes the history to find, and may be older than the commit published.
+  const history = /actions\/checkout@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+fetch-depth: 0\b/;
+  ok('the website and the desktop apps are stamped with the whole history there, and the live check looks for the number that was stamped', history.test(cfJob) && history.test(fs.readFileSync(path.join(REPO, '.github/workflows/desktop.yml'), 'utf8')) && /build=\$\(sed -n [^\n]*cloudflare\/site\/sw\.js\)/.test(cfJob) && !/GITHUB_SHA::/.test(cfJob));
   const andr = fs.readFileSync(path.join(REPO, '.github/workflows/android.yml'), 'utf8');
   ok('the Android app is no longer published as a free public download, and the old one is removed in a job of its own', !/gh release create/.test(andr) && /\n  unpublish:\n/.test(andr) && /gh release delete android-latest/.test(andr) && /actions\/artifacts\/\$id/.test(andr) && /^permissions:\n  contents: read$/m.test(andr));
   ok('only the Play file is kept, for 3 days, and only from a build signed with the upload key', /if: env\.KEY_KIND == 'upload key'\n\s+uses: actions\/upload-artifact@[0-9a-f]{40}/.test(andr) && /retention-days: 3\n\s+path: android\/vdex-android\.aab\n/.test(andr) && !/path:[\s|]*[^\n]*\.apk/.test(andr));
