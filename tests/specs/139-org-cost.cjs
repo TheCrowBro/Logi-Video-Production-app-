@@ -10,6 +10,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const REPO = path.resolve(__dirname, '../..');
 const ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
+const WRITES = { message: 8, deletion: 6, changed: 104, marks: 58 }; // the most rows each may write (marks: one in each of 29 rooms)
 const J = v => String(JSON.stringify(v)).slice(0, 400);
 
 (async () => {
@@ -187,6 +188,28 @@ const J = v => String(JSON.stringify(v)).slice(0, 400);
       await ivy.sync(); const rm = await ivy.post('remove', { mid: jo.mid }), left = await kim.sync().then(() => kim.post('leave', {})), gone = (await ipeek()).kept;
       ok('…and a member removed, or one who leaves, takes their kept counts and read marks along: nobody else\'s go', rm.status === 200 && left.status === 200 && had.unread[jo.mid] > 60 && had.reads[jo.mid] > 0 && had.unread[kim.mid] > 60 && had.reads[kim.mid] > 0 && !gone.unread[jo.mid] && !gone.reads[jo.mid] && !gone.unread[kim.mid] && !gone.reads[kim.mid] && J(gone.unread[ivy.mid] || 0) === J(had.unread[ivy.mid] || 0), J([rm.status, left.status, had, gone]));
       await org.set({ limits: { deviceBurst: null, devicePerSecond: null } });
+    }
+
+    /* ----------------- rows written, as Cloudflare bills them (an index row counts too): the most each may be ----------------- */
+    {
+      const ann = await adminOf(org, 'ann@cost17.example'), A = '/t/' + ann.tid, apeek = () => org.peek({ team: ann.tid }), ben = await memberOf(org, ann, 'ben@cost18.example', ['bookings']);
+      const wrote = async fn => { const t0 = (await apeek()).tally.written, r = await fn(); return [(await apeek()).tally.written - t0, r]; };
+      const rooms = Array.from({ length: 29 }, (_, i) => (i ? 'b.' + String(i).padStart(22, 'R') : 'g')), said = {};
+      for (const r of rooms) { await ann.say(r, 'one'); said[r] = await ann.say(r, 'two'); } await ben.sync(); await ben.api('POST', A + '/read', { marks: Object.fromEntries(rooms.map(r => [r, 1])) });
+      const [message] = await wrote(() => ann.say('g', 'three')), [deletion, del] = await wrote(() => ann.say('g', '', { id: said.g.id, ver: 2, gone: true, edited: { by: ann.mid, at: org.now() } }));
+      const batch = async title => { const items = []; for (let i = 0; i < 50; i++) items.push(await ann.seal('booking:w' + i, { id: 'w' + i, title, date: '2026-12-10' })); return ann.api('POST', A + '/push', { items }); };
+      const first = await batch('first'); await ann.sync(); const [changed, second] = await wrote(() => batch('second')), okAll = r => r.status === 200 && r.body.results.every(x => x.ok);
+      const [marks, read] = await wrote(() => ben.api('POST', A + '/read', { marks: Object.fromEntries(rooms.map(r => [r, 2])) }));
+      ok(`a message writes at most ${WRITES.message} rows, a deletion ${WRITES.deletion} (with one member who had it unread), 50 changed records ${WRITES.changed}, and a read mark moved in 29 rooms ${WRITES.marks}`, del.status === 200 && okAll(first) && okAll(second) && read.status === 200 && message > 0 && message <= WRITES.message && deletion > 0 && deletion <= WRITES.deletion && changed >= 50 && changed <= WRITES.changed && marks >= 29 && marks <= WRITES.marks, J({ message, deletion, changed, marks, first: first.body.results && first.body.results[0], second: second.body.results && second.body.results[0] }));
+      // A row changed in place takes every column of the second write: one a table gained later, and that a write forgot,
+      // would keep what the first left there.
+      await ann.api('POST', A + '/number', { kind: 'quote' });
+      const puts = (await org.fetch('/_test/puts?team=' + ann.tid)).body, left = Object.entries(puts).flatMap(([t, { keys, was, now }]) => Object.keys(now).filter(c => (keys.includes(c) ? now[c] !== was[c] : now[c] === was[c] || now[c] === null || was[c] === null)).map(c => t + '.' + c));
+      ok('a row changed in place takes every column its table has from the second write, in each table written so (kv, num, reads, recs, rooms, unread)', J(Object.keys(puts).sort()) === J(['kv', 'num', 'reads', 'recs', 'rooms', 'unread']) && left.length === 0, J([Object.keys(puts), left]));
+      // A team from before the index on the room alone: its first request makes that one and takes the old one out.
+      await ben.sync(); const nOf = () => J(ben.last.rooms.map(r => [r.room, r.n]).sort()), n0 = nOf();
+      await org.fetch('/_test/old?index=1&team=' + ann.tid, { method: 'POST' }); const i0 = (await apeek()).indexes; await ben.sync(); const i1 = (await apeek()).indexes;
+      ok('a team whose unread counts were found by the index they had first gets the one on the room alone in its place, and counts the same', i0.includes('unread_room') && !i0.includes('unread_by_room') && i1.includes('unread_by_room') && !i1.includes('unread_room') && nOf() === n0, J([i0, i1]));
     }
 
     /* ------------------------------ Buy tickets: one unused at a time, so many a day (review 4) ------------------------------ */
