@@ -9,7 +9,8 @@
 //  4. The pipeline's counts are those of each booking's own checklist, also after a template or a tick is changed while
 //     it is open.
 //  5. With 600 contacts the cards out of sight are not laid out until they come near the screen, and the search still
-//     lands on the last one, in sight and with the focus, at the smallest and the largest text size.
+//     lands on the last one, in sight and with the focus, at the smallest and the largest text size; a change made
+//     while the list is scrolled down does not move it.
 //  6. Settings lets go of its page when it is left, and its backup lines still follow a change while it is open.
 //  7. The copies written to a linked storage are compact text that says the same as before; a backup file saved by hand
 //     stays indented; and an indented copy an older Vdex left there is not written again for its spaces alone.
@@ -135,7 +136,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       const same = () => { const cards = [...document.querySelectorAll('.pipeline .card')]; return cards.length === 24 && cards.every(c => { const b = S.db.bookings.find(x => x.title === c.querySelector('strong').textContent), p = stages.map(s => W.progress(b, s)); return c.querySelector('.pill').textContent === `${p.reduce((n, x) => n + x.done, 0)}/${p.reduce((n, x) => n + x.total, 0)}`; }); };
       const text = () => document.querySelector('.pipeline').textContent;
       W.openPipeline(() => {}); await tick(); out.open = same(); let was = text();
-      S.update(d => { d.templates = { ...d.templates, wedding: { [stages[1]]: ['Only this line', 'И эта', '???'] }, updatedAt: Date.now() }; }); out.template = same() && text() !== was; was = text();
+      S.update(d => { d.templates = { ...d.templates, wedding: { [stages[1]]: ['Only this line', 'И эта', '???'] }, updatedAt: Date.now() }; out.fresh = W.itemsFor({ type: 'wedding' }, stages[1])[0].t; }); out.template = out.fresh === 'Only this line' && same() && text() !== was; was = text();
       const b = S.byId('bookings', 'p0'); W.setCheck(b, W.itemsFor(b, stages[1])[1].id, true); out.tick = same() && text() !== was;
       return out;
     });
@@ -160,10 +161,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
       const el = document.querySelector('#page [data-id="c599"]'), b = el.getBoundingClientRect();
       out.seen = b.top >= 0 && b.bottom <= innerHeight; out.focus = document.activeElement === el; out.drawn = !skipped('c599'); out.at = [Math.round(b.top), Math.round(b.bottom), innerHeight];
       window.scrollTo(0, 0); await tick(200); const mid = document.querySelector('#page [data-id="c300"]'); mid.scrollIntoView({ block: 'center' }); await tick(200); const m = mid.getBoundingClientRect(); out.middle = m.top >= 0 && m.bottom <= innerHeight;
+      // a change made while the list is scrolled down (an edit, a sync) draws the page again: the same people stay where they were
+      const at = () => { const c = [...document.querySelectorAll('#page .crew-card')].find(e => e.getBoundingClientRect().bottom > 120); return [c.dataset.id, Math.round(c.getBoundingClientRect().top)]; };
+      const was = at(); S.update(d => { d.crew.find(c => c.id === 'c590').notes = 'Changed'; }); await tick(300); const is = at(); out.stays = was[0] === is[0] && Math.abs(was[1] - is[1]) <= 2; out.where = [was, is];
       return out;
     }, size);
     ok(`600 contacts, text ${size} (${r.size}): only the cards near the screen are laid out; a list of 200 is laid out whole`, r.cards === 600 && r.long && !r.first && !r.short, r);
     ok('…the search opens the last one in sight, drawn and with the focus, and one in the middle is reached too', r.seen && r.focus && r.drawn && r.middle, r);
+    ok('…a change made while it is scrolled down leaves the same people in sight', r.stays, r.where);
     await page.context().close();
   }
 
