@@ -121,6 +121,22 @@ const seed = async ([L, R, C]) => {
       await new Promise(res => setTimeout(res, 400));
       r = await b.evaluate(() => O.goOn());
       ok('four words from the first tab while the second is busy are met by one read of the records, and each is passed on', r.reads === 1 && JSON.stringify(r.words) === '[[0,1,false],[1,0,false],[0,0,true],[0,1,false]]', r);
+      // What the first tab took in or let go of without a word of it is met at the next word, a chat message's too.
+      const next = [await home.evaluate(async () => O.rec(8, SEED.mem[1], SEED.st.n, 2, await O.envelope.pvOf(SEED.recs[8].ct), 'Camera 8, renamed'))];
+      await b.evaluate(() => O.team._.run(() => {}));
+      await a.evaluate(async recs => { let n = 0; O.team._.req = async name => { if (name !== 'sync' || n++) throw new O.api.ApiError('offline'); return { log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs, more: true, cursor: '2', rooms: [] }; }; await O.sync.pull(O.team, { why: 't' }).catch(() => {}); }, next);
+      const named = async (id, name) => b.evaluate(async ([id, name]) => { const got = await O.wait(() => O.team.db.gear.some(g => g.id === id && g.name === name), 4000); await O.team._.run(() => {}); return got; }, [id, name]);
+      await a.evaluate(() => O.frame(TOLD.msgs[30])); r = [await named('id8', 'Camera 8, renamed')];
+      await a.evaluate(async () => { const x = O.team._; O.space.show(true); (await import('./js/store.js')).upsert('gear', { ...O.team.db.gear.find(g => g.id === 'id9'), name: 'Not wanted' }); await x.run(() => {}); x.items.get(x.byRid.get('gear:id9')).error = 'shape'; });
+      r.push(await named('id9', 'Not wanted'));
+      await a.evaluate(async () => { await O.team.discard(O.team.notSaved()[0].id); await O.frame(TOLD.msgs[31]); }); r.push(await named('id9', 'Camera 9'));
+      ok('a record from a pull that broke off, and an edit thrown away, reach the second tab with the next chat message', r.every(Boolean), r);
+      // A read of the cache that failed half-way: the next word, of a chat message only, makes the tab whole again.
+      r = await b.evaluate(async () => { const x = O.team._, all = x.db.all; let failed = false; x.db.all = (s, o) => { if (s === 'recs' && !failed) { failed = true; return Promise.reject(new O.api.ApiError('offline')); } return all(s, o); }; window.unbreak = () => { x.db.all = all; return failed; }; return true; });
+      await a.evaluate(() => O.team._.tell({ t: 'in', recs: ['gear:id1'] })); await b.evaluate(async () => { await O.wait(() => O.team._.rows.size === 0, 4000); await O.team._.run(() => {}); });
+      await a.evaluate(() => O.frame(TOLD.msgs[32])); await settled(33);
+      r = await b.evaluate(() => ({ failed: unbreak(), gear: O.team.db.gear.length }));
+      ok('…and a read of the cache that failed half-way leaves nothing missing after the next one', r.failed && r.gear === RECS, r);
       // The team's blind keys put right: nothing opened before stands.
       await b.evaluate(() => zero());
       await b.evaluate(async () => { const x = O.team._; x.ring = { ...x.ring, gear: { ...x.ring.gear, blind: x.ring.gear.blind.map(v => v ^ 1) } }; });
@@ -164,6 +180,21 @@ const seed = async ([L, R, C]) => {
         return { gone: x.gone, disk: disk.length, five: five && [five.ok, five.bad && five.bad.why], cursor: ((await x.db.get('meta', 'cursor')) || {}).c || '' };
       }, twice);
       ok('two versions under one number in the middle of a page stop syncing: what came before is kept, the refusal with it, and the cursor has not moved', r.gone === 'alert' && r.disk === 20 && J(r.five) === '[true,"chain"]' && r.cursor === '', r);
+      await p.close();
+    }
+    // A page that could not be written (the storage failed for a moment) is written with the next pull, before the cursor moves.
+    await home.evaluate(() => O.plant({ records: false }));
+    {
+      const p = await open(); await p.evaluate(tid => O.open(tid), tid);
+      const r = await p.evaluate(async () => {
+        const x = O.team._, { tx, put } = x.db; let broken = true;
+        x.db.tx = (s, fn) => (broken && s.includes('recs') ? Promise.reject(new Error('storage')) : tx(s, fn)); x.db.put = (s, k, v) => (broken && s === 'recs' ? Promise.reject(new Error('storage')) : put(s, k, v));
+        x.req = async () => ({ log: [], head: TOLD.head, wraps: [], needs: [], joins: [], recs: TOLD.recs.slice(0, 20), more: false, cursor: '20', rooms: [] });
+        const said = await O.sync.pull(O.team, { why: 't' }).then(() => '', e => e.message), cursor = ((await x.db.get('meta', 'cursor')) || {}).c || ''; broken = false;
+        await O.sync.pull(O.team, { why: 't' });
+        return { said, cursor, disk: (await x.db.all('recs', { keys: true })).length, after: (await x.db.get('meta', 'cursor')).c };
+      });
+      ok('a page that could not be written is written with the next pull, and only then does the cursor stand past it', r.said === 'storage' && r.cursor === '' && r.disk === 20 && r.after === '20', r);
       await p.close();
     }
     /* ---- a burst of changes ---- */

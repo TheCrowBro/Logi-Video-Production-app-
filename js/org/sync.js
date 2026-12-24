@@ -526,10 +526,12 @@ async function doPull(x, why) {
       if (since && !x.cursor) continue;                                                // a page was given back by this answer's log: asked again from the start
       if (x.out) { await supply(x, a.needs); await takeJoins(x, a.joins); }
       // In one write, and always before the cursor moves past them, also when something in the page stops the pull.
-      x.saves = new Set();
+      // Should that write fail, they wait for the next page's: this device holds them by then and would not take them again.
+      const keys = x.saves = x.unsaved || (x.unsaved = new Set());
       try { for (const rec of Array.isArray(a.recs) ? a.recs : []) { const rid = await takeRec(x, rec); if (rid) got.add(rid); } } finally {
-        const keys = x.saves; x.saves = null; out.recs = [...got];
-        await x.db.tx(['recs'], t => { for (const k of keys) { const row = x.rows.get(k); if (row) saveRow(x, row, t); } });
+        x.saves = null; out.recs = [...got];
+        if (keys.size) await x.db.tx(['recs'], t => { for (const k of keys) { const row = x.rows.get(k); if (row) saveRow(x, row, t); } });
+        x.unsaved = null;
       }
       const done = !a.more;
       if (done) for (const s of scopesOf(x.state, x.me.did)) x.full[s] = x.state.scopes[s].e;
