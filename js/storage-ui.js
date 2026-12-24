@@ -137,8 +137,9 @@ export function backupPanel() {
   const drawRestore = () => { const a = store.cloud.adapter; if (a === shown) return; shown = a; restore.hidden = !(a && a.readExtra); restore.replaceChildren(...(a && a.readExtra ? [h('button', { class: 'btn ghost', onclick: () => backup.restoreFromCloud() }, '☁ Restore an automatic cloud backup…')] : [])); };
   drawRestore();
   const un = store.subscribe(() => { if (!restore.isConnected && restore.dataset.drawn) return un(); restore.dataset.drawn = '1'; drawRestore(); });
-  return h('div', { class: 'stack' },
-    backup.healthLine(),
+  const line = backup.healthLine();
+  const el = h('div', { class: 'stack' },
+    line,
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', onclick: () => backup.exportFile() }, 'Export backup'),
       h('button', { class: 'btn ghost', onclick: () => backup.exportFile({ encrypted: true }) }, '🔐 Encrypted backup…'),
@@ -148,6 +149,8 @@ export function backupPanel() {
     h('p', { class: 'small muted' }, 'With a cloud storage linked (Google Drive, iCloud, Dropbox, OneDrive or WebDAV), Vdex also writes a dated backup next to its database once a day after a change: one per weekday and one per month. Backup files are plain unless you choose the encrypted one, so keep them somewhere private.'),
     h('button', { class: 'btn ghost', onclick: () => { if (store.canChange() && confirm(`Replace your current data with example data?${store.cloud.adapter && !store.cloud.paused ? ' Your other devices follow at their next sync.' : ''}`)) { store.loadSample(); toast('Sample data loaded'); } } }, 'Load sample data'),
     erase);
+  el.destroy = () => { un(); line.destroy(); }; // what the listeners hold goes with the page
+  return el;
 }
 
 export const exportFile = backup.exportFile;

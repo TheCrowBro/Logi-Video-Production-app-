@@ -1705,7 +1705,7 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   deletion takes the message away from the counts that held it. So what a member has not read is never counted twice,
   and a sync's unread work is the messages new since that member's last sync, not every room's unread rows. A count
   is first made among the room's newest `unreadCounted` (1,000), and again so when more than that came since.
-  A deletion and an archived room find the room's counts by an index on the room (`unread_room`), never by reading
+  A deletion and an archived room find the room's counts by an index on the room (`unread_by_room`), never by reading
   every count of the team; a member who leaves or is removed takes their counts and read marks along.
 - Where the counts show: on the Team tab (general plus bookings), on the Bookings tab and on each booking's row and
   Chat button (that booking), on the switch while the personal space shows. A mention shows `@` beside the number.
@@ -1723,6 +1723,8 @@ files are attached (30,000 divided by the count, never under 2,000 each), so ten
   message names. An admin's edit shows "edited by <admin>"; a deletion shows "Message deleted", or "deleted by <admin>".
 - **No going back** (SEC-10): a device keeps the highest version it has seen of every message (`floors`), for as long
   as it holds the room. A version at or under it is refused. A deleted message cannot be shown again by the server.
+  What a device lets go to stay small leaves a note (its place, version, author and signature): the version last seen is
+  taken again only when an earlier page is asked for and all four are the same. The floors stay.
 
 ### 9.6 Photos, files and size limits
 
@@ -3010,8 +3012,8 @@ Every member's Team page has the Usage card's meters (text, files) with the room
 Storage card (`js/org/storage.js`, loaded with `import()` when the page opens). The admin's card also shows what each
 kind of thing takes, from `GET /t/:t/space` (`cloudflare/org/usage.mjs`, admin only, counted like any request): the
 records' sizes by page, the chat messages' and the files' by room kind (the team chat, the bookings' chats, the departments' chats: a row of their own, B2), summed
-from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.015 USD a month
-in R2 (0.18 a year), so 50 GiB costs about 9 USD a year against 50 paid, 1,000 GiB about 180 against 2,000; the admin's
+from what the server already holds. It opens nothing and stores nothing new. Cost: each extra GiB is 0.02 USD a month
+in R2 (0.24 a year), so 50 GiB costs about 12 USD a year against 50 paid, 1,000 GiB about 240 against 2,000; the admin's
 look is a few grouped scans, at most the day's requests (§16.3).
 
 ### 12.11 Enterprise (B6, December 2026)
@@ -5033,7 +5035,7 @@ Beyond those 5 USD, nothing is paid before the first team pays. What keeps that 
 | Workers Paid's included requests (10 million a month; 1 million Durable Object requests) | All unpaid teams together get 60,000 organisation requests a day, then `busy-day`. Static files are not counted by Cloudflare. At the brake for a whole month this is about 0.8 million object requests over what is included: about 0.12 USD |
 | Durable Object storage: 5 GB-months included | The text brake: all unpaid teams together hold at most 3 GiB of text (`quota-free`) |
 | R2: 10 GB-months free, shared with `vdex-downloads` | The files brake: all unpaid teams together hold at most 8 GiB of files (`quota-free`: "Photos and files are paused for trial teams just now. Text still works.") |
-| Rows written: 50 million a month included | A record push writes about 3 rows, a message 4, a log append 5 or more: far inside. A push is written once (X1); S2 and D2 batch what they can (§22.5), and it is measured in the review at the end |
+| Rows written: 50 million a month included | A changed record writes about 2 rows (a new one about 3), a message 8, a log append 5 or more: far inside. A push is written once (X1); S2 and D2 batch what they can (§22.5), and it is measured in the review at the end |
 | Resend: 100 emails a day | Organisation email is capped at 30 a day, beside the licence's 60 |
 | KV | The organisation code writes none of its own |
 
@@ -5053,24 +5055,60 @@ the beta (stage B, §22.4); the owner now sets `ORG_PLAN=paid`. **Resend Pro, 20
 together pass 100 a day or 3,000 a month; the owner then raises `ORG_EMAILS_PER_DAY`.
 
 What each team adds to the account's bill, **a month**, with the limits of §10.8 and §16.1 as they are now
-(recalculated 9 December 2026 after the unread counts were kept and socket frames other than read marks were closed,
-and again with the weekly licence check of §10.13; gear check-out, labels and scan (§15.9) add no server work and change no figure;
-Cloudflare's list prices for Workers Paid: Worker
-requests 0.30 USD a million past 10 million, processor time 0.02 USD a million ms past 30 million, object requests 0.15
-USD a million past 1 million with a socket's incoming frames counted 20 to 1, duration 12.50 USD a million GB-s past
-400,000, rows read 0.001 USD a million past 25 billion, rows written 1 USD a million past 50 million, object storage
-0.20 USD a GB-month past 5, R2 0.015 USD a GB-month past 10 with class A operations 4.50 USD a million, Workers Logs
-0.60 USD a million events past 20 million). The figure is one team's share once a thousand teams have used what the
-account includes; the first teams fit inside it.
+(recalculated 24 December 2026, after the rows written most often were made to change in place, from rows counted on the
+test server and Cloudflare's prices as published that day). The prices for Workers Paid, each from Cloudflare's own page,
+all read on 24 December 2026:
+
+| What | Price past what the account includes | Page (developers.cloudflare.com) |
+|---|---|---|
+| Worker requests; processor time | 0.30 USD a million past 10 million; 0.02 USD a million ms past 30 million | /workers/platform/pricing/ |
+| Object requests, a socket's incoming frames counted 20 to 1; duration | 0.15 USD a million past 1 million; 12.50 USD a million GB-s past 400,000 | /durable-objects/platform/pricing/ |
+| Rows read; rows written (an index row, a deleted row and each alarm set count too); object storage | 0.001 USD a million past 25 billion; 1 USD a million past 50 million; 0.20 USD a GB-month past 5 | /durable-objects/platform/pricing/ |
+| R2 storage | **0.0185 USD a GB-month** past 10, for an account that subscribed before 1 January 2027 from 15 March 2027 (0.015 until then), for a new one from 1 January | /r2/pricing/ |
+| R2 operations | class A 4.50 USD a million past 1 million; class B 0.36 USD a million past 10 million; deleting is free | /r2/pricing/ |
+| Workers Logs, by size since 1 December 2026, no longer by event | 0.25 USD a GB taken in past 50, and 0.10 USD a GB-month kept past 10 (kept 7 days: about 0.27 USD a GB in all) | /observability/pricing/ |
+
+**Idle time is not billed.** An object that waits with nothing to do and could hibernate costs no duration, also in the
+seconds before it does, and its open sockets cost nothing meanwhile (/durable-objects/platform/pricing/, "Compute
+billing"). The team's object takes its sockets through the hibernation API and answers pings without waking, so only the
+moments it works count.
+
+**Rows written**, counted on the test server (spec 139-org-cost holds the first four as the most they may be):
+
+| What | Rows written |
+|---|---|
+| A message | 8 (it was 11) |
+| A deletion | 5, and one for each member who had counted the message and not yet read it (7 and those) |
+| 50 changed records in one push | 104 (156) |
+| A read mark that moves | 2 a room, 3 the first time in that room (4) |
+
+The figures below are one team's share once a thousand teams have used what the account includes, with R2 at 0.0185; the
+first teams fit inside it. About 180 usual teams fit inside the rows written that are included (about 130 before). Two
+things in them are assumed, not measured: how much a team does, and that a log event is 2 KB (at 5 KB the usual team is
+about 0.17 more, a team at its caps about 6 more). To be checked in the account's own figures during the beta.
 
 | A team | What it does in the model | USD a month | Most of it |
 |---|---|---|---|
-| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and three small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.77 (about 9 a year) | object duration, rows written, logs, R2 |
-| Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 3 rows each); 40,000 messages; 20,000 read marks; syncs of 200 rooms; 500 MiB of text, 25 GiB of files | about 40, against about 83 it pays | rows written (about 28), logs, rows read, R2 operations |
-| Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them, a third read marks that move 200 rooms for every member: each moves the kept unread counts | about 65, against about 83 it pays | rows written (about 55) |
-| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 12,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month | about 109, against about 1,750 it pays | rows read (about 40), rows written (about 36), R2 operations (about 13) |
-| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them (each takes one from up to 210 members' counts), a third read marks that move 200 rooms for every member | about 759, against about 1,750 it pays | rows written (about 724) |
-| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 2.60 for its life | object duration (about 1.90), rows written |
+| Usual | 11 people, 3,000 requests a day (most of them syncs of about 1,000 rows: records, and four small rows for each of about 30 rooms), 18,000 messages, 5 GB of files, sockets open in working hours | about 0.50 (about 6 a year) | rows written (0.22), logs, R2 |
+| Paid, at its caps as a team would use them | 100,000 requests and 2,000 admin reads a day; the day's writes used up (200,000 items, about 2 rows each); 40,000 messages; 20,000 read marks; syncs of 200 rooms; 500 MiB of text, 25 GiB of files | about 39, against about 83 it pays | rows written (about 28), logs, rows read, R2 operations |
+| Paid, worst case its admin can make (10 seats) | as above, but a third of the day's requests messages, a third deleting them before anybody reads them, a third read marks that pass them one at a time for every member | about 69, against about 83 it pays | rows written (about 59) |
+| Heavy, worst case a paying admin can make: reads | 210 seats (1,050 devices); 425 GiB of files churned; 2,000 rooms of 1,000 messages that nobody marks read; every request of the day a sync (about 14,800 rows each: the kept counts are read, not counted again); every member's counts made afresh once a month; the object never idle | about 95, against about 1,750 it pays | rows read (about 46), rows written (about 15), R2 operations (about 14) |
+| Heavy, worst case a paying admin can make: writes | as above, but a third of the day's requests messages, a third deleting them before anybody reads them, a third read marks that pass them one at a time for every member | about 761, against about 1,750 it pays | rows written (about 724) |
+| Unpaid, started by an outsider | trial limits for its 14 days: 10 people, 50 sockets, every read mark it may send over them, a week of messages and a week of syncs | about 1.30 for its life (about 3 if the object were never idle) | rows written (about 1) |
+
+Each message costs each member at most 3 rows: 1 when it is deleted while it is counted and not yet read, and 2 when the
+mark then passes it (a mark moves over a deleted message too; one deleted after the mark writes nothing there). The two
+worst cases count these 3, and 1 more for every 4 messages, when a sync keeps the count again. By the same sums, with the
+rows as they were written before and the prices of today, the ten-seat worst case came to about 100, more than the 83 such
+a team pays; it is about 69 now.
+
+**The additions below** were each worked out on the date they give, on the table and the prices as they then were (usual
+about 0.75, paid at its caps about 40, paid worst about 65, heavy about 105 and 756, an unpaid team about 2.50). What
+each adds stands, as the most it can be: rows changed in place only lower it, and R2 storage has been put right where it is
+named. The totals they give are from that table and not made again: with today's the two worst cases for writes are about 3
+and 5 higher, the others lower. The largest single addition for a ten-seat team (8.41, the shoot days' chats) on top of
+the worst case above is about 77, against about 83 it pays, before the payment fees below. All of them added up would be
+about 97, more than it pays; most of them share the same day's requests and writes, so they cannot all happen at once.
 
 What B1's ideas add to these rows (recalculated 10 December 2026 with the same prices; one team among a thousand):
 
@@ -5079,8 +5117,8 @@ What B1's ideas add to these rows (recalculated 10 December 2026 with the same p
   once with its room's unread rows below the cut: usual +0.05 (about 0.80); paid at its caps +2.50 (about 42, against
   about 83 it pays); paid worst +2.10 (about 67, against about 83); heavy worst +13 for reads (about 118) and +15 for
   writes (about 770), against about 1,750 it pays. A team that keeps everything adds nothing.
-- **Extra storage (idea 24, §12.10)**: R2 at 0.015 USD a GB-month, so each 50 GiB bought costs about 0.80 a month
-  (about 9.70 a year, against 50 it pays), and a team at the most, 2,000 GiB, about 32 a month (about 390 a year,
+- **Extra storage (idea 24, §12.10)**: R2 at 0.0185 USD a GB-month from 15 March 2027, so each 50 GiB bought costs about 1 a
+  month (about 12 a year, against 50 it pays), and a team at the most, 2,000 GiB, about 40 a month (about 480 a year,
   against at least 4,000 a year it pays for that much); with Stripe's fees (about 10%) every size is paid for several
   times over. The admin's look at what takes the room reads each record, message and file row once (the heavy
   team's 2 million messages: 2 million rows, about 0.002 USD), and counts against the team's day.
@@ -5234,7 +5272,7 @@ The two terms the final review found larger than what a team pays are bounded (X
 - **A room's unread count** is kept for each member and room (§9.4): a sync reads the kept counts (one row a room)
   and counts only messages new since that member's last sync (at most 3 a room before the count is kept again). A
   count is made afresh (up to `unreadCounted`, 1,000 rows) once per member and room. What remains grows with
-  messages, not with syncs: a moving mark writes two rows a room, a deletion one row for each member who counted it,
+  messages, not with syncs: a moving mark writes two rows a room, a deletion one row for each member who counted it and has not read it,
   and each message can be passed by a mark and deleted once, so these rows are at most a few for each member and
   message (the "writes" rows above). A deletion reads only its room's counts (an index on the room), and the counts
   and read marks of a member who leaves or is removed go with them, so the table holds only members' rows.
@@ -5281,7 +5319,7 @@ the owner's tools (`totals`, the Meter's figures). Other things the limits bound
 kept for keys changed (60 changes a day × each holder, not in the text quota), and the second object call of each
 file chunk (`chunkKept`, not counted against the day).
 
-Each extra seat: 2 GiB of files, about 0.03 USD a month in R2 at its quota, against 100 USD a year.
+Each extra seat: 2 GiB of files, about 0.04 USD a month in R2 at its quota, against 100 USD a year.
 
 Payment fees (Stripe Managed Payments, with Link as the seller of record): about 64 to 96 USD of each 1,000 USD,
 depending on the card's country and currency. So of 1,000 USD a team pays, about 400 USD is left after fees and a year

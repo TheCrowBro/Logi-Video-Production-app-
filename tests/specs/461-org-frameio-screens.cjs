@@ -21,6 +21,7 @@ const said = d => until(() => d.page.evaluate(() => { const s = [...document.que
 const tap = (d, name) => sheet(d).getByRole('button', { name, exact: true }).click();
 const shut = d => until(() => d.page.evaluate(() => !document.querySelector('.sheet')), 5000);
 async function joinAs(org, a, d, email, pages, more) {
+  if (more && more.role) await B.rolesReady(a);   // (a role is given only then)
   const inv = await a.page.evaluate(([e, p, m]) => O.team.admin.invite({ email: e, name: 'TEAM-SECRET ' + e.split('@')[0], pages: p, ...m }), [email, pages, more]);
   const s = await B.signIn(org, d, email, 'join'), i = s.invitations.find(x => x.mid === inv.mid) || {};
   await d.page.evaluate(async ([tid, mid]) => { const r = await O.space.join({ tid, mid }); O.team = typeof r === 'string' ? await O.space.join.wait() : r; O.space.show(true); await O.settle(); }, [i.tid, i.mid]);

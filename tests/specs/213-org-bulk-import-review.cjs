@@ -10,6 +10,9 @@ const { startOrg } = require(path.join(REPO, 'tests/org-harness.cjs'));
 const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 
 const sheetText = d => d.page.evaluate(() => { const s = [...document.querySelectorAll('.sheet')].pop(); return s ? s.textContent : ''; });
+// The words of the results, once they are there: the head line and the sheet are read in one look, so that the words are
+// never those of the step before it.
+const results = (d, head) => d.page.evaluate(h => { const s = [...document.querySelectorAll('.sheet')].pop(), p = s && s.querySelector('.org-bulk-summary'); return !!p && new RegExp(h).test(p.textContent) && s.textContent; }, head);
 // Waits for fn() to answer something, asking every tenth of a second, `ms` worth of asking at most. The budget is the
 // asking done, not the clock: a machine paused meanwhile (the page, the server and this spec with it) moves the clock
 // on, and a deadline on the clock then ran out at the first look after the pause, before the page had run again.
@@ -93,7 +96,7 @@ const until = async (fn, ms = 20000) => { for (let left = ms; ; left -= 100) { c
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Next').click());
     await until(async () => /Do it/.test(await sheetText(a)));
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim().startsWith('Do it')).click());
-    const imp = await until(async () => { const s = await sheetText(a); return /^6 done/.test(await a.page.evaluate(() => (document.querySelector('.sheet .org-bulk-summary') || {}).textContent || '')) && s; }, 60000);
+    const imp = await until(() => results(a, '^6 done'), 60000);
     const listed = await a.page.evaluate(() => [...document.querySelectorAll('.sheet .org-bulk-noted li')].map(li => li.textContent));
     ok('an import past the day\'s invitation emails lists who was invited without an email, and what to do', !!imp && /Invited, with something left to do/.test(imp) && listed.length === 2 && listed.every(t => /Pat [45]/.test(t) && /^Row \d+: Pat [45].*Not emailed.*(Send again|join link)/.test(t)), [imp || await sheetText(a), listed]);
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Close').click());
@@ -125,7 +128,7 @@ const until = async (fn, ms = 20000) => { for (let left = ms; ; left -= 100) { c
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim() === 'Next').click());
     await until(async () => /Do it/.test(await sheetText(a)));
     await a.page.evaluate(() => [...document.querySelectorAll('.sheet button')].find(x => x.textContent.trim().startsWith('Do it')).click());
-    const rmText = await until(async () => { const s = await sheetText(a); return /^\d+ done/.test(await a.page.evaluate(() => (document.querySelector('.sheet .org-bulk-summary') || {}).textContent || '')) && s; }, 120000);
+    const rmText = await until(() => results(a, '^\\d+ done'), 120000);
     ok('a bulk removal of a member and an invitation ends saying whether the keys were changed, as removing one does', !!rmText && /The keys are changed: what is written from now on is closed to them\./.test(rmText), rmText || await sheetText(a));
 
 

@@ -483,8 +483,8 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
       await address(dee, 'dee@acme.example'); await is(dee, COMPANY); dee.comes = () => ({ error }); await tap(dee, COMPANY); s = await is(dee, BAD);
       ok(`the desktop app’s own trouble (${error}) is said, with a way on`, says.test(s.text) && s.buttons.includes(main), s);
     }
-    await dee.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN); await address(dee, 'dee@acme.example').catch(() => {}); if (await dee.page.$('.lock')) { await unlock(dee); }
-    await is(dee, COMPANY, 4000); if ((await look(dee)).title !== COMPANY) { await is(dee, 'Join a team'); await dee.page.fill('#org-email', 'dee@acme.example'); await dee.page.check('#org-agree'); await tap(dee, 'Continue'); await is(dee, COMPANY); }
+    await dee.page.evaluate(async p => { await (await import('./js/lock.js')).setPin(p); }, PIN); await go(dee, 'index.html#team=join'); await unlock(dee);
+    await is(dee, 'Join a team'); await dee.page.fill('#org-email', 'dee@acme.example'); await dee.page.check('#org-agree'); await tap(dee, 'Continue'); await is(dee, COMPANY);
     dee.comes = () => new Promise(res => { dee.give = res; }); await tap(dee, COMPANY); await is(dee, WEB); await dee.page.evaluate(async () => { (await import('./js/lock.js')).lockNow(); }); await dee.page.waitForSelector('.lock');
     sent = srv.finishes.length; dee.give(await comeBack(dee.opened.at(-1))); await sleep(1200); const locked = srv.finishes.length - sent; await unlock(dee); s = await is(dee, CODE);
     ok('an answer that comes while Vdex is locked waits for the PIN, then finishes', locked === 0 && s.title === CODE && srv.finishes.length === sent + 1, [locked, s]);

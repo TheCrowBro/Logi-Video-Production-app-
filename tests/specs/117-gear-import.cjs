@@ -93,13 +93,15 @@ const ODD_XLSX = zip({
   const setColumn = (page, heading, to) => page.locator('.sheet .gi-col', { has: page.locator('.gi-head', { hasText: new RegExp('^' + heading.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '$') }) }).locator('select').selectOption(to);
   const sum = page => page.locator('.sheet .gi-sum').innerText();
   const text = (page, sel) => page.locator(sel).first().innerText().catch(() => '');
+  // A line of the Import sheet's own: each step is drawn whole in one go, so once it is up a line not there now is not coming.
+  const drawn = (page, sel) => page.evaluate(s => { const e = document.querySelector(s); return e ? e.innerText : ''; }, sel);
   const add = async page => { await page.locator('.sheet .gi-go').click(); await page.waitForFunction(() => !document.querySelector('.sheet'), null, { timeout: 30000 }); await sleep(250); };
   const bar = page => text(page, '.undo-bar');
   const byName = (list, name) => list.find(g => g.name === name) || {};
   // The whole way through for one list: Import…, choose it, read what Vdex made of it, add it.
   const run = async (page, file) => {
     await openImport(page); await give(page, file); await previewed(page);
-    const out = { cols: await columns(page), sum: await sum(page), source: await text(page, '.sheet .gi-source'), passed: await text(page, '.sheet .gi-passed'), cats: await text(page, '.sheet .gi-cats'), money: await text(page, '.sheet .gi-money'), before: (await gear(page)).length };
+    const out = { cols: await columns(page), sum: await sum(page), source: await drawn(page, '.sheet .gi-source'), passed: await drawn(page, '.sheet .gi-passed'), cats: await drawn(page, '.sheet .gi-cats'), money: await drawn(page, '.sheet .gi-money'), before: (await gear(page)).length };
     await add(page); out.bar = await bar(page); out.gear = await gear(page);
     return out;
   };
@@ -142,9 +144,9 @@ const ODD_XLSX = zip({
   await previewed(B.page);
   const regCols = await columns(B.page);
   ok('every column of the register is recognised, and its Total column is left out', same(regCols, { Item: 'name', Category: 'category', 'Serial number': 'serial', Where: 'location', Quantity: 'qty', 'Value each (£)': 'value', 'Total (£)': '', Purchased: 'purchased', 'Warranty until': 'warranty', Firmware: 'firmware', 'Last service': 'lastService', Notes: 'notes' }), JSON.stringify(regCols));
-  ok('the summary counts every item, and the register’s total line is passed over', (await sum(B.page)) === `Adds ${mine.length}.` && /1 total row/.test(await text(B.page, '.sheet .gi-passed')), (await sum(B.page)) + ' ' + await text(B.page, '.sheet .gi-passed'));
+  ok('the summary counts every item, and the register’s total line is passed over', (await sum(B.page)) === `Adds ${mine.length}.` && /1 total row/.test(await drawn(B.page, '.sheet .gi-passed')), (await sum(B.page)) + ' ' + await drawn(B.page, '.sheet .gi-passed'));
   ok('nothing is added while the list is only being looked at, and nothing is said about currency when the list’s is this Vdex’s', (await gear(B.page)).length === 0 && (await B.page.locator('.sheet .gi-money').count()) === 0);
-  const regCats = await text(B.page, '.sheet .gi-cats');
+  const regCats = await drawn(B.page, '.sheet .gi-cats');
   await add(B.page);
   const theirs = await gear(B.page);
   ok('the register’s categories come back as they were written, also where Vdex knows the word (Batteries, Stands), and an item called “Total” comes back as an item', byName(theirs, 'V-mount 98Wh').category === 'Batteries' && byName(theirs, 'Total').category === 'Stands' && byName(theirs, 'Total').qty === 2 && byName(theirs, 'Total').value === 50 && !/becomes/.test(regCats) && /Kept as typed: /.test(regCats) && /Batteries/.test(regCats) && /Stands/.test(regCats), regCats + ' ' + JSON.stringify([byName(theirs, 'V-mount 98Wh'), byName(theirs, 'Total')]));
@@ -200,7 +202,7 @@ const ODD_XLSX = zip({
   ok('insurer schedule (.xlsx): its sheets are offered, the first one shown', sheets.length === 2 && /^Schedule \(/.test(sheets[0]) && /^Cover \(/.test(sheets[1]) && (await C.page.locator('.sheet .gi-pick select').inputValue()) === '0', sheets.join('|'));
   const insCols = await columns(C.page);
   ok('…the headings are found under the title block; description, make and model make the name', same(insCols, { 'Item No': '', Description: 'name', Make: 'make', Model: 'model', 'Serial Number': 'serial', 'Date Purchased': 'purchased', 'Replacement Value': 'value', 'Owned / Hired': '' }), JSON.stringify(insCols));
-  const insSum = await sum(C.page), insPassed = await text(C.page, '.sheet .gi-passed');
+  const insSum = await sum(C.page), insPassed = await drawn(C.page, '.sheet .gi-passed');
   await add(C.page);
   let g = await gear(C.page);
   const cam = byName(g, 'Sony FX6 Cinema camera body'), sig = byName(g, 'Sigma 18-35mm f/1.8 Art');
@@ -235,7 +237,7 @@ const ODD_XLSX = zip({
   await openImport(C.page); await give(C.page, named('odd.xlsx', ODD_XLSX, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')); await previewed(C.page);
   const pick = C.page.locator('.sheet .gi-pick select');
   ok('the first sheet that is not hidden is shown, and the others can be chosen', (await pick.inputValue()) === '1' && (await pick.locator('option').allInnerTexts()).join('|') === 'Old list (2 rows)|Kit & cases (4 rows)|Lenses (3 rows)' && (await sum(C.page)) === 'Adds 3.', await sum(C.page));
-  ok('…a quantity that is not a number is said, by row, before anything is added', /row 3: “TRUE” is not a quantity, so 1 is used/i.test(await text(C.page, '.sheet .gi-problems')), await text(C.page, '.sheet .gi-problems'));
+  ok('…a quantity that is not a number is said, by row, before anything is added', /row 3: “TRUE” is not a quantity, so 1 is used/i.test(await drawn(C.page, '.sheet .gi-problems')), await drawn(C.page, '.sheet .gi-problems'));
   await pick.selectOption('2'); await sleep(200);
   ok('choosing another sheet shows that sheet’s columns and items, and keeps the focus on the chooser', same(await columns(C.page), { Lens: 'name', 'Replacement value': 'value' }) && (await sum(C.page)) === 'Adds 2.' && await C.page.evaluate(() => document.activeElement && document.activeElement.closest('.gi-pick') !== null), JSON.stringify(await columns(C.page)) + await sum(C.page));
   await add(C.page);
@@ -247,14 +249,14 @@ const ODD_XLSX = zip({
   await C.page.locator('.undo-bar button[aria-label="Dismiss"]').click().catch(() => {});
   // rows copied out of a spreadsheet arrive separated by tabs
   await openImport(C.page); await paste(C.page, 'Name\tSerial No\tQty\tReplacement Value\tStored\nSony FX6, body only\tFX6-1\t1\t£6,000.00\tVan\nAputure MC\t\t4\t£125.00\tLighting bag\n'); await previewed(C.page);
-  ok('pasted from a spreadsheet (tabs): headings, a comma inside a cell, money with a sign and a thousands comma', same(await columns(C.page), { Name: 'name', 'Serial No': 'serial', Qty: 'qty', 'Replacement Value': 'value', Stored: 'location' }) && (await sum(C.page)) === 'Adds 2.' && /the pasted text: 2 rows under the headings/.test(await text(C.page, '.sheet .gi-source')), JSON.stringify(await columns(C.page)));
+  ok('pasted from a spreadsheet (tabs): headings, a comma inside a cell, money with a sign and a thousands comma', same(await columns(C.page), { Name: 'name', 'Serial No': 'serial', Qty: 'qty', 'Replacement Value': 'value', Stored: 'location' }) && (await sum(C.page)) === 'Adds 2.' && /the pasted text: 2 rows under the headings/.test(await drawn(C.page, '.sheet .gi-source')), JSON.stringify(await columns(C.page)));
   await add(C.page); g = await gear(C.page);
   ok('…and the items come out whole', g.length === 2 && byName(g, 'Sony FX6, body only').value === 6000 && byName(g, 'Sony FX6, body only').location === 'Van' && byName(g, 'Aputure MC').qty === 4 && byName(g, 'Aputure MC').value === 125 && !byName(g, 'Aputure MC').serial);
   // a list, one item on each line
   await seed(C.page, []);
   await openImport(C.page); await paste(C.page, 'Kit list:\n- 2x Aputure 600d\n• Sony FX6 (S/N 4512345)\nSachtler Flowtech 75 x 2\n4x5 camera\n\nLenses:\n1. Sigma 18-35mm f/1.8\n'); await previewed(C.page);
-  ok('pasted list, one item on each line: it is read as a list, with a quantity and a serial number where the lines have them', same(await columns(C.page), { Item: 'name', Quantity: 'qty', 'Serial number': 'serial' }) && (await sum(C.page)) === 'Adds 5.' && (await C.page.locator('.sheet .gi-header').count()) === 0 && /2 headings/.test(await text(C.page, '.sheet .gi-passed')) && /7 lines/.test(await text(C.page, '.sheet .gi-source')), JSON.stringify(await columns(C.page)) + await sum(C.page) + await text(C.page, '.sheet .gi-source'));
-  ok('…and the two headings are named by their lines', (await text(C.page, '.sheet .gi-passed')) === 'Not items, so passed over: 2 headings (line 1 “Kit list”, line 7 “Lenses”).', await text(C.page, '.sheet .gi-passed'));
+  ok('pasted list, one item on each line: it is read as a list, with a quantity and a serial number where the lines have them', same(await columns(C.page), { Item: 'name', Quantity: 'qty', 'Serial number': 'serial' }) && (await sum(C.page)) === 'Adds 5.' && (await C.page.locator('.sheet .gi-header').count()) === 0 && /2 headings/.test(await drawn(C.page, '.sheet .gi-passed')) && /7 lines/.test(await drawn(C.page, '.sheet .gi-source')), JSON.stringify(await columns(C.page)) + await sum(C.page) + await drawn(C.page, '.sheet .gi-source'));
+  ok('…and the two headings are named by their lines', (await drawn(C.page, '.sheet .gi-passed')) === 'Not items, so passed over: 2 headings (line 1 “Kit list”, line 7 “Lenses”).', await drawn(C.page, '.sheet .gi-passed'));
   await add(C.page); g = await gear(C.page);
   ok('…bullets and numbering go, “2x” and “x 2” are quantities, “4x5 camera” is a name, a serial number named as one is kept, “Lenses:” heads the lines under it',
     g.length === 5 && byName(g, 'Aputure 600d').qty === 2 && byName(g, 'Sony FX6').serial === '4512345' && byName(g, 'Sachtler Flowtech 75').qty === 2 && byName(g, '4x5 camera').qty === 1 && byName(g, 'Sigma 18-35mm f/1.8').category === 'Lens' && !byName(g, 'Aputure 600d').category, JSON.stringify(g.map(x => [x.name, x.qty, x.serial, x.category])));
@@ -318,7 +320,7 @@ const ODD_XLSX = zip({
   await openImport(C.page); await paste(C.page, 'Sony FX6,FX6-0001,Cameras,Van,"$6,000.00"\nSigma 18-35,SIG-0002,Lenses,Shelf A,$800.00\nZoom H6,H6-00003,Mics,Shelf A,$300.00\nAputure 600d,AP-00004,Lights,Van,"$1,900.00"\n'); await previewed(C.page);
   const bare = await columns(C.page);
   ok('a list with no headings: Vdex says so, names the columns by letter, and tells them apart by what is in them (words, codes, kinds of kit, money)', (await C.page.locator('.sheet .gi-header input').isChecked()) === false && same(bare, { 'Column A': 'name', 'Column B': 'serial', 'Column C': 'category', 'Column D': '', 'Column E': 'value' }) && (await sum(C.page)) === 'Adds 4.', JSON.stringify(bare) + await sum(C.page));
-  ok('…the first line is an item, not a heading', /Sony FX6/.test(await text(C.page, '.sheet .gi-sample')) && !/📍/.test(await text(C.page, '.sheet .gi-sample')));
+  ok('…the first line is an item, not a heading', /Sony FX6/.test(await drawn(C.page, '.sheet .gi-sample')) && !/📍/.test(await drawn(C.page, '.sheet .gi-sample')));
   const titled = await C.page.evaluate(async () => {
     const T = await import('./js/table-read.js'), G = await import('./js/gear-columns.js');
     const t = await T.readTableText('Kit list for the insurer 2026,,,\nSony FX6,FX6-0001,Cameras,6000\nZoom H6,H6-00003,Mics,300\nSigma 18-35,SIG-0002,Lenses,800\n'), L = G.layout(t.sheets[0].rows), b = G.buildItems(L, G.guessColumns(L));
@@ -326,10 +328,10 @@ const ODD_XLSX = zip({
   });
   ok('…and a title line above such a list is passed over, not taken for an item or for the headings', titled.header === false && same(titled.names, ['Sony FX6', 'Zoom H6', 'Sigma 18-35']) && titled.headings === 1, JSON.stringify(titled));
   await setColumn(C.page, 'Column D', 'location'); await sleep(150);
-  ok('correcting a column changes what would be added straight away', (await columns(C.page))['Column D'] === 'location' && /📍 Van/.test(await text(C.page, '.sheet .gi-sample')) && (await C.page.locator('.sheet .gi-col.skipped').count()) === 0, await text(C.page, '.sheet .gi-sample'));
+  ok('correcting a column changes what would be added straight away', (await columns(C.page))['Column D'] === 'location' && /📍 Van/.test(await drawn(C.page, '.sheet .gi-sample')) && (await C.page.locator('.sheet .gi-col.skipped').count()) === 0, await drawn(C.page, '.sheet .gi-sample'));
   await C.page.locator('#gi-col-1').focus(); await setColumn(C.page, 'Column B', 'name'); await sleep(150);
   const swapped = await columns(C.page);
-  ok('giving a column what another one had takes it from the other, and the focus stays on the control', swapped['Column B'] === 'name' && swapped['Column A'] === '' && /FX6-0001/.test(await text(C.page, '.sheet .gi-sample strong')) && await C.page.evaluate(() => document.activeElement.id === 'gi-col-1'), JSON.stringify(swapped));
+  ok('giving a column what another one had takes it from the other, and the focus stays on the control', swapped['Column B'] === 'name' && swapped['Column A'] === '' && /FX6-0001/.test(await drawn(C.page, '.sheet .gi-sample strong')) && await C.page.evaluate(() => document.activeElement.id === 'gi-col-1'), JSON.stringify(swapped));
   await setColumn(C.page, 'Column A', 'name'); await setColumn(C.page, 'Column B', 'serial'); await sleep(150);
   await C.page.locator('.sheet .gi-header input').check(); await sleep(200);
   ok('saying the first row holds the headings makes it the headings…', (await sum(C.page)) === 'Adds 3.' && 'Sony FX6' in (await columns(C.page)), await sum(C.page));
@@ -389,7 +391,7 @@ const ODD_XLSX = zip({
   await C.page.locator('.undo-bar button[aria-label="Dismiss"]').click(); await sleep(150);
   await C.page.evaluate(() => import('./js/store.js').then(s => { const drone = s.db.gear.find(x => x.name === 'DJI Mavic 3 Pro'); s.update(d => { d.bookings.push({ id: 'bk1', title: 'Aerials', date: '2026-12-01', status: 'Confirmed', gear: [drone.id], crew: [], updatedAt: Date.now() }); }); s.upsert('gear', { ...s.byId('gear', 'g2'), notes: 'edited after the import' }); }));
   await openImport(C.page);
-  const lastLine = await text(C.page, '.sheet .gi-last');
+  const lastLine = await drawn(C.page, '.sheet .gi-last');
   ok('with its bar gone, the last import can still be undone from the Import sheet', /The last import \(1 added, 4 updated, from list\.csv\) can still be undone/.test(lastLine), lastLine);
   await C.page.locator('.sheet .gi-last button').click(); await sleep(300);
   g = await gear(C.page);
@@ -463,7 +465,7 @@ const ODD_XLSX = zip({
   await give(C.page, named('nasty.csv', `Item,Serial number,Value,Notes,Where\n"=HYPERLINK(""http://evil.example"",""click"")",+4477,=1+1,@SUM(A1:A9),-2\n"<img src=x onerror=alert(1)><b>Bold</b> mic",<script>alert(2)</script>,10,"<a href=""javascript:alert(3)"">x</a>",<i>Van</i>\n${long},S-3,5,${long},${long}\n'=2+2,S-4,1,,\n`)); await previewed(C.page);
   const nastyDom = await C.page.evaluate(() => { const s = document.querySelector('.sheet'); return { tags: s.querySelectorAll('img, script, i, b:not(.gi-cats b):not(.gi-problems b), a').length, text: s.innerText, wide: s.querySelector('.sheet-body').scrollWidth - s.querySelector('.sheet-body').clientWidth }; });
   ok('HTML in a cell is shown as the text it is: no element is made of it, nothing runs', nastyDom.tags === 0 && dialogs.length === 0 && /<img src=x onerror=alert\(1\)><b>Bold<\/b> mic/.test(nastyDom.text) && nastyDom.wide <= 0, JSON.stringify({ tags: nastyDom.tags, dialogs, wide: nastyDom.wide }));
-  const nastyProblems = await text(C.page, '.sheet .gi-problems');
+  const nastyProblems = await drawn(C.page, '.sheet .gi-problems');
   ok('a formula where a value should be is not a value, and is said; over-long cells are said too', /row 2: “=1\+1” is not a value, so the value is left empty/i.test(nastyProblems) && /row 4: a cell with more text than Vdex reads is cut short/i.test(nastyProblems) && /row 4: the name is shortened to 200 characters/i.test(nastyProblems) && /row 4: the place is shortened to 120 characters/i.test(nastyProblems), nastyProblems.replace(/\n/g, ' / ').slice(0, 600));
   await add(C.page); g = await gear(C.page);
   const formula = byName(g, '=HYPERLINK("http://evil.example","click")'), html = g.find(x => /Bold/.test(x.name)) || {}, big = g.find(x => /^L+$/.test(x.name)) || {};
@@ -508,7 +510,7 @@ const ODD_XLSX = zip({
     licence: { state: async () => (${JSON.stringify(state)}), enter: async () => ({ error: 'no' }), recheck: async () => (${JSON.stringify(state)}), release: async () => (${JSON.stringify(state)}), code: async () => '', buy: async () => true, onChange: () => () => {} } };`;
   const R = await open({ init: desktop({ enabled: true, mode: 'ended', canEdit: false, trialLeft: 0, trialEnds: '2026-10-01', seats: 3 }) });
   await openImport(R.page); await paste(R.page, 'Item,Serial number\nSony FX6,FX6-1\nZoom H6,H6-1\n'); await previewed(R.page);
-  ok('read-only (the trial is over, no licence): a list can still be opened and checked, and the sheet says it cannot be added', (await sum(R.page)) === 'Adds 2.' && /Vdex is read-only at the moment, so the list can be checked here but not added/.test(await text(R.page, '.sheet .gi-readonly')));
+  ok('read-only (the trial is over, no licence): a list can still be opened and checked, and the sheet says it cannot be added', (await sum(R.page)) === 'Adds 2.' && /Vdex is read-only at the moment, so the list can be checked here but not added/.test(await drawn(R.page, '.sheet .gi-readonly')));
   await R.page.locator('.sheet .gi-go').click(); await R.page.waitForSelector('.sheet.licence-readonly', { timeout: 8000 });
   ok('…the last button is refused with the usual explanation: nothing is added, the list stays open, no bar offers Undo', /Vdex is read-only/.test(await R.page.locator('.sheet.licence-readonly').innerText()) && (await gear(R.page)).length === 0 && (await R.page.locator('.sheet .gi-cols').count()) === 1 && (await R.page.locator('.undo-bar, .toast').count()) === 0);
   ok('…and no price, Buy button or shop link is added by the import itself', !/\$|£|€|buy/i.test(await R.page.locator('.sheet', { has: R.page.locator('.gi-cols') }).innerText()));
@@ -541,7 +543,7 @@ const ODD_XLSX = zip({
   await I.page.evaluate(() => window.__handed({ name: 'my kit.csv', type: 'text/csv', data: btoa('Item,Serial number,Value\nSony FX6,FX6-1,6000\nZoom H6,H6-1,300\nRode NTG5,NTG-9,450\n') })); await I.page.waitForSelector('.sheet'); await sleep(200);
   const offered = await I.page.locator('.sheet button.btn').allInnerTexts();
   await I.page.locator('.sheet button', { hasText: 'Kit list for Equipment' }).click(); await previewed(I.page);
-  ok('a spreadsheet handed to Vdex by another app can be imported as the kit list: it opens on the preview, and still nothing is added before the last button', offered.includes('🎥 Kit list for Equipment') && offered.includes('🎬 Script for TC Notes') && (await sum(I.page)) === 'Adds 3.' && /my kit\.csv: 3 rows/.test(await text(I.page, '.sheet .gi-source')) && (await gear(I.page)).length === 0, offered.join('|') + ' ' + await sum(I.page));
+  ok('a spreadsheet handed to Vdex by another app can be imported as the kit list: it opens on the preview, and still nothing is added before the last button', offered.includes('🎥 Kit list for Equipment') && offered.includes('🎬 Script for TC Notes') && (await sum(I.page)) === 'Adds 3.' && /my kit\.csv: 3 rows/.test(await drawn(I.page, '.sheet .gi-source')) && (await gear(I.page)).length === 0, offered.join('|') + ' ' + await sum(I.page));
   await I.ctx.close();
 
   /* ============================== a list that says nothing about quantities ============================== */
@@ -576,7 +578,7 @@ const ODD_XLSX = zip({
   ok('a row holding only a one-word name such as Tripod is an item, not a heading: it is counted and nothing is passed over', lone0.sum === 'Adds 4.' && lone0.found === 'The 4 items found' && lone0.passed === 0, JSON.stringify(lone0));
   ok('…and the sheet says which rows it means and how it took them, with a control to say otherwise', lone0.label === '1 row with only a name, such as “Tripod”: ' && lone0.name === '1 row with only a name, such as “Tripod”' && lone0.value === 'items' && same(lone0.options, ['Group headings, not items', 'Items of their own']) && lone0.fits, JSON.stringify(lone0));
   await loneSel.focus(); await loneSel.selectOption('headings'); await sleep(150);
-  const lone1 = { sum: await sum(Q.page), passed: await text(Q.page, '.sheet .gi-passed'), value: await Q.page.locator('.sheet .gi-lone select').inputValue(), focused: await Q.page.evaluate(() => !!(document.activeElement && document.activeElement.closest('.gi-lone'))) };
+  const lone1 = { sum: await sum(Q.page), passed: await drawn(Q.page, '.sheet .gi-passed'), value: await Q.page.locator('.sheet .gi-lone select').inputValue(), focused: await Q.page.evaluate(() => !!(document.activeElement && document.activeElement.closest('.gi-lone'))) };
   ok('…saying they are group headings rebuilds the plan: the heading is named with its row, and the focus stays on the control', lone1.sum === 'Adds 3.' && lone1.passed === 'Not items, so passed over: 1 heading (row 4 “Tripod”).' && lone1.value === 'headings' && lone1.focused, JSON.stringify(lone1));
   await Q.page.locator('.sheet .gi-lone select').selectOption('items'); await sleep(150);
   await add(Q.page); g = await gear(Q.page);
@@ -584,7 +586,7 @@ const ODD_XLSX = zip({
   await Q.page.locator('.undo-bar button[aria-label="Dismiss"]').click().catch(() => {});
   await seed(Q.page, []);
   await openImport(Q.page); await paste(Q.page, 'Item\tSerial number\tValue\nCAMERAS\t\t\nSony FX6\tFX6-1\t6000\nTripod\t\t\nLenses:\t\t\nSigma 18-35\tS-1\t800\n'); await previewed(Q.page);
-  const mixed = { sum: await sum(Q.page), passed: await text(Q.page, '.sheet .gi-passed'), value: await Q.page.locator('.sheet .gi-lone select').inputValue(), options: await Q.page.locator('.sheet .gi-lone select option').allTextContents() };
+  const mixed = { sum: await sum(Q.page), passed: await drawn(Q.page, '.sheet .gi-passed'), value: await Q.page.locator('.sheet .gi-lone select').inputValue(), options: await Q.page.locator('.sheet .gi-lone select option').allTextContents() };
   ok('where some such rows are written as headings (CAMERAS, Lenses:) and one is not, the headings are named and the control says how the rows were told apart', mixed.sum === 'Adds 3.' && mixed.passed === 'Not items, so passed over: 2 headings (row 2 “CAMERAS”, row 5 “Lenses:”).' && mixed.value === 'auto' && same(mixed.options, ['Headings only where written as one', 'Group headings, not items', 'Items of their own']), JSON.stringify(mixed));
   await Q.page.keyboard.press('Escape'); await sleep(200);
   const shapes = await Q.page.evaluate(async () => {
@@ -678,8 +680,8 @@ const ODD_XLSX = zip({
   await openImport(Q.page); await Q.page.locator('#gi-paste').fill('Item\nQuick one\n');
   await give(Q.page, named('slow.xlsx', SLOW_XLSX, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'));
   await Q.page.locator('.sheet .gi-use').click(); await previewed(Q.page);
-  const quick0 = await text(Q.page, '.sheet .gi-source'); await sleep(5000);
-  const quick1 = { source: await text(Q.page, '.sheet .gi-source'), sample: await text(Q.page, '.sheet .gi-sample'), sum: await sum(Q.page) };
+  const quick0 = await drawn(Q.page, '.sheet .gi-source'); await sleep(5000);
+  const quick1 = { source: await drawn(Q.page, '.sheet .gi-source'), sample: await drawn(Q.page, '.sheet .gi-sample'), sum: await sum(Q.page) };
   ok('a list chosen while a slower one is still being read is the one shown, and the slower one does not push it aside when it arrives', /^the pasted text: 2 lines/.test(quick0) && /^the pasted text: 2 lines/.test(quick1.source) && /Quick one/.test(quick1.sample) && !/SLOW ITEM/.test(quick1.sample) && quick1.sum === 'Adds 1.', JSON.stringify([quick0, quick1]));
   await Q.page.keyboard.press('Escape'); await sleep(200);
 
@@ -838,7 +840,7 @@ const ODD_XLSX = zip({
   const gone = { bar: await Q.page.locator('.undo-bar').count(), toasts: await Q.page.locator('.toast').allInnerTexts() };
   ok('once the focus has left it and its time is up, the bar goes and a line on the page says where Undo is now', gone.bar === 0 && same(gone.toasts, ['Undo is still under Import… until Vdex is closed']), JSON.stringify(gone));
   await openImport(Q.page);
-  ok('…and it is there', /The last import \(3 added, from the pasted text\) can still be undone/.test(await text(Q.page, '.sheet .gi-last')), await text(Q.page, '.sheet .gi-last'));
+  ok('…and it is there', /The last import \(3 added, from the pasted text\) can still be undone/.test(await drawn(Q.page, '.sheet .gi-last')), await drawn(Q.page, '.sheet .gi-last'));
   await Q.page.locator('.sheet .gi-last button').click(); await sleep(300);
   await Q.page.keyboard.press('Escape'); await sleep(200);
   await Q.ctx.close();
@@ -921,7 +923,7 @@ const ODD_XLSX = zip({
   await sp.waitForSelector('.sheet', { timeout: 30000 }); await sleep(200);
   const sharedIn = { title: await sp.locator('.sheet').getAttribute('aria-label'), buttons: await sp.locator('.sheet button.btn').allInnerTexts(), url: sp.url() };
   await sp.locator('.sheet button', { hasText: 'Kit list for Equipment' }).click(); await previewed(sp);
-  ok('a CSV posted to the share target is parked by the service worker, picked up by the app and offered as the kit list; it opens on the preview with nothing added', sharedIn.title === 'A file for Vdex' && sharedIn.buttons.includes('🎥 Kit list for Equipment') && sharedIn.buttons.includes('🎬 Script for TC Notes') && !/share/.test(sharedIn.url) && (await sum(sp)) === 'Adds 2.' && /my kit\.csv: 2 rows/.test(await text(sp, '.sheet .gi-source')) && (await gear(sp)).length === 0, JSON.stringify(sharedIn) + ' ' + await sum(sp));
+  ok('a CSV posted to the share target is parked by the service worker, picked up by the app and offered as the kit list; it opens on the preview with nothing added', sharedIn.title === 'A file for Vdex' && sharedIn.buttons.includes('🎥 Kit list for Equipment') && sharedIn.buttons.includes('🎬 Script for TC Notes') && !/share/.test(sharedIn.url) && (await sum(sp)) === 'Adds 2.' && /my kit\.csv: 2 rows/.test(await drawn(sp, '.sheet .gi-source')) && (await gear(sp)).length === 0, JSON.stringify(sharedIn) + ' ' + await sum(sp));
   await sp.keyboard.press('Escape'); await sleep(250);
   await sp.evaluate(b64 => import('./js/share-in.js').then(m => m.arrived(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'kit list.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))), NUM_XLSX.toString('base64')); await sp.waitForSelector('.sheet'); await sleep(150);
   const workbookIn = await sp.locator('.sheet button.btn').allInnerTexts();

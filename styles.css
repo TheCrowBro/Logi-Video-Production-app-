@@ -1200,8 +1200,8 @@ html[data-contrast=high] .bk-block, html[data-contrast=high] .bk-ev-any { border
 .gi-results { margin-top: 6px; } .gi-results .add-group h4 { margin-top: 2px; } .gi-cats { margin: 0; overflow-wrap: anywhere; }
 .gi-problems { border: 1px solid var(--line); border-radius: 12px; padding: 0 12px; } .gi-problems summary { padding: 11px 0; cursor: pointer; font-weight: 700; }
 .gi-problems ul { margin: 0 0 10px; padding-left: 18px; overflow-wrap: anywhere; } .gi-problems li { margin: 4px 0; }
-/* an inventory of hundreds or thousands: each card is laid out only as it comes near the screen, so the page stays quick after a big import */
-.gear-many .gear-card { content-visibility: auto; contain-intrinsic-size: auto 132px; }
+/* an inventory of hundreds or thousands, or as many contacts: each card is laid out only as it comes near the screen, so the page stays quick after a big import */
+.gear-many .gear-card, .crew-many .crew-card { content-visibility: auto; contain-intrinsic-size: auto 132px; }
 .gi-last .btn { width: auto; margin-top: 6px; } .gi .add-actions .btn { width: auto; flex: 1 1 auto; justify-content: center; }
 .undo-bar { position: fixed; left: 0; right: 0; margin-inline: auto; bottom: calc(24px + env(safe-area-inset-bottom)); z-index: 320; display: flex; align-items: center; gap: 6px; width: max-content; max-width: calc(100vw - 24px); padding: 4px 4px 4px 16px; border-radius: 999px; background: var(--text); color: var(--bg); font-size: .9rem; box-shadow: 0 6px 20px #0005; animation: rise .25s cubic-bezier(.2, .9, .3, 1); }
 .undo-bar > span { min-width: 0; overflow-wrap: anywhere; } .undo-bar .btn { min-height: var(--hit); background: var(--bg); color: var(--text); border-color: transparent; font-weight: 700; } .undo-bar .icon-btn { color: inherit; }

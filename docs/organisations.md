@@ -394,9 +394,15 @@ when they are back." Unsetting `ORG` after it was set does the same, except that
 
 **Log volume.** Cloudflare's request logs are on (`observability.enabled`, `head_sampling_rate` 1). See the month's
 volume in **Workers & Pages** → **vdex** → **Observability** (and the account's **Billing** → usage). Workers Paid
-includes 50 GB of logs a month: when a month passes 25 GB, lower `head_sampling_rate` in `cloudflare/wrangler.jsonc`
-(for example to 0.5). The team server itself writes one line only for an error or a refusal (the route, the error, at
-most a team id), never an address, a code, a token, a key, a record or a message.
+includes 50 GB of logs a month; past that each GB costs 0.25 US dollars, and what is kept (7 days) a little more, from
+about 43 GB a month (Cloudflare's Observability pricing page, read 24 December 2026). When a month passes 25 GB, lower
+`head_sampling_rate` in `cloudflare/wrangler.jsonc` (for example to 0.5). The team server itself writes one line only
+for an error or a refusal (the route, the error, at most a team id), never an address, a code, a token, a key, a record
+or a message.
+
+**The price of files.** Cloudflare raises R2 storage from 0.015 to 0.0185 US dollars a GB a month: for an account that has
+R2 already, on 15 March 2027 (its R2 pricing page, read 24 December 2026). A team's 25 GiB then costs about 50 cents a
+month. What a team costs in all is in the design, §16.3.
 
 **The log lines that need you.** Search the Worker's logs for `org `. Each names a team id at most.
 

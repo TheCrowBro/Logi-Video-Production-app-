@@ -339,4 +339,148 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const bad = stamp();
   ok('…and when a line it stamps is no longer there, it stops with an error and writes nothing, instead of publishing a half-stamped build', bad.status === 1 && /SHELL list in sw\.js/.test(bad.stderr) && fs.readFileSync(verPath, 'utf8') === origVer && !fs.readFileSync(swPath, 'utf8').includes('abc1234'), `exit ${bad.status}: ${(bad.stdout + bad.stderr).trim()}`);
   restore();
+  sameBuild();
+  await updatesFromTheCopy();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });
+
+// An update takes the files that have not changed from the copy already on the device (SUMS in sw.js, written by
+// tools/stage-site.mjs). Run on the site as a deploy makes it, stamped, staged and without its comments, at an address
+// of its own.
+async function updatesFromTheCopy() {
+  const path = require('path'), http = require('http'), crypto = require('crypto');
+  const lab = fs.mkdtempSync(path.join(require('os').tmpdir(), 'vdex-update-')), live = lab + '/live';
+  for (const n of fs.readdirSync(ROOT)) if (/^(js|vendor|icons|tools|\.well-known)$|\.(html|css|webmanifest)$|^sw\.js$/.test(n)) fs.cpSync(`${ROOT}/${n}`, `${lab}/${n}`, { recursive: true });
+  fs.mkdirSync(lab + '/cloudflare'); fs.symlinkSync(path.resolve(__dirname, '../../cloudflare/node_modules'), lab + '/cloudflare/node_modules', 'junction'); // (esbuild, for the comments)
+  const edit = (f, fn) => fs.writeFileSync(`${lab}/${f}`, fn(fs.readFileSync(`${lab}/${f}`, 'utf8')));
+  // publish: the site as it stands in lab, under a build number
+  const publish = build => {
+    for (const [tool, ...args] of [['stamp-build.mjs'], ['stage-site.mjs', 'live', '--no-comments']]) { const r = spawnSync(process.execPath, [`${lab}/tools/${tool}`, ...args], { env: { ...process.env, BUILD_SHA: build + 'def', GITHUB_SHA: '' }, encoding: 'utf8' }); if (r.status) throw new Error(r.stdout + r.stderr); }
+  };
+  const swNow = () => fs.readFileSync(live + '/sw.js', 'utf8'), listIn = name => [...swNow().match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
+  const { serve } = await import('../lib.mjs'), files = await serve(live), answer = files.listeners('request')[0]; files.close();
+  let asked = [], held = null, down = false; // held: a file whose answer waits, its connection open, until held is null again
+  const server = http.createServer((req, res) => {
+    if (down) return req.socket.destroy();
+    const f = req.url.split('?')[0]; asked.push(f);
+    if (f !== held) return answer(req, res);
+    const wait = setInterval(() => { if (f !== held) { clearInterval(wait); answer(req, res); } }, 50);
+  });
+  await new Promise(r => server.listen(0, '127.0.0.1', r));
+  const site = `http://localhost:${server.address().port}/`, browser = await chromium.launch();
+  const until = async (ms, test) => { for (const end = Date.now() + ms; Date.now() < end;) { if (await test().catch(() => false)) return true; await sleep(100); } return false; };
+  const device = async team => {
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 860 } }); await ctx.addInitScript(() => { localStorage.setItem('logi-tour', 'done'); }); await ctx.addInitScript(acceptTerms());
+    await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
+    const page = await ctx.newPage(), d = { ctx, page };
+    d.has = build => page.evaluate(async b => ((await caches.has('logi-' + b)) ? (await (await caches.open('logi-' + b)).keys()).length : -1), build);
+    // the files of a build's cache that are missing, or not byte for byte the published ones
+    d.wrong = async build => {
+      const have = new Map(await page.evaluate(async b => { const c = await caches.open('logi-' + b), out = []; for (const q of await c.keys()) out.push([new URL(q.url).pathname, [...new Uint8Array(await crypto.subtle.digest('SHA-256', await (await c.match(q)).arrayBuffer()))].map(x => x.toString(16).padStart(2, '0')).join('')]); return out; }, build));
+      return [...listIn('SHELL'), ...(team ? listIn('ORG_SHELL') : [])].filter(f => have.get('/' + f.replace(/^\.\/$/, '')) !== crypto.createHash('sha256').update(fs.readFileSync(`${live}/${f === './' ? 'index.html' : f}`)).digest('hex')).concat([...have.keys()].filter(k => !team && k.startsWith('/js/org/')));
+    };
+    d.look = () => page.evaluate(() => { navigator.serviceWorker.getRegistration().then(r => r.update()).catch(() => {}); });
+    d.taken = build => until(40000, async () => (await page.evaluate(async b => { const r = await navigator.serviceWorker.getRegistration(), w = navigator.serviceWorker.controller; return !r.installing && !r.waiting && !!w && w.state === 'activated' && (await caches.keys()).filter(k => /^logi-/.test(k) && !/^logi-(org|share)$/.test(k)).join() === 'logi-' + b; }, build)));
+    d.opens = async section => { down = true; const r = await page.goto(site).then(async () => { await page.waitForSelector('#rolodex .drum-btn', { timeout: 15000 }); await page.evaluate(s => window.logiGo(s), section); await page.waitForSelector('.page-card', { timeout: 8000 }); return true; }).catch(() => false); down = false; return r; };
+    await page.goto(site); await page.waitForSelector('#rolodex .drum-btn'); await page.waitForFunction(() => navigator.serviceWorker.controller != null, null, { timeout: 30000 });
+    if (team) { await page.evaluate(() => caches.open('logi-org').then(() => navigator.serviceWorker.controller.postMessage('org'))); const n = listIn('SHELL').length + listIn('ORG_SHELL').length, b = /const BUILD = '(\w+)'/.exec(swNow())[1]; await until(30000, async () => (await d.has(b)) === n); }
+    await sleep(3500); asked = []; // (the page's own "cleanup" has gone out)
+    return d;
+  };
+  const nl = "\nvoid 'a fix';\n", pages = () => ['/', ...listIn('SHELL').filter(f => f.endsWith('.html')).map(f => '/' + f)];
+  const got = () => asked.filter(f => f !== '/sw.js' && !/^\/(licence|org|google|ical)/.test(f)).sort(), same = (a, b) => JSON.stringify(a) === JSON.stringify([...b].sort());
+  try {
+    // The first build here has the worker as it was before the sums: what an app installed until now meets.
+    publish('1111111');
+    const before = "self.addEventListener('install', e => {\n  e.waitUntil(caches.open(CACHE).then(async c => c.addAll((await wanted()).map(u => new Request(u, { cache: 'no-cache' })))).then(() => self.skipWaiting()));\n});\n";
+    fs.writeFileSync(live + '/sw.js', swNow().replace(/const SUMS = \{[^\n]*\n/, '').replace(/const sumOf = [\s\S]*?\n\}\);\n/, () => before));
+    ok('(the first build has the worker of before: no sums)', !/SUMS\[|sumOf/.test(swNow()) && swNow().includes('addAll'));
+    const a = await device(false), t = await device(true);
+    edit('js/clock.js', s => s + nl); edit('js/pages/gear.js', s => s + nl); publish('2222222');
+    const changed = ['/js/clock.js', '/js/pages/gear.js', '/js/version.js'];
+    asked = []; await a.look(); let took = await a.taken('2222222'), list = got(), wrong = await a.wrong('2222222');
+    ok('an update that changes two files asks the server for those, the stamp and the pages, and for nothing else', took && same(list, [...pages(), ...changed]), JSON.stringify(list));
+    ok('…and every file of the new offline copy is the published one, byte for byte', took && wrong.length === 0, wrong.join(', '));
+    ok('…so Vdex opens without a connection, with a section never opened', await a.opens('insurance'));
+    asked = []; await t.look(); took = await t.taken('2222222'); list = got(); wrong = await t.wrong('2222222');
+    ok('on a device in a team the same: only what changed, and the whole of both lists in the copy', took && wrong.length === 0 && same(list.filter(f => !f.endsWith('.html') && f !== '/'), changed) && (await t.has('2222222')) === listIn('SHELL').length + listIn('ORG_SHELL').length, JSON.stringify([took, wrong, list]));
+    await t.ctx.close();
+
+    // a wrong byte in the copy already here
+    await a.page.evaluate(async () => { const c = await caches.open('logi-2222222'), u = new URL('js/money.js', location.href).href, was = await (await c.match(u)).text(); await c.put(u, new Response(was.replace('a', 'b'), { headers: { 'Content-Type': 'text/javascript' } })); });
+    edit('js/clock.js', s => s + nl); publish('3333333'); asked = []; await a.look(); took = await a.taken('3333333'); wrong = await a.wrong('3333333');
+    ok('a file of the old copy with a wrong byte is fetched afresh, not carried over', took && wrong.length === 0 && same(got(), [...pages(), '/js/clock.js', '/js/money.js', '/js/version.js']), JSON.stringify([took, wrong, got()]));
+
+    // a file the server does not have: no update, and nothing lost
+    edit('js/clock.js', s => s + nl); publish('4444444'); fs.renameSync(live + '/js/clock.js', live + '/js/clock.held');
+    // (looked for with has() alone: opening a cache that is deleted at that moment makes it again)
+    const whole = await a.has('3333333'); asked = []; await a.look();
+    const gone = await until(15000, async () => asked.includes('/js/clock.js') && !(await a.page.evaluate(() => caches.has('logi-4444444'))) && !(await a.page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => !!r.installing))));
+    ok('an update with a file missing on the server is given up whole: its cache goes, the old one stays', gone && (await a.has('3333333')) === whole, JSON.stringify([gone, await a.has('3333333'), whole]));
+    ok('…and Vdex still opens without a connection', await a.opens('venues'));
+    fs.renameSync(live + '/js/clock.held', live + '/js/clock.js'); await a.look(); took = await a.taken('4444444'); wrong = await a.wrong('4444444');
+    ok('…and once the server has the file, the next check brings the update', took && wrong.length === 0, JSON.stringify([took, wrong]));
+
+    // an update cut short: the browser stops the worker while it installs, twice
+    const cdp = await a.ctx.newCDPSession(a.page); await cdp.send('ServiceWorker.enable');
+    edit('js/clock.js', s => s + nl); publish('5555555');
+    for (let i = 0; i < 2; i++) {
+      held = '/js/clock.js'; asked = []; await a.look();
+      const half = await until(15000, async () => asked.includes(held) && (await a.has('5555555')) > 100);
+      await cdp.send('ServiceWorker.stopAllWorkers'); await sleep(500); held = null;
+      ok(i ? '…and cut short a second time, the same' : 'an update cut short half way leaves the old copy whole, and Vdex opens without a connection', half && await a.opens('field') && (await a.has('4444444')) >= whole, JSON.stringify([half, await a.has('4444444')]));
+    }
+    await a.look(); took = await a.taken('5555555'); wrong = await a.wrong('5555555');
+    ok('…and the next check finishes it, whole', took && wrong.length === 0, JSON.stringify([took, wrong]));
+
+    // two updates in a row: the second is published while the first is being installed
+    edit('js/clock.js', s => s + nl); publish('6666666'); held = '/js/clock.js'; asked = []; await a.look(); await until(15000, async () => asked.includes(held));
+    edit('js/money.js', s => s + nl); publish('7777777'); await a.look(); await sleep(500); held = null; await sleep(300); await a.look();
+    took = await a.taken('7777777'); wrong = await a.wrong('7777777');
+    ok('two updates in a row, the second while the first installs: Vdex ends with the second, whole', took && wrong.length === 0, JSON.stringify([took, wrong, await a.page.evaluate(() => caches.keys())]));
+    ok('…and opens without a connection', await a.opens('insurance'));
+
+    // a worker without sums after one with them, as the repository's own is
+    publish('8888888'); fs.writeFileSync(live + '/sw.js', swNow().replace(/const SUMS = \{[^\n]*\n/, 'const SUMS = {};\n')); asked = []; await a.look(); took = await a.taken('8888888'); wrong = await a.wrong('8888888');
+    ok('a build without sums fetches every file, as before', took && wrong.length === 0 && got().length === listIn('SHELL').length, JSON.stringify([took, wrong, got().length]));
+
+    // the same number published again with another worker, and a file the server does not have: the cache of that number is the one Vdex runs from
+    fs.appendFileSync(live + '/sw.js', "\nvoid 'again';\n"); fs.renameSync(live + '/js/clock.js', live + '/js/clock.held'); asked = [];
+    const failed = await a.page.evaluate(() => navigator.serviceWorker.getRegistration().then(r => r.update()).then(r => new Promise(res => { const w = r.installing; if (!w) return res('none'); w.onstatechange = () => res(w.state); }))); fs.renameSync(live + '/js/clock.held', live + '/js/clock.js');
+    wrong = await a.wrong('8888888');
+    ok('an install that fails under the number already here leaves that copy, the one Vdex runs from, whole', failed === 'redundant' && asked.includes('/js/clock.js') && wrong.length === 0 && await a.opens('venues'), JSON.stringify([failed, wrong]));
+    await a.ctx.close();
+  } finally { await browser.close(); server.closeAllConnections(); server.close(); fs.rmSync(lab, { recursive: true, force: true }); }
+}
+
+// The number a deploy gets: the last commit that changed the site, so that one which changed nothing on it is the same
+// build to the byte (tools/stamp-build.mjs). Tried in a small repository of its own.
+function sameBuild() {
+  const lab = fs.mkdtempSync(require('path').join(require('os').tmpdir(), 'vdex-number-')), env = { ...process.env, GITHUB_SHA: '', BUILD_SHA: '', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' }; for (const k of Object.keys(env)) if (/^GIT_(DIR|WORK_TREE|INDEX_FILE)$/.test(k)) delete env[k];
+  const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { cwd: lab, env, encoding: 'utf8' }); if (r.status) throw new Error('git ' + a[0] + ': ' + r.stderr); return r.stdout.trim(); };
+  const put = (f, text) => { fs.mkdirSync(lab + '/' + f.replace(/[^/]*$/, ''), { recursive: true }); fs.writeFileSync(lab + '/' + f, text); };
+  const commit = (day, f, text) => { if (f) put(f, text); git('add', '-A'); env.GIT_AUTHOR_DATE = env.GIT_COMMITTER_DATE = day + 'T12:00:00Z'; git('commit', '-qm', 'x'); return git('rev-parse', 'HEAD'); };
+  // what a deploy of this commit (or of another number) would publish; the two files are then as they were
+  const stamp = (sha, dir = lab) => {
+    const files = [dir + '/sw.js', dir + '/js/version.js'], was = files.map(f => fs.readFileSync(f)), r = spawnSync(process.execPath, [dir + '/tools/stamp-build.mjs'], { env: { ...env, BUILD_SHA: sha }, encoding: 'utf8' });
+    const texts = files.map(f => fs.readFileSync(f, 'utf8')); files.forEach((f, i) => fs.writeFileSync(f, was[i]));
+    return { build: (/const BUILD = '(\w+)'/.exec(texts[0]) || [])[1], day: (/BUILT = '([^']*)'/.exec(texts[1]) || [])[1], all: texts.join('\n'), said: r.stderr };
+  };
+  const today = () => new Date().toISOString().slice(0, 10), n = sha => sha.slice(0, 7);
+  try {
+    for (const f of ['sw.js', 'js/version.js', 'tools/stamp-build.mjs', 'tools/stage-site.mjs', 'tools/site-files.mjs', 'tools/strip-comments.mjs']) put(f, fs.readFileSync(ROOT + '/' + f, 'utf8'));
+    for (const f of ['js/a.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'tests/t.js']) put(f, 'one\n');
+    git('init', '-q'); const first = commit('2025-01-02'), s1 = stamp(first);
+    const test = commit('2025-02-03', 'tests/t.js', 'two\n'), s2 = stamp(test);
+    ok('a deploy that changed only a test is the build before, to the byte: its number and its date', s1.build === n(first) && s1.day === '2025-01-02' && test !== first && s2.all === s1.all, JSON.stringify([s1.build, s2.build, s2.day, s2.said]));
+    let day = 10; const moved = [];
+    for (const f of ['js/a.js', 'js/new.js', 'vendor/b.js', 'icons/c.svg', '.well-known/d.json', 'index.html', 'styles.css', 'sw.js', 'tools/stage-site.mjs', 'tools/site-files.mjs', 'tools/strip-comments.mjs']) { const c = commit('2025-03-' + day++, f, (fs.existsSync(lab + '/' + f) ? fs.readFileSync(lab + '/' + f, 'utf8') : '') + '// more\n'), s = stamp(c); if (s.build !== n(c) || s.day !== '2025-03-' + (day - 1)) moved.push(f); }
+    fs.rmSync(lab + '/js/new.js'); const less = commit('2025-04-01'); if (stamp(less).build !== n(less)) moved.push('a file removed');
+    ok('…one that changed anything the site is made of is a new build', moved.length === 0, moved.join(', '));
+    const last = commit('2025-05-06', 'tests/t.js', 'three\n'); ok('…and one after it that did not is that same build', stamp(last).build === n(less), stamp(last).build);
+    put('js/a.js', 'not committed\n'); const s3 = stamp(last); git('checkout', '-q', '--', 'js/a.js'); put('js/stray.js', 'x\n'); const s4 = stamp(last); fs.rmSync(lab + '/js/stray.js');
+    ok('a file changed and not committed, or one git does not know, never goes out under the older number', [s3, s4].every(s => s.build === n(last) && s.day === today()), JSON.stringify([s3.build, s4.build, n(last)]));
+    const other = lab + '/shallow'; git('clone', '-q', '--depth', '1', 'file://' + lab, other); const s5 = stamp(last, other); fs.rmSync(other, { recursive: true, force: true });
+    fs.renameSync(lab + '/.git', lab + '/.held'); const s6 = stamp(last); fs.renameSync(lab + '/.held', lab + '/.git'); const s7 = stamp('ccc3333ddd');
+    ok('with no history, no repository, or a number that is no commit, it is the number it was given', s5.build === n(last) && s6.build === n(last) && s6.day === today() && s7.build === 'ccc3333' && s7.day === today(), JSON.stringify([s5.build, s6.build, s7.build]));
+  } finally { fs.rmSync(lab, { recursive: true, force: true }); }
+}

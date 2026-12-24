@@ -106,6 +106,15 @@ export async function showPerson(id) {
 export const showAll = () => { clear(); };
 export const showGroup = which => { clear(); S.open[which] = true; };
 
+// How tall each card of a long list stood when it was last drawn (what a card is inside its padding and border). The
+// next draw starts from these, not from one guess for all, so a change or a sync leaves the same people in sight.
+const tall = new Map();
+const keepTall = root => {
+  const els = [...root.querySelectorAll('.crew-many .crew-card')]; if (!els.length) return;
+  const s = getComputedStyle(els[0]), edge = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + parseFloat(s[k]), 0);
+  for (const el of els) tall.set(el.dataset.id, el.getBoundingClientRect().height - edge);
+};
+
 export const crew = {
   id: 'crew', label: 'Contacts', icon: '👥',
   render(root) {
@@ -147,7 +156,7 @@ export const crew = {
       const newPerson = () => edit(S.kind === 'client' ? { kind: 'client' } : {});
       const fromBookings = clients ? CT.unsavedClients() : [], unsaved = S.kind === 'client' ? fromBookings : [];
 
-      root.replaceChildren(h('div', null,
+      root.replaceChildren(h('div', { class: people.length > 200 ? 'crew-many' : null }, // a long list is laid out as it scrolls into view (styles.css)
         h('div', { class: 'page-head' }, h('h1', null, 'Contacts'), h('div', { class: 'actions' },
           moreOr([
             { ico: '🔗', label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink },
@@ -184,8 +193,10 @@ export const crew = {
           ? h('div', { class: 'list' }, list.map(c => card(c, clients, idx, cosOf.get(c.id))))
           : people.length && S.kind === 'client' && !clientList.length ? empty('No clients yet. Add one, or turn the client names on your bookings into contacts above.', h('button', { class: 'btn primary', onclick: newPerson }, 'Add a client'))
             : empty(people.length ? 'No matches.' : 'Add the people you work with: the crew you hire — sound, AC, gaffer, editor — and the clients who hire you.', people.length ? null : h('button', { class: 'btn primary', onclick: newPerson }, 'Add a contact'))));
+      for (const el of root.querySelectorAll('.crew-many .crew-card')) if (tall.has(el.dataset.id)) el.style.containIntrinsicSize = `auto ${tall.get(el.dataset.id)}px`;
     };
     draw();
+    return () => keepTall(root);
   },
 };
 

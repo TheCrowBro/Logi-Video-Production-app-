@@ -53,7 +53,17 @@ const SHARES_TABLE = 'CREATE TABLE IF NOT EXISTS shares (mid TEXT, id TEXT, by T
 const SHARES_ROOM = 'CREATE INDEX IF NOT EXISTS shares_room ON shares (room, mid)';
 const UNREAD_TABLE = 'CREATE TABLE IF NOT EXISTS unread (mid TEXT, room TEXT, mark INTEGER, lo INTEGER, upto INTEGER, n INTEGER, PRIMARY KEY (mid, room))', UNREAD_SAVE = 4;
 // A deletion (op_msg) and an archived room (archived()) find a room's counts by this index, never by reading them all.
-const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_room ON unread (room, lo)';
+// (On the room alone, so a moving mark, which moves `lo`, writes no index row. The one before it was `unread_room`:
+// indexes() takes it out.)
+const UNREAD_ROOM = 'CREATE INDEX IF NOT EXISTS unread_by_room ON unread (room)', UNREAD_WAS = 'DROP INDEX IF EXISTS unread_room';
+// The rows written again most often are changed in place: Cloudflare bills each row and index row written, and
+// `INSERT OR REPLACE` writes the key's index again as well. Every column is named, so nothing of the old row stays.
+const PUT_KV = 'INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v';
+const PUT_REC = 'INSERT INTO recs (s, k, ver, e, f, size, c, at, ct) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (s, k) DO UPDATE SET ver = excluded.ver, e = excluded.e, f = excluded.f, size = excluded.size, c = excluded.c, at = excluded.at, ct = excluded.ct';
+const PUT_ROOM = 'INSERT INTO rooms (room, s, seq) VALUES (?, ?, ?) ON CONFLICT (room) DO UPDATE SET s = excluded.s, seq = excluded.seq';
+const PUT_READ = 'INSERT INTO reads (mid, room, seq) VALUES (?, ?, ?) ON CONFLICT (mid, room) DO UPDATE SET seq = excluded.seq';
+const PUT_NUM = 'INSERT INTO num (kind, n) VALUES (?, ?) ON CONFLICT (kind) DO UPDATE SET n = excluded.n';
+const PUT_UNREAD = 'INSERT INTO unread (mid, room, mark, lo, upto, n) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (mid, room) DO UPDATE SET mark = excluded.mark, lo = excluded.lo, upto = excluded.upto, n = excluded.n';
 // The messages not sealed with a room's own key (B2): what the admin's device seals again for a booking's chat shared
 // with a freelancer or guest is found through it, reading only those rows (op_room `unkeyed`).
 const MSGS_UNKEYED = 'CREATE INDEX IF NOT EXISTS msgs_unkeyed ON msgs (room, seq) WHERE (f & 2) = 0';
@@ -89,7 +99,7 @@ export class Team {
   one(q, ...a) { return this.all(q, ...a)[0] || null; }
   exists() { return this.has || (this.has = this.all("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'kv'").length > 0); }
   kv(k) { const r = this.one('SELECT v FROM kv WHERE k = ?', k); return r ? JSON.parse(r.v) : null; }
-  put(k, v) { if (v === null || v === undefined) this.sql.exec('DELETE FROM kv WHERE k = ?', k); else this.sql.exec('INSERT OR REPLACE INTO kv VALUES (?, ?)', k, JSON.stringify(v)); }
+  put(k, v) { if (v === null || v === undefined) this.sql.exec('DELETE FROM kv WHERE k = ?', k); else this.sql.exec(PUT_KV, k, JSON.stringify(v)); }
   schema() {
     const s = this.sql;
     s.exec('CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT)');
@@ -121,7 +131,7 @@ export class Team {
   // Indexes (and the cancellation queue, and the kept unread counts) added after the first teams were made: made by schema(), and once by any object
   // that finds them missing, whatever wakes it first (a request, its alarm, a socket's frame).
   // A device's wraps are found by the device (a sync, a join), and Buy tickets by their kind: never by reading them all.
-  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE joins ADD COLUMN via TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); for (const q of [...SSO_TABLES, ...SCIM_TABLES]) this.sql.exec(q); this.indexed = true; }
+  indexes() { this.sql.exec('CREATE INDEX IF NOT EXISTS wraps_did ON wraps (did, c)'); this.sql.exec('CREATE INDEX IF NOT EXISTS tickets_kind ON tickets (kind, used)'); this.sql.exec('CREATE TABLE IF NOT EXISTS cancelq (sub TEXT PRIMARY KEY, why TEXT, money TEXT, owes INTEGER, tries INTEGER, due INTEGER, mark INTEGER)'); this.sql.exec(UNREAD_TABLE); this.sql.exec(UNREAD_ROOM); this.sql.exec(UNREAD_WAS); this.sql.exec(SHARES_TABLE); try { this.sql.exec('ALTER TABLE shares ADD COLUMN room TEXT'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE devs ADD COLUMN rd INTEGER'); } catch { /* there already */ } try { this.sql.exec('ALTER TABLE joins ADD COLUMN via TEXT'); } catch { /* there already */ } this.sql.exec(SHARES_ROOM); this.sql.exec(MSGS_UNKEYED); for (const q of [...SSO_TABLES, ...SCIM_TABLES]) this.sql.exec(q); this.indexed = true; }
   // One at a time, for everything that checks signatures before it writes: an await between reading the state and
   // storing what followed from it must not let a second request in between.
   serial(fn) { const run = this.queue.then(fn); this.queue = run.catch(() => {}); return run; }
@@ -995,7 +1005,7 @@ export class Team {
         return n;
       }
       const lo = Math.max(mark, seq - limit('unreadCounted')), n = count(room, lo, seq);
-      this.sql.exec('INSERT OR REPLACE INTO unread VALUES (?, ?, ?, ?, ?, ?)', me.mid, room, mark, lo, seq, n);
+      this.sql.exec(PUT_UNREAD, me.mid, room, mark, lo, seq, n);
       return n;
     };
     const live = "NOT (room LIKE 'b.%' AND substr(room, 3, 22) IN (SELECT k FROM arch))"; // (a shoot day's room goes with its booking: B5b)
@@ -1081,7 +1091,7 @@ export class Team {
           results.push({ error: 'conflict', cur: cur ? { ver: cur.ver, e: cur.e, f: cur.f, ct: b64u.enc(new Uint8Array(cur.ct)) } : null }); continue;
         }
         const c = (this.c += 1);
-        this.sql.exec('INSERT OR REPLACE INTO recs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
+        this.sql.exec(PUT_REC, it.s, it.k, it.ver, it.e, it.f, ct.length, c, t, ct);
         if (me.admin && it.s === 'team' && it.floor !== undefined && it.floor !== floor) { floor = this.fl = it.floor; this.put('floor', floor || null); } // (an admin's team:main names the level its rule needs: §15.15)
         if (me.admin && it.s === 'team' && it.lock !== undefined) { const r = lockRule(it.lock); if (r) r.at = lockAt(this.lockNow(), r, t); if (r && !this.lockNow()) locked = true; this.lk = r; this.put('lock', r); } // (an admin's team:main names the device lock rule: B5d, §15.21; its day of grace from the server's clock as it first takes a stricter one, B5d review)
         if (me.admin && it.s === 'team' && it.lock !== undefined && !lockRule(it.lock)) lockwordForget(this); // (the rule off: every freelancer's and guest's word on their lock goes, B5d: lockword.mjs)
@@ -1121,8 +1131,8 @@ export class Team {
     if (b.peek === true) return { n: Math.max(cur, floor) };
     let n = Math.max(cur, floor) + 1;
     if (b.set !== undefined) { if (!me.admin) refuse('forbidden'); if (!isInt(b.set) || b.set < cur || b.set > 1e12) refuse('bad-request'); n = Math.max(b.set, floor); } // where the counter stands: never backwards
-    this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', key, n);
-    if (b.plain && n > floor) this.sql.exec('INSERT OR REPLACE INTO num VALUES (?, ?)', yk, n);   // (B4c, after review)
+    this.sql.exec(PUT_NUM, key, n);
+    if (b.plain && n > floor) this.sql.exec(PUT_NUM, yk, n);   // (B4c, after review)
     return { n };
   }
 
@@ -1153,7 +1163,7 @@ export class Team {
     this.state.storage.transactionSync(() => {
       if (!cur) {
         const room = this.one('SELECT seq FROM rooms WHERE room = ?', b.room); seq = (room ? room.seq : 0) + 1;
-        this.sql.exec('INSERT OR REPLACE INTO rooms VALUES (?, ?, ?)', b.room, scope, seq);
+        this.sql.exec(PUT_ROOM, b.room, scope, seq);
         this.sql.exec('INSERT INTO msgs VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', b.room, seq, b.id, 1, me.mid, b.e, b.f, ct.length, t, ct);
       } else this.sql.exec('UPDATE msgs SET ver = ?, e = ?, f = ?, size = ?, at = ?, ct = ? WHERE room = ? AND id = ?', b.ver, b.e, b.f, ct.length, t, ct, b.room, b.id);
       if (cur && !(cur.f & 1) && (b.f & 1)) this.sql.exec('UPDATE unread SET n = n - 1 WHERE room = ? AND lo < ? AND upto >= ? AND mid != ? AND n > 0', b.room, cur.seq, cur.seq, cur.mid); // deleted: one fewer for those who counted it
@@ -1200,7 +1210,7 @@ export class Team {
       if (!r || !isInt(seq) || seq < 1) continue;
       const to = Math.min(seq, r.seq), was = this.one('SELECT seq FROM reads WHERE mid = ? AND room = ?', a.mid, room);
       if (was && was.seq >= to) continue;
-      this.sql.exec('INSERT OR REPLACE INTO reads VALUES (?, ?, ?)', a.mid, room, to);
+      this.sql.exec(PUT_READ, a.mid, room, to);
       // The kept unread count loses what the mark passed: nothing to count when it reaches what was counted (the usual
       // case), else only the part passed, which no later mark passes again.
       const k = this.one('SELECT mark, lo, upto, n FROM unread WHERE mid = ? AND room = ?', a.mid, room);

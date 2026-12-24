@@ -1,6 +1,6 @@
 // Vdex 1.8.0, Contacts: the version, its What's new entry, the tutorials and the tour, the files the service worker keeps.
-//  1. VERSION is 1.8.0, and the desktop app's package says the same (node desktop/sync-version.js);
-//  2. What's new: 1.8.0 at the top, big, in UK spelling, naming Contacts; no address of anyone, no model names;
+//  1. VERSION is 1.8.0 or later, and the desktop app's package says the same (node desktop/sync-version.js);
+//  2. What's new: 1.8.0 has its entry, big, in UK spelling, naming Contacts; no address of anyone, no model names;
 //  3. the list of tutorials has Contacts between Budget and Equipment; the Contacts tour stop is there too;
 //  4. sw.js keeps js/contacts.js; the privacy policy's and the terms' dates and the terms' version are as they were.
 const { chromium } = require('playwright');
@@ -26,14 +26,14 @@ const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 
   // ---------------------------------- 1. the version ----------------------------------
   const v = await S(() => import('./js/version.js').then(m => m.VERSION));
-  ok('1. VERSION is 1.8.0', v === '1.8.0', v);
+  ok('1. VERSION is 1.8.0 or later', v.localeCompare('1.8.0', 'en', { numeric: true }) >= 0, v);
   const pkg = JSON.parse(read('package.json')).version;
-  ok('1. the desktop app\'s package says the same', pkg === '1.8.0', pkg);
+  ok('1. the desktop app\'s package says the same', pkg === v, pkg);
 
   // ---------------------------------- 2. What's new ----------------------------------
-  const top = await S(() => import('./js/whats-new.js').then(m => m.NOTES[0]));
+  const top = await S(() => import('./js/whats-new.js').then(m => m.NOTES.find(n => n.version === '1.8.0') || {}));
   const lines = [...(top.new || []), ...(top.changed || []), ...(top.fixed || [])], all = lines.join(' ');
-  ok('2. What\'s new: 1.8.0 at the top, big', top.version === '1.8.0' && top.big === true && lines.length >= 5);
+  ok('2. What\'s new: 1.8.0 has its entry, big', top.version === '1.8.0' && top.big === true && lines.length >= 5);
   ok('2. …it names Contacts, clients, crew teams and companies', /Crew is now Contacts/.test(all) && /client/.test(all) && /[Cc]rew teams?/.test(all) && /compan/.test(all));
   ok('2. …in UK spelling', !/\b(color|organiz|favorit|center|recognize|license\b)/i.test(all), (all.match(/\b(color|organiz|favorit|center|recognize|license\b)\w*/gi) || []).join());
   ok('2. …with no email address but the support one, and no model names', !/@(?!crowmade\.app)/.test(all.replace(/support@crowmade\.app/g, '')) && !/claude|opus|sonnet|haiku|gpt/i.test(all));

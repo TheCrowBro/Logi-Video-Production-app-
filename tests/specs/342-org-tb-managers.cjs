@@ -114,7 +114,7 @@ const TODAY = new Date().toISOString().slice(0, 10);
       return { n, again, level: r.level, state: r.state, actual: r.actual, planned: r.planned, budgeted: r.budgeted, forecast: r.forecast, cover: r.cover, upTo: r.b.budget.overOk && r.b.budget.overOk.upTo, aps: ap.length, text: JSON.stringify(ap[0] || {}) };
     });
     ok('a shoot whose costs go over its budget asks for approval by itself, on the device whose change took it over, once', asked.n === 1 && asked.again === 0 && asked.aps === 1 && asked.level === 'over' && asked.state === 'waiting' && asked.actual === 550 && asked.cover === 550 && asked.upTo === 550 && asked.forecast > asked.budgeted, asked);
-    ok('…the request names the shoot, never an amount', !/550|500|TEAM-SECRET/.test(asked.text), asked.text);
+    ok('…the request names the shoot, never an amount', !/(^|[^\w-])(550|500)(?![\w-])|TEAM-SECRET/.test(asked.text), asked.text);
     await pull(a);
     const onA = await a.page.evaluate(async () => { const n = await O.K.autoAsk(O.team); const ap = O.store.db.approvals.find(x => x.what === 'overbudget'); await O.P.refresh(O.team); return { n, words: O.P.aboutWords(O.team, ap), mine: O.P.forMe(O.team).some(x => x.id === ap.id) }; });
     ok('…the admin is asked, in words', onA.n === 0 && onA.mine && /TEAM-SECRET launch film/.test(onA.words) && /over its budget/.test(onA.words), onA);

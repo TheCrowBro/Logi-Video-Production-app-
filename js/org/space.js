@@ -124,15 +124,20 @@ const EVENTS = ['change', 'unread', 'billing', 'refused', 'conflict', 'notice', 
 // an edit of this tab that is still on its way into the cache is kept.
 // While it reads, the engine's maps are part-way (emptied, then filled and opened again): an edit made on the page in
 // that time is taken only once they are whole, against what the device then holds (changed() waits for it).
-async function load(x) {
+// recs false: only chat moved, so the records stay as this tab holds them.
+async function load(x, recs = true) {
   x.loading = true;
-  try { await loadNow(x); } finally { x.loading = false; }
+  try { await loadNow(x, recs); x.torn = false; } catch (e) { x.torn = true; throw e; } finally { x.loading = false; }   // (torn: a read that failed half-way left the maps part-way, so the next one reads everything)
 }
-async function loadNow(x) {
+// The blind keys of a ring: when one was put right, what is filed where is read again, so nothing opened before stands.
+const blinds = ring => SCOPES.map(s => (ring[s] ? b64u.enc(ring[s].blind) : '')).join();
+async function loadNow(x, recs) {
   const db = x.db, state = await db.get('meta', 'state'), head = await db.get('meta', 'head');
   if (!state || !head) throw new CacheError('gone', 'this device\'s copy of the team is not there');
   const cur = (await db.get('meta', 'cursor')) || {}, bill = (await db.get('meta', 'billing')) || {}, settings = (await db.get('meta', 'settings')) || {};
-  Object.assign(x, { state, head, ring: ringIn(await db.get('meta', 'ring')), cursor: cur.c || '', full: cur.full || {}, floors: (await db.get('meta', 'floors')) || {}, billing: bill.billing || null, usage: bill.usage || { text: 0, files: 0 },
+  const ring = ringIn(await db.get('meta', 'ring')), afresh = x.torn || blinds(ring) !== blinds(x.ring);
+  recs = recs || afresh;
+  Object.assign(x, { state, head, ring, cursor: cur.c || '', full: cur.full || {}, floors: (await db.get('meta', 'floors')) || {}, billing: bill.billing || null, usage: bill.usage || { text: 0, files: 0 },
     settings, alert: settings.alert || null, lastScopes: settings.scopes || x.lastScopes || null, notices: (await db.get('meta', 'notices')) || [], texts: {} });
   x.states.set(state.n, state);
   const was = x.gone;
@@ -141,17 +146,21 @@ async function loadNow(x) {
   for (const mid of Object.keys(state.members)) for (const d of Object.keys(state.members[mid].devices)) if (!x.safety.has(d)) x.safety.set(d, await safetyCode(x.tid, d));
   if (!x.safety.has(x.me.did)) x.safety.set(x.me.did, await safetyCode(x.tid, x.me.did));
   const old = x.rows, mine = new Map([...x.local].filter(([rid]) => x.out && x.out.mine(rid)));
-  x.rows = new Map(); x.ridKey = new Map(); x.local = new Map();
-  for (const { key, value } of await db.all('recs')) {
+  if (recs) { x.rows = new Map(); x.ridKey = new Map(); x.local = new Map(); }
+  for (const { key, value } of recs ? await db.all('recs') : []) {
     const had = old.get(key), row = had && had.ok && had.ver === value.ver && had.ct === value.ct ? { ...had, bad: value.bad } : { s: value.s, k: key, rid: value.rid, ver: value.ver, e: value.e, f: value.f, hn: value.hn, ct: value.ct, ok: false, bad: value.bad };
     x.rows.set(key, row); if (row.rid) x.ridKey.set(row.rid, key);
     if (value.local && value.rid) x.local.set(value.rid, { body: value.local.body, text: '', base: value.base || null, over: !!value.local.over, at: Date.now() });
   }
   for (const [rid, l] of mine) x.local.set(rid, l);
   x.conflicts = new Map(); for (const { key, value } of await db.all('meta', { from: 'conflict:', to: 'conflict:￿' })) x.conflicts.set(key.slice(9), value);
-  x.chats = new Map(); for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) x.chats.set(key.slice(5), { ...value, msgs: new Map(), ids: new Map(), bad: new Map(), loaded: false });
+  const talks = x.chats; x.chats = new Map();
+  for (const { key, value } of await db.all('meta', { from: 'chat:', to: 'chat:￿' })) {
+    const room = key.slice(5), o = afresh ? null : talks.get(room);
+    x.chats.set(room, { ...value, msgs: new Map(), ids: new Map(), bad: new Map(), loaded: false, was: !o ? null : o.loaded && o.from ? { msgs: o.msgs, from: o.from } : o.was || null });   // (was: what this tab had opened of it, for sync.js loadRoom)
+  }
   if (!x.sync) sync.assemble(x.team);                 // (hangs `_.sync` on the engine)
-  await x.sync.reopen();
+  await x.sync.reopen(afresh);
   for (const [rid, l] of x.local) if (!l.text) l.text = x.sync.text(kindOf(rid), l.body);
   const first = !x.out;
   if (first) outbox.list(x.team);                     // (hangs `_.out`)
@@ -165,8 +174,12 @@ async function build(db) {
   const dev = await db.get('meta', 'device'), state = await db.get('meta', 'state');
   if (!dev || !state) throw new CacheError('gone', 'this device\'s copy of the team is not there');
   const listeners = Object.fromEntries(EVENTS.map(e => [e, new Set()]));
+  // How often the records in the cache were written by this tab (`wrote`): each word to the other tabs carries it, so one
+  // that has read them all since can leave them alone. (Not from 0: another tab's count is never taken for this one's.)
+  const noting = (on, p) => (on ? p.then(v => { x.wrote++; return v; }) : p);
+  const own = { ...db, put: (s, k, v) => noting(s === 'recs', db.put(s, k, v)), del: (s, k) => noting(s === 'recs', db.del(s, k)), tx: (s, fn) => noting(s.includes('recs'), db.tx(s, fn)) };
   const x = {
-    tid: state.tid, db, api, me: await openDevice(dev.jwk, dev.pub), state, head: { n: state.n, h: state.head }, states: new Map(), safety: new Map(), admits: new Map(),
+    wrote: Math.random(), tid: state.tid, db: own, api, me: await openDevice(dev.jwk, dev.pub), state, head: { n: state.n, h: state.head }, states: new Map(), safety: new Map(), admits: new Map(),
     ring: {}, rows: new Map(), ridKey: new Map(), local: new Map(), raw: new Map(), texts: {}, cursor: '', full: {}, floors: {}, billing: null, usage: { text: 0, files: 0 }, closed: '',
     gone: '', alert: null, settings: {}, lastScopes: null, notices: [], conflicts: new Map(), chats: new Map(),
     dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), joinsSeen: new Set(), waiting: new Map(),
@@ -182,7 +195,7 @@ async function build(db) {
     scopes: () => scopesOf(x.state, x.me.did), role: () => roleOf(x.state, x.me.did), mid: () => memberOf(x.state, x.me.did) || x.myMid || '',
     ringOut: () => ringOut(x.ring),
     stop() { x.stopped = true; live.close(); x.tell({ t: 'in', log: true }); },
-    tell(msg) { if (x.bc) { try { x.bc.postMessage(msg); } catch { /* closed */ } } },
+    tell(msg) { if (x.bc) { try { x.bc.postMessage(msg.t === 'in' ? { ...msg, wrote: x.wrote } : msg); } catch { /* closed */ } } },
     queue: rids => x.out.queue(rids),
   };
   const t = makeTeam(x);
@@ -725,7 +738,16 @@ function onTab(t, m) {
   if (!m || typeof m !== 'object' || (x.stopped && !(m.t === 'call' && m.path === 'recheck' && x.gone === 'alert' && team === t))) return;   // (a paused team still answers "Check again")
   if (m.t === 'gone') { wiping = goneFromDisk(); end(); x.emit('gone', { why: 'left' }); return; }                              // left, removed from this device, or erased: every tab lets go at once
   if (m.t === 'leave-cancel') { const w = leaving; leaving = null; x.leaving = false; if (w) { w.stop = true; w.held.cancel(); } x.emit('change', { rids: [] }); return; }   // "Stay in the team" in another tab
-  if (m.t === 'in' && !x.leader) x.run(() => load(x)).then(() => { x.emit('change', { rids: m.recs || [], rooms: m.rooms || [], log: !!m.log }); for (const r of m.rooms || []) x.emit('unread', { room: r, ...(t.rooms().find(o => o.room === r) || {}) }); if (m.billing) x.emit('billing', x.billing); }).catch(oops);
+  if (m.t === 'in' && !x.leader) {
+    // Words that come while a read waits its turn are met by that same read. One of chat alone leaves the records, where
+    // none was written since this tab read them (wrote; an older Vdex does not say: read again).
+    const chatOnly = Array.isArray(m.rooms) && m.rooms.length > 0 && !m.recs && !m.log && !m.billing && m.wrote !== undefined && m.wrote === x.readAt;
+    if (x.toRead) { x.toRead.recs = x.toRead.recs || !chatOnly; x.toRead.words.push(m); return; }
+    const r = x.toRead = { recs: !chatOnly, words: [m] };
+    x.run(() => { x.toRead = null; x.readAt = r.words[r.words.length - 1].wrote; return load(x, r.recs); }).then(() => {
+      for (const w of r.words) { x.emit('change', { rids: w.recs || [], rooms: w.rooms || [], log: !!w.log }); for (const room of w.rooms || []) x.emit('unread', { room, ...(t.rooms().find(o => o.room === room) || {}) }); if (w.billing) x.emit('billing', x.billing); }
+    }).catch(oops);
+  }
   else if (m.t === 'sync' && !x.leader) x.emit('sync', { why: String(m.why || ''), recs: [], rooms: [] });
   else if (m.t === 'out' && x.leader) x.run(async () => { await x.out.load(); sync.assemble(t); }).then(() => { x.emit('change', { rids: [] }); x.tell({ t: 'in' }); outbox.drain(t).catch(oops); }).catch(oops);
   else if (m.t === 'call' && x.leader) Promise.resolve().then(() => { const fn = x.direct.get(m.path); if (!fn) throw new Error('no such call: ' + m.path); return fn(...(m.args || [])); }).then(v => x.tell({ t: 'done', id: m.id, ok: true, value: PLAIN(v) }), e => x.tell({ t: 'done', id: m.id, ok: false, err: errOut(e) }));

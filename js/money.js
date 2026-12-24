@@ -31,7 +31,8 @@ const sym = () => db.profile.currency || '$';
 // The currency a payment link asks in: the one chosen under Getting paid, else the one the profile's symbol plainly
 // means, else none ('': the link then leaves the currency to the payment service), never a guess.
 const code = () => billing().currencyCode || knownCode(sym());
-export const fmtMoney = (n, s = sym()) => { const v = Number(n) || 0; return (v < 0 ? '-' : '') + s + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+let CENTS = null; // (made once, on first use)
+export const fmtMoney = (n, s = sym()) => { const v = Number(n) || 0; return (v < 0 ? '-' : '') + s + (CENTS ||= new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(Math.abs(v)); };
 export const docOf = (b, kind) => (b && b[kind] ? { lines: [], ...b[kind] } : null);
 // Lines, tax, total, what has been paid (deposit plus recorded payments) and the balance due.
 export const totals = (doc, kind = 'invoice') => calc({ ...(doc || {}), kind });
