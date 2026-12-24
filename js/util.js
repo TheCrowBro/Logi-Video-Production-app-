@@ -31,8 +31,11 @@ export const pad = n => String(n).padStart(2, '0');
 export const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const todayISO = () => ymd(new Date());
 export const parseISO = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-export const fmtLong = s => parseISO(s).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-export const fmtShort = s => parseISO(s).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+// A written day in words. The formatter is made once, on first use: making one takes far longer than using it. The day
+// is read and written in UTC, so it is the day that was written in every time zone.
+const dayIn = opts => { let f = null; return s => { const [y, m, d] = s.split('-').map(Number), t = Date.UTC(y, m - 1, d); return isNaN(t) ? 'Invalid Date' : (f ||= new Intl.DateTimeFormat(undefined, { ...opts, timeZone: 'UTC' })).format(t); }; };
+export const fmtLong = dayIn({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+export const fmtShort = dayIn({ weekday: 'short', day: 'numeric', month: 'short' });
 export const fmtTime = d => d instanceof Date && !isNaN(d) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
 // Text in a calendar file (RFC 5545): a backslash before a backslash, a semicolon and a comma, and \n for a new line;
 // and a line folded at 75 bytes, counted over whole characters, so no letter or emoji is ever cut in half.
@@ -40,10 +43,11 @@ export const icsText = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g,
 export const icsFold = line => { const out = [], te = new TextEncoder(); let cur = '', bytes = 0; for (const ch of line) { const n = te.encode(ch).length; if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; } cur += ch; bytes += n; } out.push(cur); return out.join('\r\n'); };
 export const daysUntil = s => Math.round((parseISO(s) - parseISO(todayISO())) / 864e5);
 
+let WHOLE = null;
 export function money(n, sym = '$') {
   const v = Number(n);
   if (!isFinite(v)) return '—';
-  return sym + v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return sym + (WHOLE ||= new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })).format(v);
 }
 
 export function groupBy(arr, keyFn) {
