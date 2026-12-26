@@ -65,7 +65,7 @@ const many = `window.__many = (n, from = 0) => { let x = 7 + from; const r = k =
   const DAV = '{"url":"https://dav.example/","user":"u","pass":"p"}', dav = p => p.evaluate(() => localStorage.getItem('logi-webdav') !== null);
   for (const n of [50, 1000]) await step('6', async () => { const A = await open(); await fill(A, n); await sleep(1200); await A.evaluate(() => localStorage.removeItem('logi-lock-setup')); const B = await A.context().newPage(); B.on('pageerror', e => errors.push(e.message)); B.on('dialog', d => d.accept()); await B.goto(BASE); await enter(B);
     const edit = p => p.evaluate(() => import('./js/store.js').then(s => s.update(d => { d.bookings[0].title = 'z' + Date.now(); d.bookings[0].updatedAt = Date.now(); }))), lost = [];
-    for (const [how, gap] of [['hide', 0], ['hide', 40], ['hide', 120], ['edit', 30], ['edit', 180], ['both', 0], ['both', 20], ['both', 60]]) {
+    for (const [how, gap] of [['hide', 0], ['hide', 40], ['hide', 120], ['edit', 30], ['edit', 180], ['edit', 178], ['edit', 182], ['edit', 184], ['both', 0], ['both', 20], ['both', 60]]) {
       await B.evaluate(d => { localStorage.setItem('logi-webdav', d); dispatchEvent(new Event('vdex-secrets')); }, DAV); await A.evaluate(() => dispatchEvent(new Event('vdex-secrets'))); await sleep(500); await edit(A); await sleep(900);
       if (how === 'edit') { await edit(B); await sleep(gap); await setVis(A, true); } else { await setVis(A, true); await sleep(gap); if (how === 'hide') await edit(B); else await setVis(B, true); }
       await sleep(900); if (how === 'both') await setVis(B, false); await setVis(A, false); await sleep(700); if (!(await dav(A)) || !(await dav(B))) lost.push(how + ' ' + gap); }
