@@ -67,11 +67,25 @@ async function writeVault(force = false) {
   // S.plain: the last save of the encrypted copy found no room, so the data is on the device in plain though a PIN is
   // set. Settings → Security says so for as long as it lasts (the toast is gone in a few seconds).
   const plain = on => { if (!!S.plain !== on) { S.plain = on; S.listeners.forEach(f => f()); } };
-  const put = () => { if (lsSet(VAULT, json)) return true; const p = lsGet(DB); if (p == null || p === db || dbTime(p) > dbTime(db)) return false; lsSet(DB, null); if (lsSet(VAULT, json)) return true; lsSet(DB, p); return false; }; // an older plain copy gives its room
+  // An older plain copy gives its room to this one. A crash may come between any two writes, so first the new vault takes the
+  // plain copy's own place, in one write; only then the old vault's (settle, at the next start, finishes that).
+  const put = () => {
+    if (lsSet(VAULT, json)) return true;
+    const p = lsGet(DB), was = lsGet(VAULT);
+    if (p == null || p === db || dbTime(p) > dbTime(db) || !lsSet(DB, json)) return false;
+    if (settle()) return true;
+    lsSet(DB, p); if (was) lsSet(VAULT, was); return false;
+  };
   if (!put()) { if (lsGet(DB) === db) storageFull(); else store.sayNotSaved(); plain(true); throw new Error('The encrypted copy could not be saved: the browser storage is full'); }
   plain(false);
   S.vaultRev = rev; S.lastDb = db; S.vaultExtras = extrasJson; S.vaultHead = json.slice(0, 40); // exactly what the vault now holds, and which vault (the iv) it is
 }
+// A vault standing in the plain copy's place goes to its own. → whether it did (or there was none)
+const settle = () => {
+  const text = lsGet(DB); if (!store.isVault(text)) return true;
+  if (!lsSet(VAULT, text)) { lsSet(VAULT, null); if (!lsSet(VAULT, text)) return false; } // (the old one gone first: the new one is safe where it stands)
+  lsSet(DB, null); return true;
+};
 const openVault = async raw => { const box = JSON.parse(raw); return JSON.parse(box.v === 2 ? await C.unsqueeze(await C.decrypt(S.key, box)) : await C.decryptText(S.key, box)); };
 const scheduleVault = () => { if (!S.key) return; clearTimeout(S.pending); S.pending = setTimeout(() => chain(() => writeVault()), 200); };
 
@@ -111,6 +125,7 @@ async function unseal(boot = false) {
   if (S.unloading || !S.key) return; // (as below: the page went away, or the device was erased, while it was being opened)
   if (!readCfg()) { letGo(); return; }
   let same = null, only = null; // at a start: the vault's copy, to merge into the plain one (which is as late, and may still lack something), or to run on when there is no room for the plain one
+  settle();
   const raw = lsGet(VAULT);
   if (raw) {
     let opened = null;
@@ -120,8 +135,9 @@ async function unseal(boot = false) {
     if (!opened) {
       // The encrypted copy cannot be read (a damaged vault, or one written with another key): keep it aside and carry on
       // with the plain copy, which a fresh vault then replaces; never a blank page with no way on.
-      if (!was) lsSet(BROKEN, raw); // (never over one that opens and is not taken in yet)
-      lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
+      const kept = was || lsSet(BROKEN, raw); // (never over one that opens and is not taken in yet)
+      lsSet(VAULT, null); if (!kept) lsSet(BROKEN, raw); // (no room for it twice)
+      S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
       const m = lsGet(DB) ? 'The encrypted copy of your data could not be read, so Vdex is starting from the last plain copy.' : 'The encrypted copy of your data could not be read, and there is no plain copy on this device: link your cloud storage or import a backup to get your data back.';
       setTimeout(() => { toast(m); announce(m); }, 600);
     } else {

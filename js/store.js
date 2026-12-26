@@ -99,9 +99,11 @@ export const serialize = () => JSON.stringify(mine);
 // full the other window's encrypted copy could not be rewritten. So a window coming back merges the plain copy
 // first, as it would have merged the save itself, and what it has more is saved in turn. fresh: the caller reads the
 // disk anew right after (a start), so there is nothing to merge.
+// An encrypted copy (js/lock.js) can stand in the plain one's place for a moment: it is not a database.
+export const isVault = text => /^\{"v":\d,"iv":/.test(text || '');
 function takeDisk() {
   if (erased) return;
-  let theirs; try { const raw = localStorage.getItem(KEY); if (!raw) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
+  let theirs; try { const raw = localStorage.getItem(KEY); if (!raw || isVault(raw)) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
   const merged = mergeDb(mine, theirs);
   if (JSON.stringify(merged) === JSON.stringify(mine)) return;
   keep(merged); rev++; if (!sameCopy(merged, theirs)) dirty = true;
@@ -700,7 +702,7 @@ export function erasedElsewhere() {
 try {
   window.addEventListener('storage', e => {
     if (e.key === ERASING && e.newValue) return erasedElsewhere();
-    if (e.key !== KEY || !e.newValue || sealed || erased) return;
+    if (e.key !== KEY || !e.newValue || isVault(e.newValue) || sealed || erased) return;
     let theirs; try { theirs = normalise(JSON.parse(e.newValue)); } catch { return; }
     const merged = mergeDb(mine, theirs);
     if (JSON.stringify(merged) === JSON.stringify(mine)) return;
