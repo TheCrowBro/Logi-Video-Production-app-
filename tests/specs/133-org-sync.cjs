@@ -16,10 +16,7 @@ const { acceptTerms } = require('../helpers.cjs');
 const URL0 = process.env.VDEX_URL || 'http://localhost:8123/';
 const REPO = path.resolve(__dirname, '../..'), ROOT = process.env.VDEX_ROOT || REPO;
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs'));
-// A failing check prints what it was given; what came back from the page can hold a cycle (a member points to its
-// team), which is shown as [cycle] rather than crashing the spec.
-const show = v => { const seen = new WeakSet(); return JSON.stringify(v, (k, x) => { if (x && typeof x === 'object') { if (seen.has(x)) return '[cycle]'; seen.add(x); } return x; }); };
-const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : show(extra)) : ''));
+const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra && !cond ? ' — ' + (typeof extra === 'string' ? extra : JSON.stringify(extra)) : ''));
 const want = g => !process.env.ORG133S || process.env.ORG133S.includes(g);
 const PIN = '246813';
 const ORGP = u => u.pathname.startsWith('/org/'); // the organisation's routes (never the app's own files under js/org/)
@@ -122,7 +119,7 @@ async function cacheGroup(browser, org) {
     const mods = Object.fromEntries(await Promise.all(['api', 'idb', 'space', 'sync', 'outbox', 'live', 'files', 'image'].map(async m => [m, Object.keys(await import('./js/org/' + m + '.js')).sort().join()])));
     return { st, s, names, there, tried, team, pend, mods, same: JSON.stringify(before) === JSON.stringify(after), dbs: Object.keys(after.idb) };
   });
-  ok('each module exports exactly what the design names for it (§25.7 to §25.13), and its error class', r.mods.api === 'ApiError,followDays,held,on,online,renewWindow,request,session,sessionEnd,signIn,signOut,signedOutWhy,status,stopped' /* (followDays, renewWindow, sessionEnd, signedOutWhy, stopped: the team's session length, and a stopped access, B6) */ && r.mods.idb === 'CacheError,destroy,exists,open' && r.mods.space === 'current,join,leave,recover,remove,resume,show,start' && r.mods.sync === 'assemble,exportPages,pull,room' && r.mods.outbox === 'discard,drain,list,log,message,pause,read,record,resume,retry' && r.mods.live === 'close,connect,mark,on,state,watch' && r.mods.files === 'cancel,download,pending,resume,stream,upload' && r.mods.image === 'poster,prepare', r.mods);
+  ok('each module exports exactly what the design names for it (§25.7 to §25.13), and its error class', r.mods.api === 'ApiError,held,on,online,request,session,signIn,signOut,status' && r.mods.idb === 'CacheError,destroy,exists,open' && r.mods.space === 'current,join,leave,recover,remove,resume,show,start' && r.mods.sync === 'assemble,exportPages,pull,room' && r.mods.outbox === 'discard,drain,list,log,message,pause,read,record,resume,retry' && r.mods.live === 'close,connect,mark,on,state,watch' && r.mods.files === 'cancel,download,pending,resume,stream,upload' && r.mods.image === 'poster,prepare', r.mods);
   ok('with organisations off the status answer is { mode: "off" } and nothing else', JSON.stringify(r.st) === '{"mode":"off"}', r.st);
   ok('…asking for the session, the held requests and whether a cache exists makes no database and writes nothing', r.s === null && r.names.length === 0 && r.there === false && r.team === null && r.pend[0] === false && r.pend[1] === null && r.same && !r.dbs.includes('logi-team'), r);
   ok('…and the one request that was made went to the page\'s own origin (every address is relative: the desktop app\'s local server passes them on)', d.requests.length === 1 && d.requests[0] === 'GET /org/status' && d.elsewhere.length === 0, [d.requests, d.elsewhere]);
@@ -209,7 +206,7 @@ async function cacheGroup(browser, org) {
   r = await signIn(org, d, 'ada@example.com', 'start');
   ok('a sign-in answers the session: a token, its end, the address\'s hash, no team yet, and its invitations', typeof r.token === 'string' && r.exp > Date.now() && /^[A-Za-z0-9_-]{22}$/.test(r.ah) && r.tid === null && r.mid === null && Array.isArray(r.invitations), r);
   r = await d.page.evaluate(async () => { const s = await O.api.session(), me = await O.api.request('me'), disk = await O.disk(); return { s, me, keys: Object.keys(s).sort().join(), leak: JSON.stringify(disk).includes(s.token) || /ada@example/.test(JSON.stringify(disk)), device: disk.idb['logi-team'].meta.map(x => x[0]).sort().join() }; });
-  ok('session() gives exactly { token, exp, ah, mid, tid, aat, days }, and a signed-in route answers', r.keys === 'aat,ah,days,exp,mid,tid,token' /* (aat, days: the last real sign-in and the team's session length, B6 A3) */ && r.me.ah === r.s.ah && r.me.trial === 'free', r);
+  ok('session() gives exactly { token, exp, ah, mid, tid }, and a signed-in route answers', r.keys === 'ah,exp,mid,tid,token' && r.me.ah === r.s.ah && r.me.trial === 'free', r);
   ok('the token, the address and the device\'s keys rest sealed (meta.session, meta.device): none of them is on the disk in plain', !r.leak && r.device === '"device","session","standin"', r.device);
   // a code that is wrong: the server's own code comes through
   r = await d.page.evaluate(async () => { await O.api.signIn.start('ada@example.com', 'start'); return O.try(() => O.api.signIn.verify('ada@example.com', '000000', 'start')); });
@@ -308,32 +305,16 @@ async function oneGroup(browser, org) {
   ok('start.draft() makes the recovery key (8 groups of 4) and keeps nothing: no draft in the cache, nothing sent', r.shape && r.pend1 === false && !r.leak1 && !d.requests.some(q => q.includes('/org/teams')), [r, d.requests]);
   ok('start.confirm() with a wrong group says which one (5), and with something else the first; still nothing is kept', r.bad.ok === false && r.bad.group === 5 && r.junk.ok === false && r.junk.group === 1 && r.pend2 === false, r);
   ok('…and typed back in any case and spacing, with o for 0, it is taken: the start is sealed into the cache, without the recovery key', r.good.ok === true && r.pend3 === true && !r.leak3 && r.space === null && r.keptSecret === false && r.keptName === true, r);
-  // a reload before the send: the draft is still there, and is sent; the same start twice is one team.
-  // (The app's own start carries a sealed start on by itself, js/org/first-use.js carryOn(), and may get there before
-  // this spec has looked: the start's request is held at the server's door until the spec has, then let through.)
-  let letIn; const door = new Promise(res => { letIn = res; });
-  const teams = u => u.pathname === '/org/teams', held = async route => { await door; await route.continue().catch(() => {}); };
-  await d.ctx.route(teams, held);
+  // a reload before the send: the draft is still there, and is sent; the same start twice is one team
   await d.page.close(); await openPage(d);
   r = await d.page.evaluate(async () => {
     const pend = await O.space.start.pending(), resumed = await O.space.resume();
-    O.h = O.space.start.send();
-    return { pend, resumed };
-  });
-  letIn(); await d.ctx.unroute(teams, held);
-  const looked = r;
-  r = await d.page.evaluate(async () => {
-    // resume() asked over and over while the answer is taken in gives no Team but the start's (never a second one built
-    // from the cache being written, nor the cache deleted as an orphan between its head and its mark)
-    const seen = new Set(); let over = false; O.h.done.finally(() => { over = true; });
-    while (!over) { try { const x = await O.space.resume(); if (x) seen.add(x); } catch (e) { seen.add(String(e)); } await new Promise(res => setTimeout(res, 0)); }   // (each round lets the page's other work run)
-    O.team = await O.h.done; O.listen();
+    const h = O.space.start.send(); O.team = await h.done; O.listen();
     await O.settle();
     const t = O.team, m = t.members();
-    return { tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org'), others: [...seen].filter(x => x !== t).map(String) };
+    return { pend, resumed, tid: t.tid, id: t.id, name: t.name, me: t.me, head: t.head(), members: m, space: JSON.parse(localStorage.getItem('logi-space')), pendAfter: await O.space.start.pending(), cur: O.space.current() === t, billing: t.billing && t.billing.state, usage: t.usage(), held: await O.api.held.names(), mark: await caches.has('logi-org') };
   });
-  Object.assign(r, looked);
-  ok('after a reload the confirmed start is still pending, and start.send() opens the team (resume() asked meanwhile answers that team or none)', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0 && r.others.length === 0, r);
+  ok('after a reload the confirmed start is still pending, and start.send() opens the team', r.pend === true && r.resumed === null && /^t_[A-Za-z0-9_-]{22}$/.test(r.tid) && r.id === r.tid && r.cur && r.pendAfter === false && r.held.length === 0, r);
   const kept = await d.page.evaluate(async () => ({ gone: await O.space.start.discard(), cur: !!O.space.current(), head: !!(await (await O.idb.open()).get('meta', 'head')) }));
   ok('start.discard() once the team is open throws nothing away: it answers false, and the team and its cache stay', kept.gone === false && kept.cur === true && kept.head === true, kept);
   ok('logi-space names the team and nothing else; the offline mark is made', r.space && r.space.v === 1 && r.space.tid === r.tid && r.space.show === 'team' && Object.keys(r.space).sort().join() === 'show,tid,v' && r.mark === true, r.space);
@@ -364,9 +345,9 @@ async function oneGroup(browser, org) {
   });
   ok('show(true) binds the store to the team\'s database, and the store asks the team what the member may do', r.shown.id === tid && r.shown.bound && r.shown.can.every(Boolean), r.shown);
   ok('an update() on the team is in its database at once, waits to be sent, and never touches the person\'s own copy', r.now.inDb === 1 && r.now.pending >= 6 && !r.now.personal && r.mineSame, r.now);
-  ok('…and is then sent: nothing waits, and each record is a first version; money went out as records of its own (bmoney, cmoney; an item\'s value, gmoney: an owner\'s decision)', r.left === 0 && r.list === 0 && ['bmoney:b1@1', 'booking:b1@1', 'cmoney:c1@1', 'crew:c1@1', 'gear:g1@1', 'gmoney:g1@1', 'role:r-teamsecretrole@1', 'team:profile@1', 'venue:v1@1'].every(x => r.rows.includes(x)), r.rows);
+  ok('…and is then sent: nothing waits, and each record is a first version; money went out as records of its own (bmoney, cmoney)', r.left === 0 && r.list === 0 && ['bmoney:b1@1', 'booking:b1@1', 'cmoney:c1@1', 'crew:c1@1', 'gear:g1@1', 'role:r-teamsecretrole@1', 'team:profile@1', 'venue:v1@1'].every(x => r.rows.includes(x)), r.rows);
   peek = await org.peek({ team: tid });
-  ok('the server holds them (twelve records: an item\'s value is in its money part), and nothing typed is in anything it logged', peek.count.recs === 12 && !/TEAM-SECRET|ada@example/.test(JSON.stringify(peek)) && !/TEAM-SECRET|ada@example/.test(JSON.stringify(org.logs)), peek.count);
+  ok('the server holds them (eleven records), and nothing typed is in anything it logged', peek.count.recs === 11 && !/TEAM-SECRET|ada@example/.test(JSON.stringify(peek)) && !/TEAM-SECRET|ada@example/.test(JSON.stringify(org.logs)), peek.count);
   r = await d.page.evaluate(async () => { const disk = await O.disk(), text = JSON.stringify(disk); return { leak: /TEAM-SECRET|ada@example/.test(text), secret: text.includes(O.secret), plain: Object.entries(disk.idb['logi-team']).flatMap(([s, rows]) => rows.filter(x => x[2] !== 'sealed' && !(s === 'meta' && x[0] === '"standin"')).map(x => s + x[0])), local: Object.keys(disk.local).filter(k => /team|org|space/.test(k)), mineLeak: /TEAM-SECRET/.test(disk.local['logi-db-v1'] || '') }; });
   ok('nothing of the team is on this device in plain: every store of logi-team is sealed, and localStorage holds only logi-space', !r.leak && !r.secret && r.plain.length === 0 && !r.mineLeak && r.local.every(k => ['logi-space', 'logi-team-tab', 'vdex-org-asked', 'vdex-org-status'].includes(k)) && r.local.includes('logi-space'), r);
   r = await d.page.evaluate(async () => {
@@ -513,7 +494,7 @@ async function manyGroup(browser, org) {
   });
   ok('the new member\'s device has the team: its name, the pages it was given, and the records of those pages', r.name === 'TEAM-SECRET films' && r.me.role === 'member' && r.me.pages.join() === 'bookings,crew,gear,venues' && r.n.join() === '1,1,2,1,0' && r.bk.title === 'TEAM-SECRET shoot', r);
   ok('…with no money in them at all: no budget, no rate on a hired person or a crew member, no billing settings, no insurance', r.bk.budget === undefined && r.bk.hires[0].rate === undefined && r.bk.hires[0].name === 'TEAM-SECRET hire' && r.c.rate === undefined && r.billing.prefix === undefined && !r.rows.some(k => ['bmoney', 'cmoney', 'billing', 'policy'].includes(k)), [r.bk, r.c, r.billing, r.rows]);
-  ok('…it holds only the keys of its pages, and the store answers for the member (no Money, no Insurance, not the admin)', r.ring === 'bookings,clients,crew,gear,team,venues' && r.can.join() === 'true,true,false,false,false,false,true', [r.ring, r.can]);
+  ok('…it holds only the keys of its pages, and the store answers for the member (no Money, no Insurance, not the admin)', r.ring === 'bookings,crew,gear,team,venues' && r.can.join() === 'true,true,false,false,false,false,true', [r.ring, r.can]);
   ok('…it sees who is in the team, and nothing of that is on its disk in plain', r.members.length === 2 && r.members[0] === '/ada.c@example.com/admin' && r.members[1] === 'TEAM-SECRET bea.c/bea.c@example.com/member' && !r.leak, r.members);
 
   // --- an edit on one device shows on the other, both ways, by itself ---
@@ -1065,7 +1046,7 @@ async function chatGroup(browser, org) {
     const not = await O.image.prepare(new File(['not a picture'], 'notes.txt', { type: 'text/plain' }));
     return { in: file.size, small: { type: small.blob.type, w: small.w, h: small.h, size: small.blob.size, gps: await has(small.blob), thumb: size(small.thumb), tdims: await dims(small.thumb), data: small.thumb.slice(0, 23) }, orig: { same: orig.blob === file, w: orig.w, h: orig.h, gps: await has(orig.blob), thumb: !!orig.thumb }, tight: size(tight.thumb), tiny: size(tiny.thumb), not: { same: not.blob.size === 13, thumb: not.thumb, w: not.w } };
   });
-  ok('a photo is made smaller before it is sealed: 2,560 pixels on its long side, a JPEG or a WebP (spec 190), and where it was taken is not in it', /^image\/(jpeg|webp)$/.test(r.small.type) && r.small.w === 2560 && r.small.h === 1920 && r.small.size < r.in && r.small.gps === false, r.small);
+  ok('a photo is made smaller before it is sealed: 2,560 pixels on its long side, a JPEG, and where it was taken is not in it', r.small.type === 'image/jpeg' && r.small.w === 2560 && r.small.h === 1920 && r.small.size < r.in && r.small.gps === false, r.small);
   ok('…its thumbnail is a small JPEG as text, 320 pixels on the long side, within a message\'s 30,000 bytes', r.small.data === 'data:image/jpeg;base64,' && r.small.tdims.join() === '320,240' && r.small.thumb <= 30000 && r.small.thumb > 500, r.small);
   ok('…a thumbnail shrinks to the share it is given (ten photos in one message), and never under 2,000 bytes\' worth', r.tight <= 3000 && r.tiny <= 2000 && r.tiny > 200, [r.tight, r.tiny]);
   ok('Original sends the file as it is, position data and all, with a thumbnail made beside it; what is not a picture goes as it is with none', r.orig.same && r.orig.w === 4000 && r.orig.h === 3000 && r.orig.gps === true && r.orig.thumb && r.not.same && r.not.thumb === null && r.not.w === 0, [r.orig, r.not]);
@@ -1394,7 +1375,7 @@ async function waysGroup(browser, org) {
   r = await a.page.evaluate(async () => { await O.wait(async () => { await O.pullNow(); return O.team.notices().some(n => n.kind === 'join'); }, 8000); const n = O.team.notices().find(x => x.kind === 'join'), devs = O.team.members()[0].devices.length; await O.team.admin.admit(n.req); return { safety: n.safety, mine: n.mid === O.team.me.mid, devs, after: O.team.members()[0].devices.length, seen: O.team.notices().find(x => x.kind === 'join').seen }; });
   ok('the admin\'s open device shows the request with the new device\'s safety code and does not let it in until admit()', /^(\d{5} ){4}\d{5}$/.test(r.safety) && r.mine && r.devs === 1 && r.after === 2 && r.seen === true, r);
   r = await a2.page.evaluate(async () => { O.team = await O.space.join.wait(); O.listen(); const t = O.team; await O.wait(() => t.db.bookings.length === 2 && (O.get('bookings', 'b1') || {}).budget); return { role: t.me.role, ring: Object.keys(t._.ring).length, budget: ((O.get('bookings', 'b1') || {}).budget || { lines: [{}] }).lines[0].desc, safety: t.me.safety }; });
-  ok('…then it opens the team as an admin device, with every key and the money', r.role === 'admin' && r.ring === 9 && r.budget === 'TEAM-SECRET line', r);
+  ok('…then it opens the team as an admin device, with every key and the money', r.role === 'admin' && r.ring === 8 && r.budget === 'TEAM-SECRET line', r);
   await openPage(b); await b.page.evaluate(recTools); await b.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.wait(() => O.live.state() === 'socket'); });
   await a.page.evaluate(async () => { await O.team.admin.settings({ admit: 'strict' }); });
   const b2 = await newDevice(browser);
@@ -1418,16 +1399,6 @@ async function waysGroup(browser, org) {
   const a2After = await a2.page.evaluate(async ([did, head]) => { await O.wait(async () => { await O.pullNow(); return O.team.head().n >= head; }, 10000); const n = O.team.notices().find(x => x.kind === 'join' && x.did === did); const kept = (await O.team._.db.get('meta', 'notices')).find(x => x.id === 'join:' + did); return { seen: n && n.seen, kept: kept && kept.seen, waits: O.team._.waiting.has(did) }; }, [a2Had.did, r.head]);
   ok('a join request let in by another admin device is marked seen here once the log shows it (in the cache too), and no longer waits here (X3a, 5)', a2Had.got && a2Had.waits && a2After.seen === true && a2After.kept === true && a2After.waits === false, [a2Had, a2After]);
   await b3.ctx.close();
-  // A request made with a company sign-in is an admin's to answer, though the team lets devices in by itself (B6): the
-  // server marks it, and the admin's open Vdex shows it in place of letting it in. (A device of the same address, driven from here.)
-  {
-    const co = await org.person('bea.i@example.com'); await co.signIn('join');
-    const was = (await org.fetch('/_test/token', { method: 'POST', body: { token: co.token } })).body.payload; co.token = (await org.fetch('/_test/token', { method: 'POST', body: { payload: { ...was, via: 'sso', tid, jti: 'company' } } })).body.token;
-    const asked = await co.join(tid, s3.mid);
-    const saw = await a.page.evaluate(async did => { const it = x => x.kind === 'join' && x.did === did && !x.seen; await O.wait(async () => { await O.pullNow(); return O.team.notices().some(it); }, 8000); return { admit: O.team.state.admit, shown: O.team.notices().some(it), waits: O.team._.waiting.has(did), let: !!O.team.state.seen[did] }; }, co.did);
-    ok('a request made with a company sign-in is shown to the admin and let in by no device, in a team that lets devices in by itself', asked.status === 200 && asked.body.state === 'strict' && saw.admit === 'auto' && saw.shown && saw.waits && !saw.let, [asked, saw]);
-    await a.page.evaluate(async did => { await O.team.admin.refuse(did); }, co.did);
-  }
 
   // --- an invitation that runs out: any member's device signs lapse, and a link's keys are changed (SEC-07) ---
   r = await a.page.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'eve.i@example.com', pages: ['gear'], link: true }); await O.settle(); return { mid: inv.mid, e: O.team.state.scopes.gear.e }; });
@@ -1464,7 +1435,7 @@ async function waysGroup(browser, org) {
     O.store.upsert('gear', { id: 'g9', name: 'TEAM-SECRET written after the recovery', category: 'Camera', qty: 1 }); const left = await O.settle();
     return { first, blocked, typo, done, fresh: fresh !== good, left, used: tm.state.recovery.used, due: Object.values(tm.state.scopes).filter(sc => sc.due).length, e: tm.state.scopes.gear.e };
   }, [tid, secret]);
-  ok('the recovery key, typed in any case, lets a new device in as the admin, with every key and all the data, and every other admin device is out', r.first.role === 'admin' && r.first.devs === 1 && r.first.ring === 9 && r.first.used === true && r.first.budget === 'TEAM-SECRET line' && r.first.bookings === 2, r.first);
+  ok('the recovery key, typed in any case, lets a new device in as the admin, with every key and all the data, and every other admin device is out', r.first.role === 'admin' && r.first.devs === 1 && r.first.ring === 8 && r.first.used === true && r.first.budget === 'TEAM-SECRET line' && r.first.bookings === 2, r.first);
   ok('…until a new recovery key is in, nothing else is taken (refused by the device\'s own reducer, never sent)', r.blocked.err && r.blocked.err.name === 'OrgLogError' && r.blocked.err.code === 'recovering', r.blocked);
   ok('…the new key is shown, typed back (a wrong group is named), and only then sent; every page\'s key is then changed', r.typo.ok === false && r.typo.group === 1 && r.done.ok === true && r.fresh && r.used === false && r.due === 0 && r.left === 0, r);
   r = await a.page.evaluate(async () => { await O.wait(() => O.heard.ev.some(e => e[0] === 'gone'), 10000); return { gone: O.heard.ev.filter(e => e[0] === 'gone').map(e => e[1].why).join(), there: await O.idb.exists(), bookings: O.team.db.bookings.length }; });
@@ -1729,7 +1700,7 @@ async function tabsGroup(browser, org) {
   // channel of its own to ask (X3a, 2).
   r = await one.evaluate(async () => { const inv = await O.team.admin.invite({ email: 'cy.h@example.com', name: 'TEAM-SECRET cy', pages: ['gear'], mail: false }); return { mid: inv.mid, n: O.team.head().n }; });
   const inv2 = r;
-  r = await two.evaluate(async ({ mid, n }) => { const got = await O.wait(() => O.team.head().n === n && !!O.team.members().find(m => m.mid === mid && m.state === 'invited'), 8000); return { got, n: O.team.head().n, logEv: await O.wait(() => O.heard.ev.filter(e => e[0] === 'change' && e[1] && e[1].log).length, 4000) }; }, inv2);
+  r = await two.evaluate(async ({ mid, n }) => { const got = await O.wait(() => O.team.head().n === n && !!O.team.members().find(m => m.mid === mid && m.state === 'invited'), 8000); return { got, n: O.team.head().n, logEv: O.heard.ev.filter(e => e[0] === 'change' && e[1] && e[1].log).length }; }, inv2);
   ok('a change of the log made in the leading tab (an invitation) reaches the following tab by itself: its head and its members follow, and it hears `change` with `log` (X3a, 2)', r.got === true && r.logEv >= 1, [inv2, r]);
   await two.evaluate(() => { O.heard.ev = []; });
   r = await one.evaluate(async mid => { await O.team.admin.uninvite(mid); return O.team.head().n; }, inv2.mid);
@@ -2229,9 +2200,6 @@ async function laterGroup(browser, org) {
   const p = await newDevice(browser), q = await newDevice(browser);
   await startTeam(org, p, 'ada.l2@example.com');
   for (const d of [p, q]) { await d.page.evaluate(recTools); await d.page.evaluate(chatTools); await d.page.evaluate(badTools); }
-  // (50 changes of key that are not due, in one day: the limit is set to just that here, LIMITS.rotatesPerDay, so the
-  // spec does not lean on the real one, and the next change below is past it at once)
-  await org.set({ limits: { rotatesPerDay: 50 } });
   const made = await p.page.evaluate(async () => {
     O.space.show(true); const x = O.team._;
     const turn = async () => { const e = O.team.state.scopes.team.e; await x.run(() => x.out.rekey('team', e)); await O.settle(); };
@@ -2259,30 +2227,15 @@ async function laterGroup(browser, org) {
   r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const x = O.team._; return { has1: !!x.ring.team.keys[1], room: (await O.room('g')).map(m => m.text.slice(12)), hist: O.hist(), alerts: O.alerts() }; });
   ok('…and once the missing key comes, the messages that waited for it open in their places, with no new message in the room', r.has1 && r.room.join('|') === 'm1|m2|m3|m4' && r.hist.length === 0 && r.alerts.length === 0, r);
   // A message that waits sealed at the top of the room counts as held in its place: the room is not fetched at every pull for it.
-  // (The Team page's General card is a thread: a count above the newest message it can show is checked once against the
-  // room's newest page, chat.js fresh(). It hears of m5 by the socket's frame or by the pull, whichever comes first, and
-  // asks then, on its own time: that one check is not a pull's, so it is waited for, through the device's x.tail, before
-  // the pulls are counted.)
   let roomAsks = 0; const countRoom = route => { roomAsks++; return route.continue(); }, isRoom = u => u.pathname.endsWith('/room/g');
-  const e51 = await q.page.evaluate(() => { const x = O.team._, e = O.team.state.scopes.team.e; O.held51 = x.ring.team.keys[e]; delete x.ring.team.keys[e]; const t0 = x.tail; O.tails = { t0, asked: [], busy: 0 }; x.tail = async room => { O.tails.asked.push(room); O.tails.busy++; try { return await t0(room); } finally { O.tails.busy--; } }; return e; });
+  const e51 = await q.page.evaluate(() => { const x = O.team._, e = O.team.state.scopes.team.e; O.held51 = x.ring.team.keys[e]; delete x.ring.team.keys[e]; return e; });
   await p.page.evaluate(() => O.say('g', 'TEAM-SECRET m5'));
-  const checked = await q.page.evaluate(async () => { await O.pullNow(); const c = O.team._.chats.get('g'); return O.wait(() => c.hi === 5 && c.sealed.has(5) && O.tails.asked.includes('g') && !O.tails.busy, 8000); });
+  await q.page.evaluate(() => O.pullNow());
   await q.ctx.route(isRoom, countRoom);
-  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); await O.pullNow(); const c = O.team._.chats.get('g'); return { hi: c.hi, seq: c.seq, sealed: [...c.sealed.keys()], thread: O.tails.asked.filter(z => z === 'g').length }; });
+  r = await q.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); const c = O.team._.chats.get('g'); return { hi: c.hi, seq: c.seq, sealed: [...c.sealed.keys()] }; });
   await q.ctx.unroute(isRoom, countRoom);
-  await q.page.evaluate(e => { O.team._.tail = O.tails.t0; O.team._.ring.team.keys[e] = O.held51; }, e51);
-  ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', checked && roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5' && r.thread === 1, [roomAsks, checked, r]);
-  // A change of key that is not due is the admin's own choice, and a team makes so many a day: the 50 above used the
-  // day's limit, so the next is refused `busy` until tomorrow. The admin's device is told how long to wait, keeps the key it
-  // had (no key of its own that no holder was given), and nothing is shown as wrong.
-  r = await p.page.evaluate(async () => {
-    const x = O.team._, e0 = O.team.state.scopes.team.e, keys0 = Object.keys(x.ring.team.keys).join(); let err = null;
-    try { await x.run(() => x.out.rekey('team', e0)); } catch (e) { err = { code: e.code, retry: e.retry }; }
-    await O.settle(); await O.pullNow();
-    return { err, e0, e: O.team.state.scopes.team.e, same: Object.keys(x.ring.team.keys).join() === keys0, alerts: O.alerts(), gone: x.gone };
-  });
-  await org.set({ limits: { rotatesPerDay: null } });
-  ok('past the day\'s changes of key that are not due (LIMITS.rotatesPerDay; here 50, all used above) the next is refused `busy` until tomorrow: the admin\'s device is told how long to wait, keeps the key it had, and shows nothing wrong', !!r.err && r.err.code === 'busy' && r.err.retry > 60e3 && r.e === r.e0 && r.same && r.alerts.length === 0 && r.gone === '', r);
+  await q.page.evaluate(e => { O.team._.ring.team.keys[e] = O.held51; }, e51);
+  ok('…and a message that waits for its key at the top of the room counts as held in its place: the room is not fetched again at every pull for it', roomAsks === 0 && r.hi === 5 && r.seq === 5 && r.sealed.join() === '5', [roomAsks, r]);
   return { p, q };
 }
 

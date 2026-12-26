@@ -40,11 +40,6 @@ const inTeam = () => !!(store.spaceShown && store.spaceShown());
 export const clientsShown = () => !inTeam() || !!(store.can && store.can('clients'));
 export const groupsShown = (d = D()) => groupsKept(d) && (!inTeam() || !!(store.can && store.can('groups')));
 export const moneyShown = () => (store.can ? store.can('money') : true);
-// A change that writes the records of more than one page at once (a contact and the bookings linked to them, a booking
-// and a new client contact) is made, in a team, only where this member may change each of them: they write the team's
-// records at all (not a guest or a freelancer: store.can('write'), which a team build before it does not answer, so
-// nothing) and hold each page named. On one's own Vdex: always.
-export const mayChange = (...what) => !inTeam() || (!!store.can && store.can('write') && what.every(w => store.can(w)));
 
 export const teams = (d = D()) => list(d.crewTeams);
 export const companies = (d = D()) => list(d.companies);
@@ -147,7 +142,7 @@ export function companyFor(d, name) {
 // with the number of bookings, so nothing is rewritten unasked: documents already sent keep what they had anyway.
 export function offerRename(rec, oldName) {
   const now = rec.name;
-  if (!oldName || !now || oldName === now || !mayChange('bookings')) return;   // (in a team without Bookings to change: the bookings stay as they are)
+  if (!oldName || !now || oldName === now) return;
   const hits = list(D().bookings).filter(b => (b.clientId === rec.id && b.client === b.clientLinkedAs) || (!b.clientId && sameName(b.client, oldName)));
   if (!hits.length) return;
   const ids = new Set(hits.map(b => b.id)), n = hits.length;
@@ -293,7 +288,7 @@ export function clientTool(st) {
     const offer = h('div', { class: 'small client-offer', hidden: true }, said, ' Save it as: ', asCo, ' ', asCl);
     const mark = () => { asCo.setAttribute('aria-pressed', String(st.as === 'company')); asCl.setAttribute('aria-pressed', String(st.as === 'client')); };
     const check = () => {
-      const t = input.value.trim(), show = !!t && !anyNamed(t) && mayChange('crew', 'clients');
+      const t = input.value.trim(), show = !!t && !anyNamed(t);
       offer.hidden = !show; if (!show) { st.as = null; mark(); } else said.textContent = `“${t}” is not in your Contacts.`;
     };
     input.addEventListener('input', check); check();
@@ -353,7 +348,7 @@ export function keepRowLinks(rows) {
 }
 export const rowContact = (s, d = D()) => (s && s.contactId && s.name === s.linkedAs ? list(d.crew).find(p => p.id === s.contactId && isClient(p)) || null : null);
 // A typed stakeholder whose name is no client contact can be saved as one.
-export const rowSavable = (s, d = D()) => mayChange('bookings', 'crew', 'clients') && !!(s && String(s.name || '').trim()) && !rowContact(s, d) && !list(d.crew).some(p => isClient(p) && sameName(p.name, s.name));
+export const rowSavable = (s, d = D()) => !!(s && String(s.name || '').trim()) && !rowContact(s, d) && !list(d.crew).some(p => isClient(p) && sameName(p.name, s.name));
 // One tap: the typed row becomes a client contact at the booking's company (if it has one), and the row is linked to
 // them, in one change.
 export function saveRow(bookingId, index) {
@@ -398,7 +393,6 @@ export function addTeamSheet(b) {
 }
 export function addTeam(bookingId, t) {
   let n = 0;
-  if (!mayChange('bookings', 'crew')) return 0;
   const ok = store.update(d => {
     const b = list(d.bookings).find(x => x.id === bookingId); if (!b) return;
     const have = new Set(Array.isArray(b.crew) ? b.crew : []), add = teamCrew(t, d).filter(id => !have.has(id));
@@ -415,7 +409,7 @@ export const bookingTeamOptions = () => teams().map(t => { const ids = teamCrew(
 // bookings keep their rows as they were: call sheets already sent). Inside the contact's own change.
 export function flowToRows(d, before, after, endOf, today) {
   const keys = [['name', 'name'], ['phone', 'phone'], ['email', 'email'], ['jobTitle', 'role']].filter(([k]) => (before[k] || '') !== (after[k] || ''));
-  if (!keys.length || !before.id || !mayChange('bookings')) return 0;   // (in a team, bookings this member may not change are left as they are: the contact is saved all the same)
+  if (!keys.length || !before.id) return 0;
   let n = 0;
   for (const b of list(d.bookings)) {
     if (!Array.isArray(b.stakeholders) || (endOf ? endOf(b) : b.endDate || b.date) < today) continue;
@@ -443,10 +437,7 @@ export const openClient = r => import('./search.js').then(m => m.openRecord(r.co
 //
 // The booking's form: the Client box with its list, picker and offer (where clients are shown), stakeholders from
 // Contacts, and "Add a crew team" above Crew. At the save, the company or client the box offered is made first, then
-// the booking is saved linked to it; a stakeholder row stays linked while it keeps the name it was picked with. The
-// form's own save is given that step (`apply`, its third argument) to take once the booking is really saved: a save
-// that asks first (a team's double-booking check) and is then changed or given up makes no contact.
-// (A save that takes no third argument has the step taken before it.)
+// the booking is saved linked to it; a stakeholder row stays linked while it keeps the name it was picked with.
 export function bookingForm(b, o) {
   const st = clientsShown() ? clientState(b) : null, teamsOn = groupsShown() && teams().length > 0, fields = [];
   for (let f of o.fields) {
@@ -461,14 +452,9 @@ export function bookingForm(b, o) {
   return { ...o, fields, onSave: v => {
     delete v._teams;
     if (Array.isArray(v.stakeholders)) v.stakeholders = keepRowLinks(v.stakeholders);
-    let done = false;
-    const apply = () => {
-      if (done || !st) return; done = true;
-      if (st.as) store.update(d => applyClient(d, v, st)); else applyClient(D(), v, st);
-      if (st.made) toast(`${String(v.client).trim()} is in your ${st.made === 'company' ? 'companies' : 'clients'}`);
-    };
-    if (o.onSave.length < 3) apply();
-    return o.onSave(v, undefined, apply);
+    if (st) { if (st.as) store.update(d => applyClient(d, v, st)); else applyClient(D(), v, st); }
+    if (st && st.made) toast(`${String(v.client).trim()} is in your ${st.made === 'company' ? 'companies' : 'clients'}`);
+    return o.onSave(v);
   } };
 }
 // The booking page's hero line for its client. Found on Contacts: a button to their card there. A name that is nobody
@@ -479,7 +465,6 @@ export function clientLine(b, stay) {
   if (r.company || r.person) return h('div', { class: 'ct-client-line' }, '🏢 ', h('button', { type: 'button', class: 'linklike ct-open-client', title: 'Open on Contacts', onclick: () => openClient(r) }, b.client));
   // Two of that name on Contacts: which one is not guessed, and a third is not offered.
   if (anyNamed(b.client)) return h('div', { class: 'ct-client-line' }, '🏢 ', b.client);
-  if (!mayChange('crew', 'clients')) return h('div', { class: 'ct-client-line' }, '🏢 ', b.client);
   return h('div', { class: 'ct-client-line' }, '🏢 ', b.client, ' ', h('button', { type: 'button', class: 'linklike small ct-save-client', onclick: () => saveClientSheet(String(b.client).trim(), stay) }, '＋ Save to Contacts'));
 }
 // A stakeholder row on the booking page: 📇 when it is linked to a client contact, "＋ Save as contact" when it can be.
@@ -497,7 +482,7 @@ export const rowSave = (b, s, i) => (clientsShown() && rowSavable(s) ? h('button
   setTimeout(back, 0);
 } }, '＋ Save as contact') : null);
 // "＋ Crew team" beside the booking's Crew heading, where crew teams are kept and there is one.
-export const teamButton = b => (groupsShown() && (!store.can || store.can('crew')) && mayChange('bookings', 'crew') && teams().length ? h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => addTeamSheet(b) }, '＋ Crew team') : null);
+export const teamButton = b => (groupsShown() && (!store.can || store.can('crew')) && teams().length ? h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => addTeamSheet(b) }, '＋ Crew team') : null);
 // The client's billing address and tax number, printed under the name a quote or invoice is headed to (js/money.js
 // snapshot()): the client contact's own, else their company's; a company's own. Only when the document is headed to
 // the booking's client (a booking from someone's link is headed to the producer), only with Money, and in a team only

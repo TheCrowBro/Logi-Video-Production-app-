@@ -18,7 +18,7 @@
 // member every record, message and file they can read, with a README that says what importing team.json replaces.
 // ORG137=<letters> runs some groups only (z: the zip writer; a: Archive now; b: Save to this device; c: Download
 // everything; d: what must not happen, and what goes wrong; e: 320 px at Extra large, and desktop width; f: a file
-// that does not open; u: a booking's shoot days' chats go into its copy, B5b).
+// that does not open).
 const { chromium } = require('playwright');
 const fs = require('fs'), os = require('os'), path = require('path'), crypto = require('crypto');
 const { execFileSync } = require('child_process');
@@ -348,7 +348,7 @@ async function zipGroup() {
 /* ============================== a: Archive now (the admin's Google Drive) ============================== */
 async function driveGroup(browser, org) {
   const t = await team(browser, org, 'a'), { a, b, tid, room } = t, g = await fakeGoogle(a);
-  ok('archive.js exports exactly bannerText, card, everythingButton, offers, silentPick, start and waiting (§25.14; silentPick: the automatic run\'s pure token choice, spec 195)', a.shell === 'bannerText,card,everythingButton,offers,silentPick,start,waiting', a.shell);
+  ok('archive.js exports exactly bannerText, card, everythingButton, offers, start and waiting (§25.14)', a.shell === 'bannerText,card,everythingButton,offers,start,waiting', a.shell);
   let r = await until(async () => { const c = await card(a); return c && /frees/.test(c.frees) && c; });
   ok('the admin\'s Team page has the Archive card: "2 bookings are ready to archive", each named (the longest-finished first), with Archive now and Save to this device', r && r.count === '2 bookings are ready to archive.' && r.list.join('|') === 'TEAM-SECRET wedding film|TEAM-SECRET harbour shoot' && r.buttons.join('|') === 'Archive now|Save to this device' && r.clean, r);
   ok('…it says where Archive now saves, that Google asks which account (none was used here before), and that nothing happens before a tap', r && /saves to your Google Drive, in a folder called “Vdex archive”: Google asks which account/.test(r.where) && /Nothing is archived until you tap, and nothing is deleted before its copy is confirmed\./.test(r.text), r && r.where);
@@ -539,7 +539,6 @@ async function everythingGroup(browser, org) {
   ok('…members.json lists the people of the team and their pages; archived.json the bookings that were archived and where their copies went', members.length === 3 && members.map(m => m.email).sort().join() === 'ada.c@example.com,bea.c@example.com,cy.c@example.com' && members.find(m => m.email === 'cy.c@example.com').pages.join() === 'crew' && arch.length === 1 && arch[0].id === 'old2' && arch[0].where === 'This device, file “the shelf.zip”', [members, arch]);
   let readme = String(za.files['README.txt'] || '');
   ok('…README.txt says what each file is, and what importing team.json into a personal Vdex REPLACES there and what it leaves alone', /everything ada\.c can read in TEAM-SECRET films/.test(readme) && /team\.json +The team’s records, in the shape of a Vdex backup: 2 bookings, 1 crew, 1 equipment/.test(readme) && /Settings > Import backup in a personal Vdex opens team\.json/.test(readme) && /importing REPLACES, in that Vdex,\s+every list the file carries: bookings, crew, equipment, kits, venues, insurance policies, timecode logs, job types, crew roles/.test(readme) && /Whatever is in that Vdex in those lists and not in this file is deleted from it\./.test(readme) && /It leaves alone what the file does not carry: hours, the calendar link, your own business details\./.test(readme) && /import it into an empty Vdex, or save a backup of your own Vdex first/.test(readme) && /any unzip tool opens it/.test(readme) && !/part \d+ of/.test(readme), readme);
-  ok('…and names every list it counts, the team\'s projects and templates too (B4a), its pay and running costs (Team Budget): never "undefined"', !/undefined/.test(readme) && /\d+ projects, \d+ team templates/.test(readme) && /\d+ pay and running costs/.test(readme) && /crew roles, projects, team templates/.test(readme), readme);
   let peek = await org.peek({ team: tid });
   ok('Download everything changed nothing in the team: it only read (the export\'s pages and the files\' chunks)', JSON.stringify(peek.count) === JSON.stringify(peek0.count) && a.requests.some(x => /^GET .*\/export/.test(x)) && archives(a) === 1, [peek0.count, peek.count]);
   await closeSheet(a);
@@ -555,7 +554,7 @@ async function everythingGroup(browser, org) {
   const zb = unzipAll(got[0].bytes); tj = JSON.parse(zb.files['team.json'] || '{}'); readme = String(zb.files['README.txt'] || '');
   ok('a member\'s zip opens too and holds what she can read: the bookings without their money, both chats and their files', opens(zb) && tj.bookings.map(x => x.id).sort().join() === 'now1,old1' && !('budget' in tj.bookings.find(x => x.id === 'old1')) && !('rate' in tj.bookings.find(x => x.id === 'old1').hires[0]) && sameFiles(zb, IN_ZIP.map(n => n.slice(6)), FILES, `files/${chatName}/`) && !!zb.files['chats/General.json'], [zb.test, Object.keys(tj)]);
   ok('…and leaves out, altogether, the lists of pages she does not have (a list that is not in the file is left alone by an import)', !('crew' in tj) && !('gear' in tj) && !('venues' in tj) && !('kits' in tj) && !('insurance' in tj) && !('logs' in tj) && Array.isArray(tj.projectTemplates) && Array.isArray(tj.myRoles) && !/TEAM-SECRET (camera|gaffer greta|harbour hall)/.test(JSON.stringify(tj)), Object.keys(tj));
-  ok('…her README names exactly the lists her file carries, and the ones it leaves alone because they are not among her pages', /every list the file carries: bookings, job types, crew roles/.test(readme) && /It leaves alone what the file does not carry: hours, the calendar link, your own business details, and crew, equipment, kits, venues, insurance policies, timecode logs, crew teams, companies \(not among your pages in this team\)\./.test(readme), readme);
+  ok('…her README names exactly the lists her file carries, and the ones it leaves alone because they are not among her pages', /every list the file carries: bookings, job types, crew roles/.test(readme) && /It leaves alone what the file does not carry: hours, the calendar link, your own business details, and crew, equipment, kits, venues, insurance policies, timecode logs \(not among your pages in this team\)\./.test(readme), readme);
   await closeSheet(b);
   // …and the README is true: her team.json, imported with Import backup into a personal Vdex that has data of its own.
   const p = await newDevice(browser);
@@ -927,79 +926,11 @@ async function layoutGroup(browser, org) {
   for (const d of [a, b]) await d.ctx.close();
 }
 
-/* ============================== u: the shoot days' chats (B5b, idea 12; §15.19) ============================== */
-// The server deletes a booking's shoot days' chats with its own (cloudflare/org/team.mjs op_archive), so the copy holds
-// them: days/<day>.json and their files under files/days/<day>/, every byte; the README says so; Download everything
-// names a day's chat by its booking and day.
-async function unitGroup(browser, org) {
-  const t = await team(browser, org, 'u'), { a, b, tid, room } = t, day2 = room + '.d2';
-  const dates = await a.page.evaluate(() => [O.day(-400), O.day(-399)]);
-  await b.page.evaluate(async ([r, f]) => { await O.send(r, 'TEAM-SECRET day two wrap', f); }, [day2, [FILES[0]]]);
-  await even(a, b);
-  await a.page.evaluate(() => { O.opts = undefined; return O.shell(); });
-  await until(async () => { const c = await card(a); return c && c.count === '2 bookings are ready to archive.'; });
-  const peek0 = await org.peek({ team: tid });
-  a.downloads.length = 0;
-  await press(a, 'Save to this device');
-  await until(async () => (await card(a)).ask, 60000);
-  const got = await saved(a, 2), zip = got.find(x => /harbour shoot\.zip$/.test(x.name)), z = zip ? unzipAll(zip.bytes) : null;
-  const dayJson = z && z.files['days/Day 2 ' + dates[1] + '.json'] ? JSON.parse(z.files['days/Day 2 ' + dates[1] + '.json']) : null;
-  ok('the copy of a booking holds its shoot days\' chats: days/Day 2 <date>.json with the day\'s messages', z && opens(z) && dayJson && dayJson.messages.length === 1 && dayJson.messages[0].text === 'TEAM-SECRET day two wrap', z && [z.names, dayJson]);
-  ok('…and the day\'s files, byte for byte, under files/days/', z && sameFiles(z, ['files/days/Day 2 ' + dates[1] + '/1-TEAM-SECRET harbour.jpg'], [FILES[0]]) && dayJson.messages[0].files[0] === 'files/days/Day 2 ' + dates[1] + '/1-TEAM-SECRET harbour.jpg', z && [z.names, dayJson && dayJson.messages[0]]);
-  ok('…while the booking\'s own chat stays as it was, and the README names days/', z && JSON.parse(z.files['chat.json']).messages.length === 5 && /days\/ +Each shoot day’s chat/.test(String(z.files['README.txt'])), z && String(z.files['README.txt']));
-  await tap(a, 'Yes, delete them from the team');
-  await until(async () => { const c = await card(a); return c && c.done; }, 30000);
-  const peek = await org.peek({ team: tid });
-  ok('confirmed, the day\'s chat goes from the server with the booking\'s (messages and files)', peek.count.files === 0 && peek.count.msgs === peek0.count.msgs - 6, [peek0.count, peek.count]);
-  // Download everything names a day's chat by its booking and day (here, a booking still on the lists)
-  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'now2', title: 'TEAM-SECRET two day job', date: O.day(5), endDate: O.day(6), status: 'Confirmed', crew: [], gear: [], kits: [] }); await O.settle(); });
-  const d2 = await a.page.evaluate(() => O.roomOf('now2') + '.d2');
-  await a.page.evaluate(r => O.say(r, 'TEAM-SECRET day two of the job'), d2);
-  a.downloads.length = 0;
-  await press(a, 'Download everything', '#org-stub-all');
-  await until(async () => { const s = await sheetOf(a); return s && (s.done || s.bad); }, 60000);
-  await until(async () => a.downloads.length > 0 && a.downloads.every(x => x.done), 30000);
-  const all = a.downloads.map(x => unzipAll(fs.readFileSync(x.path))), names = all.flatMap(x => x.names).filter(n => n.startsWith('chats/'));
-  ok('Download everything names a shoot day\'s chat by its booking and day', names.some(n => /^chats\/.*TEAM-SECRET two day job – Day 2, .*\.json$/.test(n)) && !names.some(n => /deleted/.test(n)), names);
-  // A shoot day's chat that is not whole (here a message this device cannot read, as one the keeping rule deleted would
-  // be) stops the booking; skipped again a day later, the card offers to archive it without what is missing, naming the
-  // day's chat, as for the booking's own (rulings-7, 8; review of B5b).
-  await a.page.evaluate(() => { const s = document.querySelector('.sheet:has(.org-everything)'); const c = s && [...s.querySelectorAll('button')].find(x => x.textContent === 'Close'); if (c) c.click(); });
-  await a.page.waitForFunction(() => !document.querySelector('.sheet:has(.org-everything)'));
-  await a.page.evaluate(async () => { O.store.upsert('bookings', { id: 'oldd', title: 'TEAM-SECRET gappy days', date: O.day(-3), endDate: O.day(-2), status: 'Done', crew: [], gear: [], kits: [] }); await O.settle(); });
-  const dd2 = await a.page.evaluate(() => O.roomOf('oldd') + '.d2');
-  await a.page.evaluate(async r => { await O.say(r, 'TEAM-SECRET day gap lost'); await O.say(r, 'TEAM-SECRET day gap kept'); O.set('bookings', 'oldd', { date: O.day(-460), endDate: O.day(-459) }); await O.settle(); }, dd2);
-  await until(async () => (await card(a)).count === '1 booking is ready to archive.');
-  await a.ctx.route(/\/org\/.*\/export/, async route => { const res = await route.fetch(), body = await res.json(); body.msgs = (body.msgs || []).filter(m => !(m.room === dd2 && m.seq === 1)); route.fulfill({ response: res, json: body }); });
-  const msgsD = (await org.peek({ team: tid })).count.msgs;
-  await press(a, 'Save to this device');
-  let r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
-  ok('a booking whose shoot day\'s chat is not whole is skipped, naming the day\'s chat, and not yet offered to be archived without it', r && /The chat of “TEAM-SECRET gappy days – Day 2, [^”]+” could not all be read and checked/.test(r.bad) && !r.buttons.includes('Archive without them'), r && [r.bad, r.buttons]);
-  await a.page.evaluate(async () => { const x = O.team._; x.settings.archSkips.oldd.first -= 864e5 + 1000; await x.db.put('meta', 'settings', x.settings); });   // (as if the first run was a day ago)
-  await press(a, 'Save to this device');
-  r = await until(async () => { const c = await card(a); return c && !c.buttons.includes('Stop') && c.bad && c; }, 60000);
-  const offeredD = r && r.buttons.includes('Archive without them');
-  await press(a, 'Archive without them');
-  r = await card(a);
-  ok('…skipped again a day later, it is offered to be archived without it, the question naming the day\'s chat and the message', offeredD && r && /^Archive “TEAM-SECRET gappy days” without in the chat of “TEAM-SECRET gappy days – Day 2, [^”]+”, 1 message this device could not read and check \(number 1 of the chat\)\?/.test(r.ask), r && [offeredD, r.ask, r.buttons]);
-  a.downloads.length = 0;
-  await press(a, 'Archive without them');
-  await until(async () => { const c = await card(a); return c && /Yes, delete it/.test(c.buttons.join()); }, 60000);
-  const gotD = await saved(a, 1), zD = gotD[0] ? unzipAll(gotD[0].bytes) : null, dName = zD ? zD.names.find(n => /^days\/Day 2 .*\.json$/.test(n)) : '', dayD = dName ? JSON.parse(zD.files[dName]) : null;
-  await tap(a, 'Yes, delete it from the team');
-  r = await until(async () => { const c = await card(a); return c && c.done && c; }, 30000);
-  const peekD = await org.peek({ team: tid });
-  ok('…and with the yes it is archived: the day\'s file lists what was left out, the README says so, and the day\'s chat is gone from the server', zD && opens(zD) && dayD && JSON.stringify(dayD.leftOut && dayD.leftOut.messages) === '[1]' && dayD.messages.length === 1 && dayD.messages[0].text === 'TEAM-SECRET day gap kept' && /Left out, as you chose/.test(String(zD.files['README.txt'])) && /^1 booking archived/.test(r.done) && peekD.count.msgs === msgsD - 2, [zD && zD.names, dayD, r && r.done, msgsD, peekD.count.msgs]);
-  await a.ctx.unroute(/\/org\/.*\/export/);
-  ok('no error was written on either screen (shoot days)', a.errors.length === 0 && b.errors.length === 0, [a.errors, b.errors]);
-  for (const d of [a, b]) await d.ctx.close();
-}
-
 (async () => {
   let browser = null, org = null;
   try {
     if (want('z')) await zipGroup();
-    if (['a', 'b', 'c', 'd', 'e', 'f', 'u'].some(want)) {
+    if (['a', 'b', 'c', 'd', 'e', 'f'].some(want)) {
       browser = await chromium.launch();
       org = await startOrg({ root: ROOT, publish: true, vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', ORG_TRIALS_MAX: '1000', ORG_TRIALS_PER_30_DAYS: '1000', ORG_TRIALS_PER_REQUESTER: '1000' }, limits: LIMITS });
       if (want('a')) await driveGroup(browser, org);
@@ -1008,7 +939,6 @@ async function unitGroup(browser, org) {
       if (want('d')) await rulesGroup(browser, org);
       if (want('e')) await layoutGroup(browser, org);
       if (want('f')) await unopenedGroup(browser, org);
-      if (want('u')) await unitGroup(browser, org);
     }
   } catch (e) { console.log('FAIL the spec crashed — ' + ((e && e.stack) || e)); process.exitCode = 1; }
   if (org) await org.stop(); if (browser) await browser.close();

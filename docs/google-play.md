@@ -215,34 +215,6 @@ Why "not collected" for the rest: everything a user types into Vdex about their 
 
 If a Google reviewer asks for changes to this section, send me what they wrote and I will adjust the wording.
 
-## Later: teams (Vdex for Organisations)
-
-Teams are off in every app until the owner turns them on (`docs/organisations.md`). Nothing here changes the forms until then. When teams are on, the Google Play app can **join** a team and use it; it never sells one.
-
-**What the app says about paying.** In the Play app no team price, no Buy, no seats control and no link to a place to buy is ever shown. Where another copy of Vdex shows them, the Play app shows this one sentence, and it is the only wording about team payments on the app's own screens and in these answers:
-
-> "This team’s subscription is managed by its admin. It can’t be bought or changed in this app."
-
-The admin buys on a computer, on the website or in the desktop app. The Join screen links the organisation terms (`org-terms.html`), and they are a contract: they give the price and say that the admin buys on the website or in the desktop app. Chrome on a phone where the Play app has been opened counts as the Play app too (they share the mark the app leaves), so it shows no price either.
-
-**The question to send Google first, in writing** (before teams are on in the Play app: stage C for joining, stage D for starting a team). Through the Play Console's help (**Help** → **Contact support** → Policy), something like:
-
-> Vdex is a free app with an optional one-time licence sold through Google Play Billing. We are adding teams: an organisation's admin buys a yearly subscription for the team on our website, and members sign in to the team in the app with their email address and a one-time code. The app never shows a price, a Buy button or a link to buy, and says only "This team’s subscription is managed by its admin. It can’t be bought or changed in this app." The terms for teams, which the app links to as every app links its terms, state the price and that the admin buys on our website. Is this allowed under the Payments policy as a consumption-only use of content bought elsewhere? We would also like to let a person start a team in the app on a free 14-day trial, with no price shown and payment only by the admin on our website afterwards. Is that allowed too?
-
-Keep Google's answer; the owner sets `ORG_APPS=on` (starting a team in the store apps) only if both answers are yes.
-
-**Data safety, once teams are on.** Update the form the same day (and the privacy policy and the organisation privacy notice say the same). Changes to the table above:
-
-| Data type | Answer once teams are on |
-|---|---|
-| **Personal info → Email address** | Collected: **Yes** (also for signing in to a team, and an admin's invitations). Shared: **Yes**, with Resend, which delivers the sign-in codes and invitations for us (answer **No** if Google's guidance counts an email service acting for us as a service provider, not sharing). Required for teams. Purposes: **App functionality**, **Account management**. The team server keeps addresses scrambled (a keyed hash) and, where it must write to someone, sealed with a key of its own. |
-| **Personal info → Name** | Collected: **Yes**, only as the admin types it into the team's member list, which is sealed on the members' devices; the developer cannot read it. If Google's guidance says data end-to-end encrypted so the developer cannot read it is not collected, answer **Not collected** and say so in the notes. |
-| **Device or other IDs** | Collected: **Yes** (each device's public key in the team, its kind, the day it was last used). |
-| **Messages → Other in-app messages**, **Photos and videos**, **Files and docs**, and the team's records | The team's chat, files and records are kept on Vdex's server **sealed on the members' devices**: the developer cannot read them. Declare them as Google's guidance says for end-to-end encrypted data the developer stores but cannot read (if it counts them as collected: Collected **Yes**, Shared **No**, Encrypted in transit **Yes**, Optional, Purpose **App functionality**). Never describe them as not stored. |
-| **App info and performance**, **App activity** | **Not collected.** The team server logs errors and refusals only, never content, and Cloudflare keeps its own request logs (as for the website). |
-
-The deletion answer gains: Settings → Account → **Delete my organisation sign-in** (once the person is in no team), and the admin's **Delete this team**.
-
 ## If something goes wrong
 
 - **"The Android App Bundle was signed with the wrong key"**: the first upload was signed with another key. Tell me: Google can reset the upload key (it takes a few days), and the version number has to go up before the next upload.

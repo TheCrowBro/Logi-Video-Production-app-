@@ -7,10 +7,10 @@ import * as C from './crypto.js';
 import { haptic } from './a11y.js';
 import { refreshTour } from './tour.js';
 
-const CFG = 'logi-lock', VAULT = 'logi-vault', DB = 'logi-db-v1', SETUP = 'logi-lock-setup';
+const CFG = 'logi-lock', VAULT = 'logi-vault', BROKEN = 'logi-vault-broken', DB = 'logi-db-v1', SETUP = 'logi-lock-setup';
 const SEALED = ['logi-dbx-token', 'logi-ms-token', 'logi-google-tokens', 'logi-google-refresh', 'logi-webdav', 'logi-loc', 'logi-wx', 'logi-cloud-who', 'logi-google-email', 'logi-icloud-session', 'logi-feed-url', 'logi-xcal']; // secrets and private settings that live outside the database
 const DROPPED = ['logi-xcal-ev']; // private but too big for the vault, and read again in a moment (js/outside-cal.js): taken off the disk with the rest, never kept in it
-export const AUTO_LOCK = [[0, 'Straight away'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [60, 'After 1 hour'], [-1, 'Only when Vdex is closed']];
+export const AUTO_LOCK = [[0, 'Straight away'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [-1, 'Only when Vdex is closed']];
 const WAITS = [[12, 900], [9, 300], [7, 60], [5, 30]]; // wrong attempts → seconds before the next try
 export const WIPE_AT = 10;
 export const PIN_MIN = 4, PIN_MAX = 20; // digits in a PIN; any PIN within the length is accepted
@@ -42,34 +42,48 @@ const lockIs = on => { if (S.locked === on) return; S.locked = on; S.lockFns.for
 export const orgKey = async () => (S.raw ? C.hkdfKey(S.raw, new TextEncoder().encode('vdex-org'), 'vdex-org cache v1') : null);
 
 /* ----------------------------------- vault ----------------------------------- */
-const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && (k.startsWith('msal.') || k.startsWith('vdex-org-feed:'))) ks.push(k); } } catch { /* ignore */ } return ks; };
+const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('msal.')) ks.push(k); } } catch { /* ignore */ } return ks; };
 const extrasNow = () => { const o = {}; for (const k of sealedKeys()) { const v = lsGet(k); if (v != null) o[k] = v; } return o; };
 
 async function writeVault(force = false) {
   if (!S.key) return;
+  // Another window's vault: what it holds may be nowhere else (a plain copy with no room tells no window anything).
+  const seen = lsGet(VAULT), head = seen && seen.slice(0, 40);
+  if (head && head !== S.vaultHead) { let o = null; try { o = await openVault(seen); } catch { /* not this key's, or damaged */ } if (!S.key || !readCfg()) return; if (o) store.takeCopy(o.db); }
   const rev = store.vaultRevision(); // the person's own copy's: what the vault holds
   if (!store.isSealed()) { S.extras = extrasNow(); S.extrasJson = JSON.stringify(S.extras); } // while sealed the plaintext copies are gone: keep what we had
   // A sign-in can change with no change to the data (iCloud's session changes with every request): rewrite then too.
   if (!force && S.vaultRev === rev && lsGet(VAULT) && S.vaultExtras === S.extrasJson) return;
   const db = store.serialize(), extrasJson = S.extrasJson;
-  const box = await C.encrypt(S.key, JSON.stringify({ db, extras: S.extras }));
-  const json = JSON.stringify({ v: 1, iv: box.iv, ct: box.ct });
+  // v 2: squeezed before it is encrypted. The plain copy and this one share the browser's 5 MB, and unsqueezed this one is
+  // the larger by half, so a database past 2 MB could not be kept encrypted. A small one stays v 1, which any Vdex opens.
+  const text = JSON.stringify({ db, extras: S.extras }), small = C.squeezes(text);
+  const box = await C.encrypt(S.key, small ? await C.squeeze(text) : text);
+  const json = JSON.stringify({ v: small ? 2 : 1, iv: box.iv, ct: box.ct });
+  { const now = lsGet(VAULT); if (now && now.slice(0, 40) !== head) return writeVault(force); } // another window wrote one meanwhile
+  // …or took the plain copy and the sign-ins off the disk as it hid (S.taken): they come back from its vault first, or this
+  // one would be written without them.
+  if (!store.isSealed() && (S.taken || (head && head !== S.vaultHead && lsGet(DB) == null))) { if (S.unloading) throw new Error('The page is going away'); await unseal(); return writeVault(force); }
   // S.plain: the last save of the encrypted copy found no room, so the data is on the device in plain though a PIN is
   // set. Settings → Security says so for as long as it lasts (the toast is gone in a few seconds).
   const plain = on => { if (!!S.plain !== on) { S.plain = on; S.listeners.forEach(f => f()); } };
-  if (!lsSet(VAULT, json)) { storageFull(); plain(true); throw new Error('The encrypted copy could not be saved: the browser storage is full'); }
+  const put = () => { if (lsSet(VAULT, json)) return true; const p = lsGet(DB); if (p == null || p === db || dbTime(p) > dbTime(db)) return false; lsSet(DB, null); if (lsSet(VAULT, json)) return true; lsSet(DB, p); return false; }; // an older plain copy gives its room
+  if (!put()) { if (lsGet(DB) === db) storageFull(); else store.sayNotSaved(); plain(true); throw new Error('The encrypted copy could not be saved: the browser storage is full'); }
   plain(false);
   S.vaultRev = rev; S.lastDb = db; S.vaultExtras = extrasJson; S.vaultHead = json.slice(0, 40); // exactly what the vault now holds, and which vault (the iv) it is
 }
+const openVault = async raw => { const box = JSON.parse(raw); return JSON.parse(box.v === 2 ? await C.unsqueeze(await C.decrypt(S.key, box)) : await C.decryptText(S.key, box)); };
 const scheduleVault = () => { if (!S.key) return; clearTimeout(S.pending); S.pending = setTimeout(() => chain(() => writeVault()), 200); };
 
 // The app is hidden or locked: drop the plaintext copies. When the vault already holds exactly what is on disk this
 // is synchronous, which matters on the way out of a page, where nothing asynchronous gets to finish.
+// (The plain copy goes last, and always with a word: its going is what tells another window to put the sign-ins back.)
+const clearPlain = () => { for (const k of [...sealedKeys(), ...DROPPED]) lsSet(k, null); if (lsGet(DB) == null) lsSet(DB, ''); lsSet(DB, null); };
 function sealSync() {
   if (!S.key || store.isSealed()) return true;
   const current = (lsGet(VAULT) || '').slice(0, 40) === S.vaultHead && store.serialize() === S.lastDb && JSON.stringify(extrasNow()) === S.vaultExtras; // this tab's own last vault, holding exactly what is on disk
   if (!current) return false;
-  for (const k of [DB, ...sealedKeys(), ...DROPPED]) lsSet(k, null);
+  clearPlain();
   store.setSealed(true);
   return true;
 }
@@ -78,7 +92,7 @@ async function seal() {
   clearTimeout(S.pending);
   try { await writeVault(true); } catch { return; } // nowhere to keep the encrypted copy: the plain copy stays (storageFull has said so)
   if (store.isSealed()) return;
-  for (const k of [DB, ...sealedKeys(), ...DROPPED]) lsSet(k, null);
+  clearPlain();
   store.setSealed(true);
 }
 const sealSoon = () => { if (!sealSync()) chain(seal); };
@@ -87,30 +101,49 @@ const dbTime = text => { try { return Number(JSON.parse(text).updatedAt) || 0; }
 // Put the plaintext copies back. While the app runs, the copy in memory wins; at boot the newest copy wins.
 async function unseal(boot = false) {
   if (!S.key || S.unloading) return;
+  S.taken = false;
   if (!readCfg()) { letGo(); return; } // the config is gone from the disk: this device is being erased (from another tab, its keys going one by one), so nothing goes back
+  // A vault put aside that does open: another window still runs an older Vdex, which cannot read v 2 and has written a vault
+  // of its own. What only this one holds (records, sign-ins) is taken in below, before that window can put the next one in
+  // its place. (S.shut: one that did not open, and is not tried again.)
+  const aside = lsGet(BROKEN); let was = null;
+  if (aside && aside.slice(0, 40) !== S.shut) { try { was = await openVault(aside); } catch { S.shut = aside.slice(0, 40); } }
+  if (S.unloading || !S.key) return; // (as below: the page went away, or the device was erased, while it was being opened)
+  if (!readCfg()) { letGo(); return; }
+  let same = null, only = null; // at a start: the vault's copy, to merge into the plain one (which is as late, and may still lack something), or to run on when there is no room for the plain one
   const raw = lsGet(VAULT);
   if (raw) {
     let opened = null;
-    try { opened = JSON.parse(await C.decryptText(S.key, JSON.parse(raw))); } catch { /* not this key's vault, or damaged */ }
+    try { opened = await openVault(raw); } catch { /* not this key's vault, or damaged */ }
     if (S.unloading || !S.key) return; // the page went away while decrypting, or the device was erased meanwhile: write nothing
     if (!readCfg()) { letGo(); return; } // …or its erase reached this tab while the vault was being opened
     if (!opened) {
       // The encrypted copy cannot be read (a damaged vault, or one written with another key): keep it aside and carry on
       // with the plain copy, which a fresh vault then replaces; never a blank page with no way on.
-      lsSet('logi-vault-broken', raw); lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
+      if (!was) lsSet(BROKEN, raw); // (never over one that opens and is not taken in yet)
+      lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
       const m = lsGet(DB) ? 'The encrypted copy of your data could not be read, so Vdex is starting from the last plain copy.' : 'The encrypted copy of your data could not be read, and there is no plain copy on this device: link your cloud storage or import a backup to get your data back.';
       setTimeout(() => { toast(m); announce(m); }, 600);
     } else {
       const { db, extras } = opened;
+      const own = raw.slice(0, 40) === S.vaultHead; // this window's own last one: nothing in it is news
       S.extras = extras || {}; S.extrasJson = JSON.stringify(S.extras); S.lastDb = db; S.vaultExtras = S.extrasJson; S.vaultHead = raw.slice(0, 40);
       for (const [k, v] of Object.entries(S.extras)) if (lsGet(k) == null) lsSet(k, v);
-      if (boot) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); }
-      else if (dbTime(db) > store.personalUpdatedAt()) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); store.setSealed(false); store.reload(); } // another tab sealed newer data: take it, instead of writing this tab's older copy over it (and never over a plain copy on the disk that is newer still)
+      if (boot) { const have = lsGet(DB); if ((have == null || dbTime(db) > dbTime(have)) && !lsSet(DB, db)) only = db; else if (have != null && have !== db && dbTime(db) <= dbTime(have)) same = db; }
+      else if (!own) { store.takeCopy(db); } // another tab's: merge it in, instead of writing this tab's older copy over it (what only this tab holds stays: an older Vdex may have written that vault without it)
     }
   }
   if (!S.key) return; // erased from another tab while this ran: nothing of this copy goes back
   store.setSealed(false, boot); // writes anything saved while sealed; a window coming back first takes what another window left in the plain copy
-  if (boot) store.reload(); else if (lsGet(DB) == null) store.flush();
+  if (boot) { store.reload(only); if (same) store.takeCopy(same); } else if (lsGet(DB) == null) store.flush();
+  if (was) {
+    const put = () => { for (const [k, v] of Object.entries(was.extras || {})) if (lsGet(k) == null) lsSet(k, v); };
+    const drop = () => { if (lsGet(BROKEN) === aside) lsSet(BROKEN, null); put(); }; // (and again: the first time there may have been no room)
+    put();
+    const saved = store.takeCopy(was.db);
+    if (saved) drop(); // (only once what it held is on the disk again)
+    try { await writeVault(true); if (!saved) { drop(); if (!store.flush()) lsSet(DB, null); } } catch { /* said already; with no room for either, it stays aside for the next start */ } // no room for the plain copy: the vault holds it all, and an older plain one must not be what the next start takes
+  }
   // A normalised reload or edits made while sealed: keep the vault exact so sealing stays synchronous. A vault there is
   // no room for (the data has outgrown it) must not stop a start: the plain copy stays and is what Vdex runs on, as
   // after any save of the vault that failed (storageFull has said so).
@@ -152,7 +185,7 @@ export async function setPin(pin) { // first PIN makes a new data key; a later o
 export async function checkPin(pin) { const raw = await openWithPin(pin); if (!raw) return false; await adopt(raw); return true; }
 export async function removePin() { // the caller has just checked the PIN
   await chain(() => unseal());
-  lsSet(VAULT, null); await forgetDeviceKey(); saveCfg(null); S.key = null; S.raw = null; S.vaultRev = -1;
+  lsSet(VAULT, null); store.flush(); await forgetDeviceKey(); saveCfg(null); S.key = null; S.raw = null; S.vaultRev = -1;
 }
 export const setOption = patch => saveCfg({ ...S.cfg, ...patch });
 
@@ -576,6 +609,7 @@ function pinReady() {
 }
 
 export function init() {
+  store.setSpare(() => !!S.key);
   store.subscribe(() => { if (S.key && !store.isSealed()) scheduleVault(); });
   addEventListener('vdex-secrets', () => { if (S.key && !store.isSealed()) scheduleVault(); }); // a sign-in changed on its own
   document.addEventListener('visibilitychange', () => {
@@ -597,7 +631,11 @@ export function init() {
   // Another tab sealing the storage while this one is in use means the plain copies are put back from memory and the
   // vault.
   addEventListener('vdex-erased', letGo); // the erasing tab itself, before it reloads
+  // An older Vdex takes a vault it cannot read off the disk even when there is no room to put it aside. A window of this one
+  // puts it back, hidden or locked too, unless the device was erased (then the config is gone as well).
+  window.addEventListener('storage', e => { const v = e.oldValue; if (e.key === VAULT && v && e.newValue == null) setTimeout(() => { if (S.cfg && readCfg() && !lsGet(VAULT) && !lsGet(BROKEN)) lsSet(BROKEN, v); }, 250); });
   window.addEventListener('storage', e => {
+    if (e.key === DB && e.newValue == null) S.taken = true; // (hidden or not: writeVault)
     if (!S.cfg || !S.key || document.hidden || S.locked) return;
     // The other tab's changes reach this tab one key at a time: wait a moment, then unseal only if the vault and the
     // config are still there (an erase removes them right after the database).
@@ -642,16 +680,15 @@ export function askSecret({ title, confirm = false, numeric = true, intro = '', 
 }
 
 export function securityPanel() {
-  const team = c => window.logiHook?.('lock-set', c); // a team's lock rule (B5d)
   const el = h('div', { class: 'stack' });
   let bioOk = null;
   bioAvailable().then(v => { bioOk = v; draw(); });
   const busyToast = (p, done) => p.then(done).catch(e => toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Could not do that: ' + (e.message || e)));
-  const createPin = async () => { const pin = await askSecret({ title: 'Set a PIN', confirm: true }); if (!pin || team({ len: pin.length })) return; await busyToast(setPin(pin), () => { toast('PIN set. Vdex now locks and encrypts its data.'); draw(); }); };
+  const createPin = async () => { const pin = await askSecret({ title: 'Set a PIN', confirm: true }); if (!pin) return; await busyToast(setPin(pin), () => { toast('PIN set. Vdex now locks and encrypts its data.'); draw(); }); };
   const current = async () => { const pin = await askSecret({ title: 'Current PIN' }); if (!pin) return false; if (!(await checkPin(pin))) { toast('Wrong PIN'); return false; } return true; };
-  const changePin = async () => { if (!(await current())) return; const pin = await askSecret({ title: 'New PIN', confirm: true }); if (!pin || team({ len: pin.length })) return; await busyToast(setPin(pin), () => toast('PIN changed')); };
+  const changePin = async () => { if (!(await current())) return; const pin = await askSecret({ title: 'New PIN', confirm: true }); if (!pin) return; await busyToast(setPin(pin), () => toast('PIN changed')); };
   const toggleBio = async input => {
-    if (input.checked) { input.disabled = true; try { const mode = team({ bio: true }) ? '' : await enrolBio(); if (!mode || team({ bio: mode })) { if (mode) await forgetBio(); input.checked = false; } else toast(mode === 'prf' ? 'Biometric unlock on' : 'Biometric unlock on (key kept on this device)'); } catch (e) { input.checked = false; toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Could not set up: ' + (e.message || e)); } input.disabled = false; }
+    if (input.checked) { input.disabled = true; try { const mode = await enrolBio(); toast(mode === 'prf' ? 'Biometric unlock on' : 'Biometric unlock on (key kept on this device)'); } catch (e) { input.checked = false; toast(e.name === 'NotAllowedError' ? 'Cancelled' : 'Could not set up: ' + (e.message || e)); } input.disabled = false; }
     else await forgetBio();
     draw();
   };
@@ -669,8 +706,7 @@ export function securityPanel() {
           : h('button', { class: 'btn primary', onclick: createPin }, '🔒 Set a PIN…')),
       c && bioOk && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!c.bio, onchange: e => toggleBio(e.target) }), h('span', null, 'Unlock with fingerprint, face or Windows Hello', h('em', null, c.bio ? (c.bio.mode === 'prf' ? ' — the key is bound to your biometric' : ' — your biometric unlocks a key kept on this device') : ' — whatever your device already uses'))),
       c && bioOk === false && h('p', { class: 'small muted' }, 'This device or browser does not offer fingerprint or face unlock to web apps, so the PIN is the way in.'),
-      c && h('div', { class: 'field' }, h('label', null, 'Lock when you leave the app'), h('select', { 'aria-label': 'Lock when you leave the app', onchange: e => (team({ autoLock: +e.target.value }) ? draw() : setOption({ autoLock: +e.target.value })) }, AUTO_LOCK.map(([v, l]) => h('option', { value: String(v), selected: v === (c.autoLock == null ? 1 : c.autoLock) }, l)))),
-      window.logiHook?.('lock-note'),
+      c && h('div', { class: 'field' }, h('label', null, 'Lock when you leave the app'), h('select', { 'aria-label': 'Lock when you leave the app', onchange: e => setOption({ autoLock: Number(e.target.value) }) }, AUTO_LOCK.map(([v, l]) => h('option', { value: String(v), selected: v === (c.autoLock == null ? 1 : c.autoLock) }, l)))),
       c && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!c.wipe, onchange: e => setOption({ wipe: e.target.checked }) }), h('span', null, `Erase this device after ${WIPE_AT} wrong PINs`, h('em', null, ' — only sensible with a cloud storage linked or a recent backup'))),
       c && h('p', { class: 'small muted' }, 'Forgot the PIN? It cannot be recovered. The way back is to erase this device and restore from your cloud storage or a backup, so keep one of those current (a cloud copy and backup files need a licence).')));
     if (hadKey) { const again = [...el.querySelectorAll('button, input, select')].find(x => [x.tagName, x.getAttribute('aria-label') || (x.closest('label') || x).textContent.trim().slice(0, 60)].join('|') === hadKey); if (again) again.focus({ preventScroll: true }); }

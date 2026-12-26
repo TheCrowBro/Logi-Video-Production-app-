@@ -107,9 +107,6 @@ const NM = path.join(REPO, 'cloudflare/node_modules');
     ok('…and nothing was fetched for them', calls.length === n0);
     const n0b = calls.length, flood = await ask(null, { body: JSON.stringify({ url: G, pad: 'x'.repeat(2 * 1024 * 1024) }) });
     ok('a body of megabytes is refused without being read whole, and nothing is fetched', flood.status === 400 && flood.error === 'bad-url' && calls.length === n0b && /reader\.read\(\)[\s\S]*4096|4096[\s\S]*getReader/.test(fs.readFileSync(path.join(ROOT, 'cloudflare/ical.mjs'), 'utf8').split('export async function handleIcal')[1].split('const first =')[0]), `${flood.status} ${flood.error}`);
-    // (the runtime closes the connection it dropped the rest of that body on, now and then only once the next ask is on it:
-    // this one finds that out, so that no check does)
-    await ask('not a link').catch(() => {});
 
     /* ---------------------------- only Vdex's own page ---------------------------- */
     const n1 = calls.length;
@@ -144,20 +141,16 @@ const NM = path.join(REPO, 'cloudflare/node_modules');
     ok('an error answer never repeats the link', [gone, priv, broken, huge, html, toEvil].every(r => !/calendar\.google|office365|private/.test(r.text) && /no-store/.test(r.cache)));
 
     /* ---------------------------- one connection, many asks ---------------------------- */
-    // (the count starts again with each minute of the clock: all 31 are asked within one)
-    const left = 60e3 - Date.now() % 60e3; if (left < 15e3) await new Promise(r => setTimeout(r, left + 20));
     const me = '198.51.100.7';
     const many = []; for (let k = 0; k < 31; k++) many.push((await ask(G, { from: me })).status);
     ok('30 asks a minute from one connection, then busy (429)', many.slice(0, 30).every(s => s === 200) && many[30] === 429, many.join(','));
     ok('…another connection is not held up', (await ask(G, { from: '198.51.100.8' })).status === 200);
 
     /* ---------------------------- slow, and quiet ---------------------------- */
-    // (both at once, each timed by itself: the second is asked once the first has reached the calendar and hangs)
-    const timed = async url => { const t = Date.now(), r = await ask(url); return { ...r, ms: Date.now() - t }; };
-    const n4 = calls.length; hang = true; let back = false; const slowAsk = timed(G).finally(() => { back = true; }); while (calls.length === n4 && !back) await new Promise(r => setTimeout(r, 5)); hang = false;
-    const [slow, drip] = await Promise.all([slowAsk, timed('https://calendar.google.com/calendar/ical/x/drip')]);
-    ok('a calendar that does not answer in 10 seconds: timeout', slow.status === 504 && slow.error === 'timeout' && slow.ms < 14e3, `${slow.status} ${slow.error} ${slow.ms} ms`);
-    ok('…nor one that answers at once and then never finishes its file (the 10 seconds cover the reading too)', drip.status === 504 && drip.error === 'timeout' && drip.ms < 14e3, `${drip.status} ${drip.error} ${drip.ms} ms`);
+    hang = true; const t0 = Date.now(), slow = await ask(G); hang = false;
+    ok('a calendar that does not answer in 10 seconds: timeout', slow.status === 504 && slow.error === 'timeout' && Date.now() - t0 < 14e3, `${slow.status} ${slow.error} ${Date.now() - t0} ms`);
+    const t1 = Date.now(), drip = await ask('https://calendar.google.com/calendar/ical/x/drip');
+    ok('…nor one that answers at once and then never finishes its file (the 10 seconds cover the reading too)', drip.status === 504 && drip.error === 'timeout' && Date.now() - t1 < 14e3, `${drip.status} ${drip.error} ${Date.now() - t1} ms`);
     const src = fs.readFileSync(path.join(ROOT, 'cloudflare/ical.mjs'), 'utf8'), worker = fs.readFileSync(path.join(ROOT, 'cloudflare/worker.mjs'), 'utf8');
     ok('nothing is logged: no console in cloudflare/ical.mjs, and /ical is answered before the Worker’s error log', !/console\./.test(src) && worker.indexOf("if (p === '/ical') return handleIcal(") > 0 && worker.indexOf("if (p === '/ical') return handleIcal(") < worker.indexOf('try {\n      if (p === \'/buy\')'));
     ok('…and the runtime printed no link while doing all this', !logs.some(l => /calendar\.google|office365|icloud|private-0123/.test(l)), logs.join('').slice(0, 200));

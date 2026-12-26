@@ -66,15 +66,11 @@ export const bookings = {
   },
 };
 
-function editBooking(b, go, vals = b, notes = []) {
+function editBooking(b, go) {
   const isNew = !b.id;
-  // (a team's booking can change elsewhere while its form is open: js/org/form-merge.js puts the answer on top of it as it is then)
-  const f = isNew ? null : window.logiHook?.('booking-form', b, vals, notes);
-  if (f) ({ was: b, vals } = f);
   const o = {
     title: isNew ? 'New booking' : 'Edit booking',
-    values: vals,
-    onOpen: f?.open,
+    values: b,
     fields: [
       { key: 'title', label: 'Project', required: true, placeholder: 'e.g. Brand film for…' },
       { key: 'client', label: 'Client' },
@@ -83,7 +79,6 @@ function editBooking(b, go, vals = b, notes = []) {
       { key: 'endDate', label: 'End date (multi-day)', type: 'date', hint: 'Leave blank for a single day.' },
       { key: 'editDays', label: 'Edit days', type: 'rows', columns: [{ key: 'date', label: 'Date', type: 'date' }, { key: 'start', label: 'Start', type: 'time' }, { key: 'end', label: 'Finish', type: 'time' }], hint: 'Post-production days for this project. They show on the calendar in their own colour, go to your calendar feed, and hours clocked on them count as editing. Times are optional.' },
       { key: 'status', label: 'Stage', type: 'select', options: STATUSES },
-      ...(window.logiHook?.('booking-fields', b) || []), // (B4a: a team's project)
       { key: 'start', label: 'Start', type: 'time' },
       { key: 'end', label: 'Finish', type: 'time' },
       // A page this member lacks in a team leaves its box out: the booking keeps what it had there (§13.2).
@@ -99,11 +94,7 @@ function editBooking(b, go, vals = b, notes = []) {
     ],
     // An end date before the start date is a slip of the finger, and is said so on the box instead of being thrown away.
     validate: v => (v.endDate && v.date && v.endDate < v.date ? { key: 'endDate', message: 'The end date is before the start date' } : null),
-    // (a team's shell may ask first: B3, idea 14)
-    onSave: function save(v, ok, apply) {
-      if (f) b = f.take(v);
-      if (!ok && window.logiHook?.('booking-save', v, b, () => save(v, 1, apply), () => editBooking(b, go, v, f?.notes))) return;
-      apply?.();
+    onSave: v => {
       const item = { ...v, id: v.id || uid() };
       if (item.breakMinutes === '' || item.breakMinutes == null) delete item.breakMinutes;
       if (!item.endDate || item.endDate <= item.date) delete item.endDate;
@@ -126,7 +117,6 @@ function editBooking(b, go, vals = b, notes = []) {
       if (spaceShown()) for (const k of ['crew', 'gear', 'kits']) for (const id of (b[k] || []).filter(x => !byId(k, x))) if (!(item[k] || []).includes(id)) { item[k] = [...(item[k] || []), id]; if (k === 'gear' && b.gearQty && b.gearQty[id]) item.gearQty = { ...item.gearQty, [id]: b.gearQty[id] }; }
       item.gearQty = Object.fromEntries(Object.entries(item.gearQty || {}).filter(([id]) => (item.gear || []).includes(id)));
       upsert('bookings', item);
-      f?.saved();
       if (isNew) { const t = templateById(item.type); if (t) { const n = applyTemplateExtras(item.id, t); if (n) toast(`Template applied: ${n} item${n === 1 ? '' : 's'} added`); } }
       go({ view: 'booking', id: item.id, day: item.date });
     },
@@ -288,7 +278,7 @@ function detail(go) {
               const c = gearClash(b, g.id);
               return h('div', { class: 'card-row gear-line' + (c.length ? ' clash' : '') },
                 h('span', null, g.name, usedQty(b, g.id) > 1 && h('b', { class: 'qty' }, ` ×${usedQty(b, g.id)}`), c.length > 0 && h('em', { class: 'clash-note' }, ' ⚠ also on: ' + c.map(x => x.title).join(', '))),
-                h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')), window.logiHook?.('gear-line', g, b));
+                h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')));
             }))), stay)
           : h('p', { class: 'muted' }, 'No equipment selected.'),
         gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),

@@ -40,10 +40,6 @@
 /* Settings, the subscription, usage. */
 .org-setting { display: grid; gap: 4px; }
 .org-subscription { gap: 6px; }
-/* The sending defaults (js/org/send-defaults.js): two groups of ticks. */
-.org-send-group { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 2px; }
-.org-send-group legend { font-weight: 600; padding: 0; margin-bottom: 2px; }
-.org-send-group .check span { min-width: 0; overflow-wrap: anywhere; }
 .org-state { font-weight: 600; }
 .org-meter { display: grid; gap: 4px; }
 .org-meter meter { width: 100%; height: 14px; }
@@ -54,32 +50,3 @@
 /* A long name in a sheet's title wraps instead of pushing its buttons off a small screen. */
 .sheet:has(.org-people) .sheet-head { gap: 8px; }
 .sheet:has(.org-people) .sheet-head h2 { min-width: 0; overflow-wrap: anywhere; }
-/* The team's email domains (js/org/domains.js, B6). */
-.org-domains, .org-dom { overflow-wrap: anywhere; }
-.org-dom { display: grid; gap: 8px; }
-.org-dom h4, .org-dom p, .org-domains p { margin: 0; }
-.org-dom [data-dom-said]:empty, .org-domains [data-dom-said]:empty { display: none; }
-.org-dom-value { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
-.org-dom-value .muted { flex: 1 0 100%; }
-.org-dom-text { flex: 1 1 12rem; min-width: 0; padding: 6px 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; user-select: all; -webkit-user-select: all; }
-.org-dom summary { min-height: var(--hit); display: list-item; align-content: center; cursor: pointer; }
-.org-card[data-part="scim"] > section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; } .org-card[data-part="scim"] h3 { margin-bottom: 0; }
-/* Company sign-in (js/org/sso.js, B6). */
-.org-sso, .org-sso .stack { min-width: 0; overflow-wrap: anywhere; }
-.org-sso-part { border-top: 1px solid var(--line); }
-.org-sso-part > summary { min-height: var(--hit); display: list-item; align-content: center; cursor: pointer; font-weight: 600; }
-.org-sso-part > summary .muted { font-weight: 400; }
-.org-sso-part .org-sso-part { border-top: 0; }
-.org-sso-which { display: grid; min-width: 0; }
-.org-sso-which .check span { min-width: 0; }
-.org-sso-steps { margin: 0; padding-inline-start: 1.4em; display: grid; gap: 8px; }
-.org-sso [data-sso-said]:empty { display: none; }
-.org-sso-hint { display: block; }
-.org-sso-address { display: grid; gap: 4px; }
-.org-sso-address .org-dom-text { overflow-wrap: anywhere; }
-.org-sso textarea, .org-flow .field textarea, .org-sso input[type=file], .org-flow input[type=file] { width: 100%; min-width: 0; max-width: 100%; }
-.org-flow .org-sso-which .check span { overflow-wrap: anywhere; }
-[data-sso-found]:empty { display: none; }
-.org-sso-result { padding: 10px 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; }
-.org-sso-result h3 { margin-top: 0; }
-.org-sso h3, .org-sso h4, .org-sso legend, .org-sso-which legend, .org-sso a { color: var(--text); }

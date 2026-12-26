@@ -132,28 +132,6 @@ function waitForPage(kind, opts, resolve) {
   openOut(`${origin}/__vdex/${kind}?n=${encodeURIComponent(nonce)}`);
 }
 
-// Signing in to a team with one's company (js/org/company.js). The company's own page opens in the web browser, at an
-// address only its admin and Vdex's server know, so there is no list to hold it to: it must be https, and must send its
-// answer to Vdex's server and nowhere else. The server sends the browser on to this app's local address with ?sso=… and
-// n, a short hash of the sign-in's state, so only the one this app is waiting for is taken, once. The page gets the
-// answer as the promise's result; the window goes nowhere, and Vdex is never opened in the web browser by it. One at a
-// time, for as long as the server gives the sign-in; a page that is reloaded or closed waits for nothing any more.
-const SSO_WAIT = 10 * 60e3, SSO_BACK = 'https://vdex.crowmade.app/org/sso/callback/';
-let ssoWaiting = null; // { n, done(result) }
-ipcMain.handle('sso:open', (e, url) => new Promise(resolve => {
-  if (!ORG_ON || !fromApp(e)) return resolve({ error: 'refused' });
-  if (!signinSafe()) return resolve({ error: 'address_taken' });
-  let u; try { u = new URL(url); } catch { return resolve({ error: 'refused' }); }
-  const state = u.searchParams.get('state');
-  if (u.protocol !== 'https:' || u.username || u.password || !state || !String(u.searchParams.get('redirect_uri')).startsWith(SSO_BACK)) return resolve({ error: 'refused' });
-  if (ssoWaiting) ssoWaiting.done({ error: 'replaced' });
-  const page = e.sender, gone = () => w.done({ error: 'cancelled' }), w = { n: crypto.createHash('sha256').update(state).digest('base64url').slice(0, 22), done: r => { clearTimeout(timer); page.removeListener('did-navigate', gone); page.removeListener('destroyed', gone); if (ssoWaiting === w) ssoWaiting = null; resolve(r); } };
-  const timer = setTimeout(() => w.done({ error: 'timed_out' }), SSO_WAIT);
-  page.on('did-navigate', gone); page.on('destroyed', gone);
-  ssoWaiting = w; openOut(u.href);
-}));
-ipcMain.handle('sso:cancel', e => { if (fromApp(e) && ssoWaiting) ssoWaiting.done({ error: 'cancelled' }); });
-
 /* ------------------------- Vdex for Organisations: the way to its server ------------------------- */
 // A team's data is on Vdex's own server. The page reaches it at its own address, /org/…, exactly as it does on the
 // website, so the page's security policy allows the requests and the server needs no rules for other origins: this
@@ -167,7 +145,7 @@ ipcMain.handle('sso:cancel', e => { if (fromApp(e) && ssoWaiting) ssoWaiting.don
 //    sets itself and no page can.
 // Anything else gets the answer it got before there was a way through. A request goes out with Electron's net.fetch,
 // as the licence's do, so the system's proxy settings hold; it carries the sign-in token, the content type and the
-// body, no cookie and no header of this app's own but the computer's install tag on a sign-in (installTag() below), and a redirect is never followed. Nothing is kept. The live
+// body, no cookie and no header of this app's own, and a redirect is never followed. Nothing is kept. The live
 // connection (a WebSocket) is passed on with Node's own TLS, which knows no system proxy: behind one there is no
 // socket, and the page asks at intervals instead.
 // Organisations are off in every installer until desktop/org.json says { "on": true } (the release that brings them);
@@ -183,13 +161,6 @@ function orgAllowed(req, u) {
   const from = req.headers.origin, site = req.headers['sec-fetch-site'];
   return from != null ? from === origin && (site == null || site === 'same-origin') : site === 'same-origin';
 }
-// When it signs in to a team, the app names this computer by the short tag the licence server shows for it on a
-// licence code's list (12 characters of a hash of the random ID this install made, desktop/licence.js; never the ID
-// itself): the weekly licence check (cloudflare/org/check.mjs) can then keep a banned member's computer from signing
-// in to any team. Nothing else is added to any request.
-function installTag() {
-  try { const id = JSON.parse(fs.readFileSync(path.join(app.getPath('userData'), 'licence.json'), 'utf8')).install; return typeof id === 'string' && /^[A-Za-z0-9_-]{16,64}$/.test(id) ? crypto.createHash('sha256').update('vdex-seat|' + id).digest('base64url').slice(0, 12) : ''; } catch { return ''; }
-}
 function orgPass(req, res, u) {
   if (!ORG_METHODS.has(req.method)) { res.writeHead(405); return res.end(); }
   const parts = []; let size = 0;
@@ -197,8 +168,7 @@ function orgPass(req, res, u) {
   req.on('error', () => {});
   req.on('end', async () => {
     if (size > ORG_MAX) return;
-    const headers = {}; for (const k of ['authorization', 'content-type', 'accept', 'x-org-head', 'x-org-reads']) if (req.headers[k]) headers[k] = req.headers[k]; // x-org-head: how far this device has read the team's membership log; x-org-reads: what its Vdex reads (the device lock rule, B5d)
-    if (req.method === 'POST' && (u.pathname === '/org/auth/verify' || u.pathname === '/org/sso/finish')) { const it = installTag(); if (it) headers['x-vdex-install'] = it; } // the one header of the app's own (below)
+    const headers = {}; for (const k of ['authorization', 'content-type', 'accept', 'x-org-head']) if (req.headers[k]) headers[k] = req.headers[k]; // x-org-head: how far this device has read the team's membership log
     try {
       const r = await web.fetch(ORG_SITE + u.pathname + u.search, { method: req.method, headers, body: req.method === 'GET' ? undefined : Buffer.concat(parts), cache: 'no-store', credentials: 'omit', redirect: 'manual', signal: AbortSignal.timeout(120e3) });
       if (!(r.status >= 200 && r.status < 600) || (r.status >= 300 && r.status < 400)) throw new Error('not an answer to pass on'); // a redirect: the server sends the page none
@@ -244,13 +214,6 @@ function handler(req, res) {
       req.on('end', () => { let r; try { r = JSON.parse(body); } catch { r = { error: 'unreadable' }; } p.resolve(r && typeof r === 'object' ? r : { error: 'unreadable' }); res.writeHead(204); res.end(); bringBack(); });
       return;
     }
-  }
-  // A team's company sign-in coming back in the web browser: its answer goes to the page that waits for it, and the tab can close.
-  if (ORG_ON && req.method === 'GET' && u.pathname === '/' && u.searchParams.has('sso') && u.searchParams.has('n')) {
-    const got = u.searchParams.get('sso'), w = ssoWaiting;
-    if (!w || u.searchParams.get('n') !== w.n || !/^[A-Za-z0-9._-]{1,4096}$/.test(got)) return note(res, 'This sign-in has expired', 'Go back to Vdex and choose Sign in with your company again. You can close this tab.');
-    w.done({ sso: got }); bringBack();
-    return note(res, 'Almost done', 'Go back to Vdex: it is finishing your sign-in. You can close this tab.');
   }
   // Dropbox and Microsoft: the sign-in coming back in the web browser. Hand it to the Vdex window; the tab can close.
   const state = u.searchParams.get('state') || '';

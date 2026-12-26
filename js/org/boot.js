@@ -5,7 +5,6 @@ const ls = k => { try { return localStorage.getItem(k); } catch { return undefin
 const kept = () => { try { return JSON.parse(ls('vdex-org-status')); } catch { return null; } };
 const on = s => !!s && (s.mode === 'on' || s.mode === 'beta');
 const wait = ms => new Promise(r => setTimeout(r, ms));
-const twice = f => f().catch(() => wait(1000).then(f)); // a file did not come
 // GET /org/status, three seconds at most. null: no answer.
 async function ask() {
   const stop = new AbortController(), t = setTimeout(() => stop.abort(), 3000);
@@ -43,12 +42,11 @@ async function desktop(st) {
 }
 const question = () => clear().then(() => import('./first-use.js')).then(m => m.ask()).catch(() => {});
 
-// at: what a link brought, or ''.
-async function start(at) {
+async function start(linked) {
   const shell = window.logiShell;
   if (ls('logi-space')) {                                    // 1. in a team: its cache is opened, never the network waited for
     told();
-    await (await twice(() => import('./shell.js'))).resume(at);
+    await (await import('./shell.js')).resume();
     return {};
   }
   let st = kept();
@@ -57,25 +55,25 @@ async function start(at) {
   if (!on(st)) return {};
   told();                                                    // 3. told that teams are on: Settings draws Account
   // A team that was being started, or a join that was waiting, when Vdex was last closed: carried on beside the start.
-  const flow = cached().then(there => there && twice(() => import('./first-use.js')).then(m => m.carryOn(at))).catch(() => {});
+  cached().then(there => there && import('./first-use.js').then(m => m.carryOn())).catch(() => {});
   // The first-use question: once per device, on its first start, before the set-up walkthrough where js/app.js still
   // holds that back, and when the walkthrough has ended where it had begun already.
-  if (!at && ls('vdex-org-asked') === null && ls('logi-tour') === null) {
+  if (!linked && ls('vdex-org-asked') === null && ls('logi-tour') === null) {
     if (shell.first) return { flow: question() };
     (async () => { for (let i = 0; i < 7200 && ls('logi-tour') === null; i++) await wait(500); if (ls('logi-tour') && ls('vdex-org-asked') === null && !ls('logi-space')) question(); })();
   }
-  return { flow };
+  return {};
 }
 // 2. A team's link: `join`, `start`, or a join link. Nothing is shown or kept unless the server says teams are on.
 async function fromLink(at) {
   const a = await ask(), st = kept(), now = a || (on(st) ? st : null);
   if (!on(now)) return;
   await clear();
-  try { await twice(async () => (await import('./first-use.js')).open(at, { mode: now.mode, apps: now.apps })); } catch { (await import('../util.js')).toast('Vdex needs a connection the first time you set up a team.'); }
+  try { await (await import('./first-use.js')).open(at, { mode: now.mode, apps: now.apps }); } catch { (await import('../util.js')).toast('Vdex needs a connection the first time you set up a team.'); }
 }
 
 let once = null;
-// boot(link?) → Promise of {}, or of { flow } when a question, a half-way sign-in's or a link's screens may open (`flow`
+// boot(link?) → Promise of {}, or of { flow } when a question or a link's screens were opened by this call (`flow`
 // settles when they are closed, so the set-up walkthrough comes after them). `link`: a team's link handed over by a
 // page (Add from a link); without one, the link js/app.js took out of the address bar, if any.
 export function boot(link) {
@@ -83,6 +81,6 @@ export function boot(link) {
   let at = typeof link === 'string' ? link : window.__vdexLink || '';
   if (typeof link !== 'string') window.__vdexLink = '';
   at = at.replace(/^.*#team=/, '');
-  once = once || start(at).catch(() => ({}));
+  once = once || start(!!at).catch(() => ({}));
   return at ? once.then(() => ({ flow: fromLink(at).catch(() => {}) })) : once;
 }

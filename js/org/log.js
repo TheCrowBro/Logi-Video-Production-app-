@@ -6,13 +6,7 @@
 // The state, beyond what §7.3 lists: `at`, the time of the last entry (rule 1 and append() need it), and
 // `recovery.did`, the recovered device, while `recovery.used` is true (rule 9 needs it). `since` is the `at` of the
 // entry that made the thing.
-//
-// Admins (B6, Enterprise): `admin` is the primary admin, one member id as before (the founder until they step down). A
-// team may have up to ENTERPRISE.admins members whose role is `admin`, the primary among them, made and unmade only by
-// the `admins` operation. Any admin's device signs what an admin signs; the recovery key, ending the team, new terms
-// and the primary's own devices stay with the primary. `handover`: true from the primary's step-down until the heir's
-// new recovery key is in (the entry after it, in the same batch).
-import { LOG_V, LOG_OPS, ADMIT_VIA, ADMISSION, SCOPES, BASE_SCOPES, SCOPE_ID, PAGES, LIMITS, TIMES, CHARS, MAGIC, MONEY, ENTERPRISE, cleanPages, pagesOk, scopesFor } from './proto.js';
+import { LOG_V, LOG_OPS, ADMIT_VIA, ADMISSION, SCOPES, SCOPE_ID, PAGES, LIMITS, TIMES, CHARS, MAGIC, cleanPages, pagesOk, scopesFor } from './proto.js';
 import { b64u, canon, utf8, sha256, hashOf, verify as verifySig, didOf } from './keys.js';
 
 export class OrgLogError extends Error {
@@ -45,8 +39,8 @@ function entryShape(e) {
 const BODY = {
   genesis: b => keysAre(b, ['admin', 'device', 'recovery', 'scopes', 'admit', 'terms']) && keysAre(b.admin, ['mid', 'ah']) && str(b.admin.mid, MID) && str(b.admin.ah, ID22)
     && isDevice(b.device) && isPair(b.recovery, ['kc']) && str(b.recovery.kc, ID22)
-    && (keysAre(b.scopes, SCOPES) || keysAre(b.scopes, BASE_SCOPES)) && Object.keys(b.scopes).every(s => keysAre(b.scopes[s], ['kc']) && str(b.scopes[s].kc, ID22)) && b.admit === 'auto' && isTerms(b.terms),
-  invite: b => keysAre(b, ['mid', 'ah', 'pages', 'exp'], ['link', ...ROLE_KEYS]) && str(b.mid, MID) && str(b.ah, ID22) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && time(b.exp) && (b.link === undefined || isPair(b.link)) && roleShape(b),
+    && keysAre(b.scopes, SCOPES) && SCOPES.every(s => keysAre(b.scopes[s], ['kc']) && str(b.scopes[s].kc, ID22)) && b.admit === 'auto' && isTerms(b.terms),
+  invite: b => keysAre(b, ['mid', 'ah', 'pages', 'exp'], ['link']) && str(b.mid, MID) && str(b.ah, ID22) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && time(b.exp) && (b.link === undefined || isPair(b.link)),
   uninvite: b => keysAre(b, ['mid']) && str(b.mid, MID),
   lapse: b => keysAre(b, ['mid']) && str(b.mid, MID),
   admit: b => keysAre(b, ['mid', 'device', 'via'], ['req', 'proof']) && str(b.mid, MID) && isDevice(b.device) && ADMIT_VIA.includes(b.via)
@@ -54,47 +48,24 @@ const BODY = {
   drop: b => keysAre(b, ['did']) && str(b.did, DID),
   remove: b => keysAre(b, ['mid']) && str(b.mid, MID),
   leave: b => keysAre(b, []),
-  pages: b => keysAre(b, ['mid', 'pages'], ROLE_KEYS) && str(b.mid, MID) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string') && roleShape(b),
+  pages: b => keysAre(b, ['mid', 'pages']) && str(b.mid, MID) && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string'),
   rotate: b => keysAre(b, ['s', 'e', 'kc']) && SCOPES.includes(b.s) && Number.isSafeInteger(b.e) && b.e >= 1 && b.e <= 0xffffffff && str(b.kc, ID22),
   settings: b => keysAre(b, ['admit']) && ADMISSION.includes(b.admit),
   recovery: b => isPair(b, ['kc']) && str(b.kc, ID22),
   terms: b => keysAre(b, ['v']) && isTerms(b.v),
   end: b => keysAre(b, []),
-  admins: b => keysAre(b, ['mid', 'admin'], ['pages', 'heir']) && str(b.mid, MID) && typeof b.admin === 'boolean' && (b.pages === undefined ? b.admin : !b.admin && Array.isArray(b.pages) && b.pages.every(p => typeof p === 'string')) && (b.heir === undefined || (!b.admin && str(b.heir, MID))),
 };
 const isTerms = v => typeof v === 'string' && v.length >= 1 && v.length <= 64;
-// Roles (B2, idea 4): an invitation and a change of pages may name the role (absent: a member), whether a freelancer
-// has the team's chat, and until when a guest is in. Each only where it means something.
-const ROLE_KEYS = ['role', 'chat', 'until'], ROLE_GIVEN = ['member', 'freelancer', 'guest'];
-const roleShape = b => (b.role === undefined || ROLE_GIVEN.includes(b.role)) && (b.chat === undefined || (b.chat === true && b.role === 'freelancer')) && (b.until === undefined ? b.role !== 'guest' : b.role === 'guest' && time(b.until));
-// What a role may be given, judged at the entry's time: a freelancer no page, a guest no Money and at most guestDays
-// from the entry (guestDaysWas for an entry signed before guestDaysCut, which stands). `kept`: a guest's end as it is
-// now, which a change of their pages may keep as it is however far away it is (an end given before the change).
-export const guestDaysAt = at => (at < LIMITS.guestDaysCut ? LIMITS.guestDaysWas : LIMITS.guestDays);
-function roleOk(b, at, kept = 0) {
-  const role = b.role || 'member';
-  if (!pagesOk(b.pages)) bad('pages');
-  if (role === 'freelancer' && b.pages.length) bad('pages', 'a freelancer is given no page');
-  if (role === 'guest' && b.pages.includes(MONEY)) bad('pages', 'a guest is never given Money');
-  if (role === 'guest' && !(b.until > at && (b.until === kept || b.until <= at + guestDaysAt(at) * TIMES.day))) bad('expired', 'a guest is in for at most ' + guestDaysAt(at) + ' days');
-  return { role, pages: cleanPages(b.pages), ...(b.chat ? { chat: true } : {}), ...(b.until ? { until: b.until } : {}) };
-}
 const JOIN_KEYS = ['t', 'mid', 'did', 'sign', 'dh', 'at', 'terms', 'sig'];
 
 /* --------------------------------------------------- questions --------------------------------------------------- */
 const owner = (state, did) => { if (!state || typeof did !== 'string') return null; for (const mid of Object.keys(state.members)) if (Object.prototype.hasOwnProperty.call(state.members[mid].devices, did)) return mid; return null; };
-const grants = m => scopesFor(m.role, m.pages, m.chat);
-// The scopes a team has: all of SCOPES, or those of a team made before the clients scope (its genesis names them).
-const hasScope = (state, s) => !!state && !!state.scopes && Object.prototype.hasOwnProperty.call(state.scopes, s);
+const grants = m => scopesFor(m.role, m.pages);
 const openLink = m => m.state === 'invited' && !!m.link && !m.link.used;
 const recovering = state => state.recovery.used;
-const isAdminMember = m => !!m && m.role === 'admin' && m.state === 'member';
-// The team's admins (B6): the members whose role is `admin`, the primary (state.admin) always among them. → [mid]
-export function admins(state) { return state ? Object.keys(state.members).filter(mid => isAdminMember(state.members[mid])).sort() : []; }
-export const primaryOf = state => (state ? state.admin : null);
 export const memberOf = (state, did) => owner(state, did);
 export function roleOf(state, did) { const mid = owner(state, did); return mid ? state.members[mid].role : null; }
-export function scopesOf(state, did) { const mid = owner(state, did); return mid ? grants(state.members[mid]).filter(s => hasScope(state, s)) : []; }
+export function scopesOf(state, did) { const mid = owner(state, did); return mid ? grants(state.members[mid]) : []; }
 // Where a key for `id` is wrapped to: a device, 'recovery' (while its key is not used up), or an open join link.
 export function recipient(state, id) {
   if (!state || typeof id !== 'string') return null;
@@ -104,7 +75,7 @@ export function recipient(state, id) {
 }
 // Everything a scope's key is wrapped for: the devices of members who hold it, the recovery key, open links that carry it.
 export function holders(state, scope) {
-  if (!state || state.ended || !SCOPES.includes(scope) || !hasScope(state, scope)) return [];
+  if (!state || state.ended || !SCOPES.includes(scope)) return [];
   const devices = [], links = [];
   for (const mid of Object.keys(state.members)) {
     const m = state.members[mid]; if (!grants(m).includes(scope)) continue;
@@ -119,24 +90,16 @@ export function holders(state, scope) {
 export function dueFor(state, did, now) {
   if (!state || state.ended || recovering(state) || !owner(state, did)) return [];
   const mine = scopesOf(state, did), out = [];
-  for (const mid of Object.keys(state.members).sort()) { const m = state.members[mid]; if ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && m.until && now > m.until)) out.push({ do: 'lapse', mid }); }
-  for (const s of SCOPES) if (hasScope(state, s) && state.scopes[s].due && mine.includes(s)) out.push({ do: 'rotate', s });
+  for (const mid of Object.keys(state.members).sort()) { const m = state.members[mid]; if (m.state === 'invited' && now > m.exp) out.push({ do: 'lapse', mid }); }
+  for (const s of SCOPES) if (state.scopes[s].due && mine.includes(s)) out.push({ do: 'rotate', s });
   return out;
-}
-// The guests in the team whose end comes within LIMITS.guestRemindDays of `now` (the device's own clock) and has not
-// come yet, soonest first: their admin is asked to extend it or remove them (B2: js/org/guest-ends.js). → [{ mid, until }]
-export function guestsEnding(state, now) {
-  if (!state || state.ended) return [];
-  return Object.keys(state.members).map(mid => ({ mid, m: state.members[mid] }))
-    .filter(({ m }) => m.role === 'guest' && m.state === 'member' && m.until > now && m.until - now <= LIMITS.guestRemindDays * TIMES.day)
-    .map(({ mid, m }) => ({ mid, until: m.until })).sort((a, b) => a.until - b.until || (a.mid < b.mid ? -1 : 1));
 }
 // The wraps that are missing: every epoch of every scope, for everything that holds it. `have`: the wraps (and keys)
 // that exist already, as { s, e, to }.
 export function needs(state, have) {
   if (!state || state.ended) return [];
   const got = new Set((Array.isArray(have) ? have : []).filter(isObj).map(w => w.s + '|' + w.e + '|' + w.to)), out = [];
-  for (const s of SCOPES) if (hasScope(state, s)) for (const to of holders(state, s)) for (let e = 1; e <= state.scopes[s].e; e++) if (!got.has(s + '|' + e + '|' + to)) out.push({ s, e, to });
+  for (const s of SCOPES) for (const to of holders(state, s)) for (let e = 1; e <= state.scopes[s].e; e++) if (!got.has(s + '|' + e + '|' + to)) out.push({ s, e, to });
   return out;
 }
 // A wrap as the server and a receiving device judge it without opening it (§6.4): its sender is a device that holds
@@ -174,7 +137,7 @@ export const linkProof = (link, { tid, mid, did, prev }) => link.sign('link', { 
 /* ---------------------------------------------------- writing ---------------------------------------------------- */
 export async function genesis({ me, admin, recovery, kcs, terms, at }) {
   const body = { admin: { mid: admin.mid, ah: admin.ah }, device: { did: me.did, sign: me.pub.sign, dh: me.pub.dh },
-    recovery: { sign: recovery.sign, dh: recovery.dh, kc: recovery.kc }, scopes: Object.fromEntries(SCOPES.filter(s => kcs[s] !== undefined).map(s => [s, { kc: kcs[s] }])), admit: 'auto', terms }; // (a team of the scopes given keys: all of them, or BASE_SCOPES as a team made before the clients scope)
+    recovery: { sign: recovery.sign, dh: recovery.dh, kc: recovery.kc }, scopes: Object.fromEntries(SCOPES.map(s => [s, { kc: kcs[s] }])), admit: 'auto', terms };
   const entry = { v: LOG_V, t: '', n: 0, prev: '', at, by: me.did, op: LOG_OPS.genesis, body };
   entry.sig = await me.sign('log', entry);
   return { entry, tid: 't_' + (await hashOf(entry)).slice(0, CHARS.id) };
@@ -189,7 +152,7 @@ export async function append(state, me, op, body, at) {
 
 /* -------------------------------------------------- the reducer -------------------------------------------------- */
 const freeze = o => { if (o && typeof o === 'object' && !Object.isFrozen(o)) { Object.values(o).forEach(freeze); Object.freeze(o); } return o; };
-const due = (s, scopes) => { for (const x of scopes) if (hasScope(s, x)) s.scopes[x].due = true; };
+const due = (s, scopes) => { for (const x of scopes) s.scopes[x].due = true; };
 const member = (s, mid) => (Object.prototype.hasOwnProperty.call(s.members, mid) ? s.members[mid] : null);
 
 async function first(entry) {
@@ -205,8 +168,8 @@ async function first(entry) {
     tid: 't_' + head.slice(0, CHARS.id), n: 0, head, at, admin: b.admin.mid, admit: b.admit,
     members: { [b.admin.mid]: { ah: b.admin.ah, role: 'admin', pages: [...PAGES], state: 'member', since: at, devices: { [b.device.did]: { sign: b.device.sign, dh: b.device.dh, since: at } } } },
     seen: { [b.device.did]: true },
-    scopes: Object.fromEntries(SCOPES.filter(s => hasScope(b, s)).map(s => [s, { e: 1, kc: b.scopes[s].kc, since: at, due: false }])),
-    kcs: Object.fromEntries(SCOPES.filter(s => hasScope(b, s)).map(s => [s, { 1: b.scopes[s].kc }])),
+    scopes: Object.fromEntries(SCOPES.map(s => [s, { e: 1, kc: b.scopes[s].kc, since: at, due: false }])),
+    kcs: Object.fromEntries(SCOPES.map(s => [s, { 1: b.scopes[s].kc }])),
     recovery: { sign: b.recovery.sign, dh: b.recovery.dh, kc: b.recovery.kc, used: false },
     terms: b.terms, ended: false,
   });
@@ -232,41 +195,33 @@ export async function reduce(state, entry) {
   else if (op === 'admit' && b.via === 'recovery') { if (entry.by !== 'recovery') bad('signer', 'a recovery admission is signed by the recovery key'); key = state.recovery.sign; }
   else { by = owner(state, entry.by); if (!by) bad('signer', 'the signer is not a device of this team'); key = state.members[by].devices[entry.by].sign; }
   if (!(await verifySig(key, 'log', entry, entry.sig))) bad('sig');
-  // An admin's device: a device of any member whose role is `admin` (B6); the primary admin's: of state.admin.
-  const isAdmin = by !== null && isAdminMember(state.members[by]), isPrimary = by !== null && by === state.admin;
+  const isAdmin = by !== null && by === state.admin;
   // 9. After a recovery admission: only `recovery` and `rotate`, only from the recovered device, until the new key is in.
   if (recovering(state) && !((op === 'recovery' || op === 'rotate') && entry.by === state.recovery.did)) bad('recovering');
-  // After a step-down (B6): only the new primary's `recovery`, the very next entry, so the former primary's words open nothing written after it.
-  if (state.handover && !(op === 'recovery' && isPrimary)) bad('handover');
-  // 3. What only an admin device signs; and what only the primary admin's (B6).
-  if (['invite', 'uninvite', 'remove', 'pages', 'settings', 'recovery', 'terms', 'end', 'admins'].includes(op) && !isAdmin) bad('admin');
-  if (['recovery', 'terms', 'end'].includes(op) && !isPrimary) bad('primary-only');
+  // 3. What only an admin device signs.
+  if (['invite', 'uninvite', 'remove', 'pages', 'settings', 'recovery', 'terms', 'end'].includes(op) && !isAdmin) bad('admin');
 
   const s = JSON.parse(JSON.stringify(state));
   if (op === 'invite') {
     // 4. A new member id, pages that go together, at most 14 days.
     if (member(s, b.mid)) bad('member', 'the member id is not new');
-    const r = roleOk(b, at);
+    if (!pagesOk(b.pages)) bad('pages');
     if (b.exp > at + LIMITS.invitationDays * TIMES.day) bad('expired', 'an invitation lasts at most 14 days');
     if (b.link) await points(b.link);
-    s.members[b.mid] = { ah: b.ah, ...r, state: 'invited', since: at, exp: b.exp, ...(b.link ? { link: { sign: b.link.sign, dh: b.link.dh, used: false } } : {}), devices: {} };
+    s.members[b.mid] = { ah: b.ah, role: 'member', pages: cleanPages(b.pages), state: 'invited', since: at, exp: b.exp, ...(b.link ? { link: { sign: b.link.sign, dh: b.link.dh, used: false } } : {}), devices: {} };
   } else if (op === 'uninvite' || op === 'lapse') {
     // 7. An invitation cancelled or run out; a link's scopes fall due.
     const m = member(s, b.mid);
-    // …or a guest's time ran out (B2): they go as a removed member does.
-    if (op === 'lapse' && m && m.state === 'member' && m.until) { if (!(at > m.until)) bad('time', 'the guest\'s time has not run out'); if (Object.keys(m.devices).length) due(s, grants(m)); m.devices = {}; m.state = 'gone'; }
-    else {
     if (!m || m.state !== 'invited') bad('member', 'no such invitation');
     if (op === 'lapse' && !(at > m.exp)) bad('time', 'the invitation has not run out');
     if (openLink(m)) due(s, grants(m));
     m.state = 'gone';
-    }
   } else if (op === 'admit') {
     // 5. Letting a device in.
     const m = member(s, b.mid), d = b.device;
     if (!m || (m.state !== 'invited' && m.state !== 'member')) bad('member', 'no such member');
     if (b.via === 'auto' && s.admit !== 'auto') bad('via', 'this team lets devices in by its admin only');
-    if (b.via === 'auto' && m.role === 'admin') bad('via', 'an admin device is never let in automatically');
+    if (b.via === 'auto' && b.mid === s.admin) bad('via', 'an admin device is never let in automatically');
     if (b.via === 'admin' && !isAdmin) bad('admin');
     if (b.via === 'link' && !openLink(m)) bad('via', 'no open link for this member');
     if (b.via === 'recovery' && b.mid !== s.admin) bad('via', 'recovery lets in the admin only');
@@ -290,7 +245,6 @@ export async function reduce(state, entry) {
     const mid = owner(s, b.did);
     if (!mid) bad('member', 'no such device');
     if (mid !== by && !isAdmin) bad('admin', 'a device is dropped by its own member or the admin');
-    if (mid === s.admin && by !== s.admin) bad('primary-only', 'the primary admin\'s devices are dropped by the primary admin'); // (B6)
     due(s, grants(s.members[mid]));
     delete s.members[mid].devices[b.did];
   } else if (op === 'remove' || op === 'leave') {
@@ -301,15 +255,14 @@ export async function reduce(state, entry) {
     m.devices = {}; m.state = 'gone';
   } else if (op === 'pages') {
     const m = member(s, b.mid);
-    if (m && m.role === 'admin') bad('admin', 'an admin has every page'); // (B6: an admin's role changes only through `admins`)
+    if (b.mid === s.admin) bad('admin', 'the admin has every page');
     if (!m || (m.state !== 'invited' && m.state !== 'member')) bad('member', 'no such member');
-    const r = roleOk(b, at, m.role === 'guest' ? m.until : 0), had = grants(m), lost = had.filter(x => !grants(r).includes(x));
-    if (lost.length && (Object.keys(m.devices).length || openLink(m))) due(s, lost); // 6. a page taken away (or a role's keys)
-    delete m.chat; delete m.until;
-    Object.assign(m, r);
+    if (!pagesOk(b.pages)) bad('pages');
+    const next = cleanPages(b.pages), lost = m.pages.filter(p => !next.includes(p));
+    if (lost.length && (Object.keys(m.devices).length || openLink(m))) due(s, lost); // 6. a page taken away
+    m.pages = next;
   } else if (op === 'rotate') {
     // 8. A new key for a scope.
-    if (!hasScope(s, b.s)) bad('format', 'the team has no such scope');
     const sc = s.scopes[b.s];
     if (!scopesOf(state, entry.by).includes(b.s)) bad('signer', 'the signer does not hold the scope');
     if (!sc.due && !isAdmin) bad('not-due');
@@ -323,34 +276,11 @@ export async function reduce(state, entry) {
     await points(b);
     if (b.sign === s.recovery.sign || b.dh === s.recovery.dh) bad('format', 'a new recovery key is a new key');
     s.recovery = { sign: b.sign, dh: b.dh, kc: b.kc, used: false };
-    delete s.handover; // (B6: the heir's new key, after a step-down)
     due(s, SCOPES);
   } else if (op === 'terms') {
     s.terms = b.v;
   } else if (op === 'end') {
     s.ended = true;
-  } else if (op === 'admins') {
-    // B6: up to ENTERPRISE.admins admins. Whether the team is on Enterprise, and whether every device reads this, the server judges.
-    const m = member(s, b.mid);
-    if (b.admin) {
-      // Promote: a member (a freelancer or guest is made a member first), to an admin with every page.
-      if (!m || m.state !== 'member' || m.role !== 'member') bad('member', 'only a member is made an admin');
-      if (admins(s).length >= ENTERPRISE.admins) bad('admins-max');
-      delete m.chat; delete m.until;
-      Object.assign(m, { role: 'admin', pages: [...PAGES] });
-    } else {
-      if (!isAdminMember(m)) bad('member', 'no such admin');
-      const r = roleOk({ role: 'member', pages: b.pages }, at), lost = grants(m).filter(x => !grants(r).includes(x));
-      if (b.mid === s.admin) {
-        // Step down: the primary's own device, naming an heir who is an admin with a device; the heir's `recovery` follows.
-        if (!isPrimary) bad('primary-only', 'the primary admin steps down by their own device');
-        const h = b.heir === undefined ? null : member(s, b.heir);
-        if (!isAdminMember(h) || b.heir === s.admin || !Object.keys(h.devices).length) bad('member', 'the heir is another admin with a device');
-        s.admin = b.heir; s.handover = true;
-      } else if (b.heir !== undefined) bad('format', 'only the primary admin names an heir');
-      if (lost.length && Object.keys(m.devices).length) due(s, lost); // the scopes they lose fall due
-      Object.assign(m, r);
-    }
   } else bad('format', 'no such operation');
   s.n = entry.n; s.head = await hashOf(entry); s.at = at;
   return freeze(s);

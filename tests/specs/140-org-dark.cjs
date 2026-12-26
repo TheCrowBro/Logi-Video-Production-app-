@@ -23,9 +23,9 @@ const INDEX_SHA256 = '4bac4b6ab79e0c85a77260e82457bd9a085b498a969ee079510f116aa0
 // What the two start-up modules this track changes weighed before it began. When a fix to Vdex itself is merged into
 // the organisation's branch, whoever merges it raises these by what the fix added, as with START_BYTES in spec 50.
 const WAS = { 'js/app.js': 22030, 'js/rolodex.js': 5029 };
-const ORG_FILE = f => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
+const ORG_FILE = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
 // Anything of an organisation in a path, a storage key, a database's or a cache's name.
-const ORG_REQ = q => /\/org(\/|$|\?)|\/js\/org\/|pages\/team\.js|zip-write\.js|org-[a-z-]+\.html/.test(q);
+const ORG_REQ = q => /\/org(\/|$|\?)|\/js\/org\/|pages\/team\.js|zip-write\.js|org-(terms|privacy)\.html/.test(q);
 
 /* ================================= 1, 2, 5, 6: the files ================================= */
 async function files() {
@@ -44,10 +44,6 @@ async function files() {
   ok('js/licence-web.js loads it only from an answer that carries the server’s `org` member', JSON.stringify(lazies('js/licence-web.js').filter(s => /org\//.test(s))) === JSON.stringify(["'./org/boot.js'"]) && /if \(o && o\.mode === 'on'\) \{[\s\S]{0,260}?import\('\.\/org\/boot\.js'\)/.test(read('js/licence-web.js')) && (read('js/licence-web.js').match(/orgSwitch\(/g) || []).length === 2);
   const boot = read('js/org/boot.js'), where = read('js/org/where.js');
   ok(`js/org/boot.js is small (${Buffer.byteLength(boot)} of ${BUDGET.bootBytes} bytes) and imports nothing until it has decided to`, Buffer.byteLength(boot) <= BUDGET.bootBytes && !/^\s*import\s/m.test(boot) && !/^\s*import\s/m.test(where), Buffer.byteLength(boot));
-  // What somebody in no team fetches where teams are on (the question, Account) brings no more of a team with it: neither the
-  // words nor the screens of a staff list, a company sign-in or a stopped access come before they are needed (B6).
-  const light = ['js/org/boot.js', 'js/org/where.js', 'js/org/first-use.js', 'js/org/account.js'], more = light.flatMap(f => [...code(f).matchAll(/^\s*(?:import|export)\b[^;'"]*?\bfrom\s*'([^']+)'|^\s*import\s*'([^']+)'/gm)].map(m => m[1] || m[2]).filter(x => !x.startsWith('../') && !light.includes('js/org/' + x.slice(2))).map(x => f + ' → ' + x));
-  ok('…and the four files somebody in no team may fetch import only each other and the app’s own; nothing of a staff list or a stopped access is among what starts Vdex', more.length === 0 && !startup.some(f => /scim|staff list|stopped your access/i.test(read(f))), more);
   const weigh = f => Buffer.byteLength(read(f).replace(/\r\n/g, '\n')), grown = Object.keys(WAS).reduce((n, f) => n + weigh(f) - WAS[f], 0);
   ok(`the shell’s share of the start-up byte budget holds (${grown} of ${BUDGET.growth.U1} bytes in js/app.js and js/rolodex.js)`, grown <= BUDGET.growth.U1 && Object.keys(WAS).every(f => startup.includes(f)), grown);
   const css = read('styles.css'), block = n => { const m = new RegExp('/\\* ---- org: ' + n + ' ---- \\*/([\\s\\S]*?)/\\* ---- end org: ' + n + ' ---- \\*/').exec(css); return m ? Buffer.byteLength(m[1]) : -1; };
@@ -214,7 +210,7 @@ async function personal(browser) {
   const sw = await d.page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise(x => setTimeout(() => x(false), 15000))]));
   await d.page.waitForFunction(async () => { const names = await caches.keys(); for (const n of names) if ((await (await caches.open(n)).keys()).length > 30) return true; return false; }, null, { timeout: 30000 }).catch(() => {});
   const offlineCopy = await d.page.evaluate(async () => { const out = []; for (const n of await caches.keys()) for (const q of await (await caches.open(n)).keys()) out.push(new URL(q.url).pathname); return out; });
-  ok('the offline copy holds no organisation file', sw && offlineCopy.length > 30 && !offlineCopy.some(p => /\/js\/org\/|pages\/team\.js|zip-write\.js|org-[a-z-]+\.html/.test(p)), [sw, offlineCopy.length, offlineCopy.filter(p => /org/.test(p))]);
+  ok('the offline copy holds no organisation file', sw && offlineCopy.length > 30 && !offlineCopy.some(p => /\/js\/org\/|pages\/team\.js|zip-write\.js|org-(terms|privacy)\.html/.test(p)), [sw, offlineCopy.length, offlineCopy.filter(p => /org/.test(p))]);
   await d.ctx.setOffline(true); let mark = d.requests.length;
   const opened = await d.page.reload().then(async () => { await d.page.waitForSelector('.lock', { timeout: 15000 }); await unlock(d.page); return true; }).catch(e => String(e.message).split('\n')[0]);
   await sleep(1500);

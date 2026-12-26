@@ -16,30 +16,15 @@ const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => (e
   const out = 'stage-test-' + process.pid;
   execFileSync(process.execPath, ['tools/stage-site.mjs', out], { cwd: ROOT, stdio: 'pipe' });
   const files = walk(path.join(ROOT, out)).map(f => path.relative(path.join(ROOT, out), f).split(path.sep).join('/'));
-  const orgPages = read('tools/site-files.mjs').match(/export const PAGES = \[([^\]]*)\]/)[1].match(/'[^']+'/g).map(q => q.slice(1, -1)).filter(f => /^org-/.test(f)); // Vdex for Organisations' own pages
   const tops = [...new Set(files.map(f => f.split('/')[0]))].sort();
-  ok('only the website is published: pages, styles, manifest, worker, js, vendor, icons and .well-known', JSON.stringify(tops) === JSON.stringify(['.well-known', 'client.html', 'crew.html', 'delete-account.html', 'download.html', 'icons', 'index.html', 'invoice.html', 'js', 'manifest.webmanifest', ...orgPages, 'privacy.html', 'prompter.html', 'shared.html', 'signin-google.html', 'styles.css', 'sw.js', 'terms.html', 'vendor'].sort()), tops.join(', '));
+  ok('only the website is published: pages, styles, manifest, worker, js, vendor, icons and .well-known', JSON.stringify(tops) === JSON.stringify(['.well-known', 'crew.html', 'delete-account.html', 'download.html', 'icons', 'index.html', 'invoice.html', 'js', 'manifest.webmanifest', 'privacy.html', 'prompter.html', 'shared.html', 'signin-google.html', 'styles.css', 'sw.js', 'terms.html', 'vendor']), tops.join(', '));
   ok('no Android, iPhone, desktop, docs, store, test or tool files, no signing key, and never the licence generator or keys', !files.some(f => /^(android|apple|desktop|docs|store|tests|tools|cloudflare|\.github)\/|keystore|licence-(generator|key|codes)|package(-lock)?\.json$|\.md$/.test(f) && f !== 'vendor/LICENSES.md'), files.filter(f => /keystore|^android|^apple|^docs|licence-/.test(f)).join(', '));
   const shell = [...read('sw.js').match(/const SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]).filter(f => f !== './');
   ok('every file the offline copy asks for is published', shell.every(f => files.includes(f)), shell.filter(f => !files.includes(f)).join(', '));
   // The second list: the files of Vdex for Organisations, which only a device in a team keeps offline (sw.js).
   const orgShell = [...read('sw.js').match(/const ORG_SHELL = \[([\s\S]*?)\];/)[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-  const orgFile = f => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
+  const orgFile = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
   ok('…and so is every file a device in a team keeps offline, which are the files of Vdex for Organisations and no others', orgShell.length > 0 && orgShell.every(f => files.includes(f) && orgFile(f)) && !shell.some(orgFile) && !orgShell.some(f => shell.includes(f)), orgShell.filter(f => !files.includes(f) || !orgFile(f)).concat(shell.filter(orgFile)).join(', '));
-  // Vdex for Organisations' two documents (drafts): published, kept out of search engines, each with its own security
-  // policy, and on the list only a device in a team keeps offline once a deploy has stamped it (tools/stamp-build.mjs).
-  const DOCS = ['org-terms.html', 'org-privacy.html', 'org-subprocessors.html']; // (the sub-processor list: B6)
-  ok('the organisation terms and privacy notice are published, marked noindex, with a Content-Security-Policy of their own and a draft banner', DOCS.every(f => files.includes(f) && /<meta name="robots" content="noindex">/.test(read(f)) && /<meta http-equiv="Content-Security-Policy" content="default-src 'none';/.test(read(f)) && /Draft: not in force\./.test(read(f))), DOCS.filter(f => !files.includes(f)).join(', '));
-  { const copy = fs.mkdtempSync(path.join(require('os').tmpdir(), 'vdex-stamp-'));
-    for (const n of ['sw.js', 'js', 'tools', 'vendor', 'icons', ...read('tools/site-files.mjs').match(/export const PAGES = \[([^\]]*)\]/)[1].match(/'[^']+'/g).map(q => q.slice(1, -1)), 'styles.css', 'manifest.webmanifest']) fs.cpSync(path.join(ROOT, n), path.join(copy, n), { recursive: true });
-    const st = require('child_process').spawnSync(process.execPath, [path.join(copy, 'tools/stamp-build.mjs')], { env: { ...process.env, BUILD_SHA: 'ddd4444eee', GITHUB_SHA: '' }, encoding: 'utf8' });
-    const sw = fs.readFileSync(path.join(copy, 'sw.js'), 'utf8'), list = name => [...sw.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\n\\];`))[1].matchAll(/'([^']+)'/g)].map(m => m[1]);
-    fs.rmSync(copy, { recursive: true, force: true });
-    ok('…and a stamped deploy lists each of them once, on ORG_SHELL and never on SHELL, so a device in no team never downloads them', st.status === 0 && DOCS.every(f => list('ORG_SHELL').filter(x => x === f).length === 1 && !list('SHELL').includes(f)), (st.stdout + st.stderr).trim()); }
-  // Linked from nowhere while ORG is unset: no page everyone opens, and no personal module, points at them; only the
-  // organisation's own modules (js/org/, loaded only for a team) and its own pages do.
-  const linkers = [...files.filter(f => /\.(html|js|mjs)$/.test(f) && !orgPages.includes(f) && !/^js\/org\//.test(f) && f !== 'sw.js')].filter(f => /\borg-[a-z-]+\.html/.test(read(f)));
-  ok('…and nothing outside Vdex for Organisations links to them', linkers.length === 0, linkers.join(', '));
   // The sums an update goes by (SUMS in sw.js): one wrong or missing sum only costs a download, but a page must have none.
   const sum = f => require('crypto').createHash('sha256').update(fs.readFileSync(path.join(ROOT, out, f))).digest('base64').slice(0, 16), sums = JSON.parse(fs.readFileSync(path.join(ROOT, out, 'sw.js'), 'utf8').match(/^const SUMS = (\{.*\});$/m)[1]);
   ok('the published worker carries the sum of every file of the offline copy, as published, and none for a page', JSON.stringify(sums) === JSON.stringify(Object.fromEntries([...shell, ...orgShell].filter(f => !f.endsWith('.html')).map(f => [f, sum(f)]))) && Object.keys(sums).length > 40 && /^const SUMS = \{\};$/m.test(read('sw.js')), Object.keys(sums).length + ' sums');
@@ -134,9 +119,6 @@ const walk = dir => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => (e
   const inPack = f => packed.includes(f) || packed.some(g => g.endsWith('/**') && f.startsWith(g.slice(0, -2)));
   const dangling = packedPages.flatMap(pg => [...read(pg).matchAll(/<a\b[^>]*\shref="([^"#?:]+\.html)(?:[#?][^"]*)?"/g)].map(m => m[1]).filter(to => !inPack(to)).map(to => `${pg} → ${to}`));
   ok('the desktop app carries the deletion page, and every page its pages link to', packedPages.includes('delete-account.html') && packedPages.includes('privacy.html') && /href="delete-account\.html"/.test(read('privacy.html')) && !dangling.length, dangling.join(', ') || packedPages.join(', '));
-  // desktop/main.js reads desktop/org.json beside it to know whether organisations are on; the installer must carry it
-  // (off until the release that switches them on), and the organisation's two documents the team screens link to.
-  ok('the desktop app carries desktop/org.json, still off, and the organisation\'s two documents', packed.includes('desktop/org.json') && JSON.parse(read('desktop/org.json')).on === false && /path\.join\(__dirname, 'org\.json'\)/.test(read('desktop/main.js')) && ['org-terms.html', 'org-privacy.html', 'org-subprocessors.html'].every(inPack), packed.join(', '));
   const needs = [...read('delete-account.html').matchAll(/(?:src|href)="([^"#?:]+\.(?:svg|png|css|js))"/g)].map(m => m[1]);
   ok('…with the files the deletion page itself loads', needs.length > 0 && needs.every(inPack), needs.join(', '));
 

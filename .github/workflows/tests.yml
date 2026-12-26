@@ -48,6 +48,5 @@ jobs:
       # The smoke test also opens the app's local address in an ordinary browser (it must get the website's trial,
       # not a free Vdex), so Playwright's Chromium is needed here too.
       - run: npx playwright install --with-deps chromium
-      - run: npm ci --prefix cloudflare   # Wrangler's runtime: the desktop test's company sign-in runs the organisations' server
       - run: xvfb-run -a npm run test:desktop
       - run: xvfb-run -a npm run test:buyers   # Vdex Buyers, the owner's buyer book (buyers/)

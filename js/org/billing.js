@@ -5,8 +5,8 @@
 // one sentence of §12.9 stands in their place. Reached only by import(), from js/pages/team.js.
 import { h, toast, announce } from '../util.js';
 import * as api from './api.js';
-import { BILLING, TIMES, ENTERPRISE } from './proto.js';
-import { STORE, ENT_STOPS, dateOf, lastDay, plural, say, flow, act, said, pinOk, refusedOut } from './members.js';
+import { BILLING, TIMES } from './proto.js';
+import { STORE, dateOf, lastDay, plural, say, flow, act, said, pinOk, refusedOut } from './members.js';
 import { css, storeApp, app } from './where.js';
 import { SITE } from '../version.js';
 
@@ -46,29 +46,22 @@ const money = (p, per) => {
   return p.taxed ? `${amount} ${price.currency} ${per} in ${p.taxed.place}, including ${p.taxed.rate}% ${p.taxed.tax}` : `${amount} ${price.currency} ${per} plus any tax where you live`;
 };
 const fallback = (n, per) => `${n.toLocaleString('en-US')} ${BILLING.currency} ${per} plus any tax where you live`;
-// Enterprise's price in words (B6): the list price, always a month (the country's total is on the payment page).
-export const entWhere = team => 'It comes with Enterprise' + (sells() && (team.billing || {}).sellEnt ? ': see Team settings, Subscription.' : '.');   // (company sign-in's card and the staff list's)
-const entPrice = () => `${ENTERPRISE.price.toLocaleString('en-US')} ${BILLING.currency} a ${ENTERPRISE.every}`;
 
 /* ------------------------------------------------ the read-only line ------------------------------------------------ */
 // Why this device's edits cannot go to the team now, in words, for the screens where a member would otherwise type
 // (the shell, and U3's pages, ask the Team page's line()). '' while the team takes changes. A device that is out of
 // its team (removed, deleted, the history alert) is the shell's to say (outNote()).
-// More members than seats for 14 days: the primary admin alone still writes (cloudflare/org/billing.mjs mayWrite). Any other
-// admin can only make room: remove people, cancel invitations, add seats, or stop being an admin.
-const chief = team => team.can('admin') && (!team.primary || team.primary() === team.me.mid);
 export function why(team) {
   if (!team || (team._ && team._.gone)) return '';
-  const b = team.billing, closed = (team._ && team._.closed) || '';
+  const b = team.billing, admin = team.can('admin'), closed = (team._ && team._.closed) || '';
   if (b && (b.state === 'readonly' || b.state === 'unpaid' || b.state === 'ended')) return 'read-only';
-  if (b && !chief(team) && b.over && Number(b.over.readonlyOn) <= Date.now()) return 'over-seats';
+  if (b && !admin && b.over && Number(b.over.readonlyOn) <= Date.now()) return 'over-seats';
   return closed === 'read-only' || closed === 'over-seats' ? closed : '';
 }
-const overLine = (team, n) => (team.can('admin') ? `${n} has more members than seats, so only the primary admin can change anything until they fit the seats again.` : `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`);
 export function closedLine(team) {
   const w = why(team); if (!w) return '';
   const admin = team.can('admin'), n = name(team), waits = team.pending().n;
-  const head = w === 'over-seats' ? overLine(team, n)
+  const head = w === 'over-seats' ? `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`
     : admin ? `${n} is read-only: nothing can be changed, and everything can still be read.` : `${n} is read-only. Ask your admin.`;
   return head + (waits ? ` ${plural(waits, 'change')} made on this device ${waits === 1 ? 'waits' : 'wait'}, and cannot be sent while it is read-only.` : '');
 }
@@ -88,9 +81,9 @@ export function bannerKind(team) {
   if (deletedNow(team)) return 'deleted';
   if (b && lastWeek(b)) return 'last-week';
   if (b && (b.state === 'readonly' || b.state === 'unpaid')) return 'read-only';
-  if (b && !chief(team) && b.over && Number(b.over.readonlyOn) <= Date.now()) return 'over-seats';
+  if (b && !admin && b.over && Number(b.over.readonlyOn) <= Date.now()) return 'over-seats';
   if (why(team) === 'read-only') return 'read-only';
-  if (why(team) === 'over-seats' && !chief(team)) return 'over-seats';
+  if (why(team) === 'over-seats' && !admin) return 'over-seats';
   if (b && admin && b.state === 'late') return 'late';
   if (b && admin && b.over) return 'seats';
   if ((V() && V().paused)) return 'paused';
@@ -117,15 +110,13 @@ export function banner(team) {
       admin ? h('p', null, `Nothing can be changed, and everything can still be read. ${b.deleteOn ? `It will be deleted from Vdex’s server after ${lastDay(b.deleteOn)}${storeApp() ? '.' : ', unless it is paid for before then.'}` : ''}`) : h('p', null, 'Nothing can be changed, and everything can still be read. Download everything works.'),
       admin ? storeLine() : null, waiting,
       h('div', { class: 'actions' }, admin ? payBtn(team) : null, v ? v.everythingButton() : null));
-    case 'over-seats': return box('warn', h('p', null, h('strong', null, overLine(team, n))),
-      admin ? h('p', null, `You can still ${sells() ? 'add seats, ' : ''}remove members, cancel invitations and stop being an admin.`) : null, admin ? storeLine() : null, waiting,
-      admin && sells() ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'seats') }, 'Add seats')) : null);
+    case 'over-seats': return box('warn', h('p', null, h('strong', null, `${n} has more members than seats, so it is read-only for members until your admin sorts it out.`)), waiting);
     case 'late': return box('warn', h('p', null, h('strong', null, storeApp() ? `The last payment for ${n} did not go through.` : `The card for ${n} was declined. Stripe will try again. Update the card to keep the team editable.`)),
       storeApp() ? [b.lateEnds ? h('p', null, editable(b)) : null, storeLine()] : h('p', null, `Update it at Link, where you paid.${b.lateEnds ? ' ' + editable(b) : ''}`));
     case 'seats': {
-      const after = Number(b.over.readonlyOn) <= Date.now(), fix = storeApp() ? 'Remove someone' : 'Remove someone or add seats', others = team.admins && team.admins().length > 1, who = others ? 'members, and every admin but the primary,' : 'members';
+      const after = Number(b.over.readonlyOn) <= Date.now(), fix = storeApp() ? 'Remove someone' : 'Remove someone or add seats';
       return box('warn', h('p', null, h('strong', null, `${plural(b.members, 'member')} and ${plural(b.invitations, 'invitation')} for ${plural(b.seats, 'seat')}.`)),
-        h('p', null, after ? `${others ? 'Members, and every admin but you,' : 'Members'} are read-only until they fit the seats again. ${fix}: you can still edit, remove members and cancel invitations.` : `${fix} by ${lastDay(b.over.readonlyOn)}, or ${who} become read-only on the day after.`),
+        h('p', null, after ? `Members are read-only until they fit the seats again. ${fix}: you can still edit, remove members and cancel invitations.` : `${fix} by ${lastDay(b.over.readonlyOn)}, or members become read-only on the day after.`),
         storeApp() ? storeLine() : null,
         sells() ? h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'seats') }, 'Add seats')) : null);
     }
@@ -180,23 +171,15 @@ export function subscriptionCard(team, redraw) {
   const kids = [h('p', { class: 'org-state' }, stateLine(team, b))];
   if (b) kids.push(h('p', null, `${plural(b.members, 'member')} and ${plural(b.invitations, 'invitation')} waiting, for ${plural(b.seats, 'seat')}.${b.over ? ' That is more than the seats.' : ''}`));
   if (b && Array.isArray(b.seatSubs) && b.seatSubs.length && !storeApp()) kids.push(h('ul', { class: 'org-list' }, b.seatSubs.map(s => h('li', null, `${plural(s.qty, 'extra seat')}, paid until ${dateOf(s.until)}`))));
-  // Enterprise (B6): a monthly subscription of its own on top of the plan, shown while the team is on it.
-  // …and the 30 days' grace once it has ended (A4), and then that it has ended.
-  if (b && !b.ent && Number(b.entGrace) > 0) kids.push(h('p', { class: 'org-ent', 'data-ent': 'grace' }, `Enterprise has ended. What it adds carries on until ${dateOf(b.entGrace)}. ${ENT_STOPS}${team.admins && team.admins().length > 1 ? ' Any admins after the first are then asked to step down.' : ''}`));
-  else if (b && !b.ent && Number(b.entEnded) > 0) kids.push(h('p', { class: 'org-ent', 'data-ent': 'ended' }, `Enterprise ended on ${dateOf(b.entEnded)}.`));
-  if (b && b.ent) kids.push(h('p', { class: 'org-ent' }, storeApp() ? 'This team is on Enterprise.' : `Enterprise: ${entPrice()}${b.entSub ? `, paid until ${dateOf(b.entSub.until)}${b.entSub.cancelAtEnd ? '. It will not renew: it ends then.' : '.'}` : '.'}`));
   if (sell && deletedNow({ billing: b })) kids.push(h('p', { class: 'muted small' }, 'There is nothing left to pay for: the team is no longer on Vdex’s server.'));
   else if (sell) {
     const priced = h('p', { class: 'org-price muted small' }, `Vdex for Organisations: ${fallback(BILLING.basePrice, 'a year')}, for the admin and ${BILLING.baseSeats} seats. Each extra seat: ${fallback(BILLING.seatPrice, 'a year')}.`);
     priceOf().then(p => { if (p && p.base) priced.textContent = `Vdex for Organisations: ${money(p.base, 'a year')}, for the admin and ${BILLING.baseSeats} seats. Each extra seat: ${money(p.seat, 'a year')}.`; });
     kids.push(priced);
-    const paying = b && (b.state === 'paid' || b.state === 'late'), entSale = !!(paying && b.sellEnt && !b.ent);
-    if (entSale) kids.push(h('p', { class: 'org-ent-price muted small' }, `Enterprise: ${entPrice()}, on top of the plan, renewing each month until it is cancelled. Company sign-in, your staff list from Okta or Microsoft Entra, Frame.io links on bookings, and up to ${ENTERPRISE.admins} admins (each admin after the first takes a seat).`));
-    else if (b && !paying && !b.ent && b.sellEnt) kids.push(h('p', { class: 'org-ent-price muted small' }, `Enterprise, ${entPrice()} on top of the plan, can be added once the team is paid for.`));
+    const paying = b && (b.state === 'paid' || b.state === 'late');
     kids.push(h('div', { class: 'actions' },
       !paying ? h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'base') }, b && (b.state === 'readonly' || b.state === 'unpaid') ? 'Pay to carry on' : 'Buy') : null,
-      paying ? h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'seats') }, 'Add seats') : null,
-      entSale ? h('button', { class: 'btn ghost', type: 'button', 'data-buy': ENTERPRISE.kind, onclick: () => buy(team, ENTERPRISE.kind) }, 'Add Enterprise') : null),
+      paying ? h('button', { class: 'btn primary', type: 'button', onclick: () => buy(team, 'seats') }, 'Add seats') : null),
       paying ? h('p', { class: 'muted small' }, 'Each purchase of seats is a yearly subscription of its own. To have fewer, cancel one at Link, where you paid: its seats go at the end of its year.') : null);
   } else if (storeApp()) kids.push(h('p', { class: 'org-store' }, STORE));
   else kids.push(h('p', { class: 'muted small' }, 'Buying is not open just now. Vdex shows Buy here as soon as it is.'));
@@ -214,7 +197,7 @@ export function subscriptionCard(team, redraw) {
 export async function buy(team, kind) {
   if (!sells()) return null;   // (never drawn where it may not be: this is the net)
   await css('people');
-  const what = kind === 'seats' ? 'Add seats' : kind === ENTERPRISE.kind ? 'Add Enterprise' : 'Buy';
+  const what = kind === 'seats' ? 'Add seats' : 'Buy';
   const F = flow(what);
   const get = async () => {
     F.step(what, h('p', { role: 'status' }, 'Getting the payment page ready…'));
@@ -297,10 +280,7 @@ export function deleteSheet(team) {
       if (!/^\d{6}$/.test(box.value.trim())) { box.focus(); throw said('Type the 6-digit code from the email.'); }
       if (refusedOut(team) || !(await pinOk(`delete ${n}`))) return;
       try { await team.admin.end(box.value.trim()); } catch (e) {
-        const done = e && e.body && Array.isArray(e.body.cancelled) ? e.body.cancelled.length : 0;
-        if (e && e.code === 'server' && done) throw said(`Vdex cancelled ${done === 1 ? '1 of the team’s subscriptions' : `${done} of the team’s subscriptions`} at Stripe, then could not reach Stripe for the rest, so ${n} has not been deleted. Try again in a few minutes.`);
         if (e && e.code === 'server') throw said('Vdex could not reach Stripe to cancel the subscriptions, so nothing has ended. Try again in a few minutes.');
-        if (e && e.code === 'busy' && e.body && e.body.why === 'ending') throw said(`${n} is being deleted just now. Wait a minute, then look again.`);
         throw e;
       }
       F.close(); toast(`${n} was deleted.`); announce(`${n} was deleted.`);
@@ -344,4 +324,3 @@ function fullLine(kind, used, of) {
   const what = kind === 'files' ? 'files' : 'text';
   return h('p', { class: 'warn', role: 'status' }, share >= 1 ? `The team’s room for ${what} is full: new ${kind === 'files' ? 'files are' : 'changes are'} refused until there is room. ${fix}` : `The team has used ${Math.floor(share * 100)}% of its room for ${what}. ${fix}`);
 }
-export { priceOf, money }; // (for js/org/storage.js: idea 24)

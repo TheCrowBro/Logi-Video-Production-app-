@@ -67,7 +67,7 @@ async function cases(arg) {
     return w;
   }
 
-  t('proto.js loads here as it is, frozen, with the log\'s operations and error codes', proto.PROTO_V === 1 && proto.LOG_V === 1 && Object.isFrozen(proto.LIMITS) && Object.isFrozen(proto.LOG_OPS) && Object.keys(proto.LOG_OPS).length === 15 && proto.LOG_ERRORS.includes('known-device') && typeof proto.pagesOk === 'function');
+  t('proto.js loads here as it is, frozen, with the log\'s operations and error codes', proto.PROTO_V === 1 && proto.LOG_V === 1 && Object.isFrozen(proto.LIMITS) && Object.isFrozen(proto.LOG_OPS) && Object.keys(proto.LOG_OPS).length === 14 && proto.LOG_ERRORS.includes('known-device') && typeof proto.pagesOk === 'function');
   // a whole log made by another engine (`only`: that and nothing else)
   let theirs = '';
   if (arg.life) {
@@ -89,7 +89,7 @@ async function cases(arg) {
       && (() => { try { w.state.members.x = 1; } catch { /* strict code throws */ } return w.state.members.x === undefined; })() && g.n === 0 && w.state !== g);
     t('invite: the member waits as invited, with their pages and the time the invitation ends', w.state.members[sam.mid].state === 'invited' && same(w.state.members[sam.mid].pages, ['bookings', 'crew']) && w.state.members[sam.mid].exp > w.state.at && w.state.members[sam.mid].role === 'member');
     const samPhone = await w.join(sam.mid, 'auto', w.admin); snap();
-    t('admit, automatic: the first admission turns invited into member; the device holds the team scope and its pages', w.state.members[sam.mid].state === 'member' && w.state.members[sam.mid].exp === undefined && same(log.scopesOf(w.state, samPhone.did), ['team', 'bookings', 'crew', 'clients']) && log.roleOf(w.state, samPhone.did) === 'member' && log.memberOf(w.state, samPhone.did) === sam.mid && dueOf(w.state) === '');
+    t('admit, automatic: the first admission turns invited into member; the device holds the team scope and its pages', w.state.members[sam.mid].state === 'member' && w.state.members[sam.mid].exp === undefined && same(log.scopesOf(w.state, samPhone.did), ['team', 'bookings', 'crew']) && log.roleOf(w.state, samPhone.did) === 'member' && log.memberOf(w.state, samPhone.did) === sam.mid && dueOf(w.state) === '');
     const samLaptop = await w.join(sam.mid, 'auto', samPhone); snap(); // any member's device may sign an automatic admission
     t('admit, automatic: signed by any member\'s device, here the member\'s own first one', Object.keys(w.state.members[sam.mid].devices).length === 2);
     const adminLaptop = await w.join(w.adminMid, 'admin', w.admin); snap();
@@ -101,10 +101,10 @@ async function cases(arg) {
     await w.rotate(kimPhone, 'money'); await w.rotate(samPhone, 'bookings'); await w.rotate(w.admin, 'team'); snap();
     t('rotate: any device that holds a due scope makes its next epoch; the log keeps every epoch\'s key check', dueOf(w.state) === '' && w.state.scopes.money.e === 2 && w.state.scopes.team.e === 2 && Object.keys(w.state.kcs.money).join() === '1,2' && w.state.kcs.money[1] === w.kcs.money && w.state.scopes.crew.e === 1);
     await w.add(w.admin, 'pages', { mid: sam.mid, pages: ['bookings', 'crew', 'gear', 'tcnotes'] }); snap();
-    t('pages, more of them: nothing falls due', dueOf(w.state) === '' && same(log.scopesOf(w.state, samPhone.did), ['team', 'bookings', 'crew', 'gear', 'tcnotes', 'clients'])); // (the clients scope comes with Contacts: Contacts 1.8.0)
+    t('pages, more of them: nothing falls due', dueOf(w.state) === '' && same(log.scopesOf(w.state, samPhone.did), ['team', 'bookings', 'crew', 'gear', 'tcnotes']));
     await w.add(w.admin, 'pages', { mid: sam.mid, pages: ['tcnotes', 'bookings'] }); snap();
-    t('pages, two taken away: exactly those two scopes fall due, and the pages are kept in the protocol\'s order', dueOf(w.state) === 'crew gear clients' && same(w.state.members[sam.mid].pages, ['bookings', 'tcnotes']));
-    await w.rotate(w.admin, 'crew'); await w.rotate(adminLaptop, 'gear'); await w.rotate(w.admin, 'clients');
+    t('pages, two taken away: exactly those two scopes fall due, and the pages are kept in the protocol\'s order', dueOf(w.state) === 'crew gear' && same(w.state.members[sam.mid].pages, ['bookings', 'tcnotes']));
+    await w.rotate(w.admin, 'crew'); await w.rotate(adminLaptop, 'gear');
     await w.add(samPhone, 'drop', { did: samLaptop.did }); snap();
     t('drop, by the member\'s other device: the device is gone, every scope it held falls due, its id stays seen', !log.memberOf(w.state, samLaptop.did) && dueOf(w.state) === 'team bookings tcnotes' && w.state.seen[samLaptop.did] === true && w.state.members[sam.mid].state === 'member');
     for (const s of ['team', 'bookings', 'tcnotes']) await w.rotate(samPhone, s);
@@ -297,7 +297,7 @@ async function cases(arg) {
     await twin('rule 5, link: a proof names its place in the log, so one made earlier is refused later', 'proof', w.says(d, 'admit', early), (async () => w.says(d, 'admit', await w.linkBody(kim.mid, kim.link, d)))());
     await twin('rule 5, link: after the invitation\'s time the link lets nobody in', 'expired', (async () => w.says(d, 'admit', await w.linkBody(kim.mid, kim.link, d), { at: exp + 1 }))(), (async () => w.says(d, 'admit', await w.linkBody(kim.mid, kim.link, d), { at: exp }))());
     await w.add(d, 'admit', await w.linkBody(kim.mid, kim.link, d));
-    t('rule 5, link: the link\'s scopes fall due when it is used (SEC-07)', dueOf(w.state) === 'team bookings crew clients');
+    t('rule 5, link: the link\'s scopes fall due when it is used (SEC-07)', dueOf(w.state) === 'team bookings crew');
     const d2 = await dev();
     t('rule 5, link: a link is used once', (await w.says(d2, 'admit', await w.linkBody(kim.mid, kim.link, d2))) === 'via');
     // a member who came in another way closes the link too
@@ -325,9 +325,9 @@ async function cases(arg) {
   {
     const w = await team(), sam = await w.member(['bookings', 'crew', 'money']), sam2 = await w.join(sam.mid);
     const after = async (me, op, body, opts) => { const e = await w.make(me, op, body, opts); return dueOf(await log.reduce(w.state, e)); };
-    t('rule 6: a device dropped: every scope it held is due, and no other', (await after(sam.d, 'drop', { did: sam2.did })) === 'team bookings crew money clients');
-    t('rule 6: a member removed, or leaving: the same', (await after(w.admin, 'remove', { mid: sam.mid })) === 'team bookings crew money clients' && (await after(sam.d, 'leave', {})) === 'team bookings crew money clients');
-    t('rule 6: pages taken away: those scopes; pages added: none', (await after(w.admin, 'pages', { mid: sam.mid, pages: ['bookings', 'venues'] })) === 'crew money clients' && (await after(w.admin, 'pages', { mid: sam.mid, pages: ['bookings', 'crew', 'money', 'gear'] })) === '');
+    t('rule 6: a device dropped: every scope it held is due, and no other', (await after(sam.d, 'drop', { did: sam2.did })) === 'team bookings crew money');
+    t('rule 6: a member removed, or leaving: the same', (await after(w.admin, 'remove', { mid: sam.mid })) === 'team bookings crew money' && (await after(sam.d, 'leave', {})) === 'team bookings crew money');
+    t('rule 6: pages taken away: those scopes; pages added: none', (await after(w.admin, 'pages', { mid: sam.mid, pages: ['bookings', 'venues'] })) === 'crew money' && (await after(w.admin, 'pages', { mid: sam.mid, pages: ['bookings', 'crew', 'money', 'gear'] })) === '');
     t('rule 6: pages that keep Money and drop Bookings are refused', (await w.says(w.admin, 'pages', { mid: sam.mid, pages: ['money', 'crew'] })) === 'pages');
     const plain = await w.invite(['bookings', 'gear']), linked = await w.invite(['bookings', 'gear'], { link: true, exp: w.state.at + 1000 + DAY });
     t('rule 6: a page taken from an invitation: nothing is due without a link (nobody holds a key yet); with a link, that scope is', (await after(w.admin, 'pages', { mid: plain.mid, pages: ['bookings'] })) === '' && (await after(w.admin, 'pages', { mid: linked.mid, pages: ['bookings'] })) === 'gear');
@@ -400,7 +400,7 @@ async function cases(arg) {
     const g = w.genesis, re = async change => { const e = JSON.parse(JSON.stringify(g)); delete e.sig; change(e); e.sig = await w.admin.sign('log', e); return code(() => log.reduce(null, e)); };
     const off = keys.b64u.enc(new Uint8Array(65).fill(4));
     const gBad = [await re(e => { delete e.body.scopes.money; }), await re(e => { e.body.scopes.extra = { kc: w.kcs.team }; }), await re(e => { e.body.admit = 'strict'; }), await re(e => { e.body.recovery.dh = off; }), await re(e => { e.body.device.dh = off; }), await re(e => { e.body.admin.mid = 'sam'; }), await re(e => { e.body.device.did = 'd_' + rnd(18).slice(0, 22); e.by = e.body.device.did; })];
-    t('a genesis names all nine scopes and no other, starts automatic, and its keys are points on the curve and hash to its device id', gBad.every(c => c === 'format') && (await re(() => {})) === 'ok', gBad.join(' '));
+    t('a genesis names all eight scopes and no other, starts automatic, and its keys are points on the curve and hash to its device id', gBad.every(c => c === 'format') && (await re(() => {})) === 'ok', gBad.join(' '));
     t('reduce() changes nothing it is given and answers the same for the same', keys.canon(w.state) === keys.canon(await log.verify(w.entries, w.tid)) && keys.canon(await log.reduce(w.state, good)) === keys.canon(await log.reduce(w.state, good)));
   }
 
@@ -422,11 +422,11 @@ async function cases(arg) {
   {
     const w = await team(), key = s => s + '|' + 1;
     const all = log.needs(w.state, []);
-    t('needs(): at the genesis, every scope for the admin\'s device and for the recovery key', all.length === 2 * SCOPES.length && SCOPES.every(s => all.some(n => n.s === s && n.e === 1 && n.to === w.admin.did) && all.some(n => n.s === s && n.e === 1 && n.to === 'recovery')));
+    t('needs(): at the genesis, every scope for the admin\'s device and for the recovery key', all.length === 16 && SCOPES.every(s => all.some(n => n.s === s && n.e === 1 && n.to === w.admin.did) && all.some(n => n.s === s && n.e === 1 && n.to === 'recovery')));
     t('needs(): what is there already is not asked for again', log.needs(w.state, all.filter(n => n.to === 'recovery')).every(n => n.to === w.admin.did) && log.needs(w.state, all).length === 0);
     const sam = await w.member(['bookings', 'crew']), kim = await w.invite(['gear'], { link: true });
     const have = all, n2 = log.needs(w.state, have);
-    t('needs(): a new member\'s device needs the team scope and its pages; an open link needs its invitation\'s scopes', same(n2.filter(n => n.to === sam.d.did).map(n => n.s), ['team', 'bookings', 'crew', 'clients']) && same(n2.filter(n => n.to === 'link:' + kim.mid).map(n => n.s), ['team', 'gear']) && n2.length === 6);
+    t('needs(): a new member\'s device needs the team scope and its pages; an open link needs its invitation\'s scopes', same(n2.filter(n => n.to === sam.d.did).map(n => n.s), ['team', 'bookings', 'crew']) && same(n2.filter(n => n.to === 'link:' + kim.mid).map(n => n.s), ['team', 'gear']) && n2.length === 5);
     t('holders(): the devices of members who hold the scope, the recovery key, and open links that carry it', same(log.holders(w.state, 'crew'), [w.admin.did, sam.d.did].sort().concat('recovery')) && same(log.holders(w.state, 'gear'), [w.admin.did, 'recovery', 'link:' + kim.mid]) && same(log.holders(w.state, 'money'), [w.admin.did, 'recovery']) && same(log.holders(w.state, 'nope'), []));
     t('recipient(): the dh key to wrap for: a device, the recovery key, an open link; null for anything else', log.recipient(w.state, sam.d.did).dh === sam.d.pub.dh && log.recipient(w.state, 'recovery').dh === w.rec.pub.dh && log.recipient(w.state, 'link:' + kim.mid).dh === kim.link.pub.dh
       && log.recipient(w.state, 'link:' + sam.mid) === null && log.recipient(w.state, 'd_' + rnd(18).slice(0, 22)) === null && log.recipient(w.state, 'link:__proto__') === null);
@@ -454,23 +454,6 @@ async function cases(arg) {
     const crew1 = await mk('crew', 1, sam.d.did), venues1 = await mk('venues', 1, sam.d.did);
     t('checkWrap(): a wrap of one scope\'s key relabelled as another scope the recipient holds, and signed so by its sender, is refused by its header alone', (await cw(await resign({ ...crew1, s: 'venues' }, w.admin))) === 'bad-wrap/writer' && (await cw(venues1)) === 'ok' && (await cw(await resign(crew1, w.admin))) === 'ok');
     t('a link\'s proof checks with the link\'s key, for its team, member, device and place, and nothing else', await keys.verify(kim.link.pub.sign, 'link', { t: w.tid, mid: kim.mid, did: sam.d.did, prev: w.state.head }, await log.linkProof(kim.link.device, { tid: w.tid, mid: kim.mid, did: sam.d.did, prev: w.state.head })));
-  }
-
-  /* ------------------- how long a guest is in (B2: the owner's decision of 10 December 2026) ------------------- */
-  // At most 45 days from the entry that gives or moves the end; an entry signed before the change could name 90, and
-  // stands (a log is never rewritten), and a later change that keeps such an end as it is is taken too.
-  {
-    const w = await team(), cut = LIMITS.guestDaysCut || Date.UTC(2026, 11, 10); // (the fallback: so a build before the change fails these as FAIL lines)
-    const body = (at, days, mid = newMid()) => ({ mid, ah: newAh(), pages: ['gear'], exp: at + 7 * DAY, role: 'guest', until: at + days * DAY });
-    t('a guest is in for at most 45 days now, 90 for an entry signed before the change, and a team has up to 10 guests at once', LIMITS.guestDays === 45 && LIMITS.guestDaysWas === 90 && LIMITS.guestsFree === 10 && Number.isSafeInteger(LIMITS.guestDaysCut) && w.state.at < cut);
-    const at0 = w.state.at + 1000;
-    await twin('a guest\'s invitation signed before the change may name up to 90 days, as it could then', 'expired', w.says(w.admin, 'invite', body(at0, 91), { at: at0 }), w.says(w.admin, 'invite', body(at0, 60), { at: at0 }));
-    const old = body(at0, 60); await w.add(w.admin, 'invite', old, { at: at0 });
-    const atC = cut + 1000;
-    await twin('after the change a guest\'s invitation names at most 45 days (expired)', 'expired', w.says(w.admin, 'invite', body(atC, 46), { at: atC }), w.says(w.admin, 'invite', body(atC, 45), { at: atC }));
-    const keep = until => ({ mid: old.mid, pages: ['gear', 'crew'], role: 'guest', until });
-    await twin('…a change that keeps an older guest\'s end as it was is taken though it is more than 45 days away; moving that end is held to 45 days', 'expired', w.says(w.admin, 'pages', keep(old.until + 1), { at: atC }), w.says(w.admin, 'pages', keep(old.until), { at: atC }));
-    await twin('…and an extension is at most 45 days from the entry that gives it', 'expired', w.says(w.admin, 'pages', keep(atC + 45 * DAY + 1), { at: atC }), w.says(w.admin, 'pages', keep(atC + 45 * DAY), { at: atC }));
   }
   return { results: R, life, state: theirs };
 }
@@ -513,10 +496,9 @@ if (require.main === module) (async () => {
   ok('…and no module outside js/org/ imports the Team page statically', teamPage.length === 0, teamPage.join(', '));
   const html = read('index.html');
   ok('index.html preloads and loads nothing from js/org/', !/js\/org\//.test(html));
-  const mine = ['keys', 'log', 'envelope', 'merge3', 'split', 'shape'], allowed = ['proto', 'frameio', ...mine].map(m => './' + m + '.js');
+  const mine = ['keys', 'log', 'envelope', 'merge3', 'split', 'shape'], allowed = ['proto', ...mine].map(m => './' + m + '.js');
   const strays = mine.flatMap(m => imports(read(`js/org/${m}.js`)).filter(i => !allowed.includes(i)).map(i => m + ' → ' + i));
-  ok('keys, log, envelope, merge3, split and shape import proto.js, frameio.js (what a Frame.io link is) and each other, and nothing else', strays.length === 0, strays.join(', '));
-  ok('…and frameio.js imports nothing at all', imports(read('js/org/frameio.js')).length === 0, imports(read('js/org/frameio.js')).join(', '));
+  ok('keys, log, envelope, merge3, split and shape import proto.js and each other, and nothing else', strays.length === 0, strays.join(', '));
   const nodeOnly = mine.filter(m => /\bBuffer\b|\brequire\(|node:|\bprocess\.|\bwindow\b|\bdocument\b|localStorage|indexedDB|Date\.now\(|Math\.random\(/.test(read(`js/org/${m}.js`).replace(/\/\/.*$/gm, '')));
   ok('…and use no Node-only name, no DOM, no storage, no clock and no Math.random', nodeOnly.length === 0, nodeOnly.join(', '));
   ok('log.js is pure: no randomness and no crypto of its own (it signs and checks through keys.js)', !/getRandomValues|crypto\.subtle|subtle\(\)/.test(read('js/org/log.js')));

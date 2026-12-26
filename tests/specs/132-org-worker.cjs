@@ -28,7 +28,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const off = await open({ bindings: false }), { proto } = off.K;
       const st = await off.fetch('/org/status', { raw: true });
       ok('with ORG unset, /org/status answers exactly {"mode":"off"}', st.status === 200 && st.body.toString() === '{"mode":"off"}' && /max-age=300/.test(st.headers.get('cache-control')), st.body.toString());
-      const fill = { t: 't_' + 'A'.repeat(22), mid: 'm_' + 'B'.repeat(16), fid: 'f1', i: 0, room: 'g', cfg: 'c'.repeat(32), rid: 'd'.repeat(32), rest: '' }, bad = [];
+      const fill = { t: 't_' + 'A'.repeat(22), mid: 'm_' + 'B'.repeat(16), fid: 'f1', i: 0, room: 'g' }, bad = [];
       for (const name of Object.keys(proto.ROUTES)) for (const method of ['GET', 'POST', 'PUT', 'DELETE']) {
         if (name === 'status' && method === 'GET') continue;
         const r = await off.fetch(proto.route(name, fill), { method, ...(method === 'GET' ? {} : { body: { email: 'pat@example.com', purpose: 'start' } }) });
@@ -70,7 +70,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
     // The day's email shares, a trial team's three codes a day and an address's four are spec 139's; here they are set
     // out of the way, because this one run signs in more devices than a day allows.
     const ROOMY = { authStartMs: 0, codesPerTrialTeamDay: 1000, codesPerAddressDay: 100, codesPerAddressHour: 100 };
-    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', REVIEW_EMAIL: 'reviewer@store.example', REVIEW_CODE: '424242' }, limits: { ...ROOMY, codesPerRequesterDay: 5 } }); // (5: what it is with the day's own 30 emails; it grows with them)
+    const org = await open({ vars: { ORG: 'on', ORG_EMAILS_PER_DAY: '30000', REVIEW_EMAIL: 'reviewer@store.example', REVIEW_CODE: '424242' }, limits: ROOMY });
     const { keys, log, envelope, proto } = org.K, T = proto.ORG_TERMS_VERSION;
     const post = (p, body, extra = {}) => org.fetch('/org' + p, { method: 'POST', body, ...extra });
     const note = p => { if (p && p.token) secrets.add(p.token); return p; };
@@ -149,7 +149,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const mid = Math.floor(parts[2].length / 2), spoiled = parts[0] + '.' + parts[1] + '.' + parts[2].slice(0, mid) + (parts[2][mid] === 'A' ? 'B' : 'A') + parts[2].slice(mid + 1);
       const k1 = await org.fetch('/org/me', { token: forgedTok }), k2 = await org.fetch('/org/me', { token: spoiled });
       await org.skew(31 * DAY); const k3 = await ada.api('GET', '/me'); await org.skew(0);
-      ok('a token names its address (scrambled, and its domain), device and kind; changed, signed wrongly or run out after 30 days it is 401', J(Object.keys(payload).sort()) === J(['aat', 'ah', 'did', 'dom', 'exp', 'iat', 'jti', 'kind', 'via']) /* (aat, via: the last real sign-in and how, B6 A3; dom: the address's domain, for company sign-in only) */ && payload.dom === ada.email.split('@')[1] && payload.did === ada.did && payload.kind === 'web' && spoiled !== ada.token && spoiled.length === ada.token.length && k1.status === 401 && k2.status === 401 && k3.status === 401, J([k1.status, k2.status, k3.status]));
+      ok('a token names its address, device and kind; changed, signed wrongly or run out after 30 days it is 401', J(Object.keys(payload).sort()) === J(['ah', 'did', 'exp', 'iat', 'jti', 'kind']) && payload.did === ada.did && payload.kind === 'web' && spoiled !== ada.token && spoiled.length === ada.token.length && k1.status === 401 && k2.status === 401 && k3.status === 401, J([k1.status, k2.status, k3.status]));
       const sign = async (who, token, when) => ({ token, at: when, sig: await who.dev.sign('auth', { token, at: when }) });
       const when = org.now(), fresh = await post('/auth/refresh', await sign(ada, ada.token, when), { ip: ada.ip });
       const replay = await post('/auth/refresh', await sign(ada, ada.token, when), { ip: ada.ip }), thief = await post('/auth/refresh', await sign(other, ada.token, when + 5), { ip: ip() });
@@ -194,12 +194,12 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const t0 = Date.now(), start = await ada.startTeam({ made }), wall = Date.now() - t0;
       tid = ada.tid;
       const peek = await org.peek({ team: tid }), again = await ada.startTeam({ made }), me = await ada.api('GET', '/me');
-      ok('POST /org/teams makes the team: 201, its id the hash of its first entry, on trial; the same start sent again is 200 and the same team (PPL-01)', start.status === 201 && start.body.tid === tid && tid === 't_' + (await keys.hashOf(made.genesis)).slice(0, 22) && start.body.billing.state === 'trial' && start.body.billing.seats === 10 && again.status === 200 && again.body.tid === tid && peek.count.log === 1 && peek.count.wraps === 18 && peek.made.trial === true && peek.admin === true, J([start.status, start.body, again.status, peek.count]) + ' — ' + wall + ' ms');
+      ok('POST /org/teams makes the team: 201, its id the hash of its first entry, on trial; the same start sent again is 200 and the same team (PPL-01)', start.status === 201 && start.body.tid === tid && tid === 't_' + (await keys.hashOf(made.genesis)).slice(0, 22) && start.body.billing.state === 'trial' && start.body.billing.seats === 10 && again.status === 200 && again.body.tid === tid && peek.count.log === 1 && peek.count.wraps === 16 && peek.made.trial === true && peek.admin === true, J([start.status, start.body, again.status, peek.count]) + ' — ' + wall + ' ms');
       ok('the address is now in that team, as its admin, and can start no other', J(me.body.in) === J({ tid, mid: ada.mid, role: 'admin' }) && (await ada.api('POST', '/teams/check')).body.error === 'other-team' && (await ada.api('POST', '/teams', await ada.makeTeam())).status === 409, J(me.body));
       const forget = await ada.api('POST', '/auth/forget', { code: '123456' });
       ok('…nor delete its sign-in while it is in a team (`in-team`)', forget.status === 409 && forget.body.error === 'in-team', J(forget.body));
       const s = await ada.sync();
-      ok('the first sync: the head, this device\'s own wraps of all nine keys, nothing needed, the billing stand-in, usage', s.status === 200 && s.body.head.n === 0 && s.body.wraps.length === 9 && s.body.wraps.every(w => w.to === ada.did) && s.body.needs.length === 0 && s.body.recs.length === 0 && s.body.billing.state === 'trial' && s.body.usage.text > 0 && s.body.more === false, J([s.body.head, s.body.wraps.length, s.body.needs, s.body.usage]));
+      ok('the first sync: the head, this device\'s own wraps of all eight keys, nothing needed, the billing stand-in, usage', s.status === 200 && s.body.head.n === 0 && s.body.wraps.length === 8 && s.body.wraps.every(w => w.to === ada.did) && s.body.needs.length === 0 && s.body.recs.length === 0 && s.body.billing.state === 'trial' && s.body.usage.text > 0 && s.body.more === false, J([s.body.head, s.body.wraps.length, s.body.needs, s.body.usage]));
       const bill = await ada.api('GET', '/t/' + tid + '/billing'), buy = await ada.api('POST', '/t/' + tid + '/buy', { kind: 'base' });
       ok('…a team\'s billing route says it is on its trial with nothing for sale, and its buy route answers 503 not-ready (track S2, spec 138)', bill.status === 200 && bill.body.state === 'trial' && bill.body.sell === false && buy.status === 503 && buy.body.error === 'not-ready', J([bill.status, bill.body, buy.status]));
       const stranger = await other.api('GET', '/t/' + tid + '/sync'), nowhere = await other.api('GET', '/t/t_' + 'Z'.repeat(22) + '/sync'), logRead = await other.api('GET', '/t/' + tid + '/log');
@@ -263,8 +263,8 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const adm = await ada.admit(req);
       await org.settle();
       const got = await bob.joined(); bob.cursor = '';
-      ok('any member\'s device lets the waiting device in (`admit` via auto, with the request in it) and supplies its keys; the request is gone', adm.status === 200 && adm.supplied.body.taken === 6 && peekT.joins.length === 1 && (await org.peek({ team: tid })).joins.length === 0, J([adm.body, adm.supplied.body]));
-      ok('the new device learns it is in from GET /org/join: the whole log, which verifies against the team\'s id, and its wraps, which open to the keys the log names', got.body.state === 'admitted' && bob.state.n === 2 && bob.state.tid === tid && J(Object.keys(bob.ring).sort()) === J(['bookings', 'clients', 'crew', 'gear', 'team', 'venues']) && !(bob.refusedWraps || []).length, J([got.body.state, Object.keys(bob.ring)]));
+      ok('any member\'s device lets the waiting device in (`admit` via auto, with the request in it) and supplies its keys; the request is gone', adm.status === 200 && adm.supplied.body.taken === 5 && peekT.joins.length === 1 && (await org.peek({ team: tid })).joins.length === 0, J([adm.body, adm.supplied.body]));
+      ok('the new device learns it is in from GET /org/join: the whole log, which verifies against the team\'s id, and its wraps, which open to the keys the log names', got.body.state === 'admitted' && bob.state.n === 2 && bob.state.tid === tid && J(Object.keys(bob.ring).sort()) === J(['bookings', 'crew', 'gear', 'team', 'venues']) && !(bob.refusedWraps || []).length, J([got.body.state, Object.keys(bob.ring)]));
       const dmail = org.mail.find(m => m.to === 'bob@two.example' && /new device/.test(m.subject)), bobMe = await bob.api('GET', '/me');
       ok('the address is claimed for the team only now, by its own join; the member gets one new-device email', J(bobMe.body.in) === J({ tid, mid: inv.mid, role: 'member' }) && J(bobMe.body.invitations) === '[]' && !!dmail && /a web browser/.test(dmail.text) && !/bob|ada/i.test(dmail.text), J([bobMe.body, dmail && dmail.subject]));
       const isMember = await ada.api('POST', '/t/' + tid + '/invite/prepare', { email: 'bob@two.example' }), notAdmin = await bob.api('POST', '/t/' + tid + '/invite/prepare', { email: 'x@two.example' });
@@ -283,7 +283,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const shown = ada.last.joins.some(j => j.mid === ada.mid);
       const byAdmin = await ada.post('admit', { mid: ada.mid, device: { did: ada2.did, sign: ada2.dev.pub.sign, dh: ada2.dev.pub.dh }, via: 'admin', req: ada2.req });
       await ada.supply(); await ada2.joined();
-      ok('the admin\'s second device waits for the admin (`strict`), is shown to admin devices only, cannot be admitted `auto` (422 bad-entry via), and is let in by an admin device', a2.body.state === 'strict' && hidden && auto.status === 422 && auto.body.why === 'via' && shown && byAdmin.status === 200 && Object.keys(ada2.ring).length === 9, J([a2.body, hidden, auto.body, shown, byAdmin.status, Object.keys(ada2.ring).length]));
+      ok('the admin\'s second device waits for the admin (`strict`), is shown to admin devices only, cannot be admitted `auto` (422 bad-entry via), and is let in by an admin device', a2.body.state === 'strict' && hidden && auto.status === 422 && auto.body.why === 'via' && shown && byAdmin.status === 200 && Object.keys(ada2.ring).length === 8, J([a2.body, hidden, auto.body, shown, byAdmin.status, Object.keys(ada2.ring).length]));
       ada.second = ada2;
       sock.close();
     }
@@ -340,7 +340,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       const peek = await org.peek({ team: tid }), ivy = await org.person('ivy@seven.example'); note((await ivy.signIn('join')).body);
       const link = keys.readLink(new URL(inv.link.url).hash), wrongWho = await bob.api('GET', '/t/' + tid + '/pack/' + inv.mid), noLink = await ivy.api('GET', '/t/' + tid + '/pack/' + bob.mid);
       const pack = await ivy.api('GET', '/t/' + tid + '/pack/' + inv.mid);
-      ok('an invitation with a join link stores its package and the link\'s wraps; GET pack gives them and the log to a sign-in with the invited address only (403 for another)', inv.res.status === 200 && !inv.res.body.mail && link.tid === tid && link.mid === inv.mid && wrongWho.status === 403 && noLink.status === 403 && pack.status === 200 && pack.body.wraps.length === 4 && pack.body.log.length === ada.state.n + 1 && peek.count.wraps > 0, J([inv.res.body, wrongWho.status, pack.status, pack.body.wraps && pack.body.wraps.length]));
+      ok('an invitation with a join link stores its package and the link\'s wraps; GET pack gives them and the log to a sign-in with the invited address only (403 for another)', inv.res.status === 200 && !inv.res.body.mail && link.tid === tid && link.mid === inv.mid && wrongWho.status === 403 && noLink.status === 403 && pack.status === 200 && pack.body.wraps.length === 3 && pack.body.log.length === ada.state.n + 1 && peek.count.wraps > 0, J([inv.res.body, wrongWho.status, pack.status, pack.body.wraps && pack.body.wraps.length]));
       await ivy.take(pack.body.log); ivy.tid = tid; ivy.mid = inv.mid;
       const me = ivy.state.members[inv.mid], dev = await keys.openLink(link.secret, pack.body.pack, me.link, inv.mid);
       const body = { mid: inv.mid, device: { did: ivy.did, sign: ivy.dev.pub.sign, dh: ivy.dev.pub.dh }, via: 'link', proof: await log.linkProof(dev, { tid, mid: inv.mid, did: ivy.did, prev: ivy.state.head }) };
@@ -354,7 +354,7 @@ const walk = d => (fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true })
       ivy.ring = ring;
       const after = await ivy.api('GET', '/t/' + tid + '/pack/' + inv.mid), p2 = await org.peek({ team: tid });
       await ada.sync();
-      ok('a link is used once: its package and wraps are deleted, its scopes fall due in the log, and the pack is no longer served', J(Object.keys(ring).sort()) === J(['bookings', 'clients', 'crew', 'team']) && after.status === 404 && ada.state.scopes.bookings.due && ada.state.scopes.crew.due && ada.state.scopes.clients.due && ada.state.scopes.team.due && !ada.state.scopes.gear.due && !p2.devs.some(d => d.did === 'link:' + inv.mid), J([after.status, ada.state.scopes.bookings]));
+      ok('a link is used once: its package and wraps are deleted, its scopes fall due in the log, and the pack is no longer served', J(Object.keys(ring).sort()) === J(['bookings', 'crew', 'team']) && after.status === 404 && ada.state.scopes.bookings.due && ada.state.scopes.crew.due && ada.state.scopes.team.due && !ada.state.scopes.gear.due && !p2.devs.some(d => d.did === 'link:' + inv.mid), J([after.status, ada.state.scopes.bookings]));
       for (const s of ['team', 'bookings', 'crew']) await ada.rotate(s);
       await ada.supply();
       // An expired link.
@@ -571,52 +571,6 @@ async function second(org, c) {
     const noMoney = await bob.api('POST', T + '/number', { kind: 'quote' }), n1 = await cy.api('POST', T + '/number', { kind: 'quote' }), n2 = await cy.api('POST', T + '/number', { kind: 'quote' }), inv1 = await cy.api('POST', T + '/number', { kind: 'invoice' });
     const memberSet = await cy.api('POST', T + '/number', { kind: 'quote', set: 500 }), set = await ada.api('POST', T + '/number', { kind: 'quote', set: 100 }), n3 = await cy.api('POST', T + '/number', { kind: 'quote' }), backwards = await ada.api('POST', T + '/number', { kind: 'quote', set: 50 }), what = await cy.api('POST', T + '/number', { kind: 'receipt' });
     ok('quote and invoice numbers come from the server, one after another, for members with Money only; the admin sets where they stand, never backwards', noMoney.status === 403 && n1.body.n === 1 && n2.body.n === 2 && inv1.body.n === 1 && memberSet.status === 403 && set.body.n === 100 && n3.body.n === 101 && backwards.status === 400 && what.status === 400, J([noMoney.status, n1.body, n2.body, set.body, n3.body, backwards.status]));
-    // The approvals floor (§15.15, the owner's decision of 13 December): once an admin's device turns approvals on, its
-    // team:main item names the level a writer needs (`floor`), and the server takes no record from a push that declares
-    // less (`reads`; a build from before declares nothing), each item refused `proto` (why `floor`), which an older Vdex
-    // already shows as "out of date: update". Reading and chat stay open; a device that updates is let in at once.
-    {
-      const R = proto.PLAN_READS, cur = async p => ((await p.api('GET', T + '/sync')).body || {}).floor || 0;
-      const before = await bob.push('booking:f0', { id: 'f0', title: 'Before the floor', date: '2026-12-12' });
-      const byMember = await bob.push('avail:' + bob.mid, { id: bob.mid, days: [] }, { reads: R, floor: R }), memberSays = await cy.push('avail:' + cy.mid, { id: cy.mid, days: [] }, { reads: R, floor: R });
-      const onAfterMember = await cur(bob);
-      const set = await ada.push('team:main', { id: 'main', name: 'Floor team', approve: { who: 'admin', what: ['confirm'] } }, { reads: R, floor: R }), on = await cur(bob), onCy = await cur(lee);
-      const old = await bob.push('booking:f1', { id: 'f1', title: 'Older Vdex', status: 'Confirmed', date: '2026-12-12' });
-      const low = await bob.push('booking:f1', { id: 'f1', title: 'A level below', status: 'Confirmed', date: '2026-12-12' }, { reads: R - 1 });
-      const odd = await bob.push('booking:f1', { id: 'f1', title: 'Not a number', date: '2026-12-12' }, { reads: '9' });
-      const adminOld = await ada.push('booking:f2', { id: 'f2', title: 'The admin\'s older device', date: '2026-12-12' });
-      await all(cy); const seen = cy.last.recs.filter(r => r.k === old.item.k).length;
-      const reads = await bob.api('GET', T + '/sync'), chat = await bob.say('b.' + before.item.k, 'Can\'t save: my Vdex says update');
-      const updated = await bob.push('booking:f1', { id: 'f1', title: 'Updated', date: '2026-12-12' }, { reads: R });
-      const newer = await bob.push('booking:f3', { id: 'f3', title: 'A later Vdex', date: '2026-12-12' }, { reads: R + 1 });
-      // …and shares (B2), the other way a booking's fields leave an admin's device: an older admin device (no `reads`)
-      // could seal its refused edit into a freelancer's or guest's share. Its puts are refused as pushes are, before
-      // anything in them is looked at; a removal stays open, so taking someone's access away always works.
-      const bogus = { mid: 'm_' + 'Q'.repeat(16), id: 'Q'.repeat(22), tag: 'Q'.repeat(22), at: org.now(), ct: 'AAAA', sig: 'x' };
-      const shOld = await ada.api('POST', T + '/shares', { put: [bogus] }), shLow = await ada.api('POST', T + '/shares', { put: [bogus], reads: R - 1 });
-      const shNew = await ada.api('POST', T + '/shares', { put: [bogus], reads: R }), shDel = await ada.api('POST', T + '/shares', { del: [{ mid: bogus.mid, id: bogus.id, at: bogus.at, sig: 'x' }] });
-      // The floor is a fixed level, the one at which the push gate and the outbox's approval gate exist (APPR_READS), not
-      // whatever a build reads (PLAN_READS rises with each feature): an admin's later build names the same floor, and a
-      // device of this build, which enforces approvals fully, is never shut out by it.
-      const A = proto.APPR_READS, src = fs.readFileSync(path.join(ROOT, 'js/org/outbox.js'), 'utf8'), floorOfSrc = (src.match(/const floorOf = [^\n]*/) || [''])[0];
-      const later = await ada.push('team:main', { id: 'main', name: 'Floor team', approve: { who: 'admin', what: ['confirm'] } }, { reads: R + 1, floor: A }), laterFloor = await cur(bob);
-      const atA = await bob.push('booking:f5', { id: 'f5', title: 'This build, under a later admin build', date: '2026-12-12' }, { reads: A });
-      const badFloor = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: -1 }), bigFloor = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: 1000 });
-      const keep = await ada.push('team:main', { id: 'main', name: 'Floor team, renamed' }, { reads: R }), still = await cur(bob);
-      const off = await ada.push('team:main', { id: 'main', name: 'Floor team' }, { reads: R, floor: 0 }), lifted = await cur(bob);
-      const after = await bob.push('booking:f4', { id: 'f4', title: 'Older Vdex, approvals off', date: '2026-12-12' });
-      ok('before approvals the server takes a push that declares nothing; a member\'s item naming a floor sets none', before.result.ok === true && byMember.result.ok === true && memberSays.result.ok === true && onAfterMember === 0, J([before.result, byMember.result, memberSays.result, onAfterMember]));
-      ok('an admin\'s team:main item with `floor` sets it: every device\'s sync says so', set.result.ok === true && on === R && onCy === R, J([set.result, on, onCy]));
-      ok('…then a push that declares nothing (an older Vdex), a lower level or not a number is refused item by item, `proto` (why `floor`, the level needed), and nothing is stored', old.status === 200 && old.result.error === 'proto' && old.result.why === 'floor' && old.result.min === R && low.result.error === 'proto' && odd.result.error === 'proto' && seen === 0, J([old.status, old.result, low.result, odd.result, seen]));
-      ok('…the admin\'s own older device too', adminOld.result.error === 'proto', J(adminOld.result));
-      ok('…while reading and the team\'s chat stay open to it', reads.status === 200 && Array.isArray(reads.body.recs) && chat.status === 200, J([reads.status, chat.status]));
-      ok('…and the same device, updated, is let in at once (its level, or a later one)', updated.result.ok === true && newer.result.ok === true, J([updated.result, newer.result]));
-      ok('…and an admin\'s share put that declares nothing or less is refused too (`proto`, why `floor`), before anything is checked; one that declares the level goes on to the usual checks, and a removal is never held', shOld.status === 426 && shOld.body.error === 'proto' && shOld.body.why === 'floor' && shOld.body.min === R && shLow.body.error === 'proto' && shNew.body.error !== 'proto' && shNew.status === 404 && shDel.body.error !== 'proto' && shDel.status === 403, J([shOld.status, shOld.body, shLow.body, shNew.status, shNew.body, shDel.status, shDel.body]));
-      ok('the floor a rule needs is a fixed level (APPR_READS), at or below what this build reads, never PLAN_READS: floorFor names it while anything needs approval, else 0, and the outbox sends that; while a Team Budget approval is on (which the build before drops), TB_READS, and every push declares what this build reads (BUDGET_READS)', Number.isSafeInteger(A) && A === 5 && A <= R && typeof proto.floorFor === 'function' && proto.floorFor({ who: 'admin', what: ['confirm'] }) === A && proto.floorFor({ who: 'admin', what: [] }) === 0 && proto.floorFor(undefined) === 0 && proto.floorFor({ who: 'admin', what: [], more: ['claim'] }) === proto.TB_READS && proto.floorFor({ who: 'admin', what: ['confirm'], more: ['dept'] }) === proto.TB_READS && proto.floorFor({ who: 'admin', what: ['confirm'], more: [] }) === A && proto.TB_READS === proto.BUDGET_READS && /reads: BUDGET_READS, /.test(src) && !/PLAN_READS/.test(String(proto.floorFor)) && /floorFor\(/.test(floorOfSrc) && !/PLAN_READS/.test(floorOfSrc), J([A, R, floorOfSrc]));
-      ok('…an admin on a later build (declaring more) keeps the floor at that level, and a device declaring that level still writes', later.result.ok === true && laterFloor === A && atA.result.ok === true, J([later.result, laterFloor, atA.result]));
-      ok('a floor that is not a whole number from 0 to 99 is refused (400 bad-request), and a team:main write that names none leaves it as it was', badFloor.result.error === 'bad-request' && bigFloor.result.error === 'bad-request' && keep.result.ok === true && still === R, J([badFloor.result, bigFloor.result, keep.result, still]));
-      ok('turning approvals off (floor 0) lifts it: an older Vdex writes again', off.result.ok === true && lifted === 0 && after.result.ok === true, J([off.result, lifted, after.result]));
-    }
   }
 
   /* ---------------------------------------------------- chat (§9) ---------------------------------------------------- */
@@ -804,7 +758,7 @@ async function third(org, c) {
     const gone = await lee.api('GET', T + '/sync'), me = await lee.api('GET', '/me'), fresh = await refreshOf(lee), again = await lee.api('POST', '/join', { tid, mid: lee.mid, req: lee.req });
     await lee.take(gone.body.log);
     ok('only the admin removes a member, and never themselves', self.status === 422 && self.body.why === 'admin' && byMember.status === 422 && byMember.body.why === 'admin' && rm.status === 200, J([self.body, byMember.body, rm.body]));
-    ok('a removed member\'s device is answered `removed` with the entries that prove it; its token is void everywhere (401), cannot be renewed (`removed`), and the old invitation lets nothing back in', gone.status === 403 && gone.body.error === 'removed' && lee.state.members[lee.mid].state === 'gone' && me.status === 401 && fresh.status === 403 && fresh.body.error === 'removed' && again.status === 401 && again.body.error === 'unauthorised', J([gone.body.error, me.status, fresh.body, again.status, again.body]));
+    ok('a removed member\'s device is answered `removed` with the entries that prove it; its token is void everywhere (401), cannot be renewed (`removed`), and the old invitation lets nothing back in', gone.status === 403 && gone.body.error === 'removed' && lee.state.members[lee.mid].state === 'gone' && me.status === 401 && fresh.status === 403 && fresh.body.error === 'removed' && again.status === 403 && again.body.error === 'not-invited', J([gone.body.error, me.status, fresh.body, again.status]));
     // Everyone the removals and leavings touched: the due scopes are rotated by a device that holds them.
     await ada.sync(); const dues = proto.SCOPES.filter(s => ada.state.scopes[s].due);
     const blocked = await cy.sync().then(() => cy.push('crew:c1', { id: 'c1', name: 'Sam' }));
@@ -838,7 +792,7 @@ async function third(org, c) {
     const noBundle = await adaR.api('POST', T + '/log', { prev: adaR.state.head, entries: [e2], wraps }), oneShort = await adaR.api('POST', T + '/log', { prev: adaR.state.head, entries: [e2], wraps: wraps.slice(1), bundle: fresh.bundle });
     const t0 = Date.now(), replaced = await adaR.api('POST', T + '/log', { prev: adaR.state.head, entries: [e2], wraps, bundle: fresh.bundle }), took = Date.now() - t0;
     await adaR.take([e2]);
-    ok('every key the team ever had opens from the recovery wraps; a new recovery key is taken only with its bundle (400 without) and a wrap of every scope at every epoch (422 bad-wrap if one is missing)', Object.keys(adaR.ring).length === 9 && wraps.length === epochs && noBundle.status === 400 && oneShort.status === 422 && oneShort.body.why === 'missing' && replaced.status === 200, J([epochs, noBundle.status, oneShort.body, replaced.body]) + ' — ' + wraps.length + ' wraps in one request, ' + took + ' ms');
+    ok('every key the team ever had opens from the recovery wraps; a new recovery key is taken only with its bundle (400 without) and a wrap of every scope at every epoch (422 bad-wrap if one is missing)', Object.keys(adaR.ring).length === 8 && wraps.length === epochs && noBundle.status === 400 && oneShort.status === 422 && oneShort.body.why === 'missing' && replaced.status === 200, J([epochs, noBundle.status, oneShort.body, replaced.body]) + ' — ' + wraps.length + ' wraps in one request, ' + took + ' ms');
     const stale = await adaR.api('GET', T + '/recovery');
     for (const s of proto.SCOPES) await adaR.rotate(s);
     await adaR.supply(); await bob.sync(); await cy.sync();
@@ -920,9 +874,9 @@ async function third(org, c) {
     const v0 = await vOf(), [ev0] = await exportV(), loose = await cy.upload('b.' + k, new Uint8Array(500).fill(7)), v1 = await vOf(), [, filesNow] = await exportV();
     const said = await cy.say('b.' + k, 'TEAM-SECRET one more word before the archive'), v2 = await vOf();
     ok('a room has a change counter `v`, the same in op_room and the export, up by one for an upload that finishes and for a message; the export lists an upload no message names (msg null) beside the others', Number.isInteger(v0) && v0 > 0 && ev0 === v0 && v1 === v0 + 1 && v2 === v1 + 1 && said.status === 200 && filesNow.some(f => f.fid === loose.fid && f.msg === null) && filesNow.some(f => f.msg !== null), J([v0, ev0, v1, v2, filesNow]));
-    const stale = { k, how: 'drive', size: 123456, at, v: v0, keys: ['N'.repeat(22)] }, moved = await ada.api('POST', T + '/archive', await signed(ada, stale)), stillThere = await cy.api('GET', T + '/room/b.' + k);
+    const stale = { k, how: 'drive', size: 123456, at, v: v0 }, moved = await ada.api('POST', T + '/archive', await signed(ada, stale)), stillThere = await cy.api('GET', T + '/room/b.' + k);
     ok('…a booking\'s copy is confirmed only at the counter it was made at: one made before the room changed is refused (409 `conflict`, why `moved`) and nothing is deleted; the counter is signed with the rest (rulings-7, 9)', moved.status === 409 && moved.body.error === 'conflict' && moved.body.why === 'moved' && stillThere.status === 200 && stillThere.body.msgs.length > 0, J([moved.status, moved.body, stillThere.status]));
-    const body = { k, how: 'drive', size: 123456, at, v: v2, keys: ['N'.repeat(22)] }, u0b = await usage();
+    const body = { k, how: 'drive', size: 123456, at, v: v2 }, u0b = await usage();
     const unsigned = await ada.api('POST', T + '/archive', { ...body, sig: (await signed(ada, { ...body, size: 1 })).sig }), otherV = await ada.api('POST', T + '/archive', { ...body, sig: (await signed(ada, { ...body, v: v2 + 1 })).sig }), member = await cy.api('POST', T + '/archive', await signed(cy, body)), unknown = await ada.api('POST', T + '/archive', await signed(ada, { ...body, k: 'Z'.repeat(22) })), how = await ada.api('POST', T + '/archive', await signed(ada, { ...body, how: 'cloud' }));
     const roomsBefore = (await org.peek({ team: tid })).count.rooms;
     const done = await ada.api('POST', T + '/archive', await signed(ada, body)), u1 = await usage(), p = await org.peek({ team: tid });
@@ -938,7 +892,7 @@ async function third(org, c) {
     { const pb = await ada.push('booking:b9', { id: 'b9', title: 'TEAM-SECRET quiet one', date: '2025-01-01' }), k9 = await keys.blindOf(ada.ring.bookings.blind, 'booking:b9'), room9 = 'b.' + k9;
       const begun = await cy.api('POST', T + '/files', { room: room9, size: 100, n: 1 }), given = await cy.api('DELETE', T + '/files/' + begun.body.fid);
       const asRoom = await ada.api('GET', T + '/room/' + room9 + '?limit=1'), e9 = await everything(ada), inExport = e9.rooms.find(r => r.room === room9) || null;
-      const done9 = await ada.api('POST', T + '/archive', await signed(ada, { k: k9, how: 'drive', size: 10, at: org.now(), v: asRoom.status === 200 ? asRoom.body.v : 0, keys: ['N'.repeat(22)] }));
+      const done9 = await ada.api('POST', T + '/archive', await signed(ada, { k: k9, how: 'drive', size: 10, at: org.now(), v: asRoom.status === 200 ? asRoom.body.v : 0 }));
       const after9 = await ada.api('GET', T + '/room/' + room9 + '?limit=1');
       ok('a booking whose chat never had a message but whose counter moved (an upload begun and given back) answers op_room with no messages and its counter, the export lists it with the same, and its copy is confirmed at that counter; once archived it is not found', pb.result.ok && begun.status === 200 && given.status === 200 && asRoom.status === 200 && asRoom.body.msgs.length === 0 && asRoom.body.more === false && asRoom.body.v >= 1 && !!inExport && inExport.v === asRoom.body.v && inExport.seq === 0 && done9.status === 200 && after9.status === 404, J([pb.result, begun.status, given.status, asRoom.status, asRoom.body, inExport, done9.status, done9.body, after9.status])); }
   }

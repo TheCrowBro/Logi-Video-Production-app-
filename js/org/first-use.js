@@ -6,13 +6,13 @@
 // The question itself is light: this file, js/org/where.js and a stylesheet. The team's engine (api.js, space.js and
 // what they need) is fetched only when someone goes on to start or join.
 import { h, sheet, toast } from '../util.js';
-import { app, mayStart, maySell, keep, css, STOPPED } from './where.js';
+import { app, mayStart, maySell, keep, css } from './where.js';
 
 const ASKED = 'vdex-org-asked';
 const ls = { get: k => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* blocked storage */ } } };
-export const inTeam = () => !!ls.get('logi-space');
+const inTeam = () => !!ls.get('logi-space');
 let M = null;      // the engine's modules, once fetched
-const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js'), import('./guides.js')]).then(([api, space, shell, idb, keys, guides]) => ({ api, space, shell, idb, keys, guides })));
+const load = async () => M || (M = await Promise.all([import('./api.js'), import('./space.js'), import('./shell.js'), import('./idb.js'), import('./keys.js')]).then(([api, space, shell, idb, keys]) => ({ api, space, shell, idb, keys })));
 
 /* ------------------------------------------------ words ------------------------------------------------ */
 const CONNECT = 'Check the connection and try again.';
@@ -20,7 +20,6 @@ const WORDS = {
   offline: 'Vdex could not reach its server. ' + CONNECT, timeout: 'Vdex’s server took too long to answer. ' + CONNECT,
   busy: 'Vdex is busy just now. Wait a minute and try again.', 'busy-day': 'That is as often as this can be done in one day. Try again tomorrow.',
   'mail-cap': 'Vdex has sent all the emails it can for today. Try again tomorrow.',
-  codes: 'This internet connection has asked for all the codes it can in one day. Try again on another connection, such as mobile data, or tomorrow.',
   beta: 'Teams are not open to everyone yet, and this address is not on the list.',
   apps: 'A team can’t be started in this app. Start it in Vdex on a computer, then join it here.',
   terms: 'This Vdex is out of date for teams. Close it, open it again so it updates, and try once more.',
@@ -30,25 +29,17 @@ const WORDS = {
   'other-team': 'This address is already in a team. Leave it first (Settings → Account).',
   'in-team': 'This address is in a team. Leave it first (Settings → Account).',
   devices: 'You already use this team on 5 devices. Remove one first: Team → My devices, on one of them. Or ask your admin to remove one.',
-  'not-invited': 'No invitation was found for this address. They may not have invited you yet. Ask your admin to check the address they typed.',
+  'not-invited': 'No invitation was found for this address. Ask your admin to check the address they typed.',
   expired: 'This invitation has run out. Ask your admin to invite you again.',
   'not-found': 'That invitation is not there any more. Ask your admin to invite you again.',
   seats: 'Every seat of this team is taken. Ask your admin.', 'over-seats': 'This team has more members than seats. Ask your admin.',
-  'read-only': 'This team is read-only. Ask your admin.',
+  'read-only': 'This team is read-only: its subscription has ended. Ask your admin.',
   'not-ready': 'Teams are switched off for now. Try again later.', closed: 'Teams are switched off for now. Try again later.',
   unauthorised: 'Your sign-in has run out. Close this and start again.',
-  'sso-only': 'Your team now signs in with your company. That code cannot be used.',
-  'sso-link': 'You are your team’s primary admin. To add a new device, use an email code.',   // (B6: at a join, the one reason there is; js/org/company-words.js has the rest)
   removed: 'You are no longer in this team.', ended: 'This team has been deleted.',
-  banned: 'Vdex’s weekly licence check has stopped this sign-in, after finding it shared four weeks in a row. If that is wrong, reply to support@crowmade.app: a person reads every reply and can lift it.',
 };
-// companyOnly(e): the team takes the company's sign-in alone, and this was an emailed code (at the code, or a request made with it).
-const companyOnly = e => !!e && e.name === 'ApiError' && (e.code === 'sso-only' || (e.code === 'unauthorised' && !!e.body && e.body.why === 'sso'));
-// heldOut(e): the person's company has stopped their access to the team (its staff list: cloudflare/org/scim.mjs).
-const heldOut = e => !!e && e.name === 'ApiError' && ['removed', 'unauthorised'].includes(e.code) && !!e.body && e.body.why === 'held';
-const codesOut = e => e.code === 'busy' && !!e.body && e.body.why === 'codes';   // (everyone behind one internet address together)
 // Why something failed, in words with a next step; never a code name alone.
-export const why = e => (heldOut(e) && STOPPED()) || (e && e.name === 'ApiError' && WORDS[companyOnly(e) ? 'sso-only' : codesOut(e) ? 'codes' : e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
+export const why = e => (e && e.name === 'ApiError' && WORDS[e.code]) || (e && e.name === 'CacheError' && e.code === 'locked' && 'Unlock Vdex first, then try again.') || 'Vdex could not do that. ' + CONNECT;
 const NO_CODES = 'That was the last code for today. A code can take a few minutes: check your spam folder. You can ask again tomorrow.';
 const FIRST = 'Vdex needs a connection the first time you set up a team.';
 
@@ -109,50 +100,29 @@ function choose(F, apps) {
 }
 
 /* ------------------------------------------------ signing in ------------------------------------------------ */
-const OR_COMPANY = 'Vdex emails you a 6-digit code to check it is yours. If your team signs in with your company, Vdex takes you there instead.';
-const NO_CODE_WORKS = 'If the email says to use company sign-in, no code will work for this address.';
-// The public guide's part for whoever cannot get in, once it is published: where a company's sign-in failed, or was not offered.
-// (Fetched with what signing in needs, so not among the files that somebody in no team fetches.)
-const stuck = () => M && M.guides.guideLink(h, M.guides.guideUrl('sso', 'locked-out'), 'Cannot sign in?');
 // The address, the organisation terms, and a 6-digit code by email. `purpose`: 'start' | 'join'.
-// `text`: something to say first.
-function signin(F, purpose, text = '') {
+function signin(F, purpose) {
   const S = F.S; S.purpose = purpose;
   const email = h('input', { id: 'org-email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: false, value: S.email || '', maxlength: 254 });
   const agree = h('input', { id: 'org-agree', type: 'checkbox' });
-  const join = purpose === 'join', send = act(F, join ? 'Continue' : 'Email me a code', async () => {   // (a company's sign-in never starts a team)
+  const send = act(F, 'Email me a code', async () => {
     const to = email.value.trim().toLowerCase();
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
     if (!agree.checked) { agree.focus(); throw said('Tick the box to agree to the terms first.'); }
     let m; try { m = await load(); } catch { throw said(FIRST + ' ' + CONNECT); }
     m.api.signIn.kind = app();
-    if (join && await byCompany(F, to)) return;
-    await sendCode(F, to);
+    const r = await m.api.signIn.start(to, purpose);
+    S.email = to; S.left = r.left;
+    code(F);
   });
   onEnter(email, send);
   F.step(purpose === 'start' ? 'Start a team' : 'Join a team',
     h('p', null, purpose === 'start' ? 'First, your email address. Vdex emails you a 6-digit code to check it is yours. You will be the team’s admin.'
-      : S.link ? 'Type the email address this link was sent to. ' + OR_COMPANY
-        : 'Type the email address your admin invited. ' + OR_COMPANY),
+      : S.link ? 'Type the email address this link was sent to. Vdex emails you a 6-digit code to check it is yours.'
+        : 'Type the email address your admin invited. Vdex emails you a 6-digit code to check it is yours.'),
     field('org-email', 'Your email address', email),
     h('label', { class: 'check org-agree' }, agree, h('span', null, 'I agree to the ', h('a', { href: 'org-terms.html', target: '_blank', rel: 'noopener' }, 'Vdex for Organisations terms'), ' and have read its ', h('a', { href: 'org-privacy.html', target: '_blank', rel: 'noopener' }, 'privacy notice'), '.')),
     h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
-  if (text) F.say(text);
-}
-// An emailed code to `to`, and the screen that takes it.
-async function sendCode(F, to) {
-  const m = await load(); m.api.signIn.kind = app();
-  const S = F.S, r = await m.api.signIn.start(to, S.purpose);
-  S.email = to; S.left = r.left;
-  code(F);
-}
-// The same press asks first whether that address signs in with its company (B6): then js/org/company.js goes on → true.
-// Anything but a yes, or a connection that is down, goes on to the emailed code. `asked`: the answer, where it is known.
-async function byCompany(F, to, asked) {
-  const m = await load(); let r = asked || null, c = null;
-  try { if (asked === undefined) r = await m.api.signIn.company.start(to); if (r) c = await import('./company.js'); } catch (e) { if (e && e.code === 'offline') throw e; }
-  if (c) { F.S.email = to; c.step(F, r); }
-  return !!c;
 }
 function code(F) {
   const S = F.S, box = h('input', { id: 'org-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, spellcheck: false });
@@ -160,32 +130,20 @@ function code(F) {
     const typed = box.value.replace(/\D/g, '');
     if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
     const m = await load();
-    try { S.session = await m.api.signIn.verify(S.email, typed, S.purpose); await signedIn(F); } catch (e) { await noCodeHere(F, e); }
+    S.session = await m.api.signIn.verify(S.email, typed, S.purpose);
+    // During the beta the licence's status answer says nothing: a device that has signed in keeps the switch itself.
+    if (S.mode === 'beta') keep('beta', S.apps);
+    try { (await import('./boot.js')).told(); } catch { /* Account shows at the next start */ }
+    if (S.purpose === 'start') await afterStart(F); else await afterJoin(F);
   });
   const again = act(F, 'Send a new code', async () => { const m = await load(); const r = await m.api.signIn.start(S.email, S.purpose); S.left = r.left; code(F); F.say(r.left > 0 ? 'A new code is on its way.' : NO_CODES); }, 'btn ghost');
   onEnter(box, go);
   F.step('Check your email',
     h('p', null, `Vdex sent a 6-digit code to ${S.email}. It can take a few minutes: check your spam folder too.`),
-    S.purpose === 'join' ? h('p', { class: 'muted small' }, 'If no email comes, there may be no invitation for this address: ask your admin to check the address they typed. ' + NO_CODE_WORKS) : null,
+    S.purpose === 'join' ? h('p', { class: 'muted small' }, 'If no email comes, there may be no invitation for this address: ask your admin to check the address they typed.') : null,
     S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
     field('org-code', 'The 6-digit code', box),
-    h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address'), S.purpose === 'join' ? stuck() : null));
-}
-
-// A code where only the company's sign-in will do: said, with the way there. One for somebody whose company has stopped their
-// access: said, and nothing more to press. Any other failure is thrown on.
-async function noCodeHere(F, e) {
-  if (!companyOnly(e) && !heldOut(e)) throw e;
-  const c = await import('./company.js'); if (heldOut(e)) c.stopped(F); else c.only(F);
-}
-
-// S.session is this device's sign-in now: on to the team.
-async function signedIn(F) {
-  const S = F.S;
-  // During the beta the licence's status answer says nothing: a device that has signed in keeps the switch itself.
-  if (S.mode === 'beta') keep('beta', S.apps);
-  try { (await import('./boot.js')).told(); } catch { /* Account shows at the next start */ }
-  if (S.purpose === 'start') await afterStart(F); else await afterJoin(F);
+    h('div', { class: 'actions' }, go, S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => signin(F, S.purpose) }, 'Use another address')));
 }
 
 /* ------------------------------------------------ starting a team ------------------------------------------------ */
@@ -313,7 +271,6 @@ async function afterJoin(F) {
   const list = s.invitations || [];
   if (!list.length) return F.step('No invitation found', h('p', null, WORDS['not-invited']), h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Use another address'), closeBtn(F)));
   const until = i => (i.exp ? ` It runs until ${new Date(i.exp).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })}.` : '');
-  if (S.company && list.length === 1) return joinNow(F, list[0]);          // (the company step said what it is for)
   if (list.length === 1) return F.step('You are invited', h('p', null, 'You are invited to a team on Vdex.' + until(list[0])), h('div', { class: 'actions' }, act(F, 'Join', () => joinNow(F, list[0])), closeBtn(F, 'Not now')));
   // Several teams invited this address. An invitation names no one (the server knows no names), so they are told apart by their dates.
   let pick = list[0];
@@ -326,25 +283,23 @@ async function joinNow(F, target) {
   const m = await load(), S = F.S;
   let r;
   try { r = await m.space.join(target.link ? { link: target.link } : { tid: target.tid, mid: target.mid }); } catch (e) {
-    if (companyOnly(e) || heldOut(e)) { S.purpose = 'join'; await noCodeHere(F, e); return undefined; }   // (the code was good, and this team takes no codes, or their company has stopped their access: B6)
     if (e && e.name === 'KeyError') throw said('This link does not open the invitation it was made for. Ask your admin for a new one.');
     if (target.link && e && e.name === 'ApiError' && e.code === 'not-found') throw said('This link has been used or cancelled. A link works once. Ask your admin for a new one.');
     if (target.link && e && e.name === 'ApiError' && (e.code === 'not-invited' || e.code === 'forbidden')) throw said('This link was made for another address. Use the address your admin invited.');
     throw e;
   }
-  if (r && typeof r === 'object') { if (waitingIn) waitingIn.off = true; return arrived(m, F, r); }   // (a wait from before is not what lets it in)
+  if (r && typeof r === 'object') return arrived(m, F, r);
   const role = S.session && S.session.role, dev = await (await m.idb.open()).get('meta', 'device');
   const safety = dev ? await m.keys.safetyCode(target.tid, dev.did) : '';
   const cancel = act(F, 'Cancel my request', async () => { if (waitingIn) waitingIn.off = true; await m.space.join.cancel(); F.close(); toast('Your request was cancelled.'); }, 'btn ghost');
   if (role === 'admin') {
     F.step('Approve this device',
-      h('p', null, 'Open Vdex on a device where you are already in the team, and approve this one there (Team → Devices). If your team has another admin, they can approve it on their Team page too.'),
+      h('p', null, 'Open Vdex on a device where you are already in the team, and approve this one there (Team → Devices).'),
       safety ? h('p', null, 'Check that it shows this safety code:') : null, safety ? codeEl(safety) : null,
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => recover(F, target.tid) }, 'I have the recovery key'), cancel, closeBtn(F)));
   } else if (r === 'strict') {
     F.step('Waiting for your admin',
       h('p', { role: 'status' }, 'Waiting for your admin. They let each new device in themselves. You can close this: you will be let in when they do.'),
-      S.company ? h('p', null, 'Your company has said who you are. Your admin still lets each new device in.') : null,
       safety ? h('p', null, 'Your admin will ask you to read them this safety code:') : null, safety ? codeEl(safety) : null,
       h('div', { class: 'actions' }, cancel, closeBtn(F)));
   } else {
@@ -358,47 +313,12 @@ async function joinNow(F, target) {
 let waitingIn = null;
 function waitIn(m, F) {
   if (waitingIn) { waitingIn.F = F; return; }
-  const w = waitingIn = { F }, off = m.api.on('signed-out', () => setTimeout(() => { if (waitingIn === w && !w.off) waitsOut(m, w.F).catch(e => console.warn('org:', e)); }, 50));
+  const w = waitingIn = { F };
   m.space.join.wait().then(t => { if (t && !w.off) return arrived(m, w.F, t); }, e => {
     if (w.off || (e && e.code === 'cancelled')) return;
     const text = e && e.name === 'ApiError' && e.code === 'not-invited' ? 'This device was not let in to the team. Ask your admin.' : why(e);
     if (w.F && w.F.alive) w.F.step('Not let in', h('p', { role: 'alert' }, text), h('div', { class: 'actions' }, closeBtn(w.F))); else toast(text);
-  }).finally(() => { off(); if (waitingIn === w) waitingIn = null; });
-}
-// A device that waits, and whose own sign-in the server has ended (its length ran out, or the team takes the company's
-// sign-in only since: B6): nobody can let it in until the person signs in again, so they are told, on the screen that waits,
-// or once a visit by one of its own. The request is kept, and goes on with the new sign-in.
-const KEPT = 'Your request to join is kept.', BY_COMPANY = 'The team you asked to join now uses your company’s sign-in. Sign in with your company, so that you can be let in.', RAN_OUT = 'Your sign-in ran out while you waited. Sign in again. ' + KEPT;
-// Their company stopped their access while they waited: the server has dropped the request, and a sign-in makes it anew.
-const DROPPED = STOPPED('the team you asked to join') + ' Once they have, sign in again to ask to join anew.';
-let asked = false;
-async function waitsOut(m, F) {
-  const still = async () => !inTeam() && !(await m.api.session()) && !!(await m.space.join.pending());
-  if (!(await still())) return;
-  dispatchEvent(new Event('org-change'));
-  const company = m.api.signedOutWhy() === 'sso', held = m.api.signedOutWhy() === 'held', email = F ? F.S.email : '';
-  if (F && F.alive) {
-    if (held) { heldWait(F, email); return; }
-    F.S.purpose = 'join'; if (!company || !email) { signin(F, 'join', company ? BY_COMPANY + ' ' + KEPT : RAN_OUT); return; }
-    F.step('Sign in again', h('p', { role: 'alert' }, BY_COMPANY), h('p', { class: 'muted small' }, KEPT),
-      h('div', { class: 'actions' }, act(F, 'Sign in with your company', async () => (await import('./company.js')).leave(F)), closeBtn(F, 'Not now')));
-    return;
-  }
-  if (asked) return; asked = true;
-  await css('shell');
-  while (!window.logiGo || !document.getElementById('app') || document.getElementById('app').inert) await new Promise(r => setTimeout(r, 250));   // (nothing else over the app)
-  if (!(await still())) return;
-  const G = begin('Sign in again'); G.S.email = email;
-  if (held) { heldWait(G, email); return; }
-  G.step('Sign in again',
-    h('p', null, company ? BY_COMPANY : 'This device is waiting to be let in to a team, and its sign-in has run out. Sign in again, so that you can be let in.'),
-    h('p', { class: 'muted small' }, KEPT),
-    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(G, 'join') }, 'Sign in again'), closeBtn(G, 'Not now')));
-}
-function heldWait(F, email) {
-  F.S.purpose = 'join'; F.S.email = email;
-  F.step('Your access has been stopped', h('p', { role: 'alert' }, DROPPED),
-    h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Sign in again'), closeBtn(F, 'Not now')));
+  }).finally(() => { if (waitingIn === w) waitingIn = null; });
 }
 async function arrived(m, F, t) {
   const open = !!(F && F.alive);
@@ -414,7 +334,8 @@ function recover(F, tid) {
   const box = h('input', { id: 'org-recover', type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, maxlength: 80 });
   const go = act(F, 'Use the recovery key', async () => {
     const m = await load();
-    let t; try { t = await m.space.recover({ tid }, box.value); } catch (e) { if (e && e.name === 'KeyError') { box.focus(); throw said('That is not this team’s recovery key. Check what you wrote down and type it again.'); } if (e && e.name === 'ApiError' && ['forbidden', 'primary-only'].includes(e.code)) throw said('Only the primary admin can use the recovery key. Ask another admin to approve this device.'); throw e; }
+    if (waitingIn) waitingIn.off = true;                        // the request to be let in is not what lets this device in now
+    let t; try { await m.space.join.cancel(); t = await m.space.recover({ tid }, box.value); } catch (e) { if (e && e.name === 'KeyError') { box.focus(); throw said('That is not this team’s recovery key. Check what you wrote down and type it again.'); } throw e; }
     await m.shell.open(t, { front: true });
     await newKey(t, F);
   });
@@ -424,104 +345,6 @@ function recover(F, tid) {
     field('org-recover', 'Recovery key', box, 'Any spacing, and capitals or small letters, will do.'),
     h('div', { class: 'actions' }, go, closeBtn(F)));
 }
-
-/* ------------------------------------------------ signing in again ------------------------------------------------ */
-// signInAgain(t): this device's sign-in to its team was refused by the server (it ran out, or was ended there): the
-// member signs in again with their address, as a second device of theirs would, and this device carries on as it was,
-// with what waited to be sent (js/org/shell.js signedIn). An address that is not this device's member in this team
-// is signed out again at once, and said. again: 'fresh': a company is asked for a real sign-in, not the one it remembers
-// (the notice a day before the session ends: js/org/session-ui.js).
-export async function signInAgain(t, { again = '' } = {}) {
-  if (!t) return undefined;
-  if (flow && flow.alive && flow.S.again) return flow.closed;
-  const F = begin('Sign in again');
-  F.S.anew = again; againSteps(F, t).address('', true);
-  return F.closed;
-}
-// The steps of it, for its own screens and those of a company sign-in (js/org/company.js): { mine: the address this device
-// is in the team with, address(), send(to): a code, noLonger(s) }, also in F.S.steps.
-function againSteps(F, t) {
-  Object.assign(F.S, { again: true, purpose: 'join', team: t });
-  const mine = (() => { try { const m = t.member(t.me.mid); return (m && m.email) || ''; } catch { return ''; } })();
-  const n = t.name || 'your team';
-  // `ask`: the member's own address is asked about as this opens, so that somebody whose company signs them in has that
-  // step before they have pressed anything. Not under a press, nor once another address is being typed.
-  const address = (text = '', ask = false) => {
-    const own = mine.trim().toLowerCase(); let early = null;
-    const email = h('input', { id: 'org-email', type: 'email', autocomplete: 'email', inputmode: 'email', autocapitalize: 'none', spellcheck: false, value: F.S.email || mine, maxlength: 254 });
-    const send = act(F, 'Continue', async () => {
-      const to = email.value.trim().toLowerCase();
-      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { email.focus(); throw said('Type your email address first.'); }
-      const m = await load(); m.api.signIn.kind = app();
-      if (!(await byCompany(F, to, early && to === own ? await early : undefined))) await sendTo(to);
-    });
-    onEnter(email, send);
-    F.step('Sign in again',
-      h('p', null, `Sign in to ${n} again with your email address. ` + OR_COMPANY),
-      h('p', { class: 'muted small' }, 'What you changed on this device is kept, and goes to the team once you have signed in.'),
-      field('org-email', 'Your email address', email),
-      h('div', { class: 'actions' }, send, closeBtn(F, 'Not now')));
-    if (text) F.say(text);
-    if (!ask || !own) return;
-    early = load().then(m => { m.api.signIn.kind = app(); return m.api.signIn.company.start(own, { ms: 2000 }); }).catch(() => undefined);   // (no answer: asked again at the press)
-    early.then(async r => {
-      const c = r && (await import('./company.js'));
-      if (!c || !F.alive || !send.isConnected || send.disabled || send === document.activeElement || send.matches(':active') || email.value.trim().toLowerCase() !== own) return;
-      F.S.email = own; c.step(F, r);
-    }).catch(() => {});
-  };
-  const sendTo = async to => { const m = await load(); m.api.signIn.kind = app(); const r = await m.api.signIn.start(to, 'join'); F.S.email = to; F.S.left = r.left; code(); };
-  const code = () => {
-    const box = h('input', { id: 'org-code', type: 'text', inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: 8, spellcheck: false });
-    const go = act(F, 'Continue', async () => {
-      const typed = box.value.replace(/\D/g, '');
-      if (typed.length !== 6) { box.focus(); throw said('Type the 6 digits from the email.'); }
-      const m = await load(); let s; try { s = await m.api.signIn.verify(F.S.email, typed, 'join'); } catch (e) { return noCodeHere(F, e); }
-      if (s.tid !== t.tid || s.mid !== t.me.mid) {
-        // (signed in as somebody else, or as an address that is not in this team: that sign-in is not kept)
-        await m.api.signOut();
-        // The member's own address, no longer this device's member in this team (removed, then invited again: the
-        // invitation is why a code came): asking for the same address again would go round, so the way out is said.
-        if (mine && F.S.email === mine) return noLonger(s);
-        return address(`${F.S.email} is not the address this device is in ${n} with.${mine ? ` Sign in with ${mine}.` : ' Sign in with the address your admin invited.'}`);
-      }
-      F.close();
-      m.shell.signedIn(t);
-      toast(`You are signed in to ${n} again.`);
-      return undefined;
-    });
-    const again = act(F, 'Send a new code', async () => { const m = await load(); const r = await m.api.signIn.start(F.S.email, 'join'); F.S.left = r.left; code(); F.say(r.left > 0 ? 'A new code is on its way.' : NO_CODES); }, 'btn ghost');
-    onEnter(box, go);
-    F.step('Check your email',
-      h('p', null, `Vdex sent a 6-digit code to ${F.S.email}. It can take a few minutes: check your spam folder too.`),
-      F.S.left === 0 ? h('p', { class: 'org-last', role: 'status' }, NO_CODES) : null,
-      field('org-code', 'The 6-digit code', box),
-      h('div', { class: 'actions' }, go, F.S.left === 0 ? null : again, h('button', { class: 'btn ghost', type: 'button', onclick: () => address() }, 'Use another address')),
-      // (a removed member, or one whose team was deleted, gets no code unless invited again: the way out that needs none; one
-      // whose company has stopped their access gets an email that says so, with no code in it)
-      h('p', { class: 'muted small' }, M && M.api.signedOutWhy() === 'held' ? 'If the email says that your company has stopped your access, your admin has not let you back in yet, and no code will work until they have. If no email comes, your admin may have removed you from the team.' : `If no email comes, you may no longer be in ${n}, or it may have been deleted. ` + NO_CODE_WORKS),
-      h('div', { class: 'actions' }, stuck(), removeBtn()));
-  };
-  const removeBtn = () => h('button', { class: 'btn ghost', type: 'button', onclick: async () => { F.close(); (await load()).shell.removeAsk(); } }, `Remove ${n} from this device`);
-  // s: the sign-in just made with the member's own address, and not kept. In this team again as a new member (joined
-  // again on another device), or not in it at all, with or without an invitation.
-  const noLonger = s => {
-    const again = s.tid === t.tid, invited = !again && (s.invitations || []).length > 0, who = F.S.email;
-    load().then(m => m.api.stopped(false)).catch(() => {});   // (an admin has removed whom the company's staff list had locked out)
-    F.step(again ? `Join ${n} again` : `You are no longer in ${n}`,
-      h('p', null, again ? `${who} is in ${n} again, as a new member, so this device’s copy of ${n} is from before and cannot sign in again.`
-        : `${who} is no longer in ${n}, so this device cannot sign in to it again.`),
-      h('p', null, again ? `To use ${n} here, remove it from this device, then join again (Settings → Account → Join a team).`
-        : invited ? `${who} has an invitation waiting. To use it, remove ${n} from this device, then join with the invitation (Settings → Account → Join a team).`
-          : `If your admin invites you again, remove ${n} from this device, then join with the invitation.`),
-      h('p', { class: 'muted small' }, 'Your own Vdex is not touched.'),
-      h('div', { class: 'actions' }, removeBtn(), closeBtn(F, 'Not now')));
-  };
-  return (F.S.steps = { mine, address, send: sendTo, noLonger });
-}
-// What js/org/company.js draws its screens with.
-export const kit = { begin, act, said, field, onEnter, closeBtn, load, sendCode, signin, signedIn, againSteps, stuck };
-
 // newKey(team, F?): a new recovery key for a team whose key has just been used. Shown, typed back, then sent.
 export async function newKey(t, F) {
   await css('shell');
@@ -548,7 +371,6 @@ export async function ask() {
 // open(at, { mode, apps }) → Promise, settled when the screens are closed. `at`: 'start', 'join', 'choose' (Start or
 // Join, as Account offers), or a join link's fragment. `mode` and `apps`: the server's switches as just heard.
 export async function open(at, { mode = '', apps = '' } = {}) {
-  if (/^sso\./.test(at)) { if (flow) flow.close(); return (await import('./company.js')).back(at.slice(4), { mode, apps }); }   // a company sign-in coming back (B6), in a team or not
   if (flow) return flow.closed;
   if (inTeam()) { toast('This device is already in a team. Leave it first (Settings → Account).'); return undefined; }
   await css('shell');
@@ -560,7 +382,7 @@ export async function open(at, { mode = '', apps = '' } = {}) {
   }
   ls.set(ASKED, '1');
   const F = begin(at === 'start' ? 'Start a team' : 'Join a team');
-  Object.assign(F.S, { mode, apps, link, linkAt: link ? at : '' });
+  Object.assign(F.S, { mode, apps, link });
   if (at === 'choose') choose(F, apps);
   else if (at === 'start' && !mayStart(apps)) F.step('Start a team', h('p', null, WORDS.apps), h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => signin(F, 'join') }, 'Join a team'), closeBtn(F)));
   else signin(F, at === 'start' ? 'start' : 'join');
@@ -571,18 +393,9 @@ export async function open(at, { mode = '', apps = '' } = {}) {
 // A join the server refuses at the next start for a reason that waiting will not change: the request is taken back
 // and the person told, once (offline, busy, seats and the like keep it waiting).
 const NOT_IN = ['not-invited', 'expired', 'not-found', 'other-team', 'in-team', 'devices', 'terms', 'ended'];
-// `at`: what a link brought at this start. With none, a company sign-in that was left half-way is taken up (B6): this is
-// settled once its screens are closed, and at once without one, so that the set-up walkthrough comes after them.
-export async function carryOn(at = '') {
+export async function carryOn() {
   if (inTeam()) return;
   const m = await load();
-  let going = !!at; try { going = going || ((await m.idb.exists()) && !!(await (await m.idb.open()).get('meta', 'ssoGoing'))); } catch (e) { console.warn('org:', e); }
-  waiting(m, going).catch(e => console.warn('org:', e));
-  if (at || !going) return;
-  const shown = await (await import('./company.js')).unfinished(); if (shown) await shown.closed;
-}
-// `going`: a company sign-in or a link has screens of its own at this start, so nothing is asked over them.
-async function waiting(m, going) {
   // (not waited for: a start that cannot reach the server yet must not keep a join that was waiting from going on)
   const started = await m.space.start.pending();
   if (started && await m.api.session()) finishStart(m, null, { atStart: true });
@@ -591,21 +404,19 @@ async function waiting(m, going) {
   // build leaves one behind) is an orphan, and is deleted at this start (§5.4): resume() does that by the engine's own
   // rule before it finds no team. A cache that only holds a sign-in is not one, and keeps it.
   if (!j) { if (!started && !flow && !inTeam()) { try { await m.space.resume(); } catch { /* locked, or gone already */ } } return; }
-  const out = () => (going ? undefined : waitsOut(m, null));
-  if (!(await m.api.session())) return out();
+  if (!(await m.api.session())) return;
   try { const r = await m.space.join(j); if (r && typeof r === 'object') await arrived(m, null, r); else waitIn(m, null); } catch (e) {
     if (!(e && e.name === 'ApiError')) throw e;
-    if (e.code === 'unauthorised') return out();
     if (!NOT_IN.includes(e.code)) return;
     await m.space.join.cancel();
     toast(e.code === 'not-invited' ? 'This device was not let in to the team. Ask your admin.' : 'Your request to join the team has ended. ' + why(e));
     dispatchEvent(new Event('org-change'));
   }
 }
-// pending() → 'start' | 'join' | 'out' | '': what of this kind waits on this device (for Account). 'out': a join whose sign-in has ended.
+// pending() → 'start' | 'join' | '': what of this kind waits on this device (for Account).
 export async function pending() {
   if (inTeam()) return '';
   const there = await new Promise(res => { let made = false; const r = indexedDB.open('logi-team'); r.onupgradeneeded = () => { made = true; try { r.transaction.abort(); } catch { /* gone */ } }; r.onsuccess = () => { try { r.result.close(); } catch { /* closed */ } res(!made); }; r.onerror = e => { if (e && e.preventDefault) e.preventDefault(); res(false); }; });
   if (!there) return '';
-  try { const m = await load(); return (await m.space.start.pending()) ? 'start' : (await m.space.join.pending()) ? ((await m.api.session()) ? 'join' : 'out') : ''; } catch { return ''; }
+  try { const m = await load(); return (await m.space.start.pending()) ? 'start' : (await m.space.join.pending()) ? 'join' : ''; } catch { return ''; }
 }

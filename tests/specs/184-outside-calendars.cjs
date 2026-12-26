@@ -144,8 +144,7 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   const selfClash = await page.evaluate(t => import('./js/bookings-cal.js').then(m => [m.clashesWithOutside({ title: 'Dentist', date: t, start: '10:00', end: '11:00' }).length, m.clashesWithOutside({ title: 'Brand film', date: t, start: '10:00', end: '11:00' }).map(x => x.ev.title).join()]), TUE);
   ok('…while another booking at that time still clashes with it', selfClash[0] === 0 && selfClash[1] === 'Dentist', JSON.stringify(selfClash));
   await closeSheet();
-  await press('three');   // (the day shown, the Tuesday, is before it)
-  await page.locator('.bk-ev-any.bk-xc').click();
+  await page.locator('.bk-ev-any.bk-xc').click().catch(async () => { await press('three'); await page.locator('.bk-ev-any.bk-xc').click(); });
   await page.locator('.sheet .xc-event').waitFor().catch(() => {});
   const allDayText = await page.locator('.sheet .xc-event').innerText().catch(() => '');
   ok('an all-day event over two days says so', /→.*all day/.test(allDayText), allDayText);

@@ -29,7 +29,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     return { ctx, page };
   };
   const store = (page, f, arg) => page.evaluate(f, arg);
-  const sheetTitle = page => page.evaluate(() => { const s = document.querySelector('.sheet'); return s ? s.getAttribute('aria-label') : null; });
+  const sheetTitle = page => page.locator('.sheet').first().getAttribute('aria-label').catch(() => null);
   const keep = async page => { await page.locator('.sheet button', { hasText: 'Keep it' }).click(); await sleep(400); };
   const del = async page => { await page.locator('.sheet button', { hasText: 'Delete' }).click(); await sleep(400); };
 
