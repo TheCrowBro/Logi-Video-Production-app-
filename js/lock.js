@@ -29,7 +29,7 @@ const holdCfg = c => { S.cfg = c; S.listeners.forEach(f => f()); if (S.repaint) 
 const saveCfg = c => { const ok = lsSet(CFG, c ? JSON.stringify(c) : null); holdCfg(c); return ok; };
 const chain = fn => { S.op = S.op.then(fn).catch(e => console.warn('lock:', e)); return S.op; };
 // This device is being erased (here, or from another tab): forget the key, so nothing of this tab's copy is written back.
-const letGo = () => { S.cfg = null; S.key = null; S.raw = null; clearTimeout(S.pending); S.listeners.forEach(f => f()); };
+const letGo = () => { S.unput = null; S.cfg = null; S.key = null; S.raw = null; clearTimeout(S.pending); S.listeners.forEach(f => f()); };
 export const enabled = () => !!S.cfg;
 export const isLocked = () => S.locked;
 export const config = () => S.cfg;
@@ -45,13 +45,18 @@ export const orgKey = async () => (S.raw ? C.hkdfKey(S.raw, new TextEncoder().en
 const sealedKeys = () => { const ks = [...SEALED]; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('msal.')) ks.push(k); } } catch { /* ignore */ } return ks; };
 const extrasNow = () => { const o = {}; for (const k of sealedKeys()) { const v = lsGet(k); if (v != null) o[k] = v; } return o; };
 
+// S.unput: the sign-ins a full storage did not take back when Vdex was opened again. They stay in the encrypted copy, and go
+// back as soon as there is room.
+const putBack = all => { for (const [k, v] of Object.entries(all || {})) if (lsGet(k) == null && !lsSet(k, v)) (S.unput ||= {})[k] = v; };
+const extrasAll = () => { for (const k of Object.keys(S.unput || {})) if (lsGet(k) != null || lsSet(k, S.unput[k])) delete S.unput[k]; return { ...S.unput, ...extrasNow() }; };
+
 async function writeVault(force = false) {
   if (!S.key) return;
   // Another window's vault: what it holds may be nowhere else (a plain copy with no room tells no window anything).
   const seen = lsGet(VAULT), head = seen && seen.slice(0, 40);
   if (head && head !== S.vaultHead) { let o = null; try { o = await openVault(seen); } catch { /* not this key's, or damaged */ } if (!S.key || !readCfg()) return; if (o) store.takeCopy(o.db); }
   const rev = store.vaultRevision(); // the person's own copy's: what the vault holds
-  if (!store.isSealed()) { S.extras = extrasNow(); S.extrasJson = JSON.stringify(S.extras); } // while sealed the plaintext copies are gone: keep what we had
+  if (!store.isSealed()) { S.extras = extrasAll(); S.extrasJson = JSON.stringify(S.extras); } // while sealed the plaintext copies are gone: keep what we had
   // A sign-in can change with no change to the data (iCloud's session changes with every request): rewrite then too.
   if (!force && S.vaultRev === rev && lsGet(VAULT) && S.vaultExtras === S.extrasJson) return;
   const db = store.serialize(), extrasJson = S.extrasJson;
@@ -95,7 +100,7 @@ const scheduleVault = () => { if (!S.key) return; clearTimeout(S.pending); S.pen
 const clearPlain = () => { for (const k of [...sealedKeys(), ...DROPPED]) lsSet(k, null); if (lsGet(DB) == null) lsSet(DB, ''); lsSet(DB, null); };
 function sealSync() {
   if (!S.key || store.isSealed()) return true;
-  const current = (lsGet(VAULT) || '').slice(0, 40) === S.vaultHead && store.serialize() === S.lastDb && JSON.stringify(extrasNow()) === S.vaultExtras; // this tab's own last vault, holding exactly what is on disk
+  const current = (lsGet(VAULT) || '').slice(0, 40) === S.vaultHead && store.serialize() === S.lastDb && JSON.stringify(extrasAll()) === S.vaultExtras; // this tab's own last vault, holding exactly what is on disk
   if (!current) return false;
   clearPlain();
   store.setSealed(true);
@@ -144,7 +149,7 @@ async function unseal(boot = false) {
       const { db, extras } = opened;
       const own = raw.slice(0, 40) === S.vaultHead; // this window's own last one: nothing in it is news
       S.extras = extras || {}; S.extrasJson = JSON.stringify(S.extras); S.lastDb = db; S.vaultExtras = S.extrasJson; S.vaultHead = raw.slice(0, 40);
-      for (const [k, v] of Object.entries(S.extras)) if (lsGet(k) == null) lsSet(k, v);
+      S.unput = null; putBack(S.extras);
       if (boot) { const have = lsGet(DB); if ((have == null || dbTime(db) > dbTime(have)) && !lsSet(DB, db)) only = db; else if (have != null && have !== db && dbTime(db) <= dbTime(have)) same = db; }
       else if (!own) { store.takeCopy(db); } // another tab's: merge it in, instead of writing this tab's older copy over it (what only this tab holds stays: an older Vdex may have written that vault without it)
     }
@@ -153,7 +158,7 @@ async function unseal(boot = false) {
   store.setSealed(false, boot); // writes anything saved while sealed; a window coming back first takes what another window left in the plain copy
   if (boot) { store.reload(only); if (same) store.takeCopy(same); } else if (lsGet(DB) == null) store.flush();
   if (was) {
-    const put = () => { for (const [k, v] of Object.entries(was.extras || {})) if (lsGet(k) == null) lsSet(k, v); };
+    const put = () => putBack(was.extras);
     const drop = () => { if (lsGet(BROKEN) === aside) lsSet(BROKEN, null); put(); }; // (and again: the first time there may have been no room)
     put();
     const saved = store.takeCopy(was.db);
