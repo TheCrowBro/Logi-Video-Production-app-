@@ -9,7 +9,7 @@
 import { uid, toast } from './util.js';
 import { db, update, serialize } from './store.js';
 import * as store from './store.js';
-import { squeezes } from './crypto.js';
+import * as C from './crypto.js';
 
 // What describes an item. Not here on purpose: its service log, and which bookings and kits use it.
 export const GEAR_FIELDS = ['name', 'category', 'serial', 'location', 'qty', 'value', 'purchased', 'warranty', 'serviceEvery', 'firmware', 'notes'];
@@ -143,10 +143,12 @@ const STORED = 'logi-db-v1', VAULT = 'logi-vault', PROBE = 'logi-import-room';
 const bytes = text => new TextEncoder().encode(text).length;
 // The vault holds the database as a string inside JSON (every quote in it escaped), encrypted (16 bytes more) and
 // written in base64 (4 characters for every 3 bytes). A long one is squeezed first (js/crypto.js), and how far is not known
-// before it is done: more text is then counted at 45 characters for 100, which is more than names and notes come to.
+// before it is done: it is then counted at 50 characters for 100 bytes, which is what dense text (Chinese) comes to; most is
+// less. (A page still running a Vdex from before that, which fetches this file after an update, does not squeeze.)
+const squeezes = text => !!C.squeezes && C.squeezes(text);
 const sealedSize = text => Math.ceil((bytes(JSON.stringify(text)) + 16) / 3) * 4;
 const moreSealed = (now, next, vault) => (!squeezes(next) ? Math.max(0, sealedSize(next) + Math.max(0, vault.length - sealedSize(now)) - vault.length) // what else the vault holds (sign-ins) stays the size it is
-  : /^\{"v":2/.test(vault) ? Math.max(0, Math.ceil((next.length - now.length) * 0.45)) : Math.max(0, Math.ceil(next.length * 0.45) - vault.length));
+  : /^\{"v":2/.test(vault) ? Math.max(0, Math.ceil((bytes(next) - bytes(now)) * 0.5)) : Math.max(0, Math.ceil(bytes(next) * 0.5) - vault.length));
 function noise(n) { let s = ''; const buf = new Uint8Array(30000); while (s.length < n) { crypto.getRandomValues(buf); s += btoa(String.fromCharCode.apply(null, buf)); } return s.slice(0, n); }
 export function roomFor(change) {
   // A team's records are kept on its server, not in this storage: there the team's text quota answers (§5.3).

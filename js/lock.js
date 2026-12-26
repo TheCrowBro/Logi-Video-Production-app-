@@ -92,6 +92,11 @@ const dbTime = text => { try { return Number(JSON.parse(text).updatedAt) || 0; }
 async function unseal(boot = false) {
   if (!S.key || S.unloading) return;
   if (!readCfg()) { letGo(); return; } // the config is gone from the disk: this device is being erased (from another tab, its keys going one by one), so nothing goes back
+  // A vault put aside that does open: another window still runs an older Vdex, which cannot read v 2 and has written a vault
+  // of its own. What only this one holds (records, sign-ins) is taken in below, before that window can put the next one in
+  // its place. (S.shut: one that did not open, and is not tried again.)
+  const aside = lsGet(BROKEN); let was = null;
+  if (aside && aside.slice(0, 40) !== S.shut) { try { was = await openVault(aside); } catch { S.shut = aside.slice(0, 40); } }
   const raw = lsGet(VAULT);
   if (raw) {
     let opened = null;
@@ -109,15 +114,19 @@ async function unseal(boot = false) {
       S.extras = extras || {}; S.extrasJson = JSON.stringify(S.extras); S.lastDb = db; S.vaultExtras = S.extrasJson; S.vaultHead = raw.slice(0, 40);
       for (const [k, v] of Object.entries(S.extras)) if (lsGet(k) == null) lsSet(k, v);
       if (boot) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); }
-      else if (dbTime(db) > store.personalUpdatedAt()) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); store.setSealed(false); store.reload(); } // another tab sealed newer data: take it, instead of writing this tab's older copy over it (and never over a plain copy on the disk that is newer still)
+      else if (dbTime(db) > store.personalUpdatedAt()) { store.takeCopy(db); } // another tab sealed newer data: merge it in, instead of writing this tab's older copy over it (what only this tab holds stays: an older Vdex may have written that vault without it)
     }
   }
   if (!S.key) return; // erased from another tab while this ran: nothing of this copy goes back
   store.setSealed(false, boot); // writes anything saved while sealed; a window coming back first takes what another window left in the plain copy
   if (boot) store.reload(); else if (lsGet(DB) == null) store.flush();
-  // A vault put aside that does open: another window still ran an older Vdex, which cannot read v 2. What only it holds is taken in.
-  const aside = boot && lsGet(BROKEN);
-  if (aside) { let was = null; try { was = await openVault(aside); } catch { /* damaged, as it was thought to be: it stays aside */ } if (S.unloading || !S.key) return; if (was && store.takeCopy(was.db)) lsSet(BROKEN, null); }
+  if (was) {
+    for (const [k, v] of Object.entries(was.extras || {})) if (lsGet(k) == null) lsSet(k, v);
+    const drop = () => { if (lsGet(BROKEN) === aside) lsSet(BROKEN, null); };
+    const saved = store.takeCopy(was.db);
+    if (saved) drop(); // (only once what it held is on the disk again)
+    try { await writeVault(true); if (!saved) { drop(); if (!store.flush()) lsSet(DB, null); } } catch { /* said already; with no room for either, it stays aside for the next start */ } // no room for the plain copy: the vault holds it all, and an older plain one must not be what the next start takes
+  }
   // A normalised reload or edits made while sealed: keep the vault exact so sealing stays synchronous. A vault there is
   // no room for (the data has outgrown it) must not stop a start: the plain copy stays and is what Vdex runs on, as
   // after any save of the vault that failed (storageFull has said so).

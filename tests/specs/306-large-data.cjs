@@ -2,7 +2,8 @@
 //  1. years of bookings with a PIN: the encrypted copy is kept, so hiding or locking Vdex takes the plain one off the disk,
 //     and a new start with the PIN brings everything back;
 //  2. a little data is kept as it always was, and what an older Vdex left opens;
-//  3. a copy that an older Vdex in another window could not read, and put aside, is taken in at the next start;
+//  3. a copy that an older Vdex in another window could not read, and put aside, is taken in at the next start or return: its records and its
+//     sign-ins, with a window of the real older Vdex (its three modules, tests/fixtures/lock-1.8.1) open beside this one;
 //  4. a browser that cannot squeeze says so as before, and nothing is lost;
 //  5. whether an import fits is asked of the storage as it will really be filled;
 //  6. Equipment with hundreds of items stays where it was when something changes.
@@ -16,8 +17,8 @@ const many = `window.__many = (n, from = 0) => { let x = 7 + from; const r = k =
 (async () => {
   const browser = await chromium.launch(), errors = [];
   const setVis = (page, hidden) => page.evaluate(h => { Object.defineProperty(document, 'hidden', { configurable: true, get: () => h }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => (h ? 'hidden' : 'visible') }); document.dispatchEvent(new Event('visibilitychange')); }, hidden);
-  const open = async ({ pin = true, before = null } = {}) => {
-    const ctx = await browser.newContext({ viewport: { width: 420, height: 900 } });
+  const open = async ({ pin = true, before = null, sw = 'allow' } = {}) => {
+    const ctx = await browser.newContext({ viewport: { width: 420, height: 900 }, serviceWorkers: sw });
     await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
     await ctx.addInitScript(t => { if (localStorage.getItem('spec-seeded')) return; localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-tour', 'done'); localStorage.setItem('vdex-seen-version', '9999'); localStorage.setItem('logi-terms', t); localStorage.setItem('logi-lock-setup', 'skip'); }, TERMS_RECORD);
     await ctx.addInitScript(many); if (before) await ctx.addInitScript(before);
@@ -74,6 +75,36 @@ const many = `window.__many = (n, from = 0) => { let x = 7 + from; const r = k =
   { const page = await open(); await sleep(500); await page.evaluate(() => { localStorage.removeItem('logi-lock-setup'); localStorage.setItem('logi-vault-broken', '{"v":2,"iv":"AAAAAAAAAAAAAAAA","ct":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'); }); await page.reload(); await enter(page); await sleep(500);
     ok('one that really is damaged stays aside, and Vdex starts', (await disk(page)).aside); await page.context().close(); }
 
+  // Two windows: one left open on 1.8.1 through the update, one on this version.
+  { const fs = require('fs'), path = require('path'), was = n => fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'lock-1.8.1', n), 'utf8');
+    const N = await open({ sw: 'block' }); await fill(N, 400); await sleep(1200); await N.evaluate(() => { localStorage.setItem('logi-webdav', '{"url":"https://dav.example/","user":"u","pass":"p"}'); localStorage.removeItem('logi-lock-setup'); });
+    const O = await N.context().newPage(); O.on('pageerror', e => errors.push(e.message)); O.on('dialog', d => d.accept());
+    for (const f of ['lock.js', 'store.js', 'crypto.js']) await O.route(u => u.pathname.endsWith('/js/' + f), r => r.fulfill({ status: 200, contentType: 'text/javascript', body: was(f) }));
+    await setVis(N, true); await until(async () => (await disk(N)).plain === null);
+    // (1.8.1 starts from a vault it can read, as it did before the update)
+    await N.evaluate(async p => { const C = await import('./js/crypto.js'), s = await import('./js/store.js'), cfg = JSON.parse(localStorage.getItem('logi-lock')), key = await C.importAesKey(await C.decrypt(await C.pbkdf2Key(p, C.fromB64(cfg.salt), cfg.iter), cfg.pin)); const box = await C.encrypt(key, JSON.stringify({ db: s.serialize(), extras: { 'logi-webdav': '{"url":"https://dav.example/","user":"u","pass":"p"}' } })); localStorage.setItem('logi-vault', JSON.stringify({ v: 1, iv: box.iv, ct: box.ct })); }, PIN);
+    await O.goto(BASE); await enter(O); await setVis(O, true); await until(async () => (await disk(O)).plain === null);
+    const old = await O.evaluate(() => import('./js/crypto.js').then(c => !c.squeezes));
+    const add = (p, id) => p.evaluate(id => import('./js/store.js').then(s => s.update(d => { d.bookings.push({ ...window.__many(1, 900)[0], id, updatedAt: Date.now() }); })), id);
+    const has = (p, ...ids) => p.evaluate(ids => import('./js/store.js').then(s => ids.map(id => !!s.byId('bookings', id)).join()), ids), dav = p => p.evaluate(() => localStorage.getItem('logi-webdav') !== null);
+    const away = async p => { await sleep(500); await setVis(p, true); await until(async () => (await disk(p)).plain === null); }, back = async p => { await setVis(p, false); await until(async () => (await disk(p)).plain !== null); await sleep(500); };
+    await back(N); await add(N, 'A'); await away(N); const v2 = (await disk(N)).v;
+    await back(O); const aside = (await disk(O)).aside; await add(O, 'B'); await away(O);
+    await back(N); const now = await has(N, 'A', 'B'), signed = await dav(N), cleared = !(await disk(N)).aside; await add(N, 'C'); await away(N);
+    await back(O); await away(O); await back(N); const later = await has(N, 'A', 'B', 'C'), still = await dav(N); await away(N); await back(O); await away(O);
+    await O.close(); await N.reload(); await enter(N); await sleep(500);
+    ok('a window left open on 1.8.1 beside this one, each used in turn: what was added in either is in this one as soon as it comes back', old && v2 === 2 && aside && now === 'true,true' && cleared && later === 'true,true,true', { old, v2, aside, now, cleared, later });
+    ok('…the storage it is linked to stays linked', signed && still && await dav(N), { signed, still });
+    ok('…and a new start has it all, with nothing left aside', await has(N, 'A', 'B', 'C') === 'true,true,true' && !(await disk(N)).aside); await N.context().close(); }
+  { const page = await open(); await fill(page, 400); await sleep(1200); // the plain copy finds no room as the one put aside is taken in
+    await page.evaluate(async p => { const s = await import('./js/store.js'), C = await import('./js/crypto.js'), cfg = JSON.parse(localStorage.getItem('logi-lock')), theirs = s.serialize(); s.update(d => { d.bookings.push({ ...window.__many(1, 900)[0], id: 'only-here', updatedAt: Date.now() }); }); await new Promise(r => setTimeout(r, 1000));
+      const key = await C.importAesKey(await C.decrypt(await C.pbkdf2Key(p, C.fromB64(cfg.salt), cfg.iter), cfg.pin)), box = await C.encrypt(key, JSON.stringify({ db: theirs, extras: {} })), aside = localStorage.getItem('logi-vault'); localStorage.removeItem('logi-lock-setup');
+      addEventListener('pagehide', () => { localStorage.setItem('logi-db-v1', theirs); localStorage.setItem('logi-vault-broken', aside); localStorage.setItem('logi-vault', JSON.stringify({ v: 1, iv: box.iv, ct: box.ct })); }); }, PIN);
+    const full = "if (localStorage.getItem('logi-vault-broken') && !window.__set) { window.__set = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'logi-db-v1') throw new DOMException('full', 'QuotaExceededError'); return window.__set.call(this, k, v); }; }";
+    await page.context().addInitScript(full); await page.reload(); await enter(page); await sleep(1200); const d = await disk(page);
+    ok('no room for the plain copy as it is taken in: the encrypted one holds it, and no older plain one is left to start from', d.plain === null && d.v === 2 && !d.aside, d);
+    await page.reload(); await enter(page); ok('…so the next start has it', await page.evaluate(() => import('./js/store.js').then(s => !!s.byId('bookings', 'only-here')))); await page.context().close(); }
+
   /* --- 4. --- */
   { const page = await open({ before: 'delete window.CompressionStream;' }); await fill(page, 2000); let said = ''; for (let i = 0; i < 20 && !/kept in plain/.test(said); i++) { await sleep(100); said = await toasts(page); }
     await setVis(page, true); await sleep(1200); const d = await disk(page);
@@ -84,6 +115,10 @@ const many = `window.__many = (n, from = 0) => { let x = 7 + from; const r = k =
     const r = await page.evaluate(async () => { const G = await import('./js/gear-import.js'), s = await import('./js/store.js'), out = []; for (const n of [100, 600, 3000]) { const more = window.__many(n, 5000); out.push(G.roomFor(d => { d.bookings.push(...more); })); } const more = window.__many(600, 5000); s.update(d => { d.bookings.push(...more); }); await new Promise(r => setTimeout(r, 2500)); return { out, probe: localStorage.getItem('logi-import-room'), saved: JSON.parse(localStorage.getItem('logi-db-v1')).bookings.length }; });
     const d = await disk(page); ok('beside 1,500 bookings there is room for 600 more, which then really fit, encrypted copy and all; and none for 3,000', r.out[0] && r.out[1] && r.out[2] === false && r.probe === null && r.saved === 2100 && d.v === 2, { ...r, ...d });
     await setVis(page, true); ok('…and they are sealed', await until(async () => (await disk(page)).plain === null)); await page.context().close(); }
+
+  { const page = await open(); await sleep(400); // Japanese notes: three bytes a letter, and squeezed less
+    const r = await page.evaluate(async () => { const G = await import('./js/gear-import.js'), s = await import('./js/store.js'), item = i => ({ id: 'j' + i, name: 'x' + i, category: 'Camera', updatedAt: 1, notes: Array.from(crypto.getRandomValues(new Uint16Array(450)), n => String.fromCharCode(0x3041 + n % 86)).join('') }), out = []; for (const n of [500, 7000]) { const more = Array.from({ length: n }, (_, i) => item(i)), room = G.roomFor(d => { d.gear.push(...more); }); out.push(room); if (room) { s.update(d => { d.gear.push(...more); }); await new Promise(r => setTimeout(r, 2500)); s.update(d => { d.gear = []; }); } } return out; });
+    ok('a list in dense text is refused when its encrypted copy would not fit', r[0] === true && r[1] === false, r); await page.context().close(); }
 
   /* --- 6. --- */
   for (const [size, width] of [['normal', 420], ['xlarge', 420], ['normal', 1280]]) {

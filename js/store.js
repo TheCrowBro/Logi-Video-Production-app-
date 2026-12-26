@@ -107,15 +107,16 @@ function takeDisk() {
   keep(merged); rev++; if (!sameCopy(merged, theirs)) dirty = true;
   emit();
 }
-// The text of another copy of this person's data, merged in and saved. → false when it cannot be read.
+// The text of another copy of this person's data, merged in and saved. → whether it is on the disk (not while
+// sealed: then it is written when the plain copy is).
 export function takeCopy(text) {
   let theirs; try { theirs = normalise(JSON.parse(text)); } catch { return false; }
   const merged = mergeDb(mine, theirs);
-  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); flush(); emit(); }
-  return true;
+  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); emit(); }
+  return flush();
 }
 export function setSealed(on, fresh = false) { const was = sealed; if (on && writeQueued) writeNow(); sealed = on; if (!on) { if (was && !fresh) takeDisk(); if (dirty) { dirty = false; persistLocal(); } if (pendingSync) { pendingSync = false; sync({ quiet: true }); } } }
-export function flush() { rev++; writeNow(); }
+export function flush() { rev++; return !!writeNow(); } // → whether it is on the disk
 export function reload() { keep(load()); rev++; emit(); }
 export const touch = () => { rev++; emit(); };
 const subs = new Set();
@@ -140,7 +141,7 @@ function notSaved(e) {
 function writeNow() {
   writeQueued = false;
   if (sealed) { dirty = true; return; }
-  try { localStorage.setItem(KEY, JSON.stringify(mine)); } catch (e) { notSaved(e); }
+  try { localStorage.setItem(KEY, JSON.stringify(mine)); return true; } catch (e) { notSaved(e); }
 }
 function persistLocal() {
   rev++;
