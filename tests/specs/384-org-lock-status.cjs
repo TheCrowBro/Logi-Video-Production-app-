@@ -32,7 +32,7 @@ const rec = (d, did) => d.page.evaluate(did => { const r = O.team._.devs.get(did
     await b.page.evaluate(async () => { O.lock = await import('./js/lock.js'); await O.lock.setPin('24681357'); O.lock.setOption({ autoLock: 5 }); await O.sync.pull(O.team); const s = await import('./js/org/shell.js'); await s.open(O.team); await O.settle(); });
     const wrote = await until(async () => { const r = await rec(b, did.b); return r && r.lock && r.lock.box; });
     const boxes = wrote ? Object.keys(wrote).sort() : [];
-    ok('a member\'s device, while the team has a rule, says how its lock stands in its own record, sealed for the admin\'s device and its own', !!wrote && boxes.join() === [did.a, did.b].sort().join() && Object.values(wrote).every(v => typeof v === 'string' && !/after|pin|bound|2468/i.test(v)), wrote);
+    ok('a member\'s device, while the team has a rule, says how its lock stands in its own record, sealed for the admin\'s device and its own', !!wrote && boxes.join() === [did.a, did.b].sort().join() && Object.values(wrote).every(v => typeof v === 'string' && /^[\w-]{60,}$/.test(v) && !/after|bound|24681357/i.test(v) && !/after|"pin"|bound/.test(Buffer.from(v, 'base64url').toString('latin1'))), wrote);
 
     await pull(a);
     const seen = await until(() => word(a, did.b));
