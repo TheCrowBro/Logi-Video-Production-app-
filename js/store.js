@@ -107,6 +107,13 @@ function takeDisk() {
   keep(merged); rev++; if (!sameCopy(merged, theirs)) dirty = true;
   emit();
 }
+// The text of another copy of this person's data, merged in and saved. → false when it cannot be read.
+export function takeCopy(text) {
+  let theirs; try { theirs = normalise(JSON.parse(text)); } catch { return false; }
+  const merged = mergeDb(mine, theirs);
+  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); flush(); emit(); }
+  return true;
+}
 export function setSealed(on, fresh = false) { const was = sealed; if (on && writeQueued) writeNow(); sealed = on; if (!on) { if (was && !fresh) takeDisk(); if (dirty) { dirty = false; persistLocal(); } if (pendingSync) { pendingSync = false; sync({ quiet: true }); } } }
 export function flush() { rev++; writeNow(); }
 export function reload() { keep(load()); rev++; emit(); }

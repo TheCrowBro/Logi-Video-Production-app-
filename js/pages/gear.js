@@ -98,6 +98,15 @@ export async function showItems(ids = [], { drawn = false } = {}) {
   setTimeout(() => { const cards = ids.map(id => document.querySelector(`.gear-card[data-id="${CSS.escape(id)}"]`)).filter(Boolean); cards.forEach(c => c.classList.add('just-added')); if (cards[0]) cards[0].scrollIntoView({ block: 'center' }); }, 60);
 }
 
+// How tall each card of a long list stood when it was last drawn, inside its padding and border: the next draw starts
+// from these, so a change leaves the same items in sight (as js/pages/crew.js does; that page is fetched on its own).
+const tall = new Map(), long = root => [...root.querySelectorAll('.gear-many .gear-card')];
+const keepTall = root => {
+  const els = long(root); if (!els.length) return;
+  const s = getComputedStyle(els[0]), edge = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((n, k) => n + parseFloat(s[k]), 0);
+  for (const el of els) tall.set(el.dataset.id, el.getBoundingClientRect().height - edge);
+};
+
 export const gear = {
   id: 'gear', label: 'Equipment', icon: '🎥',
   render(root) {
@@ -146,8 +155,10 @@ export const gear = {
           ? groups.map(([cat, items]) => h('section', { class: 'block' }, h('h3', null, cat),
             h('div', { class: 'list' }, items.sort((a, b) => a.name.localeCompare(b.name)).map(item => card(item, today, sym)))))
           : empty(db.gear.length ? 'No matches.' : 'Log every camera, lens, light and mic you own. Then assign them to shoots on the Bookings page.', db.gear.length ? null : h('div', { class: 'actions center' }, h('button', { class: 'btn primary', onclick: () => edit() }, 'Add first item'), h('button', { class: 'btn ghost', onclick: importList }, '📥 Import a list you already have')))]));
+      for (const el of long(root)) if (tall.has(el.dataset.id)) el.style.containIntrinsicSize = `auto ${tall.get(el.dataset.id)}px`;
     };
     draw();
+    return () => keepTall(root);
   },
 };
 

@@ -7,7 +7,7 @@ import * as C from './crypto.js';
 import { haptic } from './a11y.js';
 import { refreshTour } from './tour.js';
 
-const CFG = 'logi-lock', VAULT = 'logi-vault', DB = 'logi-db-v1', SETUP = 'logi-lock-setup';
+const CFG = 'logi-lock', VAULT = 'logi-vault', BROKEN = 'logi-vault-broken', DB = 'logi-db-v1', SETUP = 'logi-lock-setup';
 const SEALED = ['logi-dbx-token', 'logi-ms-token', 'logi-google-tokens', 'logi-google-refresh', 'logi-webdav', 'logi-loc', 'logi-wx', 'logi-cloud-who', 'logi-google-email', 'logi-icloud-session', 'logi-feed-url', 'logi-xcal']; // secrets and private settings that live outside the database
 const DROPPED = ['logi-xcal-ev']; // private but too big for the vault, and read again in a moment (js/outside-cal.js): taken off the disk with the rest, never kept in it
 export const AUTO_LOCK = [[0, 'Straight away'], [1, 'After 1 minute'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [-1, 'Only when Vdex is closed']];
@@ -52,8 +52,11 @@ async function writeVault(force = false) {
   // A sign-in can change with no change to the data (iCloud's session changes with every request): rewrite then too.
   if (!force && S.vaultRev === rev && lsGet(VAULT) && S.vaultExtras === S.extrasJson) return;
   const db = store.serialize(), extrasJson = S.extrasJson;
-  const box = await C.encrypt(S.key, JSON.stringify({ db, extras: S.extras }));
-  const json = JSON.stringify({ v: 1, iv: box.iv, ct: box.ct });
+  // v 2: squeezed before it is encrypted. The plain copy and this one share the browser's 5 MB, and unsqueezed this one is
+  // the larger by half, so a database past 2 MB could not be kept encrypted. A small one stays v 1, which any Vdex opens.
+  const text = JSON.stringify({ db, extras: S.extras }), small = C.squeezes(text);
+  const box = await C.encrypt(S.key, small ? await C.squeeze(text) : text);
+  const json = JSON.stringify({ v: small ? 2 : 1, iv: box.iv, ct: box.ct });
   // S.plain: the last save of the encrypted copy found no room, so the data is on the device in plain though a PIN is
   // set. Settings → Security says so for as long as it lasts (the toast is gone in a few seconds).
   const plain = on => { if (!!S.plain !== on) { S.plain = on; S.listeners.forEach(f => f()); } };
@@ -61,6 +64,7 @@ async function writeVault(force = false) {
   plain(false);
   S.vaultRev = rev; S.lastDb = db; S.vaultExtras = extrasJson; S.vaultHead = json.slice(0, 40); // exactly what the vault now holds, and which vault (the iv) it is
 }
+const openVault = async raw => { const box = JSON.parse(raw); return JSON.parse(box.v === 2 ? await C.unsqueeze(await C.decrypt(S.key, box)) : await C.decryptText(S.key, box)); };
 const scheduleVault = () => { if (!S.key) return; clearTimeout(S.pending); S.pending = setTimeout(() => chain(() => writeVault()), 200); };
 
 // The app is hidden or locked: drop the plaintext copies. When the vault already holds exactly what is on disk this
@@ -91,13 +95,13 @@ async function unseal(boot = false) {
   const raw = lsGet(VAULT);
   if (raw) {
     let opened = null;
-    try { opened = JSON.parse(await C.decryptText(S.key, JSON.parse(raw))); } catch { /* not this key's vault, or damaged */ }
+    try { opened = await openVault(raw); } catch { /* not this key's vault, or damaged */ }
     if (S.unloading || !S.key) return; // the page went away while decrypting, or the device was erased meanwhile: write nothing
     if (!readCfg()) { letGo(); return; } // …or its erase reached this tab while the vault was being opened
     if (!opened) {
       // The encrypted copy cannot be read (a damaged vault, or one written with another key): keep it aside and carry on
       // with the plain copy, which a fresh vault then replaces; never a blank page with no way on.
-      lsSet('logi-vault-broken', raw); lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
+      lsSet(BROKEN, raw); lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
       const m = lsGet(DB) ? 'The encrypted copy of your data could not be read, so Vdex is starting from the last plain copy.' : 'The encrypted copy of your data could not be read, and there is no plain copy on this device: link your cloud storage or import a backup to get your data back.';
       setTimeout(() => { toast(m); announce(m); }, 600);
     } else {
@@ -111,6 +115,9 @@ async function unseal(boot = false) {
   if (!S.key) return; // erased from another tab while this ran: nothing of this copy goes back
   store.setSealed(false, boot); // writes anything saved while sealed; a window coming back first takes what another window left in the plain copy
   if (boot) store.reload(); else if (lsGet(DB) == null) store.flush();
+  // A vault put aside that does open: another window still ran an older Vdex, which cannot read v 2. What only it holds is taken in.
+  const aside = boot && lsGet(BROKEN);
+  if (aside) { let was = null; try { was = await openVault(aside); } catch { /* damaged, as it was thought to be: it stays aside */ } if (S.unloading || !S.key) return; if (was && store.takeCopy(was.db)) lsSet(BROKEN, null); }
   // A normalised reload or edits made while sealed: keep the vault exact so sealing stays synchronous. A vault there is
   // no room for (the data has outgrown it) must not stop a start: the plain copy stays and is what Vdex runs on, as
   // after any save of the vault that failed (storageFull has said so).
