@@ -17,6 +17,13 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.8.2', date: '2026-12-26', big: false,
+    fixed: [
+      'With a PIN and years of bookings, Vdex had no room to keep the encrypted copy of your data, so the data stayed on the device unencrypted. The encrypted copy now takes far less room, so about twice as much fits. Vdex still tells you if it ever runs out.',
+      'With more than 200 items, the Equipment page stays where you were when something changes.',
+    ],
+  },
+  {
     version: '1.8.1', date: '2026-12-24', big: false,
     changed: [
       'Vdex is quicker with a lot in it: the search, the Equipment and Money pages and the pipeline open sooner, and Vdex no longer pauses for a moment after a change when your calendar feed is on.',

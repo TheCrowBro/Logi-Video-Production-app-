@@ -765,7 +765,8 @@ async function toolsGroup() {
   // (+ 400 for B5d, the enforced device lock: lock.js asks a team's shell, window.logiHook('lock-set'), before a change of the lock the team's rule does not allow, says the rule, offers 'After 1 hour', and seals a team calendar feed's secret with the vault.)
   // Vdex 1.8.0 (Contacts) raised store.js by 3525 (crew teams and companies: lists, merges, clean-ups, sample clients), backup.js by 257 and money.js by 278 (the client's billing lines under the name, worked out in js/contacts.js, which money.js fetches as Vdex starts).
   // The quicker lists raised store.js by 1024 (who uses an item or a person, worked out once for a draw), backup.js by 76 and money.js by 74.
-  const WAS = { 'js/store.js': 79602, 'js/lock.js': 58331, 'js/calendar.js': 44291, 'js/backup.js': 15878, 'js/money.js': 61222, 'js/hours.js': 18526, 'js/clock.js': 10680, 'js/notify.js': 7508 };
+  // Vdex 1.8.2 raised lock.js by 5301 and store.js by 1237 (a long encrypted copy is squeezed; one an older Vdex put aside is taken in; starts and windows with no room for the plain copy).
+  const WAS = { 'js/store.js': 80839, 'js/lock.js': 63632, 'js/calendar.js': 44291, 'js/backup.js': 15878, 'js/money.js': 61222, 'js/hours.js': 18526, 'js/clock.js': 10680, 'js/notify.js': 7508 };
   const { BUDGET } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'js/org/proto.js'), 'utf8'))); // (it imports nothing)
   const weigh = f => Buffer.byteLength(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n'));
   const grown = Object.fromEntries(Object.keys(WAS).map(f => [f, weigh(f) - WAS[f]])), total = Object.values(grown).reduce((a, b) => a + b, 0);

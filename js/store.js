@@ -99,17 +99,28 @@ export const serialize = () => JSON.stringify(mine);
 // full the other window's encrypted copy could not be rewritten. So a window coming back merges the plain copy
 // first, as it would have merged the save itself, and what it has more is saved in turn. fresh: the caller reads the
 // disk anew right after (a start), so there is nothing to merge.
+// An encrypted copy (js/lock.js) can stand in the plain one's place for a moment: it is not a database.
+export const isVault = text => /^\{"v":\d,"iv":/.test(text || '');
 function takeDisk() {
   if (erased) return;
-  let theirs; try { const raw = localStorage.getItem(KEY); if (!raw) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
+  let theirs; try { const raw = localStorage.getItem(KEY); if (!raw || isVault(raw)) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
   const merged = mergeDb(mine, theirs);
   if (JSON.stringify(merged) === JSON.stringify(mine)) return;
   keep(merged); rev++; if (!sameCopy(merged, theirs)) dirty = true;
   emit();
 }
+// The text of another copy of this person's data, merged in and saved. → whether it is on the disk (not while
+// sealed: then it is written when the plain copy is).
+export function takeCopy(text) {
+  let theirs; try { theirs = normalise(JSON.parse(text)); } catch { return false; }
+  const merged = mergeDb(mine, theirs);
+  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); rev++; emit(); }
+  return flush();
+}
 export function setSealed(on, fresh = false) { const was = sealed; if (on && writeQueued) writeNow(); sealed = on; if (!on) { if (was && !fresh) takeDisk(); if (dirty) { dirty = false; persistLocal(); } if (pendingSync) { pendingSync = false; sync({ quiet: true }); } } }
-export function flush() { rev++; writeNow(); }
-export function reload() { keep(load()); rev++; emit(); }
+export function flush() { rev++; return !!writeNow(); } // → whether it is on the disk
+// text: the copy to run on when the disk could not take it (js/lock.js: the encrypted copy has room, the plain one has not).
+export function reload(text) { let given = null; if (text) { try { given = normalise(JSON.parse(text)); } catch { /* the disk's, then */ } } keep(given || load()); rev++; emit(); }
 export const touch = () => { rev++; emit(); };
 const subs = new Set();
 export const subscribe = fn => { subs.add(fn); return () => subs.delete(fn); };
@@ -123,17 +134,22 @@ const emit = (reason = 'data') => subs.forEach(fn => fn(reason)); // 'data' afte
 const NOT_SAVED = 'Not enough storage to save your last change: free some space, or erase old logs and bookings. Until then, changes may be gone when Vdex is closed.';
 const NO_STORAGE = 'This browser is not letting Vdex store anything, so your last change is not saved. Changes may be gone when Vdex is closed.';
 let writeQueued = false, notSavedAt = 0;
+// With a PIN the encrypted copy may still have room: js/lock.js, which writes it next, says so when it has not.
+let spare = () => false;
+export const setSpare = f => { spare = f; }, sayNotSaved = () => notSaved({ code: 22, both: true });
 function notSaved(e) {
+  const full = !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+  if (full && !e.both && spare()) return;
   console.warn('The database could not be saved', e);
   if (Date.now() - notSavedAt < 60000) return;
   notSavedAt = Date.now();
-  const full = !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014), text = full ? NOT_SAVED : NO_STORAGE;
+  const text = full ? NOT_SAVED : NO_STORAGE;
   toast(text); announce(text);
 }
 function writeNow() {
   writeQueued = false;
   if (sealed) { dirty = true; return; }
-  try { localStorage.setItem(KEY, JSON.stringify(mine)); } catch (e) { notSaved(e); }
+  try { localStorage.setItem(KEY, JSON.stringify(mine)); return true; } catch (e) { notSaved(e); }
 }
 function persistLocal() {
   rev++;
@@ -686,7 +702,7 @@ export function erasedElsewhere() {
 try {
   window.addEventListener('storage', e => {
     if (e.key === ERASING && e.newValue) return erasedElsewhere();
-    if (e.key !== KEY || !e.newValue || sealed || erased) return;
+    if (e.key !== KEY || !e.newValue || isVault(e.newValue) || sealed || erased) return;
     let theirs; try { theirs = normalise(JSON.parse(e.newValue)); } catch { return; }
     const merged = mergeDb(mine, theirs);
     if (JSON.stringify(merged) === JSON.stringify(mine)) return;
