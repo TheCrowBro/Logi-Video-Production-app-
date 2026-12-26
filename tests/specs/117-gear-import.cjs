@@ -885,26 +885,29 @@ const ODD_XLSX = zip({
   const savedAgain = await stored(F.page);
   ok('…and the next change that fits saves everything as it is now', savedAgain.bio === savedAgain.inMemory && savedAgain.gear === 300, JSON.stringify(savedAgain));
   await F.ctx.close();
-  // with a PIN the encrypted copy lives in the same storage and grows with the list, so it is counted too
+  // with a PIN the encrypted copy lives in the same storage and grows with the list, so it is counted too. A long one is
+  // squeezed first (Vdex 1.8.2), so this part fills the database with letters by chance, not a run of one: of those the
+  // encrypted copy takes as many again.
+  const fill = (page, by) => page.evaluate(n => import('./js/store.js').then(s => { let more = ''; while (more.length < n) more += btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(3000)))); s.update(d => { const bio = d.profile.bio || ''; d.profile = { ...d.profile, bio: n >= 0 ? bio + more.slice(0, n) : bio.slice(0, n) }; }); }), by);
   const N = await open();
   await N.page.evaluate(() => import('./js/lock.js').then(l => l.setPin('246810'))); await N.page.waitForFunction(() => !!localStorage.getItem('logi-vault'), null, { timeout: 60000 });
   const vault = page => page.evaluate(() => (localStorage.getItem('logi-vault') || '').length);
   const leave = async (page, want) => { // both copies written, and about `want` characters free
-    for (let k = 0; k < 4; k++) { const free = await room(page); if (Math.abs(free - want) < 12000) break; const v0 = await vault(page); await pad(page, Math.round((free - want) / 2.34)); await page.waitForFunction(v => (localStorage.getItem('logi-vault') || '').length !== v, v0, { timeout: 20000 }); await sleep(150); }
+    for (let k = 0; k < 4; k++) { const free = await room(page); if (Math.abs(free - want) < 12000) break; const v0 = await vault(page); await fill(page, Math.round((free - want) / 2)); await page.waitForFunction(v => (localStorage.getItem('logi-vault') || '').length !== v, v0, { timeout: 20000 }); await sleep(150); }
     return room(page);
   };
   await N.page.evaluate(() => window.logiGo('gear'));
-  const left200 = await leave(N.page, 200000);
+  const left150 = await leave(N.page, 150000);
   await openImport(N.page); await paste(N.page, shortLines); await previewed(N.page);
   await N.page.locator('.sheet .gi-go').click(); await sleep(600);
   const pinFull = { line: await fullLine(N.page), gear: (await gear(N.page)).length, toasts: await N.page.locator('.toast').allInnerTexts() };
-  ok('with a PIN, a list whose items would fit but whose encrypted copy would not is turned down too: 200,000 characters are free, the items need 120,000 and the encrypted copy about 180,000 more', Math.abs(left200 - 200000) < 12000 && /^This list is bigger than the space Vdex has on this device/.test(pinFull.line) && pinFull.gear === 0 && pinFull.toasts.length === 0, JSON.stringify({ left200, ...pinFull }));
+  ok('with a PIN, a list whose items would fit but whose encrypted copy would not is turned down too: 150,000 characters are free, the items need 120,000 and the encrypted copy is counted at 60,000 more', Math.abs(left150 - 150000) < 12000 && /^This list is bigger than the space Vdex has on this device/.test(pinFull.line) && pinFull.gear === 0 && pinFull.toasts.length === 0, JSON.stringify({ left150, ...pinFull }));
   await N.page.keyboard.press('Escape'); await sleep(250);
   const left600 = await leave(N.page, 600000), vaultBefore = await vault(N.page);
   await openImport(N.page); await paste(N.page, shortLines); await previewed(N.page);
-  await add(N.page); await N.page.waitForFunction(v => (localStorage.getItem('logi-vault') || '').length > v + 100000, vaultBefore, { timeout: 20000 }).catch(() => {});
+  await add(N.page); await N.page.waitForFunction(v => (localStorage.getItem('logi-vault') || '').length > v + 5000, vaultBefore, { timeout: 20000 }).catch(() => {});
   const pinFits = { grew: (await vault(N.page)) - vaultBefore, stored: (await stored(N.page)).gear, toasts: (await N.page.locator('.toast').allInnerTexts()).filter(x => /storage/i.test(x)), probe: await N.page.evaluate(() => localStorage.getItem('logi-import-room')) };
-  ok('…and with room for both copies it goes in, and both are written', Math.abs(left600 - 600000) < 12000 && pinFits.stored === 600 && pinFits.grew > 150000 && pinFits.toasts.length === 0 && pinFits.probe === null, JSON.stringify({ left600, ...pinFits }));
+  ok('…and with room for both copies it goes in, and both are written', Math.abs(left600 - 600000) < 12000 && pinFits.stored === 600 && pinFits.grew > 5000 && /* (squeezed: these lines are nearly alike) */ pinFits.toasts.length === 0 && pinFits.probe === null, JSON.stringify({ left600, ...pinFits }));
   await N.page.locator('#lockBtn').click(); await N.page.waitForSelector('.lock'); await sleep(150);
   ok('the Undo bar is not drawn on the lock screen', (await N.page.locator('.undo-bar').count()) === 1 && !(await N.page.locator('.undo-bar').isVisible()));
   await N.ctx.close();

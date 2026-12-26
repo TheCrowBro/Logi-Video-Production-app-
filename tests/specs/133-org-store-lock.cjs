@@ -762,7 +762,8 @@ async function toolsGroup() {
   // + 161 for Vdex 1.7.9 (Google stays signed in): store.js by 149 and lock.js by 23, and calendar.js 11 smaller; 1.7.10 calendar.js by 432, and its security review lock.js by 195; 1.7.12 store.js by 516 (colour palettes: the look's own sync time); the Budget section store.js by 814 (its lists and settings), backup.js by 141 (the restore counts them) and money.js by 213 (the Money overview's link to it).)
   // Vdex 1.8.0 (Contacts) raised store.js by 3525 (crew teams and companies: lists, merges, clean-ups, sample clients), backup.js by 257 and money.js by 278 (the client's billing lines under the name, worked out in js/contacts.js, which money.js fetches as Vdex starts).
   // The quicker lists raised store.js by 1024 (who uses an item or a person, worked out once for a draw), backup.js by 76 and money.js by 74.
-  const WAS = { 'js/store.js': 79602, 'js/lock.js': 57931, 'js/calendar.js': 44291, 'js/backup.js': 15878, 'js/money.js': 61222, 'js/hours.js': 18526, 'js/clock.js': 10680, 'js/notify.js': 7508 };
+  // Vdex 1.8.2 raised lock.js by 1981 and store.js by 737 (a long encrypted copy is squeezed; one an older Vdex put aside is taken in; a start with no room for the plain copy).
+  const WAS = { 'js/store.js': 80339, 'js/lock.js': 59912, 'js/calendar.js': 44291, 'js/backup.js': 15878, 'js/money.js': 61222, 'js/hours.js': 18526, 'js/clock.js': 10680, 'js/notify.js': 7508 };
   const { BUDGET } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'js/org/proto.js'), 'utf8'))); // (it imports nothing)
   const weigh = f => Buffer.byteLength(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n'));
   const grown = Object.fromEntries(Object.keys(WAS).map(f => [f, weigh(f) - WAS[f]])), total = Object.values(grown).reduce((a, b) => a + b, 0);
