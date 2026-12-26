@@ -132,11 +132,16 @@ const emit = (reason = 'data') => subs.forEach(fn => fn(reason)); // 'data' afte
 const NOT_SAVED = 'Not enough storage to save your last change: free some space, or erase old logs and bookings. Until then, changes may be gone when Vdex is closed.';
 const NO_STORAGE = 'This browser is not letting Vdex store anything, so your last change is not saved. Changes may be gone when Vdex is closed.';
 let writeQueued = false, notSavedAt = 0;
+// With a PIN the encrypted copy may still have room: js/lock.js, which writes it next, says so when it has not.
+let spare = () => false;
+export const setSpare = f => { spare = f; }, sayNotSaved = () => notSaved({ code: 22, both: true });
 function notSaved(e) {
+  const full = !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+  if (full && !e.both && spare()) return;
   console.warn('The database could not be saved', e);
   if (Date.now() - notSavedAt < 60000) return;
   notSavedAt = Date.now();
-  const full = !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014), text = full ? NOT_SAVED : NO_STORAGE;
+  const text = full ? NOT_SAVED : NO_STORAGE;
   toast(text); announce(text);
 }
 function writeNow() {

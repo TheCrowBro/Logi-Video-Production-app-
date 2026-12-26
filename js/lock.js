@@ -47,6 +47,9 @@ const extrasNow = () => { const o = {}; for (const k of sealedKeys()) { const v 
 
 async function writeVault(force = false) {
   if (!S.key) return;
+  // Another window's vault: what it holds may be nowhere else (a plain copy with no room tells no window anything).
+  const seen = lsGet(VAULT), head = seen && seen.slice(0, 40);
+  if (head && head !== S.vaultHead) { let o = null; try { o = await openVault(seen); } catch { /* not this key's, or damaged */ } if (!S.key || !readCfg()) return; if (o) store.takeCopy(o.db); }
   const rev = store.vaultRevision(); // the person's own copy's: what the vault holds
   if (!store.isSealed()) { S.extras = extrasNow(); S.extrasJson = JSON.stringify(S.extras); } // while sealed the plaintext copies are gone: keep what we had
   // A sign-in can change with no change to the data (iCloud's session changes with every request): rewrite then too.
@@ -57,10 +60,12 @@ async function writeVault(force = false) {
   const text = JSON.stringify({ db, extras: S.extras }), small = C.squeezes(text);
   const box = await C.encrypt(S.key, small ? await C.squeeze(text) : text);
   const json = JSON.stringify({ v: small ? 2 : 1, iv: box.iv, ct: box.ct });
+  { const now = lsGet(VAULT); if (now && now.slice(0, 40) !== head) return writeVault(force); } // another window wrote one meanwhile
   // S.plain: the last save of the encrypted copy found no room, so the data is on the device in plain though a PIN is
   // set. Settings → Security says so for as long as it lasts (the toast is gone in a few seconds).
   const plain = on => { if (!!S.plain !== on) { S.plain = on; S.listeners.forEach(f => f()); } };
-  if (!lsSet(VAULT, json)) { storageFull(); plain(true); throw new Error('The encrypted copy could not be saved: the browser storage is full'); }
+  const put = () => { if (lsSet(VAULT, json)) return true; const p = lsGet(DB); if (p == null || p === db || dbTime(p) > dbTime(db)) return false; lsSet(DB, null); if (lsSet(VAULT, json)) return true; lsSet(DB, p); return false; }; // an older plain copy gives its room
+  if (!put()) { if (lsGet(DB) === db) storageFull(); else store.sayNotSaved(); plain(true); throw new Error('The encrypted copy could not be saved: the browser storage is full'); }
   plain(false);
   S.vaultRev = rev; S.lastDb = db; S.vaultExtras = extrasJson; S.vaultHead = json.slice(0, 40); // exactly what the vault now holds, and which vault (the iv) it is
 }
@@ -69,11 +74,13 @@ const scheduleVault = () => { if (!S.key) return; clearTimeout(S.pending); S.pen
 
 // The app is hidden or locked: drop the plaintext copies. When the vault already holds exactly what is on disk this
 // is synchronous, which matters on the way out of a page, where nothing asynchronous gets to finish.
+// (The plain copy goes last, and always with a word: its going is what tells another window to put the sign-ins back.)
+const clearPlain = () => { for (const k of [...sealedKeys(), ...DROPPED]) lsSet(k, null); if (lsGet(DB) == null) lsSet(DB, ''); lsSet(DB, null); };
 function sealSync() {
   if (!S.key || store.isSealed()) return true;
   const current = (lsGet(VAULT) || '').slice(0, 40) === S.vaultHead && store.serialize() === S.lastDb && JSON.stringify(extrasNow()) === S.vaultExtras; // this tab's own last vault, holding exactly what is on disk
   if (!current) return false;
-  for (const k of [DB, ...sealedKeys(), ...DROPPED]) lsSet(k, null);
+  clearPlain();
   store.setSealed(true);
   return true;
 }
@@ -82,7 +89,7 @@ async function seal() {
   clearTimeout(S.pending);
   try { await writeVault(true); } catch { return; } // nowhere to keep the encrypted copy: the plain copy stays (storageFull has said so)
   if (store.isSealed()) return;
-  for (const k of [DB, ...sealedKeys(), ...DROPPED]) lsSet(k, null);
+  clearPlain();
   store.setSealed(true);
 }
 const sealSoon = () => { if (!sealSync()) chain(seal); };
@@ -99,7 +106,7 @@ async function unseal(boot = false) {
   if (aside && aside.slice(0, 40) !== S.shut) { try { was = await openVault(aside); } catch { S.shut = aside.slice(0, 40); } }
   if (S.unloading || !S.key) return; // (as below: the page went away, or the device was erased, while it was being opened)
   if (!readCfg()) { letGo(); return; }
-  let only = null; // at a start: the vault's copy, when there is no room for the plain one beside it
+  let same = null, only = null; // at a start: the vault's copy, to merge into the plain one (which is as late, and may still lack something), or to run on when there is no room for the plain one
   const raw = lsGet(VAULT);
   if (raw) {
     let opened = null;
@@ -115,15 +122,16 @@ async function unseal(boot = false) {
       setTimeout(() => { toast(m); announce(m); }, 600);
     } else {
       const { db, extras } = opened;
+      const own = raw.slice(0, 40) === S.vaultHead; // this window's own last one: nothing in it is news
       S.extras = extras || {}; S.extrasJson = JSON.stringify(S.extras); S.lastDb = db; S.vaultExtras = S.extrasJson; S.vaultHead = raw.slice(0, 40);
       for (const [k, v] of Object.entries(S.extras)) if (lsGet(k) == null) lsSet(k, v);
-      if (boot) { const have = lsGet(DB); if ((have == null || dbTime(db) > dbTime(have)) && !lsSet(DB, db)) only = db; }
-      else if (dbTime(db) > store.personalUpdatedAt()) { store.takeCopy(db); } // another tab sealed newer data: merge it in, instead of writing this tab's older copy over it (what only this tab holds stays: an older Vdex may have written that vault without it)
+      if (boot) { const have = lsGet(DB); if ((have == null || dbTime(db) > dbTime(have)) && !lsSet(DB, db)) only = db; else if (have != null && have !== db && dbTime(db) <= dbTime(have)) same = db; }
+      else if (!own) { store.takeCopy(db); } // another tab's: merge it in, instead of writing this tab's older copy over it (what only this tab holds stays: an older Vdex may have written that vault without it)
     }
   }
   if (!S.key) return; // erased from another tab while this ran: nothing of this copy goes back
   store.setSealed(false, boot); // writes anything saved while sealed; a window coming back first takes what another window left in the plain copy
-  if (boot) store.reload(only); else if (lsGet(DB) == null) store.flush();
+  if (boot) { store.reload(only); if (same) store.takeCopy(same); } else if (lsGet(DB) == null) store.flush();
   if (was) {
     const put = () => { for (const [k, v] of Object.entries(was.extras || {})) if (lsGet(k) == null) lsSet(k, v); };
     const drop = () => { if (lsGet(BROKEN) === aside) lsSet(BROKEN, null); put(); }; // (and again: the first time there may have been no room)
@@ -173,7 +181,7 @@ export async function setPin(pin) { // first PIN makes a new data key; a later o
 export async function checkPin(pin) { const raw = await openWithPin(pin); if (!raw) return false; await adopt(raw); return true; }
 export async function removePin() { // the caller has just checked the PIN
   await chain(() => unseal());
-  lsSet(VAULT, null); await forgetDeviceKey(); saveCfg(null); S.key = null; S.raw = null; S.vaultRev = -1;
+  lsSet(VAULT, null); store.flush(); await forgetDeviceKey(); saveCfg(null); S.key = null; S.raw = null; S.vaultRev = -1;
 }
 export const setOption = patch => saveCfg({ ...S.cfg, ...patch });
 
@@ -597,6 +605,7 @@ function pinReady() {
 }
 
 export function init() {
+  store.setSpare(() => !!S.key);
   store.subscribe(() => { if (S.key && !store.isSealed()) scheduleVault(); });
   addEventListener('vdex-secrets', () => { if (S.key && !store.isSealed()) scheduleVault(); }); // a sign-in changed on its own
   document.addEventListener('visibilitychange', () => {
