@@ -97,6 +97,9 @@ async function unseal(boot = false) {
   // its place. (S.shut: one that did not open, and is not tried again.)
   const aside = lsGet(BROKEN); let was = null;
   if (aside && aside.slice(0, 40) !== S.shut) { try { was = await openVault(aside); } catch { S.shut = aside.slice(0, 40); } }
+  if (S.unloading || !S.key) return; // (as below: the page went away, or the device was erased, while it was being opened)
+  if (!readCfg()) { letGo(); return; }
+  let only = null; // at a start: the vault's copy, when there is no room for the plain one beside it
   const raw = lsGet(VAULT);
   if (raw) {
     let opened = null;
@@ -106,23 +109,25 @@ async function unseal(boot = false) {
     if (!opened) {
       // The encrypted copy cannot be read (a damaged vault, or one written with another key): keep it aside and carry on
       // with the plain copy, which a fresh vault then replaces; never a blank page with no way on.
-      lsSet(BROKEN, raw); lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
+      if (!was) lsSet(BROKEN, raw); // (never over one that opens and is not taken in yet)
+      lsSet(VAULT, null); S.vaultRev = -1; S.lastDb = null; S.vaultHead = null;
       const m = lsGet(DB) ? 'The encrypted copy of your data could not be read, so Vdex is starting from the last plain copy.' : 'The encrypted copy of your data could not be read, and there is no plain copy on this device: link your cloud storage or import a backup to get your data back.';
       setTimeout(() => { toast(m); announce(m); }, 600);
     } else {
       const { db, extras } = opened;
       S.extras = extras || {}; S.extrasJson = JSON.stringify(S.extras); S.lastDb = db; S.vaultExtras = S.extrasJson; S.vaultHead = raw.slice(0, 40);
       for (const [k, v] of Object.entries(S.extras)) if (lsGet(k) == null) lsSet(k, v);
-      if (boot) { const have = lsGet(DB); if (have == null || dbTime(db) > dbTime(have)) lsSet(DB, db); }
+      if (boot) { const have = lsGet(DB); if ((have == null || dbTime(db) > dbTime(have)) && !lsSet(DB, db)) only = db; }
       else if (dbTime(db) > store.personalUpdatedAt()) { store.takeCopy(db); } // another tab sealed newer data: merge it in, instead of writing this tab's older copy over it (what only this tab holds stays: an older Vdex may have written that vault without it)
     }
   }
   if (!S.key) return; // erased from another tab while this ran: nothing of this copy goes back
   store.setSealed(false, boot); // writes anything saved while sealed; a window coming back first takes what another window left in the plain copy
-  if (boot) store.reload(); else if (lsGet(DB) == null) store.flush();
+  if (boot) store.reload(only); else if (lsGet(DB) == null) store.flush();
   if (was) {
-    for (const [k, v] of Object.entries(was.extras || {})) if (lsGet(k) == null) lsSet(k, v);
-    const drop = () => { if (lsGet(BROKEN) === aside) lsSet(BROKEN, null); };
+    const put = () => { for (const [k, v] of Object.entries(was.extras || {})) if (lsGet(k) == null) lsSet(k, v); };
+    const drop = () => { if (lsGet(BROKEN) === aside) lsSet(BROKEN, null); put(); }; // (and again: the first time there may have been no room)
+    put();
     const saved = store.takeCopy(was.db);
     if (saved) drop(); // (only once what it held is on the disk again)
     try { await writeVault(true); if (!saved) { drop(); if (!store.flush()) lsSet(DB, null); } } catch { /* said already; with no room for either, it stays aside for the next start */ } // no room for the plain copy: the vault holds it all, and an older plain one must not be what the next start takes

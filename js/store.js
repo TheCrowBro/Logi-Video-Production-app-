@@ -112,12 +112,13 @@ function takeDisk() {
 export function takeCopy(text) {
   let theirs; try { theirs = normalise(JSON.parse(text)); } catch { return false; }
   const merged = mergeDb(mine, theirs);
-  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); emit(); }
+  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); rev++; emit(); }
   return flush();
 }
 export function setSealed(on, fresh = false) { const was = sealed; if (on && writeQueued) writeNow(); sealed = on; if (!on) { if (was && !fresh) takeDisk(); if (dirty) { dirty = false; persistLocal(); } if (pendingSync) { pendingSync = false; sync({ quiet: true }); } } }
 export function flush() { rev++; return !!writeNow(); } // → whether it is on the disk
-export function reload() { keep(load()); rev++; emit(); }
+// text: the copy to run on when the disk could not take it (js/lock.js: the encrypted copy has room, the plain one has not).
+export function reload(text) { let given = null; if (text) { try { given = normalise(JSON.parse(text)); } catch { /* the disk's, then */ } } keep(given || load()); rev++; emit(); }
 export const touch = () => { rev++; emit(); };
 const subs = new Set();
 export const subscribe = fn => { subs.add(fn); return () => subs.delete(fn); };
