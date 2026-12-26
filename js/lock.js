@@ -61,6 +61,9 @@ async function writeVault(force = false) {
   const box = await C.encrypt(S.key, small ? await C.squeeze(text) : text);
   const json = JSON.stringify({ v: small ? 2 : 1, iv: box.iv, ct: box.ct });
   { const now = lsGet(VAULT); if (now && now.slice(0, 40) !== head) return writeVault(force); } // another window wrote one meanwhile
+  // …or took the plain copy and the sign-ins off the disk as it hid (S.taken): they come back from its vault first, or this
+  // one would be written without them.
+  if (!store.isSealed() && (S.taken || (head && head !== S.vaultHead && lsGet(DB) == null))) { if (S.unloading) throw new Error('The page is going away'); await unseal(); return writeVault(force); }
   // S.plain: the last save of the encrypted copy found no room, so the data is on the device in plain though a PIN is
   // set. Settings → Security says so for as long as it lasts (the toast is gone in a few seconds).
   const plain = on => { if (!!S.plain !== on) { S.plain = on; S.listeners.forEach(f => f()); } };
@@ -98,6 +101,7 @@ const dbTime = text => { try { return Number(JSON.parse(text).updatedAt) || 0; }
 // Put the plaintext copies back. While the app runs, the copy in memory wins; at boot the newest copy wins.
 async function unseal(boot = false) {
   if (!S.key || S.unloading) return;
+  S.taken = false;
   if (!readCfg()) { letGo(); return; } // the config is gone from the disk: this device is being erased (from another tab, its keys going one by one), so nothing goes back
   // A vault put aside that does open: another window still runs an older Vdex, which cannot read v 2 and has written a vault
   // of its own. What only this one holds (records, sign-ins) is taken in below, before that window can put the next one in
@@ -627,7 +631,11 @@ export function init() {
   // Another tab sealing the storage while this one is in use means the plain copies are put back from memory and the
   // vault.
   addEventListener('vdex-erased', letGo); // the erasing tab itself, before it reloads
+  // An older Vdex takes a vault it cannot read off the disk even when there is no room to put it aside. A window of this one
+  // puts it back, hidden or locked too, unless the device was erased (then the config is gone as well).
+  window.addEventListener('storage', e => { const v = e.oldValue; if (e.key === VAULT && v && e.newValue == null) setTimeout(() => { if (S.cfg && readCfg() && !lsGet(VAULT) && !lsGet(BROKEN)) lsSet(BROKEN, v); }, 250); });
   window.addEventListener('storage', e => {
+    if (e.key === DB && e.newValue == null) S.taken = true; // (hidden or not: writeVault)
     if (!S.cfg || !S.key || document.hidden || S.locked) return;
     // The other tab's changes reach this tab one key at a time: wait a moment, then unseal only if the vault and the
     // config are still there (an erase removes them right after the database).

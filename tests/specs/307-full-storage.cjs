@@ -4,7 +4,9 @@
 //  2. a sign-in stays when the other window is hidden, and a sign-out stays signed out;
 //  3. a start after a crash, with a plain copy as late as the encrypted one, or later, that lacks what only that holds;
 //  4. full to the last letter: an older plain copy gives its room to the encrypted one;
-//  5. nobody is told that a change is not saved when it is.
+//  5. nobody is told that a change is not saved when it is;
+//  6. the sign-ins of two windows of which one hides just as the other saves, or both at once (with room for everything);
+//  7. a window left open on the real 1.8.1, which drops a copy it cannot read when there is no room to put it aside.
 const { chromium } = require('playwright');
 const { TERMS_RECORD } = require('../helpers.cjs');
 const BASE = process.env.VDEX_URL || 'http://localhost:8123/', PIN = '246810', sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -51,5 +53,19 @@ const many = `window.__many = (n, from = 0) => { let x = 7 + from; const r = k =
   await step('n', async () => { const A = await open(); await fill(A, 400); await sleep(1500); await pad(A, 50); await add(A, 'z'); await sleep(1500); const t = await toasts(A), d = await disk(A); await restart(A); const r = await has(A, 'z'); ok('fifty letters left: the encrypted copy takes the room of the older plain one, and the last change is there at a start', !/Not enough/.test(t) && r === '1 n=401', { r, t, d }); await A.context().close(); });
   await step('f', async () => { const [A, B] = await two(); await B.close(); const t0 = await toasts(A); await setVis(A, true); await sleep(1200); await again(A); await A.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove())); await setVis(A, true); await sleep(800); await setVis(A, false); await sleep(1200); const t = await toasts(A); ok('back in Vdex with nothing changed, and all of it in the encrypted copy: no word that it is not saved', !/Not enough/.test(t), { t0, t, n: await has(A) }); await A.context().close(); });
   await step('t', async () => { const [A, B] = await two(); await A.evaluate(() => { localStorage.removeItem('logi-webdav'); dispatchEvent(new Event('vdex-secrets')); }); await sleep(800); await add(B, 'b'); await sleep(1000); const g = await A.evaluate(() => localStorage.getItem('logi-webdav')); await A.close(); await restart(B); ok('a sign-out in one window stays, in the other and at a start', g === null && await B.evaluate(() => localStorage.getItem('logi-webdav') === null)); await B.context().close(); });
+  const DAV = '{"url":"https://dav.example/","user":"u","pass":"p"}', dav = p => p.evaluate(() => localStorage.getItem('logi-webdav') !== null);
+  for (const n of [50, 1000]) await step('6', async () => { const A = await open(); await fill(A, n); await sleep(1200); await A.evaluate(() => localStorage.removeItem('logi-lock-setup')); const B = await A.context().newPage(); B.on('pageerror', e => errors.push(e.message)); B.on('dialog', d => d.accept()); await B.goto(BASE); await enter(B);
+    const edit = p => p.evaluate(() => import('./js/store.js').then(s => s.update(d => { d.bookings[0].title = 'z' + Date.now(); d.bookings[0].updatedAt = Date.now(); }))), lost = [];
+    for (const [how, gap] of [['hide', 0], ['hide', 40], ['hide', 120], ['edit', 30], ['edit', 180], ['both', 0], ['both', 20], ['both', 60]]) {
+      await B.evaluate(d => { localStorage.setItem('logi-webdav', d); dispatchEvent(new Event('vdex-secrets')); }, DAV); await A.evaluate(() => dispatchEvent(new Event('vdex-secrets'))); await sleep(500); await edit(A); await sleep(900);
+      if (how === 'edit') { await edit(B); await sleep(gap); await setVis(A, true); } else { await setVis(A, true); await sleep(gap); if (how === 'hide') await edit(B); else await setVis(B, true); }
+      await sleep(900); if (how === 'both') await setVis(B, false); await setVis(A, false); await sleep(700); if (!(await dav(A)) || !(await dav(B))) lost.push(how + ' ' + gap); }
+    ok(`one window hidden as the other saves, or both hidden at once, ${n} bookings: the sign-in is never lost`, !lost.length, lost); await A.context().close(); });
+  await step('7', async () => { const fs = require('fs'), path = require('path'), O = await open({ pin: false, sw: 'block' }), ctx = O.context();
+    for (const f of ['lock.js', 'store.js', 'crypto.js']) await O.route(u => u.pathname.endsWith('/js/' + f), r => r.fulfill({ status: 200, contentType: 'text/javascript', body: fs.readFileSync(path.join(__dirname, '..', 'fixtures', 'lock-1.8.1', f), 'utf8') }));
+    await O.reload(); await O.waitForSelector('#rolodex .drum-btn'); const old = await O.evaluate(() => import('./js/crypto.js').then(c => !c.squeezes)); await O.evaluate(p => import('./js/lock.js').then(l => l.setPin(p)), PIN); await fill(O, 400); await sleep(1500); await O.evaluate(() => localStorage.removeItem('logi-lock-setup')); await setVis(O, true); await sleep(900);
+    const N = await ctx.newPage(); N.on('pageerror', e => errors.push(e.message)); await N.goto(BASE); await enter(N); await add(N, 'last'); await sleep(1200); await setVis(N, true); await sleep(800); await pad(N, 200000); // less than the encrypted copy takes
+    await setVis(O, false); await sleep(1500); const d = await disk(O); await O.close(); await N.close(); const C = await ctx.newPage(); await C.goto(BASE); await enter(C); await sleep(500); const r = await has(C, 'last');
+    ok('a window left open on 1.8.1 drops the encrypted copy it cannot read, with no room to put it aside: this version, hidden, puts it back, and a start has it all', old && r === '1 n=401', { old, r, d }); await ctx.close(); });
   ok('no page errors', !errors.length, errors); await browser.close();
 })().catch(e => { console.log('FAIL the spec crashed ' + (e.stack || e)); process.exit(1); });
