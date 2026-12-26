@@ -36,5 +36,7 @@
   "r2_buckets": [ { "binding": "ORG_FILES", "bucket_name": "vdex-org-files", "jurisdiction": "eu" } ],
   // Logs, but never traces: a trace records the addresses the Worker fetches, and /ical fetches people's secret
   // calendar links (cloudflare/ical.mjs). Publishing this turns traces off even if they were switched on in the dashboard.
-  "observability": { "enabled": true, "head_sampling_rate": 1, "traces": { "enabled": false } }
+  // The part of an address after the ? is left out of them: it can hold a company sign-in's code and state
+  // (/org/sso/callback), or a signed ticket (cloudflare/org).
+  "observability": { "enabled": true, "head_sampling_rate": 1, "redact_query_string": true, "traces": { "enabled": false } }
 }

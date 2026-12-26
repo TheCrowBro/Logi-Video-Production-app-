@@ -1,0 +1,24 @@
+/* Vdex for Organisations: a booking's shoot days' chats (js/org/unit-ui.js, B5b). Loaded by that file when a booking with
+   shoot days is shown in a team, never at the start. Every name begins org-unit; colours and sizes are the app's own. */
+.org-unit { display: grid; gap: 6px; margin: 10px 0 0; min-width: 0; }
+.org-unit-h { margin: 0; font-size: 1rem; }
+.org-unit > p { margin: 0; overflow-wrap: anywhere; }
+.org-unit-days { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+.org-unit-days > li { min-width: 0; max-width: 100%; }
+.org-unit-day { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.org-unit-day.gone { border-style: dashed; }
+.org-unit-day .chip-n { flex: none; }
+.org-unit-gone > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; }
+.org-unit-gone > summary:focus-visible, .org-unit-day:focus-visible, .org-unit-who:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.org-unit-who { justify-self: start; min-height: 44px; }
+/* pinned at the top of a day's chat: its call time, place and weather */
+.org-unit-pin { flex: none; border: 1px solid var(--line); border-left: 4px solid var(--accent); border-radius: 10px; background: var(--bg2); padding: 8px 10px; min-width: 0; }
+.org-unit-pin-day { margin: 0 0 4px; font-weight: 700; overflow-wrap: anywhere; }
+.org-unit-pin dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 2px 10px; }
+.org-unit-pin dt { color: var(--text); font-weight: 700; }   /* (--muted on --bg2 reads under 4.5:1 in the light scheme) */
+.org-unit-pin dd { margin: 0; overflow-wrap: anywhere; min-width: 0; }
+/* who is on each day */
+.org-unit-whoday { border: 1px solid var(--line); border-radius: 10px; padding: 6px 10px; margin: 0; min-width: 0; }
+.org-unit-whoday > legend { font-weight: 700; padding: 0 4px; overflow-wrap: anywhere; }
+.org-unit-whobox { display: flex; align-items: center; gap: 10px; min-height: 44px; overflow-wrap: anywhere; }
+.org-unit-whobox > input { width: 22px; height: 22px; flex: none; }

@@ -141,6 +141,32 @@ Voice-follow in the teleprompter uses the web view's speech recognition, which t
 
 Why "not collected" for the rest (name, photos, files, contacts, usage, crash data…): everything a person types into Vdex about their work stays on the phone. When they link their own Google Drive (or iCloud, Dropbox or OneDrive, when Vdex offers them), the backup goes to the person's own account at their own request, which Apple does not count as collection by the developer. The links a person makes and sends themselves hold their contents inside the link and are stored nowhere online. The privacy policy explains all of it. If a reviewer asks for changes to this section, send me what they wrote and I will adjust the wording.
 
+## Later: teams (Vdex for Organisations)
+
+Teams are off in every app until the owner turns them on (`docs/organisations.md`). Nothing here changes until then. When teams are on, the iPhone app can **join** a team and use it; it never sells one.
+
+**What the app says about paying.** On the iPhone app's own screens no team price, no Buy, no seats control and no link to a place to buy is ever shown. Where another copy of Vdex shows them, the iPhone app shows this one sentence, and it is the only wording about team payments on the app's own screens and in these answers:
+
+> "This team’s subscription is managed by its admin. It can’t be bought or changed in this app."
+
+The admin buys on a computer, on the website or in the desktop app. The Join screen links the organisation terms (`org-terms.html`), and they are a contract: they give the price and say that the admin buys on the website or in the desktop app.
+
+The app keeps only its own terms and privacy policy inside it (`js/native.js`). The organisation terms and the privacy notice for teams open in Safari, outside the app, and each ends with a link back to the website, which shows a team's price and Buy. The question below says so. If the app is changed to keep those two pages inside it as well, take that sentence out of the question and this paragraph out of this guide.
+
+**The question to send Apple first, in writing** (before teams are on in the iPhone app), through App Store Connect → **Contact Us** → App Review, or in the review notes of the release that brings teams:
+
+> Vdex is an app with an optional licence sold as an in-app purchase. We are adding teams for organisations: the organisation's admin buys a yearly subscription for the team on our website, and members sign in to the team in the app with their email address and a one-time code. The app's own screens never show a price, a Buy button or a link to buy, and say only "This team’s subscription is managed by its admin. It can’t be bought or changed in this app." The terms for teams, which the app links to as every app links its terms, state the price and that the admin buys on our website. On an iPhone the organisation terms and the privacy notice for teams open in Safari, not inside the app, and each ends with a link back to our website, which shows the team price and where the admin buys. We understand this as guideline 3.1.3 (multiplatform services, or enterprise services sold to organisations). Is that right? We would also like to let a person start a team in the app on a free 14-day trial, with no price shown and payment only by the admin on our website afterwards. Is that allowed too?
+
+Keep Apple's answer; the owner sets `ORG_APPS=on` (starting a team in the store apps) only if both answers are yes.
+
+**App Privacy, once teams are on.** Update the answers the same day:
+
+| Data type | Why it is collected | Linked to the user's identity? | Used for tracking? | Purpose |
+|---|---|---|---|---|
+| **Contact Info → Email Address** | Now also for signing in to a team and an admin's invitations. The team server keeps addresses scrambled (a keyed hash) and, where it must write to someone, sealed with a key of its own. | Yes | No | App Functionality |
+| **Identifiers → Device ID** | Also each device's public key in the team, its kind and the day it was last used. | Yes | No | App Functionality |
+| **User Content → Other User Content** (the team's records), **Photos or Videos**, **Other User Content** (chat) | Kept on Vdex's server **end-to-end encrypted**: sealed on the members' devices, and the developer cannot read them. Apple's definition leaves out data that is end-to-end encrypted so the developer cannot read it; if a reviewer asks, say exactly that, and never that it is not stored. | | | |
+
 ## If something goes wrong
 
 - **"Signing requires a development team"**: Step 2, point 5.

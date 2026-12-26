@@ -53,3 +53,6 @@ export function css(name) {
   }));
   return sheets.get(name);
 }
+// What a person is told once their company's staff list no longer has them (B6, docs/organisations-design.md §12.11), on every
+// screen that says it. Nothing they can do in Vdex opens the team again; `team`: its name, where it is known.
+export const STOPPED = (team = 'this team') => `Your company has stopped your access to ${team}. Nothing goes to the team or comes from it. Ask your admin: only they can let you back in.`;

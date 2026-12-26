@@ -338,9 +338,11 @@ const bridge = () => {
     await c4.addInitScript(() => { window.__vdexSignin = u => { window.__bounced = u; }; localStorage.setItem('logi-tour', 'done'); });
     await c4.addInitScript(acceptTerms());
     const p4 = await c4.newPage();
-    await p4.goto(URL + 'index.html?state=vdex-abc~app&code=x').catch(() => {}); await sleep(300);
+    // (js/return.js stops such a page, so its "load" never comes: what is waited for is the hand-over)
+    const handed = async q => { await p4.goto(URL + q, { waitUntil: 'commit' }); await p4.waitForFunction(() => !!window.__bounced, null, { timeout: 30000 }).catch(() => {}); await sleep(300); };
+    await handed('index.html?state=vdex-abc~app&code=x');
     const b1 = await p4.evaluate(() => window.__bounced || '');
-    await p4.goto(URL + 'index.html?app=icloud&ckWebAuthToken=t1').catch(() => {}); await sleep(300);
+    await handed('index.html?app=icloud&ckWebAuthToken=t1');
     const b2 = await p4.evaluate(() => window.__bounced || '');
     await p4.goto(URL + 'index.html?state=vdex-abc&code=x').catch(() => {}); await sleep(300);
     const b3 = await p4.evaluate(() => window.__bounced || '');

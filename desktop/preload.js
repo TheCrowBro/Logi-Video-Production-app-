@@ -7,6 +7,9 @@ contextBridge.exposeInMainWorld('vdexDesktop', {
   // hands it over as an argument: this script is sandboxed and can read no file). It only lets the page ask the server
   // whether teams are on; nothing shows unless the server says so.
   org: process.argv.includes('--vdex-org'),
+  // …and signing in to a team with one's company: its page opens in the web browser, and the answer comes back through the
+  // local server → { sso } or { error }: refused, address_taken, replaced, cancelled, timed_out. Not there while they are off.
+  ...(process.argv.includes('--vdex-org') ? { companySignIn: url => ipcRenderer.invoke('sso:open', String(url || '')), cancelCompanySignIn: () => ipcRenderer.invoke('sso:cancel') } : {}),
   checkForUpdates: () => ipcRenderer.invoke('updates:check'),
   updateState: () => ipcRenderer.invoke('updates:state'),
   installUpdate: () => ipcRenderer.invoke('updates:install'),

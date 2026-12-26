@@ -178,7 +178,7 @@ window.logiShell = {
 // by a team link. Only a device in a team waits, and only for its own cache (its files are kept offline).
 const orgAt = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const inTeam = !!orgAt('logi-space');
-const orgBoot = () => import('./org/boot.js').then(m => m.boot(), () => null);
+const orgBoot = () => { const get = () => import('./org/boot.js'); return get().catch(() => new Promise(r => setTimeout(r, 1000)).then(get)).then(m => m.boot(), () => null); };   // (a file that did not come is asked for once more)
 let org = inTeam || orgAt('vdex-org-status') || teamLink || (window.vdexDesktop && window.vdexDesktop.org) ? orgBoot() : null;
 if (inTeam) await Promise.race([org, new Promise(r => setTimeout(r, 1500))]);
 drum(...(kept || [mine, startAt()]));

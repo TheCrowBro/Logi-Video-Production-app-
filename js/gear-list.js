@@ -208,6 +208,8 @@ export function openBookingList(id) {
   const { el, draw } = outputPanel(({ serials }) => { const b = byId('bookings', id); if (!b) { toast('That booking has been deleted'); close(); return null; } return bookingList(b, { serials }); });
   const off = live(draw);
   ({ close } = sheet('Gear list: ' + b0.title, el, { onClose: off }));
+  // Out and In to tap (and, in a team, to scan) on screen, kept on the booking (js/gear-ticks.js, B3a)
+  import('./gear-ticks.js').then(m => { if (el.isConnected) el.prepend(m.ticksCard(id)); }).catch(() => {});
 }
 export function openKitList(id) {
   if (!allowed()) return;
