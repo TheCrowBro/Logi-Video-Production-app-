@@ -65,6 +65,9 @@ async function writeVault(force = false) {
   const text = JSON.stringify({ db, extras: S.extras }), small = C.squeezes(text);
   const box = await C.encrypt(S.key, small ? await C.squeeze(text) : text);
   const json = JSON.stringify({ v: small ? 2 : 1, iv: box.iv, ct: box.ct });
+  // A sign-in the last one held is gone: let go of here, or just taken off the disk by a window on its way out, whose word
+  // (S.taken) comes a moment after the disk shows it.
+  if (!store.isSealed() && !S.taken && !S.unloading && Object.keys(JSON.parse(S.vaultExtras || '{}')).some(k => !(k in S.extras))) { await new Promise(r => setTimeout(r, 80)); if (!S.key || !readCfg()) return; }
   { const now = lsGet(VAULT); if (now && now.slice(0, 40) !== head) return writeVault(force); } // another window wrote one meanwhile
   // …or took the plain copy and the sign-ins off the disk as it hid (S.taken): they come back from its vault first, or this
   // one would be written without them.
