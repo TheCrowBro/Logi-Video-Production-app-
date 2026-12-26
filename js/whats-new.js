@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.8.3', date: '2026-12-26', big: false,
+    fixed: [
+      'With Vdex open in two windows, closing or hiding one just as the other saves could, very rarely, make it forget your cloud storage sign-in. It no longer does.',
+    ],
+  },
+  {
     version: '1.8.2', date: '2026-12-26', big: false,
     fixed: [
       'With a PIN and years of bookings, Vdex had no room to keep the encrypted copy of your data, so the data stayed on the device unencrypted. The encrypted copy now takes far less room, so about twice as much fits. Vdex still tells you if it ever runs out.',
