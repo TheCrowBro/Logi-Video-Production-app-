@@ -31,8 +31,14 @@ jobs:
     # main publishes the commit this job already tested, so it is not tested twice.
     if: github.ref != 'refs/heads/main'
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false   # every part says what it found
+      matrix:
+        part: [0, 1, 2, 3]   # every fourth spec each, at the same time; the site updates only when all four pass
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0   # some specs run an older Vdex beside this one, out of the history
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
@@ -43,8 +49,10 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - run: npx playwright install --with-deps chromium
       - run: npm ci --prefix cloudflare   # Wrangler's runtime, for the licence Worker's spec
-      - run: npm test
+      - name: npm test (part ${{ matrix.part }} of 0 to 3)
+        run: npm test -- $(ls tests/specs | grep -E '\.(c?js|mjs)$' | sort | awk -v i=${{ matrix.part }} 'NR % 4 == i')
       - name: A few specs again on the site as it is published, without its comments (tools/strip-comments.mjs)
+        if: matrix.part == 0
         run: |
           node tools/stage-site.mjs cloudflare/site --no-comments
           cp -r cloudflare/site/js cloudflare/site/styles.css .

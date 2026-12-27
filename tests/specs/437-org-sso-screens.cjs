@@ -286,7 +286,7 @@ async function address(d, email, at = '#team=join') { await go(d, 'index.html' +
     const lia = await phone(browser, srv, { sw: 'block' }); as('lia@acme.example'); await invite('lia@acme.example');
     for (const [what, file] of [['a team’s file', '/js/org/company.js'], ['the first of the team’s files', '/js/org/boot.js'], ['one of the app’s own files', '/js/terms.js']]) {
       await out1(lia, 'lia@acme.example'); let dropped = 0; const at = u => u.pathname === file, drop = q1 => (dropped++ ? q1.fallback() : q1.abort()); await lia.ctx.route(at, drop);
-      await go(lia, 'index.html#team=sso.x.off'); s = await is(lia, BAD); await lia.ctx.unroute(at, drop);
+      await go(lia, 'index.html#team=sso.x.off'); s = await is(lia, BAD); await lia.ctx.unroute(at, drop); await lia.page.evaluate(() => sessionStorage.removeItem('vdex-again')); // (each start is one of its own; an older Chrome gets there by loading the page again)
       ok(`back from the company, ${what} does not come the first time: it is asked for again, and the answer is shown`, s.title === BAD && dropped > 1, [s, dropped]);
     }
 
