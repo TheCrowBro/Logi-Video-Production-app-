@@ -1356,7 +1356,17 @@ Money has its own key, so a member without it must hold records with no money in
   money part (as B3 moved costs), and when none is left in a record an admin's device marks the team (`team:main
   gearVals`, which only an admin's device writes); from then on a value or price in an item's record is planted:
   dropped and reported. Download everything keeps an unmoved one for a Money holder only. The Equipment page hides
-  the value field and totals without Money (`logiHook('gear-money')`). (Spec 294.)
+  the value field and totals without Money (`logiHook('gear-money')`). (Spec 294.) In a marked team a value or price
+  typed always goes to the money part, whatever a device joining later says it reads: the record may not hold it, so it
+  would be lost, and an older Vdex takes the part in when it is updated. (Spec 295.)
+- **A device that has said nothing** (`log.js allRead`, behind every `…Ready` above and below but `packs`): every Vdex a
+  team was ever offered in writes its level (`dev:` `reads`) in the first thing it sends, so a device of an admin or a
+  member with no record at all, once a whole pull is in, is one that joined and was closed at once. It counts as reading
+  everything, so it holds back nothing for the team; a level said that is lower still counts as an older Vdex. Only the mark
+  (`gearVals`) waits until each device has said so itself: Vdex 1.8.3 loses a new item's value after the mark while a
+  device has said nothing, and keeps it before. A change that an older device does keep from being written (a project, pay, an
+  item's cost: `space.js changed()`) is put back as before, and now said ("Not saved: not every device in the team has the
+  newest Vdex yet.").
 - `join(kind, core, money) → record`. **`join()` takes money only from the money part.** A money field found in a core
   record is dropped and reported (`refused: 'shape'`), so a member without the Money key cannot plant a budget or a
   rate in a booking for others to take as real.
@@ -1605,8 +1615,8 @@ Bookings or a freelancer (`writer()`), at the epoch of the head it names, as any
 (`format`), so a device seals with it only once every admin's and member's device of the team says it reads it (`dev:`
 `reads` ≥ `ROOM_READS`, 3; `team.roomsReady`), as Make smaller did (§9.6.1); until then booking rooms are sealed with the
 Bookings key as before, and freelancers and guests are given the bookings without their chats. A device's first record
-already says `ROOM_READS` (`settle`), so a new device of this Vdex never counts as an older one; while one that has not
-written its record yet (or an older one) holds the team back, the admin's device takes no chat already given out of
+already says `ROOM_READS` (`settle`), so a new device of this Vdex never counts as an older one; while an older
+one holds the team back, the admin's device takes no chat already given out of
 its shares (`given`: the rooms the server's shares name) and seals nothing again there, so the older device still reads
 what is written meanwhile, which is sealed again once every device reads room keys. Freelancers and guests
 write no record, so cannot say what they read: theirs is a Vdex that opens shares, and a share's chat is new to it
