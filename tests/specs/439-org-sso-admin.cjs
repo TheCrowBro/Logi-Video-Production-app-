@@ -71,8 +71,9 @@ const I = k => '#org-sso-' + k;
     /* ------------------------------------------------ without Enterprise ------------------------------------------------ */
     await page(ada); s = await is(ada, v => /Enterprise/.test(v.text || ''));
     ok('a team without Enterprise: one line that says what it is and what it comes with, and nothing to press; nobody is sent to buy what is not on sale', /Okta, Microsoft Entra, Google Workspace or another\. It comes with Enterprise\.$/.test(s.text.trim()) && (await ada.page.locator('.org-sso button').count()) === 0, s);
-    await store(ada, true); s = await look(ada); ok('…in a store app nothing of it is shown', s.none === true, s); await store(ada, false);
-    ok('…it stands straight after Team settings', await ada.page.evaluate(() => { const p = document.querySelector('.org-sso-slot'); return p.previousElementSibling.dataset.part === 'settings'; }));
+    const naming = () => ada.page.evaluate(() => /Company sign-in/.test(document.querySelector('[data-group=devices] > summary').textContent)), named = [];
+    await store(ada, true); s = await look(ada); ok('…in a store app nothing of it is shown', s.none === true, s); await until(async () => !(await naming()), 3000); named.push(await naming()); await store(ada, false);
+    ok('…and its group does not name it there; elsewhere it does, and it stands after the Activity log', named[0] === false && await until(naming) && await ada.page.evaluate(() => document.querySelector('.org-sso-slot').closest('.org-sec').previousElementSibling.dataset.section === 'activity'), named);
 
     /* ------------------------------------------------ the first part, the domain ------------------------------------------------ */
     await org.hooks({ ent: true }); await reload(ada, false); s = await is(ada, v => v.state === 'Not set up');
@@ -388,7 +389,7 @@ const I = k => '#org-sso-' + k;
 
     /* ------------------------------------------------ who sees none of it ------------------------------------------------ */
     await pull(bea).catch(() => {}); await page(bea); await sleep(800); s = await look(bea);
-    ok('a member sees no card', s.none === true && (await bea.page.evaluate(() => !!document.querySelector('.org-sso-slot') && !performance.getEntriesByType('resource').some(e => /org\/sso\.js/.test(e.name)))), s);
+    ok('a member sees no card', s.none === true && (await bea.page.evaluate(() => !document.querySelector('.org-sso-slot .card') && !performance.getEntriesByType('resource').some(e => /org\/sso\.js/.test(e.name)))), s);
     for (const [d, email, more] of [[eve, 'eve@' + DOM, { role: 'freelancer' }]]) {
       const inv = await ada.page.evaluate(([e, m]) => window.vdexTeam.team.admin.invite({ email: e, name: 'Eve', pages: [], mail: false, ...m }).catch(x => ({ bad: x.code })), [email, more]);
       if (inv.bad) { console.log('(a freelancer cannot be invited here yet: ' + inv.bad + ')'); continue; } void d;

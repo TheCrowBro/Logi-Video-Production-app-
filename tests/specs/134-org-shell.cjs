@@ -30,7 +30,7 @@ async function newDevice(browser, { width = 420, height = 860, tour = true, init
   const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip }, hasTouch: touch, serviceWorkers: blockSw ? 'block' : 'allow' });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   if (tour) await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('../helpers.cjs').teamGroupsOpen());
   await ctx.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
   if (init) await ctx.addInitScript(init);
   if (setup) await setup(ctx);
@@ -1757,8 +1757,8 @@ async function lineGroup(browser, org, { rest = true } = {}) {
   r = await m.page.evaluate(async () => (await import('./js/org/members.js')).say({ name: 'ApiError', code: 'unauthorised' }));
   ok('…a refusal met on a team screen says the same, and points to the Sign in again that is there (review of X3b)', r === 'This device is signed out of the team. Use Sign in again, under the top bar or in Settings → Account, then try once more.', r);
   await m.page.evaluate(() => window.logiGo('team'));
-  r = await tryFor(() => m.page.evaluate(() => { const p = document.querySelector('#page .org-part[data-part=leave]'); return p ? { leave: [...p.querySelectorAll('button')].map(b => b.textContent) } : null; }), 8000);
-  ok('…the Team page offers no Leave team while the device is signed out, as Account does not (review of X3b)', !!r && r.leave.length === 0, r);
+  r = await tryFor(() => m.page.evaluate(() => { const g = document.querySelector('#page .org-group[data-group=team]'); return g ? { leave: [...g.querySelectorAll('[data-section=leave]:not([hidden]) button')].map(b => b.textContent), empty: !g.hidden } : null; }), 8000);
+  ok('…the Team page offers no Leave team while the device is signed out, as Account does not (review of X3b)', !!r && r.leave.length === 0 && !r.empty, r);
   await m.page.evaluate(() => window.logiGo('bookings'));
   // in the person's own Vdex the line says only what is true there: nothing of theirs waits for the team (review of X3b)
   await m.page.evaluate(() => window.vdexTeam.show('personal')); await tryFor(async () => !(await look(m.page)).tabs.includes('Team'), 5000);

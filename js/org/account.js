@@ -93,7 +93,7 @@ async function team(T) {
     h('div', { class: 'card-row wraps org-showing' }, h('div', null, 'Showing: ', h('strong', null, on ? T.name : 'My Vdex')), act('Switch', () => T.show(on ? 'personal' : 'team'), 'btn ghost small')),
     h('div', { class: 'actions' },
       T.everythingButton(),
-      act('My devices', async () => { if (await T.show('team')) window.logiGo('team'); }),
+      act('My devices', async () => { if (await T.show('team')) import('../pages/team.js').then(m => m.reveal('devices'), () => window.logiGo('team')); }),
       waits ? act('Stay in the team', () => stay(T.name)) : T.me.role === 'admin' || gone || off ? null : act('Leave team', () => leave(T), 'btn danger')),
     T.me.role === 'admin' ? h('p', { class: 'muted small', 'data-admin-leaves': '' }, !primary ? 'To leave, first stop being an admin: Team → Members → your name → Stop being admin.' : (others(T) ? 'To leave, first step down: Team → Members → your name → Step down. ' : 'An admin cannot leave. ') + 'To delete the team: Team → Team settings → Delete this team.') : null,
     forget(),

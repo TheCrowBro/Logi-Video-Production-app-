@@ -1153,7 +1153,7 @@ async function removeLocal() {
     if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
     if (waiter) { waiter.stop(); waiter = null; }
     await idb.destroy();
-    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock);
+    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock); ls.del('logi-team-open');   // (js/pages/team.js OPEN_KEY)
     await mark(false);
   } finally { through(); }
 }

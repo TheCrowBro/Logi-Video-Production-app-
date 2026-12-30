@@ -130,7 +130,7 @@ const DB = {
     });
     await a.page.waitForSelector('[data-report="assets"]', { timeout: 15000 });
     const TP = fs.readFileSync(path.join(ROOT, 'js/pages/team.js'), 'utf8');
-    ok('the Team page fetches the Reports card by import(), not for a freelancer or guest, and not the report until it is opened', /outside\(\) \? null : reportSlot\(T, offs\)/.test(TP) && /import\('\.\.\/org\/reports\.js'\)\.then\(r => \{ offs\.push\(r\.card\(el, T\)\); \}\)/.test(TP) && !/^import .*reports/m.test(TP) && !loaded.some(p => /asset-report\.js$/.test(p)) && loaded.some(p => /\/js\/org\/reports\.js$/.test(p)), loaded.filter(p => /report/.test(p)));
+    ok('the Team page fetches the Reports card by import(), not for a freelancer or guest, and not the report until it is opened', /\['reports', 'Reports', \(\) => inside\(\) && [^\n]*\(\) => reportSlot\(T, offs\)\]/.test(TP) && /import\('\.\.\/org\/reports\.js'\)\.then\(r => \{ offs\.push\(r\.card\(el, T\)\); \}\)/.test(TP) && !/^import .*reports/m.test(TP) && !loaded.some(p => /asset-report\.js$/.test(p)) && loaded.some(p => /\/js\/org\/reports\.js$/.test(p)), loaded.filter(p => /report/.test(p)));
     await a.page.click('[data-report="assets"]');
     await a.page.waitForSelector('.org-rep tr[data-id="ga"]', { timeout: 15000 });
     const shown = await a.page.evaluate(() => ({ text: document.querySelector('.org-rep').innerText, flagged: [...document.querySelectorAll('.org-rep-uncovered[data-id]')].map(r => r.dataset.id).sort(), warn: (document.querySelector('[data-uncovered]') || {}).textContent || '', paid: (document.querySelector('input[data-paid="ga"]') || {}).value }));

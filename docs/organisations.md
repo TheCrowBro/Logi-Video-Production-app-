@@ -742,6 +742,9 @@ made for clients stay open until they are removed; and a domain that stops being
   lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
   admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
   still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **The Team page's groups.** Its sections are in seven groups that open and close, A to Z: Chat & notices, Devices &
+  sign-in, Files & storage, Money, People, Planning & clients, and Your team (Team settings, or Leave the team). Each
+  closed group names what is in it and says what waits there; a device remembers which are open.
 - **Activity log.** On the Team page an admin can show the team's activity log: who invited or removed whom, changed
   pages, created, edited, archived or deleted bookings and other records, added or removed files in chats, changed
   settings or keeping, and the team's payments, seats and storage. Search it, filter it, and Export CSV. Each device

@@ -18,7 +18,7 @@ async function device(browser, tag = '1') {
   const ctx = await browser.newContext({ viewport: { width: 420, height: 860 }, extraHTTPHeaders: { 'X-Test-IP': ip } });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('./helpers.cjs').teamGroupsOpen());
   const d = { ctx, ip, errors: [] };
   const page = d.page = await ctx.newPage();
   page.on('pageerror', e => d.errors.push('pageerror: ' + e.message));
