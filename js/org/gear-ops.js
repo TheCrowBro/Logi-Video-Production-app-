@@ -6,6 +6,7 @@
 // gear (its admins and members with Equipment) checks out and in; a guest only looks. Values are never shown here.
 import { h, sheet, toast, fmtShort, todayISO } from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { css } from './where.js';
 import * as C from './checkout.js';
 import { current } from './space.js';
@@ -34,10 +35,10 @@ export function decorate(root) {
   if (head && !root.querySelector('.org-gear-ops')) {
     const out = C.outList(gear), late = out.filter(x => x.late);
     head.after(h('div', { class: 'org-gear-ops' },
-      late.length > 0 && h('p', { class: 'warn small org-gear-late' }, `⚠ ${late.length} overdue: ` + late.slice(0, 4).map(x => `${x.g.name} (${nameOf(T, x.s.to)})`).join(', ') + (late.length > 4 ? '…' : '')),
+      late.length > 0 && h('p', { class: 'warn small org-gear-late' }, icon('warn'), ` ${late.length} overdue: ` + late.slice(0, 4).map(x => `${x.g.name} (${nameOf(T, x.s.to)})`).join(', ') + (late.length > 4 ? '…' : '')),
       h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small', type: 'button', 'data-gear-who': '', onclick: () => whoSheet(T) }, `Who has what (${out.length} out)`),
-        gear.length > 0 && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-scan': '', onclick: () => import('./scan.js').then(m => m.scanSheet(T)).catch(e => toast('Scan could not be opened: ' + (e.message || e))) }, '📷 Scan'),
+        gear.length > 0 && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-scan': '', onclick: () => import('./scan.js').then(m => m.scanSheet(T)).catch(e => toast('Scan could not be opened: ' + (e.message || e))) }, icon('scan'), ' Scan'),
         may && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-booking': '', onclick: () => bookingSheet(T) }, 'Check out a booking’s gear…'),
         may && gear.length > 0 && h('button', { class: 'btn ghost small', type: 'button', 'data-gear-labels': '', onclick: () => import('./labels.js').then(m => m.labelSheet(T)).catch(e => toast('Labels could not be opened: ' + (e.message || e))) }, 'Labels…'))));
   }
@@ -92,7 +93,7 @@ export function outSheet(T, ids, title, { bk = '', onDone } = {}) {
   } }, ids.length > 1 ? `Check out ${ids.length} items` : 'Check out');
   const s = sheet('Check out: ' + title, h('div', { class: 'stack org-gear-sheet' },
     ids.length > 1 && h('p', { class: 'muted small' }, ids.map(id => (store.byId('gear', id) || {}).name).filter(Boolean).join(', ')),
-    anyway && h('div', { class: 'warn small org-out-cond', role: 'note' }, h('p', null, bad.map(g => `⚠ ${g.name}: ${conditionWords(g)}`).join(' · ')),
+    anyway && h('div', { class: 'warn small org-out-cond', role: 'note' }, h('p', null, bad.map((g, i) => [i ? ' · ' : '', icon('warn'), ` ${g.name}: ${conditionWords(g)}`])),
       h('label', { class: 'check' }, anyway, ' Check out all the same')),
     books.length > 0 && h('div', { class: 'field wide' }, h('label', { for: 'org-out-bk' }, 'For a booking'), bkBox),
     h('div', { class: 'field wide' }, h('label', { for: 'org-out-to' }, 'Who takes it'), who),
@@ -134,7 +135,7 @@ export function historySheet(T, id) {
   const s = sheet('History: ' + g.name, body);
   C.checked(T, g).then(({ list, current }) => {
     body.replaceChildren(
-      current ? '' : h('p', { class: 'warn small' }, '⚠ Who has it now was written without a check-out that checks. Ask the team, then check it in or out again.'),
+      current ? '' : h('p', { class: 'warn small' }, icon('warn'), ' Who has it now was written without a check-out that checks. Ask the team, then check it in or out again.'),
       h('ul', { class: 'org-gear-list' }, list.slice().reverse().map(({ e, ok }) => h('li', { 'data-entry': e.id, class: ok ? null : 'late' },
         h('span', null, h('strong', null, e.a === 'out' ? `Out to ${nameOf(T, e.to)}` : `In from ${nameOf(T, e.to)}`),
           h('span', { class: 'muted small' }, ` ${fmtShort(ymd(e.at))}, by ${nameOf(T, e.by)}` + (e.a === 'out' && e.due ? ` · due back ${fmtShort(e.due)}` : '')),

@@ -91,3 +91,4 @@
 .org-sso-result { padding: 10px 12px; background: var(--bg2); border: 1px solid var(--line); border-radius: 10px; }
 .org-sso-result h3 { margin-top: 0; }
 .org-sso h3, .org-sso h4, .org-sso legend, .org-sso-which legend, .org-sso a { color: var(--text); }
+.org-imp-bad > .warn { display: block; margin: 4px 0; } /* a box of its own under the row, not one cut up by the lines of its words */

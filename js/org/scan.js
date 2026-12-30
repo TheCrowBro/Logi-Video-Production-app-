@@ -8,6 +8,7 @@
 // is ticked on that list as a tap ticks it. Loaded only when Scan is pressed.
 import { h, sheet, toast } from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { css } from './where.js';
 import * as C from './checkout.js';
 import { outWords, outSheet, checkInNow, conditionWords } from './gear-ops.js';
@@ -79,7 +80,7 @@ export function show(T, text, el, { onItem = null, again = () => {} } = {}) {
   if (!code) { el.replaceChildren(h('p', { class: 'warn small' }, 'That is not the code of a Vdex label.')); return null; }
   if (!found.length) { el.replaceChildren(h('p', { class: 'warn small' }, `No item of this team has the code ${C.showCode(code)}.`)); return null; }
   const g = found[0];
-  if (onItem && onItem(g)) { el.replaceChildren(h('p', { class: 'small', 'data-scan-ticked': g.id }, `✓ ${g.name} ticked.`), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: again }, 'Scan another'))); return g; }
+  if (onItem && onItem(g)) { el.replaceChildren(h('p', { class: 'small', 'data-scan-ticked': g.id }, icon('check'), ` ${g.name} ticked.`), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: again }, 'Scan another'))); return g; }
   const s = C.stateOf(g), may = C.mayWrite(T), done = () => show(T, code, el, { onItem, again }), cond = conditionWords(g);
   const toMe = async () => { if (!T.gate()) return; const ids = await C.checkOut(T, [g.id], { to: T.me.mid }); if (ids.length) toast(`${g.name} is checked out to you.`); done(); };
   // In repair or retired (B3b): asked first, never forbidden.
@@ -87,7 +88,7 @@ export function show(T, text, el, { onItem = null, again = () => {} } = {}) {
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', 'data-scan-anyway': '', onclick: toMe }, 'Check out all the same'), h('button', { class: 'btn ghost', type: 'button', onclick: done }, 'Cancel'))));
   el.replaceChildren(h('div', { class: 'card org-scan-item', 'data-scan-item': g.id },
     h('strong', null, g.name), h('p', { class: 'small' + (C.overdue(g) ? ' warn' : ' muted') }, s ? outWords(T, g) : 'In'),
-    cond && h('p', { class: 'warn small', 'data-scan-cond': '' }, '⚠ ' + cond),
+    cond && h('p', { class: 'warn small', 'data-scan-cond': '' }, icon('warn'), ' ' + cond),
     h('div', { class: 'actions' },
       may && s && h('button', { class: 'btn primary', type: 'button', 'data-scan-in': '', onclick: async () => { await checkInNow(T, [g.id]); done(); } }, 'Check in'),
       may && !(s && s.to === T.me.mid) && h('button', { class: s ? 'btn ghost' : 'btn primary', type: 'button', 'data-scan-me': '', onclick: () => (cond ? ask() : toMe()) }, 'Check out to me'),
