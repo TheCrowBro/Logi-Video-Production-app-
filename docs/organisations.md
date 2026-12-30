@@ -742,6 +742,9 @@ made for clients stay open until they are removed; and a domain that stops being
   lists (6, 12, 18, 24 or 36; 12 unless changed), and may tick **Archive automatically to my Google Drive**: then the
   admin's own Vdex archives what waits by itself, once a day at most, whenever it opens the team while Google Drive is
   still signed in. If Google needs a sign-in, the card says so and waits for a tap.
+- **The Team page's groups.** Its sections are in seven groups that open and close, A to Z: Chat & notices, Devices &
+  sign-in, Files & storage, Money, People, Planning & clients, and Your team (Team settings, or Leave the team). Each
+  closed group names what is in it and says what waits there; a device remembers which are open.
 - **Activity log.** On the Team page an admin can show the team's activity log: who invited or removed whom, changed
   pages, created, edited, archived or deleted bookings and other records, added or removed files in chats, changed
   settings or keeping, and the team's payments, seats and storage. Search it, filter it, and Export CSV. Each device
@@ -839,8 +842,10 @@ made for clients stay open until they are removed; and a domain that stops being
   hold for something, available, or time off, all day or the morning or afternoon, with a note. The note and what kind
   of day it is are read only by you and the team's admins; everyone else sees busy or free (except time off that needs
   approval: everyone in the team's chat can see that those days are time off asked for, and whether it was approved,
-  because the request is kept under the team's key). An admin can mark someone's
-  days for them (**Days of …**), and the record says the admin did. The grid shows people down and days across, a week
+  because the request is kept under the team's key). To set one day, choose its square in the grid: a small
+  menu says Free, Busy, Busy in the morning or afternoon, On hold, Time off or Clear this day, and saves at once
+  (**More days, or a note** opens the longer sheet). An admin can do this for anyone, and the record says the admin
+  did; everyone else only in their own row. The grid shows people down and days across, a week
   or a month, filtered by department or role, with **B** on the days someone is already on a team booking. In the
   booking editor each crew member shows their days for the booking's dates, and adding someone who is not free asks
   first (**Save anyway**). A freelancer marks their own days only if you put them in the team's chat (which holds the key
@@ -919,3 +924,7 @@ made for clients stay open until they are removed; and a domain that stops being
 - **Extra seats count up to 200** a team. Add seats is refused once a team has them, and a purchase that would take
   it past 200 (the buyer chooses the quantity at Stripe) is cancelled at once and put on the owed list (`seats-max`):
   you refund it by hand. Set the seats link's maximum quantity to 200 too (stage B step 5.1), so fewer get that far.
+- **Favourites** (the menu ☰ → **Favourites**): each person's own bar of shortcuts, on every page (`js/favs.js`). In a
+  team it can hold the team's pages, new things and single sections of the Team page and of Settings, only those the
+  person may see. The list stays on their device (`logi-team-favs`, apart from their own Vdex's `logi-favs`): the
+  server and teammates never have it, a second device starts without one, and leaving the team takes it away.

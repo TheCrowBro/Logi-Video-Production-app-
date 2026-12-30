@@ -27,7 +27,7 @@ async function newDevice(browser, { width = 420, height = 860, tour = true, init
   const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip }, hasTouch: touch });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   if (tour) await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('../helpers.cjs').teamGroupsOpen());
   await ctx.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
   if (init) await ctx.addInitScript(init);
   const d = { ctx, ip, errors: [], requests: [] };
@@ -128,8 +128,8 @@ async function pageGroup(browser, org) {
   const ben = await memberDevice(browser, org, ad, 'ben@example.com', { name: 'Ben' });
   await settle(ad.page); await pull(ad.page);
   await openTeam(ad.page);
-  let order = await ad.page.evaluate(() => [...document.querySelectorAll('#page .page-card > *')].map(el => el.dataset.part || el.className.split(' ')[0] + (el.querySelector('h2') ? ':' + el.querySelector('h2').textContent : '')));
-  ok('the admin’s Team page is drawn in the design’s order: the name, (out of team, banner), the General chat, notices, members, departments (B2), reports (B3), projects and templates (B4a), availability and approvals (B4b), expense claims and the gear wish list (Team Budget), rate cards and numbers (B4c), client links (B5a), my calendar feed (B4c), the device lock (B5d), devices, the archive, Download everything, Team settings, company sign-in and the staff list (B6), usage, then B1\'s cards', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'org-chat-slot:General', 'notices', 'members', 'depts', 'reports', 'projects', 'templates', 'availability', 'approvals', 'claims', 'wishes', 'rates', 'numbers', 'clinks', 'feed', 'device-lock', 'devices', 'org-arch-slot:Archive', 'card:Download everything', 'settings', 'sso', 'scim', 'leave', 'usage', 'more']), order); // (more: B1's storage, keeping and email summary cards)
+  let order = await ad.page.evaluate(() => [...document.querySelectorAll('#page .page-card > *')].map(el => el.dataset.part || el.dataset.group + ':' + [...el.querySelectorAll('.org-sec')].filter(s => !s.hidden).map(s => s.dataset.section).join()));
+  ok('the admin’s Team page: the name, (out of team, banner), then the seven groups A to Z, and the sections of each A to Z', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'chat:digest,general,notices', 'devices:activity,sso,lock,devices,scim', 'files:archive,everything,keeping,storage,usage', 'money:claims,wishes,numbers,rates', 'people:availability,depts,members', 'planning:approvals,clinks,feed,projects,reports,templates', 'team:settings']), order);
   let t = await text(ad.page);
   ok('…its heading is the team’s name, and says who the admin is', /Blue Hour Films/.test(await partText(ad.page, 'head')) && /You are its admin\./.test(t), t.slice(0, 200));
   ok('…Members lists Ben, a member with his pages and one device; Invite is there for the admin', /Ben/.test(await partText(ad.page, 'members')) && /Member · 1 device · Bookings, Contacts, Equipment, Venues/.test(await partText(ad.page, 'members')) && (await pageButtons(ad.page, '[data-part="members"]')).includes('Invite'), await partText(ad.page, 'members'));

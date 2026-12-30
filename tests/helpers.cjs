@@ -10,6 +10,9 @@ exports.TERMS_RECORD = record;
 const VERSION = /VERSION = '([^']+)'/.exec(fs.readFileSync(path.join(__dirname, '..', 'js', 'version.js'), 'utf8'))[1];
 exports.VERSION = VERSION;
 exports.acceptTerms = () => ({ content: `try { localStorage.setItem('logi-terms', ${JSON.stringify(record)}); localStorage.setItem('logi-lock-setup', 'skip'); if (!localStorage.getItem('vdex-seen-version')) localStorage.setItem('vdex-seen-version', ${JSON.stringify(VERSION)}); } catch (e) {}` });
+// The Team page's groups are closed until they are opened (js/pages/team.js; spec 485 tests that): the org specs that use
+// this look at the cards in them, on a device where somebody has opened them all.
+exports.teamGroupsOpen = () => ({ content: `try { if (localStorage.getItem('logi-team-open') === null) localStorage.setItem('logi-team-open', JSON.stringify(['chat', 'devices', 'files', 'money', 'people', 'planning', 'team'])); } catch (e) {}` });
 // Picks a crew role in the open form (Crew, or hiring someone for a booking) the way a person does: the Role button
 // opens the menu of roles, the search box finds the role by its name, and a tap chooses it.
 exports.chooseRole = async (page, name) => {

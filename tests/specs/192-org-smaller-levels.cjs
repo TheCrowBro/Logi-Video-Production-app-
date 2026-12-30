@@ -73,7 +73,7 @@ async function newDevice(browser, { init = null, ws = true, viewport = { width: 
   await ctx.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('../helpers.cjs').teamGroupsOpen());
   if (!ws) await ctx.addInitScript(() => { window.WebSocket = function () { throw new Error('WebSockets are blocked here'); }; });
   if (init) await ctx.addInitScript(init);
   const d = { ctx, ip, errors: [], requests: [], plainSent: [], elsewhere: [] };

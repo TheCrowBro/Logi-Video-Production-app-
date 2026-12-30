@@ -172,7 +172,7 @@ export async function refresh(T) {
 }
 export function aboutWords(T, a) {
   if (MONEY_WHAT.includes(a.what)) return moreWords(T, a);
-  if (a.what === 'timeoff') { const rec = (store.db.availability || []).find(r => r && r.id === a.mid), s = rec && Array.isArray(rec.days) ? rec.days.find(x => x && x.id === a.ref) : null; return 'time off' + (s ? ' ' + fmtShort(s.from) + (s.to && s.to !== s.from ? ' – ' + fmtShort(s.to) : '') : ''); }
+  if (a.what === 'timeoff') { const rec = (store.db.availability || []).find(r => r && r.id === a.mid), s = rec && Array.isArray(rec.days) ? rec.days.filter(x => x && (x.id === a.ref || x.ask === a.id)) : []; return 'time off' + (s.length ? ' ' + s.map(x => fmtShort(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtShort(x.to) : '')).join(', ') : ''); }   // (every part of it: a day in the middle may since have been set to something else)
   const b = (store.db.bookings || []).find(x => x && x.id === a.ref);
   return (b ? '“' + (b.title || 'A booking') + '” (' + fmtShort(b.date) + ')' : 'a booking') + ' to ' + (a.want || 'Confirmed') + (b && amount(T) !== null && needs(T, 'costs') && costsOf(b) > amount(T) ? ', its costs above the amount' : '') + (a.about === 'older' ? ' (set by an older Vdex)' : '');
 }
@@ -281,6 +281,9 @@ export function line(T, b) {
 const whyWords = T => (needs(T, 'confirm') ? 'by a Vdex that does not know approvals' : 'its costs are above your team’s amount, and it was moved where costs cannot be seen');
 // What waits for this device's member to decide → [request].
 export const forMe = T => list().filter(a => stateNow(a.id) === 'waiting' && mayDecide(T, a, T.me.mid, T.me.role).ok);
+// For the Team page: how many wait for this member (their closed group says so), and whether there is a card to show.
+export const waitingN = T => forMe(T).length + flagged(T).length;
+export const inUse = T => { const r = rule(T); return !!(r.what.length || r.more.length || list().length || T.can('admin')); };
 const flagged = T => (T.can('admin') ? (store.db.bookings || []).filter(b => unapproved(T, b)) : []);
 
 export function card(el, T) {
@@ -290,7 +293,7 @@ export function card(el, T) {
     await refresh(T);
     const r = rule(T), mine = list().filter(a => a.mid === T.me.mid).slice(-20).reverse(), wait = forMe(T), older = flagged(T);
     const n = wait.length + older.length;
-    if (!r.what.length && !r.more.length && !list().length && !T.can('admin')) { el.replaceChildren(); return; }
+    if (!inUse(T)) { el.replaceChildren(); return; }
     el.replaceChildren(h('section', { class: 'card org-card org-appr', 'aria-labelledby': 'org-appr-h' },
       h('h2', { id: 'org-appr-h' }, 'Approvals', n ? h('span', { class: 'chip-n org-appr-n', role: 'img', 'aria-label': `${n} waiting for you` }, String(n)) : null),
       h('p', { class: 'muted small' }, r.what.length || r.more.length ? 'Needs approval: ' + [...r.what.map(w => WHAT_WORDS[w]), ...r.more.map(w => MORE_WORDS[w])].map(w => w.toLowerCase()).join('; ') + '. Approved by ' + (r.who === 'lead' ? 'the department’s lead (or an admin).' : 'any admin.') : 'Nothing needs approval in this team.'),

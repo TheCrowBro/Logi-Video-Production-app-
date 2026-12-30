@@ -20,7 +20,7 @@
 // so an interrupted run is simply run again. Loaded only by a team that has such a member.
 import { LIMITS, ROOM_READS, BUDGET_READS, roomOfBooking } from './proto.js';
 import { b64u, utf8, canon, sha256, sealFor, openFor, verify, blindOf } from './keys.js';
-import { roleOf, memberOf } from './log.js';
+import { roleOf, memberOf, allRead } from './log.js';
 import { roomKeyOf, resealMessage, EnvelopeError } from './envelope.js';
 import * as unit from './unit.js';   // (a booking's shoot days, each with a room of its own: B5b)
 
@@ -116,7 +116,7 @@ export function chatOf(content) {
 }
 // Is the team's every admin's and member's device on a Vdex that reads booking rooms' own keys? (Freelancers and guests
 // write no record, so they cannot say: theirs is a Vdex that opens their shares, and a share's chat is new to it.)
-export const roomsReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs && x.devs.get(did)) || {}).reads >= ROOM_READS));
+export const roomsReady = x => allRead(x, ROOM_READS);
 
 /* ------------------------------------------------ on a device ------------------------------------------------ */
 // `x`: the team's engine (space.js). bodyOf(rid): a record as this device holds it, or null.
@@ -136,9 +136,9 @@ export async function reconcile(x) {
   const have = x.shareHave, blind = x.ring.bookings.blind;
   const team = (bodyOf(x, 'team:main') || {}).name || '', at = Date.now(), put = [], keep = new Set(), ready = roomsReady(x), chats = new Map();
   // Each room shared with anyone: its older messages sealed again under its key, and who wrote there (once each a run).
-  // While not every device has said it reads them (a member's new device that has not written its record yet, or one on
-  // an older Vdex), a room already given keys keeps them in its shares, unchanged, and nothing is sealed again there
-  // (what is written meanwhile with the Bookings key waits until every device reads room keys); none is given anew.
+  // While a device says it does not read them (one on an older Vdex), or before a whole pull is in (log.js allRead), a
+  // room already given keys keeps them in its shares, unchanged, and nothing is sealed again there (what is written
+  // meanwhile with the Bookings key waits until every device reads room keys); none is given anew.
   const given = new Set([...have.values()].map(h => h.room).filter(Boolean));
   const chatFor = async bid => {
     const k = x.ridKey.get('booking:' + bid), room = k ? roomOfBooking(k) : ''; if (!room || !(ready || given.has(room))) return null;

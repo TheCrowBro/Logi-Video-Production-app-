@@ -378,6 +378,11 @@ export function dropJoins(team, mids, was) {
   x.db.put('meta', 'notices', x.notices).catch(() => {}); return true;
 }
 const joinsWaiting = team => team.notices().filter(n => n.kind === 'join' && !n.seen && n.req && joinLive(team, n));
+// What waits, for the Team page's closed groups: notices to read with the changes to settle or send again, and devices to let in.
+export function needs(team) {
+  tidyJoins(team);
+  return { notices: team.notices().filter(n => !n.seen && noticeLive(team, n)).length + team.conflicts().filter(c => c.fields.length).length + team.notSaved().length, joins: team.can('admin') && !out(team) ? joinsWaiting(team).length : 0 };
+}
 // `extra`: rows of notices drawn elsewhere, as fresh ones (a guest's access ending: js/org/guest-ends.js, B2).
 export function noticesCard(team, redraw, extra = []) {
   watch(team); tidyJoins(team);

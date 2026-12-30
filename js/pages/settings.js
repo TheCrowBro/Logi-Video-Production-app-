@@ -159,13 +159,13 @@ export const settings = {
     const whatsNewAuto = h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-wn-auto': '', checked: LS.get('vdex-whats-new') !== 'off', onchange: e => { LS.set('vdex-whats-new', e.target.checked ? null : 'off'); document.querySelectorAll('input[data-wn-auto]').forEach(i => { i.checked = e.target.checked; }); } }), 'Show what’s new by itself after a big update');
     root.append(
       h('div', { class: 'page-head' }, h('h1', null, 'Settings')),
+      team ? teamNote() : '',
       // Its own button above the fold-downs, so that nobody has to look for it (js/feedback.js, fetched on the first tap).
       h('div', { class: 'card feedback-card' },
         h('button', { class: 'btn primary feedback-btn', type: 'button', 'data-fk': 'feedback', onclick: () => import('../feedback.js').then(m => m.openFeedback(), e => { console.error(e); toast('Could not open it. Check the connection and try again, or write to support@crowmade.app'); }) }, '💬 Report a problem or send feedback'),
         h('p', { class: 'small muted' }, 'Something not working, or an idea? It opens an email to us with your Vdex version and device already in it.')),
       // Settings → Account: only once this device was told that teams are on (js/org/boot.js), in both Vdexes.
       account() || '',
-      team ? teamNote() : '',
       group(GENERAL, team ? prefsSummary() : db.profile.name || 'profile not set', [
         section('Display & accessibility', prefsSummary(), display.el),
         !team && section('Profile', db.profile.name || 'not set', profilePanel()),
@@ -213,7 +213,7 @@ export const settings = {
 
 // While a team shows: one plain paragraph on what this page changes, the team's or the person's own.
 function teamNote() {
-  return h('div', { class: 'card org-settings-note' },
+  return h('div', { class: 'card settings-note org-settings-note' },
     h('p', null, 'You are looking at your team’s Vdex. Its templates, price list, quote and invoice settings and numbers are the team’s, the same for everyone in it: ' + (store.can && store.can('admin') ? 'you change them as its admin.' : 'only your admin changes them.') + ' Its business details are under Team.'),
     h('p', { class: 'small muted' }, 'The lock, display, field tools and installing are your own on this device, whichever Vdex shows. Your own profile, hours, calendars, storage and backups are under My Vdex, and nothing of the team goes into them.'));
 }
