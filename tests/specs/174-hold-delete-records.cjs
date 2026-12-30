@@ -42,7 +42,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     await page.locator(title).getByRole('button', { name: 'Keep it' }).click(); await sleep(300);
     ok(`${label}: Keep it keeps it`, (await inStore()) && (await loc().count()) === 1 && (await page.locator(title).count()) === 0);
     await holdPress(page, loc()); await page.waitForSelector(title, { timeout: 3000 }).catch(() => {}); await sleep(200);
-    await page.locator(title).getByRole('button', { name: '🗑 Delete' }).click(); await sleep(500);
+    await page.locator(title).getByRole('button', { name: /^(🗑 )?Delete$/ }).click(); await sleep(500);
     const toast = what[0].toUpperCase() + what.slice(1) + ' deleted';
     ok(`${label}: Delete deletes it from the store and the page, with a toast`, !(await inStore()) && (await loc().count()) === 0 && (await page.locator('.toast', { hasText: toast }).count()) >= 1 && (await sheets(page)) === under, toast);
     await after();

@@ -10,6 +10,7 @@
 // was not given, a word from a newer Vdex) stays in the list and is left out of the bar.
 import { h, sheet, toast, announce } from './util.js';
 import * as store from './store.js';
+import * as U from './util.js';
 
 const shell = window.logiShell, OWN = 'logi-favs', TEAM = 'logi-team-favs';
 const inTeam = () => !!(store.spaceShown && store.spaceShown());
@@ -60,13 +61,17 @@ const ok = may => { try { return !may || !!may(); } catch { return false; } };
 // what('s:Security') → { label, ico, why, open }: `why` names what it is for a screen reader; null when it is not here now.
 function what(id) {
   const kind = id.slice(0, 2), rest = id.slice(2), tabs = shell.tabs(), tab = p => tabs.find(t => t.id === p);
-  if (kind === 'p:') { const t = tab(rest); return t ? { label: t.label, ico: t.icon, open: () => openPage(rest) } : null; }
-  if (kind === 'n:') { const n = NEW.find(x => x[0] === rest); return n && tab(n[2]) && ok(n[4]) ? { label: n[1], ico: '＋', open: async () => { await window.logiGo(n[2]); if (window.logiPage() === n[2]) await n[3](); } } : null; }
-  if (kind === 's:') { const s = SETTINGS.find(x => x[0] === rest), t = tab('settings'); return s && t && ok(s[1]) ? { label: rest, ico: t.icon, why: 'in Settings', open: async () => (await import('./pages/settings.js')).openSettingsSection(rest) } : null; }
-  if (kind === 't:') { const s = SECTIONS.find(x => x[0] === rest), t = inTeam() && tab('team'); return s && t && ok(s[2]) ? { label: s[1], ico: t.icon, why: 'on the Team page', open: () => openSection(...s) } : null; }
+  if (kind === 'p:') { const t = tab(rest); return t ? { label: t.label, ico: named(t), open: () => openPage(rest) } : null; }
+  if (kind === 'n:') { const n = NEW.find(x => x[0] === rest); return n && tab(n[2]) && ok(n[4]) ? { label: n[1], ico: 'plus', open: async () => { await window.logiGo(n[2]); if (window.logiPage() === n[2]) await n[3](); } } : null; }
+  if (kind === 's:') { const s = SETTINGS.find(x => x[0] === rest), t = tab('settings'); return s && t && ok(s[1]) ? { label: rest, ico: named(t), why: 'in Settings', open: async () => (await import('./pages/settings.js')).openSettingsSection(rest) } : null; }
+  if (kind === 't:') { const s = SECTIONS.find(x => x[0] === rest), t = inTeam() && tab('team'); return s && t && ok(s[2]) ? { label: s[1], ico: named(t), why: 'on the Team page', open: () => openSection(...s) } : null; }
   return null;
 }
-const icon = i => h('span', { class: 'fav-ico', 'aria-hidden': 'true' }, i && i.nodeType ? i.cloneNode(true) : i);
+// (a page open since before util.js had icon() takes it from its own file)
+const icon = U.icon || (await import('./icons.js')).icon;
+// A page's own icon by its name (the tab holds the drawing), or as it is where the page open is one from before the drawings.
+const named = t => (t.icon && t.icon.dataset ? t.icon.dataset.i : t.icon);
+const pic = (i, key) => h('span', { class: 'fav-ico', 'aria-hidden': 'true' }, icon(i, key));
 
 /* ------------------------------------------------ opening one ------------------------------------------------ */
 let going = 0;
@@ -94,11 +99,9 @@ async function openSection(id, title) {
 }
 
 /* ------------------------------------------------ the bar ------------------------------------------------ */
-const svg = d => { const s = h('span', { class: 'fav-svg', 'aria-hidden': 'true' }); s.innerHTML = `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">${d}</svg>`; return s; };
-const STAR = '<path d="m12 3.6 2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8-4.2-4.1 5.8-.8z"/>', PEN = '<path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/>';
 const list = h('ul', { class: 'fav-list' });
-const star = h('button', { class: 'fav-btn fav-star', type: 'button', onclick: () => { const id = 'p:' + shell.current(), on = read().includes(id); toggle(id); toast(on ? 'Taken out of your favourites' : 'Added to your favourites'); if (!bar.isConnected) document.getElementById('menuBtn')?.focus(); } }, svg(STAR));
-const edit = h('button', { class: 'fav-btn fav-edit', type: 'button', 'aria-label': 'Change your favourites', title: 'Change your favourites', 'aria-haspopup': 'dialog', onclick: () => editFavs() }, svg(PEN));
+const star = h('button', { class: 'fav-btn fav-star', type: 'button', onclick: () => { const id = 'p:' + shell.current(), on = read().includes(id); toggle(id); toast(on ? 'Taken out of your favourites' : 'Added to your favourites'); if (!bar.isConnected) document.getElementById('menuBtn')?.focus(); } });
+const edit = h('button', { class: 'fav-btn fav-edit', type: 'button', 'aria-label': 'Change your favourites', title: 'Change your favourites', 'aria-haspopup': 'dialog', onclick: () => editFavs() }, icon('edit'));
 const bar = h('nav', { id: 'favs', class: 'favs', 'aria-label': 'Favourites' }, h('div', { class: 'fav-in' }, list, star, edit));
 // The bar's height, for what has to keep clear of it (js/favs.css). The ends of a long list fade while there is more that way.
 const measure = () => { if (bar.isConnected) document.documentElement.style.setProperty('--fav-h', bar.offsetHeight + 'px'); };
@@ -117,11 +120,11 @@ function draw() {
   const sig = JSON.stringify([key(), shown.map(([id, w]) => [id, w.label])]);
   if (sig !== drawn) {
     drawn = sig;
-    list.replaceChildren(...shown.map(([id, w]) => h('li', null, h('button', { class: 'fav', type: 'button', 'data-fav': id, title: w.why ? `${w.label}, ${w.why}` : null, onclick: () => open(id) }, icon(w.ico), h('span', { class: 'fav-name' }, w.label), w.why && h('span', { class: 'sr-only' }, ', ' + w.why)))));
+    list.replaceChildren(...shown.map(([id, w]) => h('li', null, h('button', { class: 'fav', type: 'button', 'data-fav': id, title: w.why ? `${w.label}, ${w.why}` : null, onclick: () => open(id) }, pic(w.ico, 'key'), h('span', { class: 'fav-name' }, w.label), w.why && h('span', { class: 'sr-only' }, ', ' + w.why)))));
   }
   for (const b of list.querySelectorAll('.fav')) { if (b.dataset.fav === 'p:' + now) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); }
   const on = has.includes('p:' + now), t = shell.tabs().find(x => x.id === now), say = on ? `Take ${t.label} out of your favourites` : `Add ${t.label} to your favourites`;
-  star.classList.toggle('on', on); star.setAttribute('aria-label', say); star.title = say;
+  star.classList.toggle('on', on); star.replaceChildren(icon(on ? 'star' : 'star-off')); star.setAttribute('aria-label', say); star.title = say;
   if (!bar.isConnected) { document.getElementById('rolodex').before(bar); document.body.classList.add('has-favs'); }
   measure(); ends();
 }
@@ -135,14 +138,14 @@ export function editFavs() {
     const team = inTeam(), has = read(), named = has.map(id => [id, what(id)]), move = (i, to) => { const l = read(); l.splice(to, 0, ...l.splice(i, 1)); write(l); announce(`${named[i][1] ? named[i][1].label : 'Moved'}, now ${to + 1} of ${l.length}`); };
     const row = ([id, w], i) => {
       const name = w ? w.label : 'Something not here now', btn = (act, label, sign, off, fn) => h('button', { class: 'icon-btn', type: 'button', 'data-at': act + id, 'aria-label': label, title: label, disabled: off, onclick: fn }, sign);
-      return h('li', { class: 'fav-row' }, icon(w ? w.ico : '…'), h('span', { class: 'grow' }, name, (!w || w.why) && h('span', { class: 'muted small' }, w ? ' ' + w.why : ' (it stays in your list)')),
-        btn('up', `Move ${name} up`, '▲', !i, () => { move(i, i - 1); paint((i > 1 ? 'up' : 'down') + id); }),
-        btn('down', `Move ${name} down`, '▼', i === has.length - 1, () => { move(i, i + 1); paint((i < has.length - 2 ? 'down' : 'up') + id); }),
-        btn('off', `Remove ${name}`, '✕', false, () => { toggle(id); announce(`${name} removed`); const l = read(); paint(l.length ? 'off' + l[Math.min(i, l.length - 1)] : ''); }));
+      return h('li', { class: 'fav-row' }, pic(w ? w.ico : 'more', 'key'), h('span', { class: 'grow' }, name, (!w || w.why) && h('span', { class: 'muted small' }, w ? ' ' + w.why : ' (it stays in your list)')),
+        btn('up', `Move ${name} up`, icon('up'), !i, () => { move(i, i - 1); paint((i > 1 ? 'up' : 'down') + id); }),
+        btn('down', `Move ${name} down`, icon('down'), i === has.length - 1, () => { move(i, i + 1); paint((i < has.length - 2 ? 'down' : 'up') + id); }),
+        btn('off', `Remove ${name}`, icon('close'), false, () => { toggle(id); announce(`${name} removed`); const l = read(); paint(l.length ? 'off' + l[Math.min(i, l.length - 1)] : ''); }));
     };
     about.textContent = `What you choose stays in a bar on every page of ${team ? 'your team’s Vdex. Only you see it, on this device. My Vdex has a list of its own.' : 'My Vdex, on this device.'}`;
     top.replaceChildren(has.length ? h('ol', { class: 'fav-rows', 'aria-label': 'Your favourites, in order' }, named.map(row)) : h('p', { class: 'muted fav-none' }, 'None yet. Tap one below to add it.'));
-    const chip = id => { const w = what(id), on = has.includes(id); return w && h('button', { class: 'chip fav-add' + (on ? ' on' : ''), type: 'button', 'data-at': id, 'aria-pressed': String(on), onclick: () => { toggle(id); paint(id); } }, icon(on ? '✓' : w.ico), w.label, id === 'p:' + shell.current() ? h('span', { class: 'fav-here' }, '(this page)') : null); };
+    const chip = id => { const w = what(id), on = has.includes(id); return w && h('button', { class: 'chip fav-add' + (on ? ' on' : ''), type: 'button', 'data-at': id, 'aria-pressed': String(on), onclick: () => { toggle(id); paint(id); } }, pic(on ? 'check' : w.ico), w.label, id === 'p:' + shell.current() ? h('span', { class: 'fav-here' }, '(this page)') : null); };
     const set = (title, ids, fold) => {
       const chips = ids.map(chip).filter(Boolean); if (!chips.length) return null;
       const box = h('div', { class: 'fav-set', role: 'group', 'aria-label': title }, chips);

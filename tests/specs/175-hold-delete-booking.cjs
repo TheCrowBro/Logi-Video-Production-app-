@@ -49,7 +49,7 @@ const PHONE = { viewport: { width: 412, height: 900 }, isMobile: true, hasTouch:
     await sh.getByRole('button', { name: 'Keep it' }).click(); await sleep(300);
     ok(`${kind}: Keep it keeps it`, (await there()) && (await loc().count()) === 1 && (await page.locator('.sheet').count()) === 0);
     await holdPress(page, loc(), at); await sleep(300);
-    await sheetFor(page, what).getByRole('button', { name: '🗑 Delete' }).click(); await sleep(500);
+    await sheetFor(page, what).getByRole('button', { name: /^(🗑 )?Delete$/ }).click(); await sleep(500);
     const toastText = what[0].toUpperCase() + what.slice(1) + ' deleted';
     ok(`${kind}: Delete removes it from the data and the page, with a toast`, !(await there()) && (await loc().count()) === 0 && (await page.locator('.toast', { hasText: toastText }).count()) >= 1 && (await page.locator('.sheet').count()) === 0);
   };
