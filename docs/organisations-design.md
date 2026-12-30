@@ -571,7 +571,7 @@ team's device hears `closed` quickly.
 | Read-only rule | The personal licence (`js/licence.js`) | The team's billing state and the member's standing (§12, §13). The personal licence is never asked (decision 12) |
 | Erased by | Erase all data, the wrong-PIN wipe | The same two, and Leave team |
 
-Leaving a team deletes `logi-team`, `logi-space` and `logi-team-tab`. It touches nothing else (item 13).
+Leaving a team deletes `logi-team`, `logi-space`, `logi-team-tab` and `logi-team-open`. It touches nothing else (item 13).
 
 ### 5.2 `js/store.js`: two databases behind one live binding
 
@@ -3721,7 +3721,25 @@ On a team's booking the workflow draws no arrow to Hours logged, and no "Open: �
 ### 15.4 The Team page (`js/pages/team.js`)
 
 A section like any other (`team = { id: 'team', label: 'Team', icon: '🤝', render(root) → cleanup, line() }`, U2;
-`line()` is in §5.6), drawn from cards, top to bottom:
+`line()` is in §5.6). Under the banners every card is in one of seven twirl-downs (30 December 2026), the groups A to Z
+and the sections in each A to Z:
+
+| Group (`data-group`) | Its sections (`data-section`) |
+| --- | --- |
+| Chat & notices (`chat`) | Email summary, General chat, Notices |
+| Devices & sign-in (`devices`) | Activity log, Company sign-in, Device lock, Devices, Staff list |
+| Files & storage (`files`) | Archive, Download everything, Keeping, Storage, Usage |
+| Money (`money`) | Expense claims, Gear wish list, Quote and invoice numbers, Rate cards |
+| People (`people`) | Availability, Departments, Members |
+| Planning & clients (`planning`) | Approvals, Client links, My calendar feed, Projects, Reports, Shared with you, Templates |
+| Your team (`team`) | Leave the team, Team settings |
+
+A group is closed until it is opened, and the device remembers which are open (`logi-team-open`, deleted with the team).
+Its line names the sections this person has and says what waits in it: unread messages, notices, devices to let in,
+bookings to archive, room running out, claims to pay back, approvals, a subscription that needs attention. A section is
+drawn, and its module fetched, the first time its group opens (company sign-in and the staff list are drawn at once: their
+notices come from them). A section or group with nothing for this person is not shown. `reveal(id)` in
+`js/pages/team.js` opens the page, the group and goes to the section: anything that leads to one uses it. The cards:
 
 1. **Banners.** Above everything, while this device is out of its team: the history alert's reason and the shell's
    note (**Check again**, `team.recheck()`, and **Remove from this device**). Then one banner (`bannerKind()`), the

@@ -11,6 +11,14 @@
 .org-part:empty { display: none; }
 .org-people .warn, .org-card .warn { font-weight: 700; }
 
+/* The groups (js/pages/team.js): twirl-downs as in Settings; what waits in one stands on its line, open or closed. */
+.org-group > .twirl-body { display: block; padding-bottom: 2px; }
+@media (max-width: 480px) { .org-group > .twirl-body { padding-inline: 6px; } }
+.org-group .twirl-sub { overflow-wrap: anywhere; } .org-group .twirl-sub:empty { display: none; }
+.org-group .org-need { font-weight: 700; color: var(--text); }
+.org-group > summary .chip-n { background: var(--accent); color: var(--accent-ink); }
+.org-sec:focus { outline: none; } .org-sec:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; border-radius: var(--radius); }
+
 /* The banner: one at a time, above everything else on the page. */
 .org-banner { display: grid; gap: 8px; border-left: 4px solid var(--warn); }
 .org-banner.danger { border-left-color: var(--danger); }

@@ -1,9 +1,11 @@
 // The Team page (docs/organisations-design.md §15.4: track U2): a section of the team's drum, where Me stands in the
 // person's own Vdex. Top to bottom: why this device is out of its team, if it is (the shell's note, with Check again);
-// one banner, the most serious; the General chat; notices; members; devices; the archive; Download everything; the
-// team's settings (the admin's); and the room the team has used. Each part is drawn again by itself when the team says
-// it changed, so what is being typed in another part is never lost. js/org/shell.js loads this page by import() only
-// while a team is open, and stands in for it while it cannot be fetched.
+// one banner, the most serious; then every section in one of seven twirl-downs, A to Z, as the sections in each are. A
+// group is closed until it is opened, and this device remembers which are open (OPEN_KEY); what is in it is drawn, and
+// fetched, the first time it opens, and its line says what waits in it either way. Each part is drawn again by itself
+// when the team says it changed, so what is being typed in another part is never lost. js/org/shell.js loads this page by
+// import() only while a team is open, and stands in for it while it cannot be fetched.
+// To go to a section: reveal(id), by its data-section, or a group's data-group.
 import { h, redrawKeeping, sheet, toast } from '../util.js';
 import * as U from '../util.js';
 import * as store from '../store.js';
@@ -11,13 +13,23 @@ import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
 import { signedOutWhy } from '../org/api.js';
-import { css, storeApp, STOPPED } from '../org/where.js';
+import { css, storeApp, unfold, STOPPED } from '../org/where.js';
+import { ROOM_GENERAL } from '../org/proto.js';
 import { levelRow } from '../org/smaller-ui.js';
 import { guestsEnding } from '../org/log.js';
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
 
 const teamOf = () => (window.vdexTeam && window.vdexTeam.team) || null;
+
+// The groups open on this device: their ids (js/org/space.js takes it away with the team).
+const OPEN_KEY = 'logi-team-open';
+const opened = () => { try { const v = JSON.parse(localStorage.getItem(OPEN_KEY)); return new Set(Array.isArray(v) ? v : []); } catch { return new Set(); } };
+const remember = (id, on) => { const s = opened(); if (s.has(id) === on) return; if (on) s.add(id); else s.delete(id); try { localStorage.setItem(OPEN_KEY, JSON.stringify([...s])); } catch { /* for this visit */ } };
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+// reveal('devices'): the Team page with that section's group open, and the section on screen with the focus.
+let goTo = null, wanted = '';
+export function reveal(id) { if (goTo) return goTo(id); wanted = id; if (window.logiGo) window.logiGo('team'); return true; }
 
 export const team = {
   id: 'team', label: 'Team', icon: '🤝',
@@ -39,7 +51,7 @@ export const team = {
       el.replaceChildren(...[draw()].flat(Infinity).filter(Boolean));
       return el;
     };
-    const again = (...keys) => { for (const k of keys) if (parts[k]) parts[k](); };
+    const again = (...keys) => { for (const k of keys) if (parts[k]) parts[k](); paint(); };
     const all = () => again('head', 'out', 'banner', 'notices', 'members', 'devices', 'settings', 'leave', 'usage');
     const admin = () => T.can('admin');
     const outside = () => T.me.role === 'freelancer' || T.me.role === 'guest'; // (B2: they see what is shared with them, not the team's people)
@@ -54,45 +66,112 @@ export const team = {
     };
     const youAre = () => (admin() ? 'You are its admin.' : T.me.role === 'guest' && (T.state.members[T.me.mid] || {}).until ? `You are a guest here until ${M.dateOf(T.state.members[T.me.mid].until)}.` : outside() ? `You are a ${T.me.role} here.` : 'You are a member.');
 
-    const chat = h('div', { class: 'org-chat-slot' }), arch = h('div', { class: 'org-arch-slot' });
-    offs.push(V.chatCard(chat), V.archiveCard(arch), () => sessionOff());
+    const inside = () => !outside(), slot = (cls, fill) => { const el = h('div', { class: cls }); offs.push(fill(el)); return el; };
+    const always = () => true, notGuest = () => T.me.role !== 'guest', stays = () => !admin() && !goneWhy() && !signedOut();
+    const noticeRows = () => [...endsRows(), ...(ssoMod ? ssoMod.rows(T) : []), ...(M.lapseRows ? M.lapseRows(T, all) : [])];   // (B6, A4: when Enterprise has ended)
+    const unread = room => (V.unread && V.unread(room)) || { n: 0 };
+    // What a group's closed line is told by: fetched ahead of its cards only where the count needs it.
+    let archMod = null, apprMod = null, owing = 0;
+    const apprN = () => (apprMod && apprMod.waitingN ? apprMod.waitingN(T) : 0);
+    const share = kind => { const u = T.usage(), of = Number(u.quota && u.quota[kind]) || 0; return of ? Number(u[kind]) / of : 0; };
+    const full = (kind, name) => { const s = admin() ? share(kind) : 0; return s >= 1 ? [1, `${name} full`] : s >= 0.8 && [1, `${name} ${Math.floor(s * 100)}% full`]; };
+    const PAY = ['deleted', 'last-week', 'read-only', 'over-seats', 'late', 'seats'];
+    // The groups and their sections, both A to Z: [id, icon, name, what waits → [[how many, words]…], sections], and each
+    // section [id, title, who sees it, draw]. A section or group nobody here may see is not shown; `now` marks one that is
+    // drawn with the page even while its group is closed (its notices come from it).
+    const GROUPS = [
+      ['chat', '💬', 'Chat & notices', () => { const u = unread(ROOM_GENERAL), n = (M.needs ? M.needs(T).notices : 0) + noticeRows().length; return [u.n && [u.n, plural(u.n, 'unread message') + (u.mention ? ', you were mentioned' : '')], n && [n, plural(n, 'notice')]]; }, [
+        ['digest', 'Email summary', always, () => keepSlot(T, offs, () => import('../org/digest.js'))],
+        ['general', 'General chat', always, () => slot('org-chat-slot', V.chatCard)],
+        ['notices', 'Notices', always, () => part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), noticeRows()))]]],
+      ['devices', '📱', 'Devices & sign-in', () => { const n = M.needs ? M.needs(T).joins : 0; return [n && [n, plural(n, 'device') + ' waiting to be let in']]; }, [
+        ['activity', 'Activity log', admin, () => keepSlot(T, offs, () => import('../org/activity.js'))],
+        ['sso', 'Company sign-in', admin, () => ssoSlot(T, offs, again), 'now'],   // (B6)
+        ['lock', 'Device lock', () => admin() || !!T.lock, () => lockSlot(T, offs)],   // (B5d: the rule, and how each device stands)
+        ['devices', 'Devices', always, () => part('devices', () => M.devicesCard(T, all))],
+        ['scim', 'Staff list', admin, () => scimSlot(T, offs, again), 'now']]],   // (B6: the one their provider keeps)
+      ['files', '🗄️', 'Files & storage', () => { const n = archMod ? archMod.waiting() : 0; return [n && [n, plural(n, 'booking') + ' ready to archive'], full('files', 'Files'), full('text', 'Text')]; }, [
+        ['archive', 'Archive', always, () => slot('org-arch-slot', V.archiveCard)],
+        ['everything', 'Download everything', always, () => everythingCard(V)],
+        ['keeping', 'Keeping', always, () => keepSlot(T, offs, () => import('../org/keeping.js'))],
+        ['storage', 'Storage', always, () => keepSlot(T, offs, () => import('../org/storage.js'))],
+        ['usage', 'Usage', always, () => part('usage', () => B.usageCard(T))]]],
+      ['money', '💷', 'Money', () => [owing && [owing, plural(owing, 'expense claim') + ' to pay back']], [
+        ['claims', 'Expense claims', notGuest, () => claimSlot(T, offs)],
+        ['wishes', 'Gear wish list', () => inside() && T.can('gear'), () => wishSlot(T, offs)],
+        ['numbers', 'Quote and invoice numbers', () => admin() && T.can('money'), () => numberSlot(T, offs)],
+        ['rates', 'Rate cards', () => inside() && T.can('money'), () => rateSlot(T, offs)]]],
+      ['people', '👥', 'People', () => { const n = inside() ? unread().departments || 0 : 0; return [n && [n, plural(n, 'unread message') + ' in departments']]; }, [
+        ['availability', 'Availability', notGuest, () => availSlot(T, offs)],
+        ['depts', 'Departments', inside, () => deptSlot(T, offs)],
+        ['members', 'Members', inside, () => part('members', () => M.membersCard(T, all))]]],
+      ['planning', '🗓️', 'Planning & clients', () => { const n = apprN(), u = outside() ? unread().bookings || 0 : 0; return [n && [n, `${n} waiting for your approval`], u && [u, plural(u, 'unread message') + ' in shared bookings']]; }, [
+        ['approvals', 'Approvals', () => notGuest() && (admin() || !!(apprMod && apprMod.inUse && apprMod.inUse(T))), () => apprSlot(T, offs)],
+        ['clinks', 'Client links', () => inside() && T.can('bookings'), () => clinkSlot(T, offs)],   // (B5a)
+        ['feed', 'My calendar feed', always, () => feedSlot(T, offs)],   // (B4c: everyone's own, a freelancer's and a guest's too)
+        ['projects', 'Projects', () => T.can('bookings') || (T.shared ? T.shared() : []).some(b => b && b.project && b.project.id), () => projectSlot(T, offs)],
+        ['reports', 'Reports', () => inside() && (admin() || T.can('bookings')), () => reportSlot(T, offs)],
+        ['shared', 'Shared with you', outside, () => sharedSlot(T, offs)],
+        ['templates', 'Templates', () => inside() && T.can('bookings'), () => templateSlot(T, offs)]]],
+      ['team', '⚙️', 'Your team', () => [admin() && PAY.includes(B.bannerKind(T)) && [1, 'The subscription needs attention']], [
+        // (signed out, a Leave could not be sent: Account's note and the line offer Sign in again and Remove from this device)
+        ['leave', 'Leave the team', stays, () => part('leave', () => (stays() ? leaveCard() : null))],
+        // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
+        // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
+        ['settings', 'Team settings', admin, () => part('settings', () => { sessionOff(); return !admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all); })]]],
+    ];
+    const groups = GROUPS.map(([id, icon, name, needs, list]) => {
+      const need = h('span', { class: 'twirl-sub org-need' }), sub = h('span', { class: 'twirl-sub' }), chip = h('span', { class: 'chip-n', 'aria-hidden': 'true' });
+      const secs = list.map(([sid, title, may, draw, when]) => ({ sid, title, may, draw, when, el: h('div', { class: 'org-sec', 'data-section': sid }), done: false }));
+      const el = h('details', { class: 'twirl org-group', id: 'team-g-' + id, 'data-group': id, open: opened().has(id), ontoggle: () => { if (!el.isConnected) return; remember(id, el.open); paint(); } },
+        h('summary', { 'data-fk': 'team-g-' + id }, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon), h('span', null, h('span', { class: 'twirl-name' }, name), need, sub), h('span', null, chip)),
+        h('div', { class: 'twirl-body' }, secs.map(s => s.el)));
+      const say = (at, words) => { if (at.textContent !== words) at.textContent = words; };
+      const show = () => {
+        for (const s of secs) { s.el.hidden = !s.may(); if (!s.done && !s.el.hidden && (el.open || s.when)) { s.done = true; s.el.append(s.draw()); } }
+        const seen = secs.filter(s => !s.el.hidden), waits = seen.length ? needs().filter(Boolean) : [];
+        el.hidden = !seen.length;
+        say(sub, seen.map(s => s.title).join(', ')); say(need, waits.map(w => w[1]).join(' · ')); say(chip, waits.length ? String(waits.reduce((n, w) => n + w[0], 0)) : '');
+      };
+      return { id, el, secs, show };
+    });
+    let ready = false;
+    const paint = () => unpressed(() => { if (ready && !left) for (const g of groups) g.show(); });
+    let left = false;
+    offs.push(() => { left = true; if (goTo === go) goTo = null; }, () => sessionOff());
     root.append(
       part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, youAre())))),
       part('out', () => outPart(T)),
       part('banner', () => B.banner(T)),
-      chat,
-      sharedSlot(T, offs, outside()),
-      part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), [...endsRows(), ...(ssoMod ? ssoMod.rows(T) : []), ...(M.lapseRows ? M.lapseRows(T, all) : [])])),   // (B6, A4: when Enterprise has ended)
-      part('members', () => (outside() ? null : M.membersCard(T, all))),
-      outside() ? null : deptSlot(T, offs),
-      outside() ? null : reportSlot(T, offs),
-      projectSlot(T, offs),
-      outside() ? null : templateSlot(T, offs),
-      availSlot(T, offs),
-      apprSlot(T, offs),
-      claimSlot(T, offs),   // (Team Budget: expense claims, everyone's own; not a guest's)
-      outside() ? null : wishSlot(T, offs),   // (Team Budget: the gear wish list, with Equipment)
-      outside() ? null : rateSlot(T, offs),   // (B4c: rate cards, only with Money)
-      outside() ? null : numberSlot(T, offs),   // (B4c: quote and invoice numbers, the admins')
-      outside() ? null : clinkSlot(T, offs),   // (B5a: the team's live client links)
-      feedSlot(T, offs),   // (B4c: my calendar feed, everyone's own: a freelancer's and a guest's too)
-      lockSlot(T, offs),   // (B5d: the device lock rule, and how each device stands)
-      part('devices', () => M.devicesCard(T, all)),
-      arch,
-      h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
-        h('p', { class: 'muted small' }, 'One file with everything of the team that you can see: bookings, chats and their files. It is the team’s backup: keep it somewhere safe.'),
-        h('div', { class: 'actions' }, V.everythingButton())),
-      // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
-      // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
-      part('settings', () => { sessionOff(); return !admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all); }),
-      ssoSlot(T, offs, again),   // (B6: company sign-in, the admins')
-      scimSlot(T, offs, again),   // (B6: the staff list their provider keeps, the admins')
-      // (signed out, a Leave could not be sent: Account's note and the line offer Sign in again and Remove from this device)
-      part('leave', () => (admin() || goneWhy() || signedOut() ? null : h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
-        h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
-        h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…'))))),
-      part('usage', () => B.usageCard(T)),
-      keepSlot(T, offs));
+      ...groups.map(g => g.el));
+    ready = true; for (const g of groups) g.show();
+
+    // Goes to a section (or a group): its group opens, and it is put on screen again as what is above it arrives, unless
+    // the person has moved on.
+    const go = id => {
+      const g = groups.find(x => x.id === id && !x.secs.some(s => s.sid === id)) || groups.find(x => x.secs.some(s => s.sid === id)), s = g && g.secs.find(x => x.sid === id);
+      if (!g || g.el.hidden || (s && s.el.hidden)) return false;
+      unfold(g.el); g.show();
+      const at = s ? s.el : g.el, to = s ? s.el : g.el.querySelector('summary'); let on = true; if (s) s.el.tabIndex = -1;
+      const stop = () => { on = false; for (const e of ['pointerdown', 'keydown', 'wheel']) removeEventListener(e, stop, true); }, put = () => { if (on && !left) at.scrollIntoView({ block: 'start' }); };
+      for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, stop, true);
+      put(); to.focus({ preventScroll: true }); setTimeout(put, 250); setTimeout(() => { put(); stop(); }, 900);
+      return true;
+    };
+    goTo = go; if (wanted) { const id = wanted; wanted = ''; setTimeout(() => { if (!left) go(id); }, 50); }
+
+    // The counts that need a module of their own, or claims opened.
+    let countT = 0;
+    const count = () => { clearTimeout(countT); countT = setTimeout(async () => {
+      try {
+        if (notGuest()) { apprMod = apprMod || await import('../org/approvals.js'); await apprMod.refresh(T); }
+        let n = 0; if (inside() && T.can('money') && (T.db.claims || []).length) { const C = await import('../org/claims.js'); n = C.owed(await C.readable(T)).reduce((k, g) => k + g.items.length, 0); }
+        owing = n;
+      } catch (e) { console.warn('org:', e); }
+      paint();
+    }, 60); };
+    offs.push(() => clearTimeout(countT), T.on('unread', paint), T.on('sync', count), T.on('change', count)); count();
+    import('../org/archive.js').then(m => { archMod = m; paint(); }).catch(() => { /* the archive's own place says so */ });
 
     offs.push(
       T.on('notice', () => again('notices', 'devices', 'banner')),
@@ -115,36 +194,46 @@ export const team = {
 };
 
 // A freelancer's or guest's bookings (B2: js/org/roles-ui.js), fetched only for them.
-function sharedSlot(T, offs, on) {
-  if (!on) return document.createDocumentFragment(); // (nothing, for everyone else)
+function sharedSlot(T, offs) {
   const el = h('div', { class: 'org-shared-slot' });
   import('../org/roles-ui.js').then(R => { offs.push(R.sharedCard(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// Storage, keeping, the email summary and the activity log (B1: js/org/storage.js, keeping.js, digest.js; B2: activity.js), each fetched only when the
-// Team page opens, each into a place of its own so they are always drawn in this order.
-function keepSlot(T, offs) {
-  const el = h('div', { class: 'org-keep-slot', 'data-part': 'more' });
-  for (const load of [() => import('../org/storage.js'), () => import('../org/keeping.js'), () => import('../org/digest.js'), () => import('../org/activity.js')]) { const at = h('div'); el.append(at); load().then(k => { offs.push(k.card(at, T)); }).catch(e => console.warn('org:', e)); }
+// Storage, keeping, the email summary and the activity log (B1: js/org/storage.js, keeping.js, digest.js; B2:
+// activity.js), each fetched only when its group is opened.
+function keepSlot(T, offs, load) {
+  const el = h('div', { class: 'org-keep-slot' });
+  load().then(k => { offs.push(k.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// Departments (B2, idea 8: js/org/depts.js), fetched only when the Team page opens.
+function everythingCard(V) {
+  return h('section', { class: 'card org-card', 'aria-labelledby': 'org-everything-h' }, h('h2', { id: 'org-everything-h' }, 'Download everything'),
+    h('p', { class: 'muted small' }, 'One file with everything of the team that you can see: bookings, chats and their files. It is the team’s backup: keep it somewhere safe.'),
+    h('div', { class: 'actions' }, V.everythingButton()));
+}
+function leaveCard() {
+  return h('section', { class: 'card org-card', 'aria-labelledby': 'org-leave-h' }, h('h2', { id: 'org-leave-h' }, 'Leave the team'),
+    h('p', { class: 'muted small' }, 'Leaving takes the team’s bookings and chats off this device. Your own Vdex is not touched.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => import('../org/account.js').then(a => a.leave(window.vdexTeam)).catch(() => toast('Leaving could not be opened. Check the connection and try again.')) }, 'Leave team…')));
+}
+
+// Departments (B2, idea 8: js/org/depts.js), fetched only when its group opens.
 function deptSlot(T, offs) {
   const el = h('div', { class: 'org-dept-slot', 'data-part': 'depts' });
   import('../org/depts.js').then(d => { offs.push(d.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// Reports (B3, ideas 22 and 6: js/org/reports.js), fetched only when the Team page opens; each report only when opened.
+// Reports (B3, ideas 22 and 6: js/org/reports.js), fetched only when its group opens; each report only when opened.
 function reportSlot(T, offs) {
   const el = h('div', { class: 'org-report-slot', 'data-part': 'reports' });
   import('../org/reports.js').then(r => { offs.push(r.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// Projects (B4a, idea 5: js/org/projects.js), fetched only when the Team page opens. A freelancer's or guest's card shows
+// Projects (B4a, idea 5: js/org/projects.js), fetched only when its group opens. A freelancer's or guest's card shows
 // only the projects of the bookings shared with them (and nothing when there are none).
 function projectSlot(T, offs) {
   const el = h('div', { class: 'org-proj-slot', 'data-part': 'projects' });
@@ -152,7 +241,7 @@ function projectSlot(T, offs) {
   return el;
 }
 
-// The team's templates (B4a, idea 13: js/org/templates.js), fetched only when the Team page opens; nothing for a
+// The team's templates (B4a, idea 13: js/org/templates.js), fetched only when its group opens; nothing for a
 // device that holds no Bookings.
 function templateSlot(T, offs) {
   const el = h('div', { class: 'org-tpl-slot', 'data-part': 'templates' });
@@ -160,7 +249,7 @@ function templateSlot(T, offs) {
   return el;
 }
 
-// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when the Team page opens; not for a guest.
+// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when its group opens; not for a guest.
 function availSlot(T, offs) {
   const el = h('div', { class: 'org-av-slot', 'data-part': 'availability' });
   if (T.me.role !== 'guest') import('../org/avail-ui.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
@@ -168,28 +257,28 @@ function availSlot(T, offs) {
 }
 
 // Approvals (B4b, idea 3: js/org/approvals.js): the requests waiting for this member, theirs, and (an admin) what needs
-// approval. Fetched only when the Team page opens; not for a guest.
+// approval. Fetched only when its group opens; not for a guest.
 function apprSlot(T, offs) {
   const el = h('div', { class: 'org-appr-slot', 'data-part': 'approvals' });
   if (T.me.role !== 'guest') import('../org/approvals.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// Expense claims (Team Budget: js/org/claims.js), fetched only when the Team page opens; not for a guest.
+// Expense claims (Team Budget: js/org/claims.js), fetched only when its group opens; not for a guest.
 function claimSlot(T, offs) {
   const el = h('div', { class: 'org-claim-slot', 'data-part': 'claims' });
   if (T.me.role !== 'guest') import('../org/claims.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// The team's gear wish list (Team Budget: js/org/wishes.js), fetched only when the Team page opens; with Equipment.
+// The team's gear wish list (Team Budget: js/org/wishes.js), fetched only when its group opens; with Equipment.
 function wishSlot(T, offs) {
   const el = h('div', { class: 'org-wish-slot', 'data-part': 'wishes' });
   if (T.can('gear')) import('../org/wishes.js').then(m => { offs.push(m.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 
-// Rate cards (B4c, idea 7: js/org/rates-ui.js), fetched only when the Team page opens; the card shows nothing on a device
+// Rate cards (B4c, idea 7: js/org/rates-ui.js), fetched only when its group opens; the card shows nothing on a device
 // that holds no Money.
 function rateSlot(T, offs) {
   const el = h('div', { class: 'org-rate-slot', 'data-part': 'rates' });
@@ -197,7 +286,7 @@ function rateSlot(T, offs) {
   return el;
 }
 
-// Quote and invoice numbers (B4c, idea 7: js/org/numbers.js), fetched only when the Team page opens; shown to admins with
+// Quote and invoice numbers (B4c, idea 7: js/org/numbers.js), fetched only when its group opens; shown to admins with
 // Money.
 function numberSlot(T, offs) {
   const el = h('div', { class: 'org-num-slot', 'data-part': 'numbers' });
@@ -205,7 +294,7 @@ function numberSlot(T, offs) {
   return el;
 }
 
-// Client links (B5a, idea 18: js/org/clinks-ui.js), fetched only when the Team page opens; admins and members with
+// Client links (B5a, idea 18: js/org/clinks-ui.js), fetched only when its group opens; admins and members with
 // Bookings: every live link of the team.
 function clinkSlot(T, offs) {
   const el = h('div', { class: 'org-clink-slot', 'data-part': 'clinks' });
@@ -213,7 +302,7 @@ function clinkSlot(T, offs) {
   return el;
 }
 
-// My calendar feed (B4c, idea 17: js/org/feed.js), fetched only when the Team page opens; everyone's own, off until they
+// My calendar feed (B4c, idea 17: js/org/feed.js), fetched only when its group opens; everyone's own, off until they
 // turn it on.
 function feedSlot(T, offs) {
   const el = h('div', { class: 'org-feed-slot', 'data-part': 'feed' });
@@ -221,7 +310,7 @@ function feedSlot(T, offs) {
   return el;
 }
 
-// The device lock rule (B5d, idea 11: js/org/devlock-admin.js), fetched only when the Team page opens; an admin sets it,
+// The device lock rule (B5d, idea 11: js/org/devlock-admin.js), fetched only when its group opens; an admin sets it,
 // and sees how each device stands.
 function lockSlot(T, offs) {
   const el = h('div', { class: 'org-lock-slot', 'data-part': 'device-lock' });
@@ -260,7 +349,7 @@ function sessionSlot(T) {
   return el;
 }
 
-// Company sign-in and the staff list (B6: js/org/sso.js, scim.js), each fetched only when the Team page opens, for an
+// Company sign-in and the staff list (B6: js/org/sso.js, scim.js), each fetched as the Team page opens, for an
 // admin. The page is drawn again with every change that arrives, from anybody in the team; these cards are not: each goes
 // into the new page as it stands, so what is half typed, an open part and a sheet over it last as long as the visit. It
 // stops once a page has gone and none has taken it on. `start(k, module)` draws it into k.el → how to stop it.

@@ -24,7 +24,7 @@ import * as D from './domains.js';
 import { guideUrl, guideLink } from './guides.js';
 import * as P from './session-ui.js';
 import { say, flow, act, said, field, closeBtn, pinOk, dateOf, plural } from './members.js';
-import { app, storeApp, css } from './where.js';
+import { app, storeApp, css, unfold } from './where.js';
 import { ssoSay } from './company-words.js';
 import { entWhere } from './billing.js';
 
@@ -528,7 +528,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
     if (!want || !got || !root.isConnected || state.parentNode !== root) return; const k = want === 'result' ? 'try' : want, f = want; want = '';
     if (k === 'saml' ? !box.saml.firstChild : !open[k]) return; if (open[k]) open[k].open = true;
     // (not behind the PIN: Vdex gives the page back first, and moves the focus as it does)
-    const look = () => { if (!on) return; if (U.covered()) { setTimeout(look, 200); return; } setTimeout(() => { const e = document.getElementById(id(f === 'result' ? 'result' : 's-' + k)); if (on && e && !U.covered()) { e.scrollIntoView({ block: 'center' }); e.focus(); } }, 120); };
+    const look = () => { if (!on) return; if (U.covered()) { setTimeout(look, 200); return; } setTimeout(() => { const e = document.getElementById(id(f === 'result' ? 'result' : 's-' + k)); if (on && e && !U.covered()) { unfold(e); e.scrollIntoView({ block: 'center' }); e.focus(); } }, 120); };
     look();
   };
   mounted = go;

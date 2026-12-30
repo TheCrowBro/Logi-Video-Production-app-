@@ -20,7 +20,7 @@ import * as U from '../util.js';
 import { SCIM, DEFAULT_PAGES, PAGE_LABEL } from './proto.js';
 import { b64u, sha256, utf8, verify } from './keys.js';
 import * as live from './live.js';
-import { css, storeApp } from './where.js';
+import { css, storeApp, unfold } from './where.js';
 import { guideUrl, guideLink } from './guides.js';
 import { entWhere } from './billing.js';
 import { say, said, flow, act, closeBtn, pinOk, refusedOut, inviteSheet, removeMember, dropJoins, plural, dateOf } from './members.js';
@@ -590,7 +590,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   // Where show() wants the person: what is to be done first, else the card's own title.
   const go = () => {
     if (!want || !el.isConnected || (!got && !failed && !out())) return; const e = document.getElementById(id + 'todo') || document.getElementById(id + 'h'); if (!e) return;
-    want = false; e.scrollIntoView({ block: 'start' }); e.focus({ preventScroll: true });
+    want = false; unfold(e); e.scrollIntoView({ block: 'start' }); e.focus({ preventScroll: true });
   };
   mounted = go;
   shut.observe(document.body, { childList: true }); document.addEventListener('pointerdown', elsewhere, true); document.addEventListener('keydown', elsewhere, true);

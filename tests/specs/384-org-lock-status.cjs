@@ -75,7 +75,7 @@ const rec = (d, did) => d.page.evaluate(did => { const r = O.team._.devs.get(did
 
     // The Team page fetches the card only when it opens.
     const TP = fs.readFileSync(path.join(ROOT, 'js/pages/team.js'), 'utf8');
-    ok('the Team page fetches the card by import() when it opens', /import\('\.\.\/org\/devlock-admin\.js'\)\.then\(m => \{ offs\.push\(m\.card\(el, T\)\); \}\)/.test(TP) && !/^import .*devlock/m.test(TP));
+    ok('the Team page fetches the card by import() when its group opens', /import\('\.\.\/org\/devlock-admin\.js'\)\.then\(m => \{ offs\.push\(m\.card\(el, T\)\); \}\)/.test(TP) && !/^import .*devlock/m.test(TP));
 
     // The rule off: the word is taken back.
     await a.page.evaluate(async () => { await O.team.admin.deviceLock({ on: false }); await O.settle(); });
