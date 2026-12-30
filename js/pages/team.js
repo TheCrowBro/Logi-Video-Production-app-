@@ -160,10 +160,13 @@ function templateSlot(T, offs) {
   return el;
 }
 
-// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when the Team page opens; not for a guest.
+// Availability (B4b, idea 2: js/org/avail-ui.js), fetched only when the Team page opens; not for a guest. Drawn at once
+// when it is here already: a day's open menu stays while the page is drawn again under it.
+let avail = null;
 function availSlot(T, offs) {
   const el = h('div', { class: 'org-av-slot', 'data-part': 'availability' });
-  if (T.me.role !== 'guest') import('../org/avail-ui.js').then(p => { offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
+  if (T.me.role !== 'guest' && avail) offs.push(avail.card(el, T));
+  else if (T.me.role !== 'guest') import('../org/avail-ui.js').then(p => { avail = p; offs.push(p.card(el, T)); }).catch(e => console.warn('org:', e));
   return el;
 }
 

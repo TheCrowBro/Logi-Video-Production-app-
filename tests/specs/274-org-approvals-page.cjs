@@ -133,10 +133,11 @@ const contrast = (d, sel) => d.page.evaluate(sel => {
     /* ---- the keyboard ---- */
     await a.page.evaluate(() => window.logiGo('team')); await sleep(300);
     await until(() => a.page.evaluate(() => !!document.querySelector('.org-avail button.org-av-btn')), 5000);
-    const kb = await a.page.evaluate(() => { const c = document.querySelector('.org-avail button.org-av-btn'); return !!c && c.tabIndex >= 0 && /\d/.test(c.getAttribute('aria-label') || ''); });
-    await a.page.focus('.org-avail button.org-av-btn'); await a.page.keyboard.press('Enter');
-    const opened = await until(() => a.page.evaluate(() => !!document.querySelector('.sheet')), 5000);
-    ok('a day in the grid is a button reached by Tab, named with the person and the day, and Enter opens their days', kb && !!opened, { kb, opened });
+    const kb = await a.page.evaluate(() => { const c = document.querySelector('.org-avail button.org-av-btn[tabindex="0"]'); return !!c && /\d/.test(c.getAttribute('aria-label') || ''); });
+    await a.page.focus('.org-avail button.org-av-btn[tabindex="0"]'); await a.page.keyboard.press('Enter');
+    const opened = await until(() => a.page.evaluate(() => !!document.querySelector('.more-menu [role=menuitemradio]') && document.activeElement.closest('.more-menu') !== null), 5000);
+    await a.page.keyboard.press('Escape');
+    ok('a day in the grid is a button reached by Tab, named with the person and the day, and Enter opens the day\'s menu', kb && !!opened, { kb, opened });
     await closeAll(a);
     await a.page.focus('.org-appr [data-appr-yes]'); await a.page.keyboard.press('Enter');
     ok('…and Approve opens from the keyboard too', !!(await until(() => a.page.evaluate(() => !!document.querySelector('#org-appr-note')), 5000)));

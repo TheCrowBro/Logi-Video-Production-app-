@@ -81,8 +81,9 @@ const teamPage = d => d.page.evaluate(async () => { await (await import('./js/or
     // (found again as it is clicked: the grid may be drawn again meanwhile)
     const who = await a.page.evaluate(() => document.querySelector('.org-av-grid tbody tr:last-child th').textContent);
     await a.page.locator('.org-av-grid tbody tr:last-child .org-av-btn').first().click();
+    await a.page.click('.more-item:has-text("More days, or a note")');
     const title = await until(() => a.page.evaluate(() => { const t = document.querySelector('.sheet h2, .sheet .sheet-title'); return t ? t.textContent : null; }));
-    ok('an admin taps someone\'s day: the sheet is for marking their days for them', !!title && /^Days of /.test(title), [title, who]);
+    ok('an admin taps someone\'s day and chooses More days, or a note: the sheet is for marking their days for them', !!title && /^Days of /.test(title), [title, who]);
     await a.page.click('[data-av-add]'); await a.page.selectOption('#org-av-kind', 'hold'); await a.page.click('[data-av-done]'); await a.page.click('[data-av-save]');
     const forOther = await until(() => a.page.evaluate(async () => { await O.settle(); return O.store.db.availability.length === 2 && O.team.pending().n === 0; }));
     ok('…and saves them', forOther === true);
