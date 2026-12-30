@@ -20,7 +20,7 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
     a.ctx.on('request', q => { if (/\/org\//.test(q.url())) sent.push(q.url() + ' ' + (q.postData() || '')); });
     await B.startTeam(org, a, 'ada@acme.example'); await org.hooks({ ent: true });
     const bmid = await B.joinTeam(org, a, b, 'bea@acme.example', ['bookings', 'crew']), tid = await a.page.evaluate(() => O.team.tid);
-    let r = await b.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); await window.logiGo('team'); await O.wait(() => document.querySelector('.org-scim-slot')); await new Promise(y => setTimeout(y, 1200)); const s = document.querySelector('.org-scim-slot'); return [!!s && !s.children.length, performance.getEntriesByType('resource').some(e => /\/js\/org\/scim\.js/.test(e.name))]; });
+    let r = await b.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); await window.logiGo('team'); await O.wait(() => document.querySelector('.org-group')); await new Promise(y => setTimeout(y, 1200)); const s = document.querySelector('.org-scim-slot'); return [!!document.querySelector('.org-group') && !s, performance.getEntriesByType('resource').some(e => /\/js\/org\/scim\.js/.test(e.name))]; });
     ok('a member\'s Team page has no card, and does not fetch it', r[0] && !r[1], r);
     // `window.FAKE`: an answer in place of the server's.
     for (const d of [a, b]) await d.page.evaluate(() => {
@@ -289,8 +289,8 @@ const until = async (fn, ms = 10000) => { const end = Date.now() + ms; for (;;) 
 
     /* ------------------------------------------------ on the Team page ------------------------------------------------ */
     await a.page.evaluate(() => { O.off(); document.getElementById('org-stub').remove(); });
-    r = await a.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); await window.logiGo('team'); return O.wait(() => { const c = document.querySelector('.org-scim-slot'); return c && /Off\. Okta cannot/.test(c.innerText) && [c.previousElementSibling.dataset.part, document.querySelectorAll('.org-scim-slot').length]; }); });
-    ok('the card stands on the Team page straight after Company sign-in, once', J(r) === J(['sso', 1]), r);
+    r = await a.page.evaluate(async () => { await (await import('./js/org/shell.js')).open(O.team, { front: true }); await window.logiGo('team'); return O.wait(() => { const c = document.querySelector('.org-scim-slot'); return c && /Off\. Okta cannot/.test(c.innerText) && [c.closest('.org-sec').previousElementSibling.dataset.section, document.querySelectorAll('.org-scim-slot').length]; }); });
+    ok('the card stands on the Team page after Devices, once', J(r) === J(['devices', 1]), r);
     const strict = () => a.page.evaluate(() => { const b = document.querySelector('.org-settings #org-strict'); return b && [b.checked, b.disabled, document.querySelector('#org-strict-hint').textContent.slice(0, 40)]; });
     r = await strict(); ok('with no token, approving each new device can be turned off', r && r[0] && !r[1], r);
     // a token, made on that page

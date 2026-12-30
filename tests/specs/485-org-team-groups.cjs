@@ -73,13 +73,20 @@ const join = async (org, a, d, who) => {
     await until(async () => { await pull(a); return /unread/.test((await group(a, 'chat')).need); });
     v = await group(a, 'chat');
     ok('a message not read shows on the closed Chat group', !v.open && /1 unread message/.test(v.need) && v.chip !== '', v);
+    await b.page.evaluate(async () => { const A = await import('./js/org/approvals.js'); await A.ask(O.team, { what: 'timeoff', ref: 'x', want: 'x', about: 'x' }); await O.settle(); });
+    v = await until(async () => { await pull(a); const x = await group(a, 'planning'); return /1 waiting for your approval/.test(x.need) ? x : null; }) || await group(a, 'planning');
+    ok('a request for approval shows on the closed Planning group', !v.open && v.chip === '1', v);
+    await a.page.evaluate(() => { const x = O.team._, v = { ...x.billing, state: 'late' }; Object.defineProperty(x, 'billing', { configurable: true, get: () => v, set: () => {} }); x.emit('billing', v); });
+    v = await until(async () => { const x = await group(a, 'team'); return /subscription needs attention/.test(x.need) ? x : null; }) || await group(a, 'team');
+    ok('a payment that failed shows on the closed Your team group', !v.open && v.chip === '1', v);
+    await a.page.evaluate(() => { const x = O.team._, was = x.billing; delete x.billing; x.billing = { ...was, state: 'trial' }; x.emit('billing', x.billing); });
     // a second device of the member's, to be let in where the team is strict, is the admin's to answer
     await a.page.evaluate(async () => { await O.team.admin.settings({ admit: 'strict' }); await O.settle(); });
     const b2 = await B.device(sized), s2 = await B.signIn(org, b2, 'bea.grp@example.com', 'join');
     await b2.page.evaluate(async t => { O.space.join({ tid: t.tid, mid: t.mid }).catch(e => { window.joinErr = String(e && e.code || e); }); }, { tid: s2.tid, mid: s2.mid });
     const waits = await until(async () => { await pull(a); const x = await group(a, 'devices'); return /waiting to be let in/.test(x.need) ? x : null; }, 15000);
     ok('a device waiting to be let in shows on the closed Devices group', !!waits && waits.chip === '1' && !waits.open, waits || [await group(a, 'devices'), await b2.page.evaluate(() => window.joinErr)]);
-    if (SHOTS) { await shot(a, 'team-groups-phone-dark-waiting.png', { width: 375, height: 780 }); await a.page.setViewportSize({ width: 420, height: 860 }); }
+    if (SHOTS) { await shot(a, 'team-groups-phone-dark-waiting.png', { width: 375, height: 780 }); await a.page.evaluate(() => { document.documentElement.dataset.scheme = 'light'; }); await shot(a, 'team-groups-phone-light-waiting.png', { width: 375, height: 780 }); await a.page.evaluate(() => { delete document.documentElement.dataset.scheme; }); await a.page.setViewportSize({ width: 420, height: 860 }); }
 
     /* ---- a link to a section opens its group ---- */
     await a.page.evaluate(async () => { (await import('./js/pages/team.js')).reveal('devices'); });

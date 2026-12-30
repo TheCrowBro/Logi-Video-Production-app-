@@ -128,10 +128,11 @@ export const team = {
         h('div', { class: 'twirl-body' }, secs.map(s => s.el)));
       const say = (at, words) => { if (at.textContent !== words) at.textContent = words; };
       const show = () => {
-        for (const s of secs) { s.el.hidden = !s.may(); if (!s.done && !s.el.hidden && (el.open || s.when)) { s.done = true; s.el.append(s.draw()); } }
+        for (const s of secs) { s.el.hidden = !s.may(); if (!s.done && !s.el.hidden && (el.open || s.when)) { s.done = true; const card = s.draw(); s.el.append(card); if (s.when) { const ob = new MutationObserver(paint); ob.observe(card, { childList: true }); offs.push(() => ob.disconnect()); } } }
         const seen = secs.filter(s => !s.el.hidden), waits = seen.length ? needs().filter(Boolean) : [];
         el.hidden = !seen.length;
-        say(sub, seen.map(s => s.title).join(', ')); say(need, waits.map(w => w[1]).join(' · ')); say(chip, waits.length ? String(waits.reduce((n, w) => n + w[0], 0)) : '');
+        say(sub, seen.filter(s => !(s.when && storeApp() && !s.el.querySelector('.card'))).map(s => s.title).join(', '));   // (a store app may show no card for company sign-in and the staff list)
+         say(need, waits.map(w => w[1]).join(' · ')); say(chip, waits.length ? String(waits.reduce((n, w) => n + w[0], 0)) : '');
       };
       return { id, el, secs, show };
     });
