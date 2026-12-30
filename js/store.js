@@ -21,6 +21,7 @@ export const blankDb = () => ({
   // Contacts' groups (js/contacts.js): crew teams and client companies. Who is in one is kept on the person (crewTeams,
   // companies: lists of ids), as a booking keeps its crew, so two devices changing one group's people never lose a side.
   crewTeams: [], companies: [],
+  favs: [], // the favourites bar (js/favs.js): { id: 'p:gear', pos, updatedAt }
 });
 
 function load() {
@@ -73,7 +74,7 @@ function normalise(raw) {
     billing: raw.billing && typeof raw.billing === 'object' ? raw.billing : { updatedAt: 0 },
     priceList: raw.priceList && typeof raw.priceList === 'object' ? raw.priceList : b.priceList,
     costs: recs(raw.costs).filter(x => typeof x.date === 'string'), gearPlans: recs(raw.gearPlans), regulars: recs(raw.regulars),
-    crewTeams: recs(raw.crewTeams), companies: recs(raw.companies),
+    crewTeams: recs(raw.crewTeams), companies: recs(raw.companies), favs: recs(raw.favs),
     finance: raw.finance && typeof raw.finance === 'object' && !Array.isArray(raw.finance) ? raw.finance : b.finance,
     myRoles: (Array.isArray(raw.myRoles) ? raw.myRoles : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string' && typeof r.name === 'string' && r.name.trim()),
   };
@@ -124,7 +125,11 @@ export function reload(text) { let given = null; if (text) { try { given = norma
 export const touch = () => { rev++; emit(); };
 const subs = new Set();
 export const subscribe = fn => { subs.add(fn); return () => subs.delete(fn); };
-const emit = (reason = 'data') => subs.forEach(fn => fn(reason)); // 'data' after a change, 'status' for cloud status only
+// 'data' after a change, 'status' for cloud status only. Favourites that came from another device bring their bar.
+const emit = (reason = 'data') => {
+  subs.forEach(fn => fn(reason));
+  if (mine.favs[0] && !lsGet('logi-favs') && window.logiShell?.current()) import('./favs.js').catch(() => {});
+};
 
 // Writes are coalesced: a burst of changes in one task (an import, a template, a merge) is serialised and written once,
 // at the end of that task. Sealing flushes first, so nothing plain is ever written after the lock has taken over.
@@ -239,16 +244,17 @@ function outrank(d, top, fresh, now) {
 // place of the save and the sync.
 export function update(fn, opts) { return change(db, fn, opts); }
 export function updatePersonal(fn, opts) { return change(mine, fn, opts); }
-function change(db, fn, { keepTimes = false } = {}) {
+// pref: a display preference (the favourites), which works read-only too and redraws no page.
+function change(db, fn, { keepTimes = false, pref } = {}) {
   const own = db === mine;
-  if (own ? gate && !gate() : !space.gate()) return false;
+  if (pref ? !own : own ? gate && !gate() : !space.gate()) return false;
   const seen = Number(db.updatedAt) || 0, ahead = !keepTimes && seen > Date.now();
   const before = ahead ? new Map([...stamps(db)].map(([k, o, f]) => [k, o[f]])) : null, top = ahead ? newestOf(db) : null;
   used = null; changing++; try { fn(db); } finally { changing--; }
   const now = Date.now(), high = ahead ? outrank(db, top, (k, v) => before.get(k) !== v, now) : 0;
   db.updatedAt = Math.max(now, Number(db.updatedAt) || 0, high, keepTimes ? newestIn(db) : 0);
   if (own) persistLocal(); else { rev++; teamRev++; space.changed(); }
-  emit();
+  emit(pref && 'status');
   if (own) schedulePush();
   return true;
 }
@@ -712,7 +718,7 @@ try {
 } catch { /* no page */ }
 
 /* --------------------------------- merging --------------------------------- */
-const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars', 'crewTeams', 'companies']; // merged record by record (the logs too, with their notes)
+const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars', 'crewTeams', 'companies', 'favs']; // merged record by record (the logs too, with their notes)
 // Two devices may edit at once, so copies are merged record by record rather than one copy replacing the other.
 const ts = r => Number(r && r.updatedAt) || 0;
 const nts = n => Number(n && n.upd) || Date.parse(n && n.at) || 0;

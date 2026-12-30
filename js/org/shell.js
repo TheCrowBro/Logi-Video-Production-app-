@@ -59,6 +59,20 @@ function lockLook(ask) {
   const w = lockWait = { t, ask: ask === true }, done = () => { if (lockWait === w) lockWait = null; };
   import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { done(); if (team === t) m.look(t, show, w.ask); }); }, e => { done(); console.warn('org:', e); });
 }
+// A device's record changed, and nothing in it that a page shows (someone's sealed favourites): no page is drawn again.
+let devsWere = '';
+function unseen(t, e) {
+  const was = devsWere; devsWere = JSON.stringify([...t._.devs || []].map(([did, d]) => [did, d.label, d.kind, d.reads, d.lock]));
+  return !e.log && e.rids.every(r => String(r).startsWith('dev:')) && was === devsWere;
+}
+// The person's favourites here follow them between their devices (js/favs.js, js/org/favs-sync.js): looked at where this
+// device keeps a list, or another of theirs has sealed one for it. Otherwise nothing is fetched.
+function favLook() {
+  const t = team; if (!t) return;
+  let on = false; try { on = !!(localStorage.getItem('logi-team-favs') || localStorage.getItem('logi-team-favs-at')); } catch { /* blocked storage */ }
+  if (!on) { const x = t._, m = x.state && x.state.members[t.me.mid]; on = !!m && !!x.devs && Object.keys(m.devices || {}).some(d => { const f = (x.devs.get(d) || {}).favs; return !!(f && f.box && f.box[x.me.did]); }); }
+  if (on) import('../favs.js').then(m => { if (team === t && m.team) m.team(t); }, () => {});
+}
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
 // of §25.9 has no public member for it.)
 export const goneWhy = () => (team && team._ && team._.gone) || '';
@@ -717,7 +731,7 @@ export async function open(t, { front = false } = {}) {
     css('shell');
     drawSwitch(); wrapGo();
     let soon = 0;                                // (a change is said before it is in the queue: what waits is counted a moment later)
-    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); cleared(e); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
+    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log) && !unseen(t, e)) store.touch(); cleared(e); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
     offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => follow()),          // (a page's key can come with a sync that brings nothing else: the drum follows)
       t.on('billing', () => paint()), t.on('notice', () => paint()),
       t.on('gone', ({ why }) => { if (why === 'left') letGo(); else { follow(); sayOut(); } }), t.on('alert', () => { follow(); sayOut(); }));
@@ -753,6 +767,7 @@ export async function open(t, { front = false } = {}) {
     };
     let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
     offs.push(t.on('sync', lockLook), t.on('change', lockLook), lock.onChange(() => { follow(); lockLook(); }), () => clearTimeout(lockTimer)); lockLook();   // (the device lock rule: B5d)
+    offs.push(t.on('sync', favLook), t.on('change', favLook)); favLook();
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));

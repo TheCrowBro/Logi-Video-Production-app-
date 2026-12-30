@@ -230,6 +230,8 @@ export function check(kind, body) {
 import { LOCK, lockOf } from './proto.js';
 Object.assign(KIND.team.fields, { lock: v => lockOf(v) !== null });
 Object.assign(KIND.dev.fields, { lock: or(nil, obj({ box: map(str(1024), LOCK.boxes) }, ['box'])) });
+// §15.23: a person's favourites in their device's record, a sealed box for each of their own devices (js/org/favs-sync.js).
+Object.assign(KIND.dev.fields, { favs: or(nil, obj({ box: map(str(16 * 1024), 40) }, ['box'])) });
 
 // Contacts (1.8.0; contacts design §6.3): what makes a person a client (cli:<crew id>, the clients scope): their kind,
 // job title, companies, billing address and tax number, and for a client alone everything of theirs a crew card holds but

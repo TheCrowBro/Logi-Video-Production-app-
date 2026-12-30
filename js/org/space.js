@@ -37,8 +37,9 @@ import { verify as verifySig } from './keys.js'; // a check-out's own signature 
 import { LOCK, lockOf, lockRule, lockAt } from './proto.js'; // the enforced device lock (B5d, idea 11)
 import { CLIENTS, CLIENT_SPLIT, BILLING_FIELDS } from './proto.js'; // client contacts and companies (Contacts, 1.8.0)
 import { lockShut } from './proto.js'; // (closed on this device: nothing comes or goes, B5d review)
-// A device's sealed word on its lock rides along when it renames itself (B5d).
-const lockKept = x => { const l = (x.devs.get(x.me.did) || {}).lock; return l && typeof l === 'object' ? { lock: l } : {}; };
+// What a device keeps sealed in its own record rides along when another part of it is written: its word on its lock (B5d)
+// and its person's favourites (js/org/favs-sync.js).
+const alsoKept = (x, ...names) => { const d = x.devs.get(x.me.did) || {}; return Object.fromEntries(names.filter(n => d[n] && typeof d[n] === 'object').map(n => [n, d[n]])); };
 
 const { ApiError } = api, { CacheError } = idb;
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -508,9 +509,11 @@ function makeTeam(x) {
     },
     my: {
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
-      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...lockKept(x) }); return true; },
+      async label(text) { write('dev:' + x.me.did, { label: String(text).slice(0, LIMITS.labelChars), kind: api.signIn.kind || (x.devs.get(x.me.did) || {}).kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...alsoKept(x, 'lock', 'favs') }); return true; },
       // This device's sealed word on its own lock (B5d, js/org/devlock-admin.js), or null to take it away.
-      async lockReport(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...(box ? { lock: box } : {}) }); return true; },
+      async lockReport(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...(box ? { lock: box } : {}), ...alsoKept(x, 'favs') }); return true; },
+      // This person's favourites, sealed for their own devices alone (js/org/favs-sync.js).
+      async favs(box) { const d = x.devs.get(x.me.did) || {}; write('dev:' + x.me.did, { label: d.label || '', kind: api.signIn.kind || d.kind || 'web', reads: ADMINS_READS, updatedAt: Date.now(), ...alsoKept(x, 'lock'), favs: box }); return true; },
     },
   };
   // In a tab that follows another, whatever needs the server's answer is done by the tab that leads (§5.7).
@@ -520,7 +523,7 @@ function makeTeam(x) {
   x.tail = viaLeader(x, 'tail', async room => { const got = await x.run(() => x.sync.tail(String(room))); if (got && got.length) x.tell({ t: 'in', rooms: [String(room)] }); return true; });
   through(t, '', ['useTheirs', 'keepMine', 'retry', 'discard', 'seen', 'recheck']); through(t.numbers, 'numbers.', ['next', 'set']);
   through(t.admin, 'admin.', ['invite', 'resend', 'uninvite', 'pages', 'remove', 'drop', 'admit', 'archive', 'refuse', 'settings', 'rename', 'end', 'archiveRule', 'keeping', 'role', 'link', 'depts', 'inDepts', 'sendDefaults']);
-  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label', 'lockReport']);
+  through(t.admin.newRecovery, 'admin.newRecovery.', ['draft', 'confirm']); through(t.my, 'my.', ['drop', 'label', 'lockReport', 'favs']);
   through(t.admin, 'admin.', ['deviceLock']);   // (B5d)
   through(t.admin, 'admin.', ['makeAdmin', 'unmakeAdmin', 'stepDown', 'cancelStepDown', 'handover']); through(t.admin.acceptHandover, 'admin.acceptHandover.', ['draft', 'confirm']);   // (B6)
   t.lockCheck = () => shutCheck(t); t.lockAsk = now => lockAsk(t, now === true);   // (closed on this device by the device lock rule: B5d review)
@@ -1151,7 +1154,7 @@ async function removeLocal() {
     const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
     end();
     if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
-    ls.del('logi-team-favs');   // (js/favs.js: what they chose for the bar in this team)
+    ls.del('logi-team-favs'); ls.del('logi-team-favs-at');   // (js/favs.js: what they chose for the bar in this team)
     if (waiter) { waiter.stop(); waiter = null; }
     await idb.destroy();
     ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock); ls.del('logi-team-open');   // (js/pages/team.js OPEN_KEY)

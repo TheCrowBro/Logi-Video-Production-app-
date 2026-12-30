@@ -404,7 +404,7 @@ Open the menu **☰** and tap **Text size and theme** (or go to Settings → *Ge
 - **Vibration feedback** has no effect on an iPhone: iPhones don't let web apps vibrate.
 - Everything works with VoiceOver.
 
-**Favourites: your own bar of shortcuts.** Open the menu **☰** and tap **Favourites**, then tap what you use most: any page, a new booking or other new things, or a single section of Settings. They stay in a bar on every page, along the bottom edge. Tap the **star** in the bar to add or take out the page you are on, and the **pencil** to change the order. The list is kept on this device only and is in no backup; in a team you have a separate list, with the sections of the Team page to choose from too, and nobody else sees it.
+**Favourites: your own bar of shortcuts.** Open the menu **☰** and tap **Favourites**, then tap what you use most: any page, a new booking or other new things, or a single section of Settings. They stay in a bar on every page, along the bottom edge. Tap the **star** in the bar to add or take out the page you are on, and the **pencil** to change the order. With cloud storage linked the list is the same on all your devices, and it is in your backups; with none linked it stays on this device. In a team you have a separate list, with the sections of the Team page to choose from too. It follows you to your other devices as well (a freelancer's or guest's stays on the device), and only you can see it. A new device has it once one of your others has opened the team again.
 
 ### Lock it: PIN, Face ID and Touch ID
 
@@ -862,7 +862,7 @@ Open the menu **☰** and tap **Text size and theme** (or go to Settings → *Ge
 - **Vibration feedback** gives a small buzz on taps; turn it off here if you'd rather not.
 - Everything works with TalkBack.
 
-**Favourites: your own bar of shortcuts.** Open the menu **☰** and tap **Favourites**, then tap what you use most: any page, a new booking or other new things, or a single section of Settings. They stay in a bar on every page, along the bottom edge. Tap the **star** in the bar to add or take out the page you are on, and the **pencil** to change the order. The list is kept on this device only and is in no backup; in a team you have a separate list, with the sections of the Team page to choose from too, and nobody else sees it.
+**Favourites: your own bar of shortcuts.** Open the menu **☰** and tap **Favourites**, then tap what you use most: any page, a new booking or other new things, or a single section of Settings. They stay in a bar on every page, along the bottom edge. Tap the **star** in the bar to add or take out the page you are on, and the **pencil** to change the order. With cloud storage linked the list is the same on all your devices, and it is in your backups; with none linked it stays on this device. In a team you have a separate list, with the sections of the Team page to choose from too. It follows you to your other devices as well (a freelancer's or guest's stays on the device), and only you can see it. A new device has it once one of your others has opened the team again.
 
 ### Lock it: PIN, fingerprint and face
 
