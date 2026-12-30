@@ -473,6 +473,7 @@ const takeText = (take, extra) => `▶ Take ${take}${extra && extra.para ? ' (pi
 const runsClock = l => l.mode === 'record' && !!l.sync;
 const secsText = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 // The take that is running, if any: { take, note } (note null when the log keeps none).
+export const addNew = () => newLog(); // (js/favs.js)
 export function openTake(logId) {
   const l = byId('logs', logId); if (!l) return null;
   if (runsClock(l)) return l.sync.rolling !== false ? { take: l.take || 0, note: l.notes.find(n => n.kind === 'roll' && n.take === l.take) || null } : null;

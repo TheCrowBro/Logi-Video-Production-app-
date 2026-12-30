@@ -924,3 +924,7 @@ made for clients stay open until they are removed; and a domain that stops being
 - **Extra seats count up to 200** a team. Add seats is refused once a team has them, and a purchase that would take
   it past 200 (the buyer chooses the quantity at Stripe) is cancelled at once and put on the owed list (`seats-max`):
   you refund it by hand. Set the seats link's maximum quantity to 200 too (stage B step 5.1), so fewer get that far.
+- **Favourites** (the menu ☰ → **Favourites**): each person's own bar of shortcuts, on every page (`js/favs.js`). In a
+  team it can hold the team's pages, new things and single sections of the Team page and of Settings, only those the
+  person may see. The list stays on their device (`logi-team-favs`, apart from their own Vdex's `logi-favs`): the
+  server and teammates never have it, a second device starts without one, and leaving the team takes it away.

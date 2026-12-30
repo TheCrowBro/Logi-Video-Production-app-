@@ -1151,6 +1151,7 @@ async function removeLocal() {
     const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
     end();
     if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
+    ls.del('logi-team-favs');   // (js/favs.js: what they chose for the bar in this team)
     if (waiter) { waiter.stop(); waiter = null; }
     await idb.destroy();
     ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock); ls.del('logi-team-open');   // (js/pages/team.js OPEN_KEY)

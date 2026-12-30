@@ -28,6 +28,7 @@ function edit(p = {}) {
   });
 }
 
+export const addNew = () => edit(); // (js/favs.js)
 export const insurance = {
   id: 'insurance', label: 'Insurance', icon: '🛡️',
   render(root) {
