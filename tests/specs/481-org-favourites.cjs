@@ -7,7 +7,7 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
 (async () => {
   const org = await startOrg({ root: process.env.VDEX_ROOT || REPO, vars: B.VARS, limits: B.LIMITS, publish: true }), browser = await chromium.launch();
   try {
-    const a = await B.device(browser, '4'), p = a.page; await p.setViewportSize({ width: 1280, height: 860 }); await B.startTeam(org, a, 'fav.admin@example.com');
+    const a = await B.device(browser, '4'), p = a.page; await p.setViewportSize({ width: 1280, height: 860 }); await p.emulateMedia({ colorScheme: 'dark' }); await B.startTeam(org, a, 'fav.admin@example.com');
     // as the app itself starts in a team, with its shell (js/org/shell.js); the spec's own tools again after it
     const again = async q => { await q.reload(); await q.waitForFunction(() => window.vdexTeam && window.vdexTeam.team && window.logiShell && window.logiShell.tabs().some(t => t.id === 'team'), null, { timeout: 30000 }); await q.evaluate(async () => { const O = window.O = {}; for (const m of ['api', 'proto', 'space', 'sync', 'outbox']) O[m] = await import('./js/org/' + m + '.js'); O.team = window.vdexTeam.team; O.settle = () => new Promise(r => setTimeout(r, 1500)); }); await sleep(500); };
     await again(p);
