@@ -170,6 +170,8 @@ async function loadNow(x, recs) {
   sync.assemble(x.team);
   if (x.gone && x.gone !== was) x.emit(x.gone === 'alert' ? 'alert' : 'gone', x.gone === 'alert' ? { ...x.alert } : { why: x.gone });
 }
+// Whether another tab of this browser leads just now (§5.7), asked before the cache is first read.
+const ledElsewhere = async () => { try { return (await navigator.locks.query()).held.some(l => l.name === STORAGE.lock); } catch { return false; } };
 async function build(db) {
   const dev = await db.get('meta', 'device'), state = await db.get('meta', 'state');
   if (!dev || !state) throw new CacheError('gone', 'this device\'s copy of the team is not there');
@@ -201,6 +203,7 @@ async function build(db) {
   };
   const t = makeTeam(x);
   x.team = t;
+  x.leader = !(await ledElsewhere());                              // (what the tab that leads has in the queue is its own to take in)
   await load(x);
   return t;
 }
@@ -813,8 +816,9 @@ async function begin(t) {
   if (typeof navigator !== 'undefined' && navigator.locks) {
     // The lock is held for as long as this tab leads: by a promise that settles only when the team is let go here.
     const hold = () => new Promise(release => { x.offs.push(release); });
+    const followed = !x.leader;
     x.leader = await new Promise(res => { navigator.locks.request(STORAGE.lock, { ifAvailable: true }, got => { res(!!got); return got ? hold() : undefined; }).catch(() => res(true)); });
-    if (x.leader) lead(t);
+    if (x.leader) { if (followed) await x.run(() => load(x)); lead(t); }   // (the tab that led has closed since the cache was read)
     else {
       const stop = new AbortController(); x.offs.push(() => stop.abort());
       navigator.locks.request(STORAGE.lock, { signal: stop.signal }, () => { if (x.stopped) return undefined; const held = hold(); x.leader = true; x.run(() => load(x)).then(() => { lead(t); x.emit('change', { rids: [] }); }).catch(oops); return held; }).catch(() => {});

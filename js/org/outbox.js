@@ -63,7 +63,9 @@ async function load(x, first = false) {
   if (!x.leader) { for (const [, it] of edits) { if (it.edit) x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kindOf(it.rid), it.edit.body), base: it.edit.base || null, at: it.at }); else x.local.delete(it.rid); } for (const [k, it] of mine) x.items.set(k, it); return; }
   const taken = [], asked = [];
   for (const [, it] of edits) {
-    const had = x.local.get(it.rid), kind = kindOf(it.rid);
+    const had = x.local.get(it.rid), kind = kindOf(it.rid), row = x.rows.get(x.ridKey.get(it.rid)), at = had ? had.base : row && row.ok ? row : null;
+    // (a safe copy older than what its page went on to merge the edit with, or had sent: what the cache holds beside the record is the later)
+    if (it.own && it.edit && at && at.ver > (it.edit.base ? it.edit.base.ver : 0)) { if (had && !taken.includes(it.rid)) taken.push(it.rid); continue; }
     if (!it.edit) x.local.delete(it.rid);
     else if (has(it.edit, 'from')) { const why = await takeOver(x, it, had); if (why) asked.push([it.rid, why]); }
     else { x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kind, it.edit.body), base: had ? had.base : it.edit.base || null, at: it.at }); if (!had) await x.sync.rebase(it.rid); }   // (a version this tab took in meanwhile: merged, as from any device)

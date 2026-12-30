@@ -93,6 +93,31 @@ const TEAM = 'TEAM-SECRET films';
       await open(d); await d.page.waitForFunction(() => window.vdexTeam && window.vdexTeam.team.db.gear.some(g => g.name === 'Owner’s name'));
       await sleep(800); ok('…so the owner’s later change of it stands after a start', await T.sees('Owner’s name', 300));
     });
+    // Two people change one item on a bad line: what the member's device had merged is not undone by the safe copy of the edit.
+    await part('merged, then closed', async T => {
+      const d = await T.member('merge@example.com'); await sleep(1000); await put(d, 'Zoom'); await T.sees('Zoom'); await leftWaiting(d);
+      const edit = o => d.page.evaluate(async o => { const s = await import('./js/store.js'); s.upsert('gear', { ...s.byId('gear', 'x-Zoom'), ...o }); }, o), stop = () => undefined; let n = 0, first = null;
+      await d.ctx.route(/\/org\/t\/[^/]+\/sync/, stop); await d.page.evaluate(() => import('./js/org/live.js').then(m => m.close()));
+      await d.ctx.route(/\/org\/t\/[^/]+\/push/, async r => { if (++n > 1) return undefined; await new Promise(res => { first = res; }); return r.continue(); });
+      await T.a.page.evaluate(async () => { O.store.upsert('gear', { ...O.store.byId('gear', 'x-Zoom'), qty: 5 }); await O.settle(); });
+      await edit({ name: 'Zoom one' }); for (let i = 0; i < 100 && !first; i++) await sleep(50); await edit({ name: 'Zoom two' }); await sleep(300); if (first) first();
+      for (let i = 0; i < 100 && n < 2; i++) await sleep(50);
+      await d.page.close(); await d.ctx.unroute(/\/org\/t\/[^/]+\/sync/); await d.ctx.unroute(/\/org\/t\/[^/]+\/push/); await open(d);
+      const got = await T.sees('Zoom two'); await sleep(500); const q = await T.a.page.evaluate(() => O.store.byId('gear', 'x-Zoom').qty);
+      ok('an edit merged with the owner’s while a request hung, and the page closed: both changes stand after the next start', n >= 2 && got && q === 5, { n, got, q });
+    });
+    await part('a second tab while a request hangs', async T => {
+      const d = await T.member('tabs@example.com'); await sleep(1500); let go = null; const gate = new Promise(res => { go = res; });
+      await d.ctx.route(/\/org\/t\/[^/]+\/sync/, async r => { await gate; await r.continue().catch(() => {}); });
+      await d.page.evaluate(() => { import('./js/org/sync.js').then(m => m.pull(window.vdexTeam.team, { why: 'test' })).catch(() => {}); }); await sleep(200);
+      await put(d, 'Tabbed'); await sleep(300); const one = d.page; await open(d);
+      await d.page.waitForFunction(() => window.vdexTeam && window.vdexTeam.team && window.vdexTeam.team.db.gear.some(g => g.name === 'Tabbed'), null, { timeout: 8000 }).catch(() => {});
+      const two = await d.page.evaluate(() => ({ leads: window.vdexTeam.team._.leader, has: window.vdexTeam.team.db.gear.filter(g => g.name === 'Tabbed').length })); go();
+      const got = await T.sees('Tabbed'); await sleep(1000);
+      const left = await d.page.evaluate(async () => [(await (await (await import('./js/org/idb.js')).open()).all('out')).length, window.vdexTeam.team.pending().n]), mine = await one.evaluate(() => window.vdexTeam.team.pending().n);
+      ok('a second tab opened while an edit waits its turn in the first shows it and leaves it to the first: sent once, and nothing is left waiting', !two.leads && two.has === 1 && got && left.join() === '0,0' && mine === 0, { two, got, left, mine });
+      await one.close();
+    });
     await part('offline', async T => {
       const d = await T.member('off@example.com'); await sleep(1000); const cut = r => r.abort(); await d.ctx.route(/\/org\//, cut); await d.ctx.setOffline(true);
       await put(d, 'Offline Tripod'); await sleep(400);
