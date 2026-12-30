@@ -120,7 +120,7 @@ function show(i, dir = 0) {
 
 // Re-render the active page when data changes (field tools keep their own live state).
 // Redraws are coalesced: a burst of changes in one go (an import, a template applied, a merge) draws the page once.
-let redrawQueued = false, asStored = false;
+let redrawQueued = false, asStored = false, hold = 0;
 // The control that had the focus has it again afterwards, with what was being typed in it (redrawKeeping in js/util.js);
 // not after a change that was refused (store.redraw()): the box then shows what is stored, not what was typed.
 // Not under a press (unpressed in js/util.js): a box that saves as it is left (a call time, a rate in Settings) is left
@@ -133,12 +133,14 @@ function drawPage() {
   const y = window.scrollY;
   const holder = page.firstElementChild;
   if (!holder) return;
+  page.style.cssText = `min-height:${page.offsetHeight}px;overflow-anchor:none`; // (no jump as late parts arrive)
   redrawKeeping(holder, () => {
     cleanup && cleanup();
     holder.replaceChildren();
     cleanup = p.render(holder) || null;
     window.scrollTo(0, y);
   }, { typed });
+  clearTimeout(hold); hold = setTimeout(() => { page.style.cssText = ''; }, 600); // (from the latest)
 }
 store.subscribe(reason => {
   if (!rolodex) return; // a team opened before the first page is drawn: the lines below draw it all
@@ -181,6 +183,7 @@ const inTeam = !!orgAt('logi-space');
 const orgBoot = () => { const get = () => import('./org/boot.js'); return (window.vdexTwice ? window.vdexTwice(get, window.__vdexLink) : get()).then(m => m.boot(), () => null); };   // (a file that did not come is asked for once more)
 let org = inTeam || orgAt('vdex-org-status') || teamLink || (window.vdexDesktop && window.vdexDesktop.org) ? orgBoot() : null;
 if (inTeam) await Promise.race([org, new Promise(r => setTimeout(r, 1500))]);
+if (orgAt('logi-favs') || orgAt('logi-team-favs')) await Promise.race([import('./favs.js').then(m => m.ready).catch(() => {}), new Promise(r => setTimeout(r, 800))]); // the favourites bar, there with the first page
 drum(...(kept || [mine, startAt()]));
 // The Rolodex bar: hidden by a slide while the page scrolls down, back the moment it scrolls up, and always there near
 // the top, when a section changes, when something in it takes the focus, when a tour starts, and when Vdex itself has
@@ -192,7 +195,7 @@ window.logiShowNav = showNav;
 // Whatever the browser scrolls into view lands below the Rolodex bar, not under it: a control reached with Shift+Tab
 // (the upward scroll is what brings the bar back), a section a line of the checklist jumps to, a search result. The
 // bar's height changes with the window's width and the text size, so it is measured whenever it changes.
-{ const clear = () => { document.documentElement.style.scrollPaddingTop = `${nav.offsetHeight + 12}px`; }; clear(); if (window.ResizeObserver) new ResizeObserver(clear).observe(nav); else window.addEventListener('resize', clear); }
+{ const clear = () => { document.documentElement.style.scrollPaddingTop = `calc(${nav.offsetHeight + 12}px + var(--fav-top, 0px))`; }; clear(); if (window.ResizeObserver) new ResizeObserver(clear).observe(nav); else window.addEventListener('resize', clear); }
 // The top bar scrolls away with the page and the Rolodex bar does not, so once the top bar's search control is out of
 // sight the Rolodex bar carries a magnifier of its own: the search (and the results just left) stay one tap away from
 // deep in a long list. It comes and goes with the bar it sits on.

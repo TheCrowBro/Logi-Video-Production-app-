@@ -590,7 +590,7 @@ export function card(el, team, { out = () => '', changed = () => {}, settled = (
   // Where show() wants the person: what is to be done first, else the card's own title.
   const go = () => {
     if (!want || !el.isConnected || (!got && !failed && !out())) return; const e = document.getElementById(id + 'todo') || document.getElementById(id + 'h'); if (!e) return;
-    want = false; e.scrollIntoView({ block: 'start' }); e.focus({ preventScroll: true });
+    want = false; const g = e.closest('.org-group'); if (g) g.open = true; e.scrollIntoView({ block: 'start' }); e.focus({ preventScroll: true });
   };
   mounted = go;
   shut.observe(document.body, { childList: true }); document.addEventListener('pointerdown', elsewhere, true); document.addEventListener('keydown', elsewhere, true);

@@ -3,8 +3,12 @@
 // shows or points at them (js/app.js, js/install.js, the walkthroughs). This module, fetched the first time the menu
 // is opened, opens and closes it, keeps the keyboard inside it while it is open, and writes the version at its foot.
 import { VERSION, BUILD } from './version.js';
+import { h, toast } from './util.js';
 
 const back = document.getElementById('menuBack'), panel = document.getElementById('menu'), btn = document.getElementById('menuBtn'), app = document.getElementById('app');
+// Favourites (js/favs.js) has its row from here: until the person has chosen one, this is all there is of it.
+document.getElementById('cloudBtn').before(h('button', { id: 'favBtn', class: 'menu-row', type: 'button', onclick: () => import('./favs.js').then(m => m.editFavs(), e => { console.error(e); toast('Your favourites could not be loaded. Check the connection and try again.'); }) },
+  h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, '★'), h('span', null, h('span', { class: 'menu-name' }, 'Favourites'), h('span', { class: 'menu-sub' }, 'Your own bar of shortcuts'))));
 let open = false, shown = false, wasInert = false;
 export const isOpen = () => open;
 

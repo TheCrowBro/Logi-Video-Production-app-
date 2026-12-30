@@ -92,6 +92,11 @@ const isAdminMember = m => !!m && m.role === 'admin' && m.state === 'member';
 // The team's admins (B6): the members whose role is `admin`, the primary (state.admin) always among them. → [mid]
 export function admins(state) { return state ? Object.keys(state.members).filter(mid => isAdminMember(state.members[mid])).sort() : []; }
 export const primaryOf = state => (state ? state.admin : null);
+// Does every admin's and member's device of the team read level `n` (its own record's `reads`)? One whose record is not
+// there, once a whole pull is in (x.full), counts as reading it: every Vdex a team was ever offered in says its level in
+// the first thing it writes, so it is a device that joined and was closed before that was sent, and it must not hold
+// the team back for good. A lower level said counts as an older Vdex. `sure`: only what was said counts.
+export const allRead = (x, n, sure = false) => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => { const d = x.devs && x.devs.get(did); return d ? d.reads >= n : !sure && !!(x.full && x.full.team); }));
 export const memberOf = (state, did) => owner(state, did);
 export function roleOf(state, did) { const mid = owner(state, did); return mid ? state.members[mid].role : null; }
 export function scopesOf(state, did) { const mid = owner(state, did); return mid ? grants(state.members[mid]).filter(s => hasScope(state, s)) : []; }

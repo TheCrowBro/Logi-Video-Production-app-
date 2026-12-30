@@ -35,8 +35,8 @@ let cur = null, paused = false;
 function wire(team) {
   const x = team._;
   if (!x.out) {
-    Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
-    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), rekey: (s, e) => rotate(x, s, st => st.scopes[s].e === e && roleOf(st, x.me.did) === 'admin'), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
+    Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map(), own: b64u.enc(crypto.getRandomValues(new Uint8Array(9))), toJot: new Set(), jots: new Map(), jotted: Promise.resolve(), jotAt: 0, saying: 0 });
+    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0 || x.saying > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), rekey: (s, e) => rotate(x, s, st => st.scopes[s].e === e && roleOf(st, x.me.did) === 'admin'), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
   }
   cur = team;
   return x;
@@ -55,6 +55,7 @@ async function load(x, first = false) {
   const edits = [], reads = [];
   for (const { key, value } of await x.db.all('out')) {
     x.lastKey = Math.max(x.lastKey, key);
+    if (x.leader && value.own === x.own) continue;                  // (this page's own safe copy of an edit it still holds: jot())
     if (value.kind === 'rec' && has(value, 'edit')) { edits.push([key, value]); if (x.leader) continue; }
     if (value.kind === 'read' && value.from && x.leader) { reads.push([key, value]); continue; }
     x.items.set(key, value); if (value.kind === 'rec') x.byRid.set(value.rid, key); if (value.kind === 'msg') x.byMsg.set(value.id, key);
@@ -62,7 +63,9 @@ async function load(x, first = false) {
   if (!x.leader) { for (const [, it] of edits) { if (it.edit) x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kindOf(it.rid), it.edit.body), base: it.edit.base || null, at: it.at }); else x.local.delete(it.rid); } for (const [k, it] of mine) x.items.set(k, it); return; }
   const taken = [], asked = [];
   for (const [, it] of edits) {
-    const had = x.local.get(it.rid), kind = kindOf(it.rid);
+    const had = x.local.get(it.rid), kind = kindOf(it.rid), row = x.rows.get(x.ridKey.get(it.rid)), at = had ? had.base : row && row.ok ? row : null;
+    // (a safe copy older than what its page went on to merge the edit with, or had sent: what the cache holds beside the record is the later)
+    if (it.own && it.edit && at && at.ver > (it.edit.base ? it.edit.base.ver : 0)) { if (had && !taken.includes(it.rid)) taken.push(it.rid); continue; }
     if (!it.edit) x.local.delete(it.rid);
     else if (has(it.edit, 'from')) { const why = await takeOver(x, it, had); if (why) asked.push([it.rid, why]); }
     else { x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kind, it.edit.body), base: had ? had.base : it.edit.base || null, at: it.at }); if (!had) await x.sync.rebase(it.rid); }   // (a version this tab took in meanwhile: merged, as from any device)
@@ -106,9 +109,21 @@ async function takeOver(x, it, had) {
 // change is held in memory, and a page closed in that instant is asked to wait.
 export function record(team, rid) {
   const x = wire(team); x.dirty.add(rid);
+  if (x.leader && x.on) { x.toJot.add(rid); if (!x.jotAt) x.jotAt = setTimeout(() => { x.jotAt = 0; jot(x); }, 0); }
   if (x.flushing) return;
   x.flushing = true;
-  x.run(async () => { const rids = [...x.dirty]; x.dirty.clear(); x.flushing = false; x.going = new Set(rids); try { await (x.leader ? queue(x, rids) : hand(x, rids)); } finally { x.going = new Set(); } }).then(() => { if (x.leader) { kick(team); x.tell({ t: 'in' }); } else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
+  x.run(async () => { const rids = [...x.dirty], jots = [...x.jots.values()]; x.dirty.clear(); x.toJot.clear(); x.jots.clear(); x.flushing = false; x.going = new Set(rids); try { await x.jotted; await (x.leader ? queue(x, rids, jots) : hand(x, rids)); } finally { x.going = new Set(); } }).then(() => { if (x.leader) { kick(team); x.tell({ t: 'in' }); } else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
+}
+// The tab that leads writes an edit in its turn, and that turn may be the network's: a push or a pull that hangs keeps
+// it for as long as a request may take. So an edit that has to wait is also written into the cache at once, as a tab that
+// follows hands one over: a page closed (or ended by the phone) meanwhile loses nothing, and its next start takes it in.
+// queue() takes the copy away in the transaction that writes the edit itself; load() passes over this page's own (`own`).
+function jot(x) {
+  if (!x.toJot.size) return;
+  x.jotted = x.jotted.then(() => {
+    const rids = [...x.toJot]; x.toJot.clear(); if (!rids.length) return undefined;
+    return x.db.tx(['out'], t => { for (const rid of rids) { const l = x.local.get(rid); if (!x.jots.has(rid)) x.jots.set(rid, nextKey(x)); t.put('out', x.jots.get(rid), { kind: 'rec', rid, own: x.own, edit: l ? { body: l.body, base: l.base || null } : null, tries: 0, error: '', at: Date.now() }); } });
+  }).catch(e => console.warn('org:', e));
 }
 // In a tab that follows: each edit goes into the queue as it is, for the tab that leads to take in.
 async function hand(x, rids) {
@@ -116,7 +131,7 @@ async function hand(x, rids) {
   for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null, ...(has(loc, 'from') ? { from: loc.from } : {}) } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
   await x.db.tx(['out'], t => { for (const key of keys) putItem(x, key, t); });
 }
-async function queue(x, rids) {
+async function queue(x, rids, jots = []) {
   const rows = [], dels = [], touched = [], gone = [];
   for (const rid of rids) {
     const scope = scopeOfKind(kindOf(rid)), loc = x.local.get(rid); let k = x.ridKey.get(rid);
@@ -134,7 +149,7 @@ async function queue(x, rids) {
     }
   }
   const out = r => { const l = x.local.get(r.rid); return { s: r.s, rid: r.rid, ver: r.ver || 0, e: r.e || 0, f: r.f || 0, hn: r.hn || 0, ct: r.ct || '', ok: !!r.ok, ...(r.bad ? { bad: r.bad } : {}), ...(l ? { local: { body: l.body, over: !!l.over }, base: l.base || null } : {}) }; };
-  await x.db.tx(['recs', 'out'], async t => { for (const r of rows) t.put('recs', r.k, out(r)); for (const k of dels) t.del('recs', k); for (const key of touched) putItem(x, key, t); for (const key of gone) await dropItem(x, key, t); });
+  await x.db.tx(['recs', 'out'], async t => { for (const r of rows) t.put('recs', r.k, out(r)); for (const k of dels) t.del('recs', k); for (const key of touched) putItem(x, key, t); for (const key of gone) await dropItem(x, key, t); for (const key of jots) t.del('out', key); });
 }
 // The edit of a record is through (sent, or merged away): nothing of it waits any more.
 async function done(x, rid) { const key = x.byRid.get(rid); if (key !== undefined) await dropItem(x, key); }
@@ -242,7 +257,8 @@ export function message(team, m) {
     await x.db.tx(['msgs', 'out'], t => { t.put('msgs', [m.room, 'p', id], p); putItem(x, key, t); });
     x.emit('change', { rids: [], rooms: [m.room] });
   });
-  kept.then(() => { if (x.leader) kick(team); else x.tell({ t: 'out' }); }, () => {});
+  x.saying++;                                                       // (a page closed before it is in the cache is asked to wait)
+  kept.then(() => { x.saying--; if (x.leader) kick(team); else x.tell({ t: 'out' }); }, () => { x.saying--; });
   return kept.then(() => ({ id }));
 }
 async function sendMsg(x, key, it) {

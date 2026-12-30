@@ -29,7 +29,7 @@ import { STORAGE, SCOPES, PAGES, KINDS, LIST_KIND, SINGLE_KIND, MONEY_SPLIT, FOR
 import { b64u, blindOf, newScope, kcOf, blindAt, ringWith, wrap, unwrap, readSecret, readLink, newRecovery, openRecovery, newLink, openLink, openDevice, safetyCode } from './keys.js';
 import { SMALLER_LEVELS, FILE_READS, ROLE_READS, ROOM_READS, GEAR_READS } from './proto.js';   // Make smaller (§9.6.1)
 import { PLAN_READS, VALUE_READS, BUDGET_READS, TB_READS, TB, ADMINS_READS } from './proto.js';   // projects and templates (B4a, ideas 5 and 13), availability and approvals (B4b, ideas 2 and 3), rate cards (B4c, idea 7)
-import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf, admins as adminsOf } from './log.js';
+import { genesis, append, reduce, verify, checkWrap, joinRequest, linkProof, scopesOf, roleOf, memberOf, admins as adminsOf, allRead } from './log.js';
 import { split, foreign, keepRows } from './split.js';
 import { merge3, MergeError } from './merge3.js';
 import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
@@ -65,9 +65,9 @@ const billed = (part, was, fields, base) => {
   return out;
 };
 // Every admin's and member's device of the team reads an item's money part (GEAR_READS; B3, idea 15)?
-const gearReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= GEAR_READS));
+const gearReady = x => allRead(x, GEAR_READS);
 // …and an item's value and price in its money part (VALUE_READS; an owner's decision: equipment values for admins and Money only)?
-const valuesReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= VALUE_READS));
+const valuesReady = x => allRead(x, VALUE_READS);
 const VALS = MONEY_SPLIT.gear.fields;
 // …and the team's projects and templates (PLAN_READS; B4a, ideas 5 and 13; B4b: a person's days and approvals; B4c: rate cards)? Until then none is written: an older Vdex would refuse the kind.
 const PLAN_KINDS = ['project', 'ttpl', 'avail', 'appr', 'rcard'];   // (ttpl: the team's templates, with their money part, B4a idea 13)
@@ -84,11 +84,11 @@ const ownKeys = (x, mid) => [...x.ridKey].filter(([rid]) => rid === 'avail:' + m
 // …and Team Budget's kinds (TB_READS: a person's expense claims, the gear wish list and its money part, and the approvals of
 // over-budget shoots, claims, gear to buy and department budgets)? Until then none is written: an older Vdex would refuse them.
 const TB_KINDS = ['claim', 'gwish'];
-const plansReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= PLAN_READS));
+const plansReady = x => allRead(x, PLAN_READS);
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 // …and Team Budget's people costs (BUDGET_READS, §15.17)? Until then none is written: an older Vdex would refuse the kind.
 const BUDGET_KINDS = ['tpay'];
-const budgetReady = x => Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= BUDGET_READS));
+const budgetReady = x => allRead(x, BUDGET_READS);
 // The mark that keeps the team's files offline (sw.js): an empty cache whose presence says "this device is in a team".
 async function mark(on) {
   try {
@@ -116,6 +116,7 @@ const WORDS = {
   alert: n => `${n} is paused on this device: its history on the server does not match what this device saw. Tell your admin.`,
   cloud: 'Your team’s copy is on the team’s server. Download everything saves a copy.',
   admin: 'Only your admin can change that.',
+  late: 'Not saved: not every device in the team has the newest Vdex yet.',
 };
 const EVENTS = ['change', 'unread', 'billing', 'refused', 'conflict', 'notice', 'gone', 'alert', 'sync'];
 
@@ -170,6 +171,8 @@ async function loadNow(x, recs) {
   sync.assemble(x.team);
   if (x.gone && x.gone !== was) x.emit(x.gone === 'alert' ? 'alert' : 'gone', x.gone === 'alert' ? { ...x.alert } : { why: x.gone });
 }
+// Whether another tab of this browser leads just now (§5.7), asked before the cache is first read.
+const ledElsewhere = async () => { try { return (await navigator.locks.query()).held.some(l => l.name === STORAGE.lock); } catch { return false; } };
 async function build(db) {
   const dev = await db.get('meta', 'device'), state = await db.get('meta', 'state');
   if (!dev || !state) throw new CacheError('gone', 'this device\'s copy of the team is not there');
@@ -185,7 +188,8 @@ async function build(db) {
     dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), joinsSeen: new Set(), waiting: new Map(),
     leader: true, locked: false, stopped: false, told: false, q: Promise.resolve(), offs: [], listeners, calls: new Map(), direct: new Map(),
     emit(event, data) { for (const fn of [...listeners[event]]) { try { fn(data); } catch (e) { console.warn('org:', e); } } },
-    run(fn) { const p = x.q.then(fn, fn); x.q = p.catch(() => {}); return p; },
+    on: 0,   // (how much is in the queue of turns: 0, it is free)
+    run(fn) { x.on++; const p = x.q.then(fn, fn), end = () => { x.on--; }; x.q = p.then(end, end); return p; },
     async req(name, o = {}) {
       try { return await api.request(name, { ...o, params: { t: x.tid, ...(o.params || {}) }, head: x.head.n }); } catch (e) {
         if (e instanceof ApiError && (e.code === 'removed' || e.code === 'ended') && x.sync) { if (x.leader) await x.sync.out(e); else x.tell({ t: 'out' }); } // believed only from the entries it carries (§11.7)
@@ -200,6 +204,7 @@ async function build(db) {
   };
   const t = makeTeam(x);
   x.team = t;
+  x.leader = !(await ledElsewhere());                              // (what the tab that leads has in the queue is its own to take in)
   await load(x);
   return t;
 }
@@ -220,7 +225,7 @@ function makeTeam(x) {
     get smaller() { return x.smaller || SMALLER_LEVELS[0]; },   // the team's level for photos and files (team:main; §9.6.1)
     // May a file be packed and carry its hash? Only once every device of the team has said it reads them (§9.6.1).
     // May a freelancer or guest be given? Only once every device of the team has said it reads them (B2, §13.6).
-    get rolesReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROLE_READS)); },
+    get rolesReady() { return allRead(x, ROLE_READS); },
     // What is shared with this device's freelancer or guest (B2, §13.7): the bookings, opened, by date.
     // May a booking's messages be sealed with its room's own key, which a freelancer or guest it is shared with is given?
     // Only once every admin's and member's device of the team says it reads them (B2, December; shares.js).
@@ -238,7 +243,7 @@ function makeTeam(x) {
     // A signed rule the server does not hold yet (the admin's own change, still to be sent) closes nothing: its day has
     // not begun, and a closed device sends nothing, so it would never reach the server.
     get lock() { const signed = lockOf((effOf(x, 'team:main') || {}).lock), said = lockRule(x.lockSaid); if (signed) return !signed.on ? null : x.lockSaid !== undefined && (!said || said.max !== signed.max || said.pin !== signed.pin || said.bio !== signed.bio) ? { ...signed, at: Math.max(signed.at, Date.now()) } : said && said.at > signed.at ? { ...signed, at: said.at } : signed; if (x.lockSaid !== undefined) return lockRule(x.lockSaid); let kept = null; try { kept = JSON.parse(localStorage.getItem(LOCK.key)); } catch { kept = null; } return kept && kept.tid === x.tid ? lockRule(kept.rule) : null; },
-    get roomsReady() { const st = x.state; return Object.values(st.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs.get(did) || {}).reads || 0) >= ROOM_READS)); },
+    get roomsReady() { return allRead(x, ROOM_READS); },
     // A freelancer's or guest's device: the booking chats shared with it → [{ room, id (the booking's), who: { mid: name } }].
     sharedChats: () => [...(x.roomKeys || new Map()).entries()].map(([room, r]) => ({ room, id: r.id, who: { ...r.who }, ...(r.day ? { day: r.day } : {}) })),   // (`day`: a shoot day's room, B5b)
     shared: () => [...(x.shared || new Map()).values()].map(v => { const c = clone(v.content); delete c.chat; if (Array.isArray(c.days)) c.days = c.days.map(d => ({ ...d, keys: undefined })); return c; })   /* (B5b: a shoot day's keys stay in the engine) */.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.title).localeCompare(String(b.title))),
@@ -578,10 +583,11 @@ function unsent(x, body, before) {
 // the member may not write is put back as it was, and the fields a booking or a log keeps of a page this device
 // lacks are taken from the copy before the edit, whatever a form wrote.
 const BLANKS = (() => { const b = store.blankDb ? store.blankDb() : {}; return Object.fromEntries(Object.entries(SINGLE_KIND).map(([field, rid]) => [rid, b[field]])); })();
+const costs = g => JSON.stringify((Array.isArray(g.log) ? g.log : []).filter(e => e && has(e, 'cost')).map(e => [e.id, e.cost]));   // an item's costs, as typed or as kept
 function changed(x, t) {
   if (x.loading) { x.typed = true; return; }                                         // taken when the cache has been read (load())
   if (x.gone) return;
-  const d = t.db, role = x.role(), scopes = x.scopes(), money = scopes.includes('money'), touched = []; let back = false, refused = false;
+  const d = t.db, role = x.role(), scopes = x.scopes(), money = scopes.includes('money'), touched = []; let back = false, refused = false, late = false;   // (late: a device on an older Vdex keeps what was typed from being written)
   const note = (rid, kind, body) => {
     // The page may show a record as it was before a version taken in a moment ago (a pull, or a push's answer,
     // takes a version in before the database is drawn again from it). Then only what the person changed of what
@@ -624,9 +630,12 @@ function changed(x, t) {
     const scope = KINDS[kind], arr = Array.isArray(d[list]) ? d[list] : (d[list] = []), may = mayWriteKind(role, kind), into = MONEY_OF[kind], seen = new Set();
     if (!scopes.includes(scope) || !x.ring[scope]) { if (arr.length) back = true; continue; } // a page this member lacks (or has no key for yet) stays empty
     if (GROUP_LISTS.includes(list) && !clients) { if (arr.length) back = true; continue; } // (crew teams and companies: only where clients are kept, so a team made before them, and a guest, never has them)
-    if (TB_KINDS.includes(kind) && !budgetReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them: Team Budget)
-    if (PLAN_KINDS.includes(kind) && !plansReady(x) && !(plansKept(x) && (kind === 'avail' || kind === 'appr'))) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, B4; a person's days and approvals stay writable once the rule is set)
-    if (BUDGET_KINDS.includes(kind) && !budgetReady(x)) { if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) back = true; continue; } // (not before every device reads them, §15.17)
+    // Kinds an older Vdex refuses are not written while a device of the team is on one (B4, Team Budget; a person's days and
+    // approvals stay writable once the rule is set): what was changed is put back, and said.
+    if (TB_KINDS.includes(kind) || BUDGET_KINDS.includes(kind) ? !budgetReady(x) : PLAN_KINDS.includes(kind) && !plansReady(x) && !(plansKept(x) && (kind === 'avail' || kind === 'appr'))) {
+      if (arr.some(r => r && typeof r.id === 'string' && x.raw.get(kind + ':' + r.id) !== JSON.stringify(r)) || [...x.raw.keys()].some(rid => kindOf(rid) === kind && !arr.some(r => r && kind + ':' + r.id === rid))) { back = true; late = late || may; }
+      continue;
+    }
     for (let i = 0; i < arr.length; i++) {
       let rec = arr[i]; if (!rec || typeof rec !== 'object' || typeof rec.id !== 'string' || !rec.id) continue;
       const rid = kind + ':' + rec.id; seen.add(rid);
@@ -635,11 +644,15 @@ function changed(x, t) {
       if (!may) { back = refused = true; continue; }
       if (kind === 'avail' && rec.id !== x.mid() && role !== 'admin') { back = refused = true; continue; }   // (a person's days are theirs, or an admin's to mark for them: B4b)
       if (kind === 'claim' && ((rec.mid !== x.mid() && role !== 'admin') || !rec.id.startsWith(rec.mid + '.'))) { back = refused = true; continue; }   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
-      if (kind === 'appr' && TB.approve.includes(rec.what) && !budgetReady(x)) { back = true; continue; }   // (an approval an older Vdex would refuse: Team Budget)   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
+      if (kind === 'appr' && TB.approve.includes(rec.what) && !budgetReady(x)) { back = late = true; continue; }   // (an approval an older Vdex would refuse: Team Budget)   // (a claim is its claimant's, or an admin's to mark paid: Team Budget)
       if (kind === 'booking' && x.apprGate) { const fixed = x.apprGate(rec, x.raw.has(rid) ? JSON.parse(x.raw.get(rid)) : null); if (fixed) { arr[i] = rec = fixed; raw = JSON.stringify(rec); back = true; } }   // (a stage that needs approval: B4b, js/org/approvals.js)
       if (has(FOREIGN, kind) && x.raw.has(rid)) { const fixed = foreign(kind, rec, JSON.parse(x.raw.get(rid)), keyed); if (JSON.stringify(fixed) !== raw) { arr[i] = rec = fixed; raw = JSON.stringify(rec); } }
       const parts = into ? split(kind, rec) : { core: rec, money: null };
-      if (into === 'gmoney' && (!money || !gearReady(x)) && !x.ridKey.has(into + ':' + rec.id) && !x.local.has(into + ':' + rec.id)) parts.core = keepRows(kind, parts.core, effOf(x, rid)); // (costs an older Vdex kept in the item's record stay there until they can be moved: sync.js assemble, B3)
+      // An item's money part is written once every device reads it, where there is one, and always in a marked team for a
+      // value or price typed: its record may not hold those any more, so they would be lost. (An older Vdex takes the part
+      // in when it is updated.)
+      const mrid = into + ':' + rec.id, there = !!into && (x.ridKey.has(mrid) || x.local.has(mrid)), open = into !== 'gmoney' || there || gearReady(x) || (x.vals && !!parts.money && VALS.some(f => has(parts.money, f)));
+      if (into === 'gmoney' && !there && (!money || !open)) parts.core = keepRows(kind, parts.core, effOf(x, rid)); // (costs an older Vdex kept in the item's record stay there until they can be moved: sync.js assemble, B3)
       // An item's value and price stay in its own record until the team is marked (team:main gearVals) or this device,
       // with Money, may move them (every device reads them there): as typed with Money, as they were without it.
       if (into === 'gmoney' && !x.vals && !(money && valuesReady(x))) {
@@ -657,7 +670,7 @@ function changed(x, t) {
         else put(crid, CLIENT_INTO, money ? parts.client : billed(parts.client, effOf(x, crid), BILLING_FIELDS.crew, { id: rec.id }));
         put(rid, kind, parts.core);
       } else note(rid, kind, !money && has(BILLING_FIELDS, kind) ? billed(parts.core, effOf(x, rid), BILLING_FIELDS[kind], {}) : parts.core);   // (a company's billing details, likewise)
-      if (into) { const mrid = into + ':' + rec.id; if (!money || (into === 'gmoney' && !gearReady(x) && !x.ridKey.has(mrid))) { if (parts.money) back = true; } else if (parts.money || x.ridKey.has(mrid) || x.local.has(mrid)) note(mrid, into, parts.money || {}); }   // (an item's costs: only once every device reads them, B3)
+      if (into) { if (!money || !open) { if (parts.money) { back = true; late = late || (money && costs(rec) !== costs(parts.core)); } } else if (parts.money || there) note(mrid, into, parts.money || {}); }   // (an item's costs: only once every device reads them, B3)
       x.raw.set(rid, raw);
     }
     for (const rid of [...x.raw.keys()]) {                                             // what is on the list no more was deleted
@@ -676,7 +689,7 @@ function changed(x, t) {
     note(rid, kind, d[field]); x.raw.set(rid, raw);
   }
   if ((Array.isArray(d.shifts) && d.shifts.length) || !d.deleted) back = true;       // hours are the person's own: never in a team
-  if (refused && !x.told) { x.told = true; toast(WORDS.admin); setTimeout(() => { x.told = false; }, 4000); }
+  if ((refused || late) && !x.told) { x.told = true; toast(refused ? WORDS.admin : WORDS.late); setTimeout(() => { x.told = false; }, 4000); }
   for (const rid of touched) outbox.record(t, rid);
   if (back) sync.assemble(t);                                                        // the assembled copy, put back
 }
@@ -812,8 +825,9 @@ async function begin(t) {
   if (typeof navigator !== 'undefined' && navigator.locks) {
     // The lock is held for as long as this tab leads: by a promise that settles only when the team is let go here.
     const hold = () => new Promise(release => { x.offs.push(release); });
+    const followed = !x.leader;
     x.leader = await new Promise(res => { navigator.locks.request(STORAGE.lock, { ifAvailable: true }, got => { res(!!got); return got ? hold() : undefined; }).catch(() => res(true)); });
-    if (x.leader) lead(t);
+    if (x.leader) { if (followed) await x.run(() => load(x)); lead(t); }   // (the tab that led has closed since the cache was read)
     else {
       const stop = new AbortController(); x.offs.push(() => stop.abort());
       navigator.locks.request(STORAGE.lock, { signal: stop.signal }, () => { if (x.stopped) return undefined; const held = hold(); x.leader = true; x.run(() => load(x)).then(() => { lead(t); x.emit('change', { rids: [] }); }).catch(oops); return held; }).catch(() => {});
@@ -1137,9 +1151,10 @@ async function removeLocal() {
     const t = team; if (t && t._.bc) t._.tell({ t: 'gone' });
     end();
     if (t) t._.emit('gone', { why: 'left' });                              // this device's copy is going: whoever shows the team lets go of it
+    ls.del('logi-team-favs');   // (js/favs.js: what they chose for the bar in this team)
     if (waiter) { waiter.stop(); waiter = null; }
     await idb.destroy();
-    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock);
+    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock); ls.del('logi-team-open');   // (js/pages/team.js OPEN_KEY)
     await mark(false);
   } finally { through(); }
 }

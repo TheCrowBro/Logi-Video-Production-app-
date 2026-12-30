@@ -166,6 +166,7 @@ export const gear = {
 };
 
 // For the search (js/search.js): the items, or the kits, with nothing filtered away, so the one it opens is listed.
+export const addNew = () => edit(); // (js/favs.js)
 export const showAll = (view = 'items') => { Object.assign(S, { q: '', cat: '', loc: '', view }); };
 const stat = (v, l) => h('div', { class: 'stat' }, h('b', null, v), h('span', null, l));
 

@@ -24,7 +24,7 @@ export function createRolodex(root, tabs, { onSelect, start = 0 }) {
 
   const up = h('button', { class: 'drum-btn up', type: 'button', 'aria-label': 'Previous section', title: 'Previous section', onclick: () => go(index - 1) }, '▲');
   const down = h('button', { class: 'drum-btn down', type: 'button', 'aria-label': 'Next section', title: 'Next section', onclick: () => go(index + 1) }, '▼');
-  const drum = h('div', { class: 'drum', role: 'tablist', 'aria-label': 'Sections' }, ring);
+  const drum = h('div', { class: 'drum', role: 'tablist', 'aria-label': 'Sections', style: `--core: ${Math.round(radius * .8)}px` }, ring);
   const binder = h('div', { class: 'binder' }, drum, up, down);
   root.append(binder);
 

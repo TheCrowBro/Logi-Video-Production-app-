@@ -571,7 +571,7 @@ team's device hears `closed` quickly.
 | Read-only rule | The personal licence (`js/licence.js`) | The team's billing state and the member's standing (§12, §13). The personal licence is never asked (decision 12) |
 | Erased by | Erase all data, the wrong-PIN wipe | The same two, and Leave team |
 
-Leaving a team deletes `logi-team`, `logi-space` and `logi-team-tab`. It touches nothing else (item 13).
+Leaving a team deletes `logi-team`, `logi-space`, `logi-team-tab` and `logi-team-open`. It touches nothing else (item 13).
 
 ### 5.2 `js/store.js`: two databases behind one live binding
 
@@ -1356,7 +1356,17 @@ Money has its own key, so a member without it must hold records with no money in
   money part (as B3 moved costs), and when none is left in a record an admin's device marks the team (`team:main
   gearVals`, which only an admin's device writes); from then on a value or price in an item's record is planted:
   dropped and reported. Download everything keeps an unmoved one for a Money holder only. The Equipment page hides
-  the value field and totals without Money (`logiHook('gear-money')`). (Spec 294.)
+  the value field and totals without Money (`logiHook('gear-money')`). (Spec 294.) In a marked team a value or price
+  typed always goes to the money part, whatever a device joining later says it reads: the record may not hold it, so it
+  would be lost, and an older Vdex takes the part in when it is updated. (Spec 295.)
+- **A device that has said nothing** (`log.js allRead`, behind every `…Ready` above and below but `packs`): every Vdex a
+  team was ever offered in writes its level (`dev:` `reads`) in the first thing it sends, so a device of an admin or a
+  member with no record at all, once a whole pull is in, is one that joined and was closed at once. It counts as reading
+  everything, so it holds back nothing for the team; a level said that is lower still counts as an older Vdex. Only the mark
+  (`gearVals`) waits until each device has said so itself: Vdex 1.8.3 loses a new item's value after the mark while a
+  device has said nothing, and keeps it before. A change that an older device does keep from being written (a project, pay, an
+  item's cost: `space.js changed()`) is put back as before, and now said ("Not saved: not every device in the team has the
+  newest Vdex yet.").
 - `join(kind, core, money) → record`. **`join()` takes money only from the money part.** A money field found in a core
   record is dropped and reported (`refused: 'shape'`), so a member without the Money key cannot plant a budget or a
   rate in a booking for others to take as real.
@@ -1505,6 +1515,11 @@ each year, `peek`, the admins' format and list, drafts that take their numbers o
   `out` item naming the rid, in one IndexedDB transaction. Sealing and IndexedDB are asynchronous, so the write is
   not finished when `update()` returns: until it is, the change is held in memory, and a page that is closed in that
   instant is asked to wait (`beforeunload`), as a form with typing is.
+  The write waits its turn behind a push or a pull on its way, which may hang for as long as a request may take. So an
+  edit that has to wait is also put into `out` at once as an `edit` item (as a following tab hands one over, with `own`,
+  this page's mark): the next start takes it in, and the transaction that writes the edit itself deletes it (`jot()`).
+  Where the record beside it has moved on meanwhile (merged with a newer version, or sent), the copy is the older and is
+  dropped. A tab that opens while another leads reads the cache as a follower from the first, so it takes in neither.
 - **Two things `space.changed()` puts right before it queues anything:**
   1. **A kind the member may not write** (`mayWriteKind`: the team's settings and profile, templates, billing
      settings, the price list) is never queued. The assembled copy is put back in the team's database, and the person
@@ -1605,8 +1620,8 @@ Bookings or a freelancer (`writer()`), at the epoch of the head it names, as any
 (`format`), so a device seals with it only once every admin's and member's device of the team says it reads it (`dev:`
 `reads` ≥ `ROOM_READS`, 3; `team.roomsReady`), as Make smaller did (§9.6.1); until then booking rooms are sealed with the
 Bookings key as before, and freelancers and guests are given the bookings without their chats. A device's first record
-already says `ROOM_READS` (`settle`), so a new device of this Vdex never counts as an older one; while one that has not
-written its record yet (or an older one) holds the team back, the admin's device takes no chat already given out of
+already says `ROOM_READS` (`settle`), so a new device of this Vdex never counts as an older one; while an older
+one holds the team back, the admin's device takes no chat already given out of
 its shares (`given`: the rooms the server's shares name) and seals nothing again there, so the older device still reads
 what is written meanwhile, which is sealed again once every device reads room keys. Freelancers and guests
 write no record, so cannot say what they read: theirs is a Vdex that opens shares, and a share's chat is new to it
@@ -2609,7 +2624,12 @@ A person in a team already (on any device) can only add this device to that team
    as Sam: iPhone. Safety code 12345 67890 …. If this was not you, remove it."), with **Remove**; the member gets one
    `device` email. The notice stays until seen.
 6. If no team device is open, the screen says "Waiting for someone in your team to open Vdex. You can close this: you
-   will be let in the next time one of them does." and the request waits (for the invitation's life).
+   will be let in the next time one of them does. Until then, what you add in Vdex is in your own Vdex, not in the
+   team." and the request waits (for the invitation's life).
+7. Let in behind a closed screen, the team does not take the place of the person's own Vdex. Once nothing is open over
+   the app and they are not typing, a sheet says "You are looking at your own Vdex. What you add here is only yours",
+   with **Open <team>** and **Stay in my own Vdex**; it is asked again at the next start if Vdex was closed before they
+   answered (`logi-team-offer`).
 
 **The admin's own second device** is never let in automatically (§7.3). Its screen says "Open Vdex on a device where
 you are already in the team, and approve this one there (Team → Devices)", and shows its safety code to compare. Or:
@@ -3721,7 +3741,27 @@ On a team's booking the workflow draws no arrow to Hours logged, and no "Open: �
 ### 15.4 The Team page (`js/pages/team.js`)
 
 A section like any other (`team = { id: 'team', label: 'Team', icon: '🤝', render(root) → cleanup, line() }`, U2;
-`line()` is in §5.6), drawn from cards, top to bottom:
+`line()` is in §5.6). Under the banners every card is in one of seven twirl-downs (30 December 2026), the groups A to Z
+and the sections in each A to Z:
+
+| Group (`data-group`) | Its sections (`data-section`) |
+| --- | --- |
+| Chat & notices (`chat`) | Email summary, General chat, Notices |
+| Devices & sign-in (`devices`) | Activity log, Company sign-in, Device lock, Devices, Staff list |
+| Files & storage (`files`) | Archive, Download everything, Keeping, Storage, Usage |
+| Money (`money`) | Expense claims, Gear wish list, Quote and invoice numbers, Rate cards |
+| People (`people`) | Availability, Departments, Members |
+| Planning & clients (`planning`) | Approvals, Client links, My calendar feed, Projects, Reports, Shared with you, Templates |
+| Your team (`team`) | Leave the team, Team settings |
+
+A group is closed until it is opened, and the device remembers which are open (`logi-team-open`, deleted with the team).
+Its line names the sections this person has and says what waits in it: unread messages, notices, devices to let in,
+bookings to archive, room running out, claims to pay back, approvals, a subscription that needs attention. A section is
+drawn, and its module fetched, the first time its group opens (company sign-in and the staff list are drawn at once: their
+notices come from them; so is the email summary, named only where it is offered). A person's days and claims are sealed
+again for whoever may read them now as the page opens, whatever is closed. A section or group with nothing for this person
+is not shown. `reveal(id)` in
+`js/pages/team.js` opens the page, the group and goes to the section: anything that leads to one uses it. The cards:
 
 1. **Banners.** Above everything, while this device is out of its team: the history alert's reason and the shell's
    note (**Check again**, `team.recheck()`, and **Remove from this device**). Then one banner (`bannerKind()`), the
@@ -4198,9 +4238,19 @@ stay, written from then on by an admin or member only.
   off asked for (?) or nothing, and B where the person is already on a team booking (a booking, not cancelled or
   archived, with a crew card carrying their address). An admin's cells name the kind of day and its note; everyone
   else's only busy or free. The grid scrolls inside its own box; every cell is a 44px button (or a labelled image) whose
-  label says it all in words.
+  label says it all in words. A person with no name shows their address on one line, cut with … and whole in its title.
+- **A day's menu** (spec 277): choosing a square opens the app's own menu (`util.js openMore`) beside it: Free, Busy, Busy in
+  the morning or the afternoon, On hold, Time off, Clear this day, and More days, or a note (the sheet below). A choice is
+  saved at once (`setDay`), in place of all that day said; a longer span is cut around it and keeps its kind, note and
+  approval on both sides (`avail.js without`). An admin has it for anyone, everyone else in their own row only: other
+  squares are plain labelled images. Time off that needs approval is asked for as from the sheet, and its request is
+  withdrawn when the last day of it goes; an admin marking someone else's decides it. Time off already there without a request
+  (decided so) is not asked for again when other days are set. A day past `AVAIL.keepDays` has no menu: it is not kept. Where this device cannot open the
+  person's kinds of day at all, the sheet opens instead, which says so before anything is written over. The squares are
+  one stop for Tab, then the arrow keys, Home and End. The card moves into the page drawn again after a save, so the
+  menu, the focus and the scrolling stay.
 - **My days**: a sheet that lists the person's spans (Change, Remove) and adds one (From, To, Part of the day, What it is,
-  a note for the admins). An admin taps anyone's day to mark it for them ("Days of …", recorded as theirs; the sheet then
+  a note for the admins). An admin opens anyone's from their day's menu to mark days for them ("Days of …", recorded as theirs; the sheet then
   says who last marked them).
 - **The booking editor.** Its crew list gets each person's days for the dates in the form (Unavailable, Busy part of the
   day, Time off asked for, Free), kept up to date as the dates change (the shell watches the form; `js/form.js` gives a
