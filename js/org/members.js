@@ -7,6 +7,7 @@
 // can give: a person never sees a code name alone. Reached only by import(), from js/pages/team.js.
 import { h, sheet, toast, announce } from '../util.js';
 import * as U from '../util.js';
+import * as store from '../store.js';
 import { enabled as pinSet, askSecret, checkPin } from '../lock.js';
 import { PAGES, PAGE_LABEL, PAGE_NEEDS, DEFAULT_PAGES, LIMITS, TIMES, scopeLabel, ENTERPRISE } from './proto.js';
 import { scopesOf } from './log.js';
@@ -505,6 +506,7 @@ export function memberSheet(team, mid, redraw = () => {}) {
       safetyEl(team, d.did, d.safety),
       (admin || mine) && !d.me && m.state !== 'invited' ? h('div', { class: 'actions' }, h('button', { class: 'btn danger small', type: 'button', 'aria-label': `Remove ${deviceName(d)}`, onclick: () => removeDevice(team, m.mid, d.did, () => { redraw(); draw(); }) }, 'Remove')) : null));
     const acts = [];
+    if (admin && team.admin.named) acts.push(h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'org-name-' + m.mid, onclick: () => nameSheet(team, m.mid, () => { redraw(); draw(); }) }, mine && !m.name ? 'Add your name' : 'Change name'));
     if (admin && m.role !== 'admin') {
       acts.push(h('button', { class: 'btn ghost', type: 'button', onclick: () => pagesSheet(team, m.mid, () => { redraw(); draw(); }) }, 'Change pages'));
       acts.push(h('button', { class: 'btn ghost', type: 'button', onclick: () => roles().then(R => R.roleSheet(team, m.mid, () => { redraw(); draw(); })).catch(() => toast('This could not be opened. Check the connection and try again.')) }, 'Role and sharing'));
@@ -533,9 +535,41 @@ export function memberSheet(team, mid, redraw = () => {}) {
       h('div', { class: 'actions' }, closeBtn(F)));
   };
   draw();
-  const live = () => { if (F.alive) draw(); }, off = team.on('change', e => { if (F.alive && e && e.log) unpressed(live); });
+  const live = () => { if (F.alive) draw(); }, off = team.on('change', e => { if (F.alive && e && (e.log || (e.rids || []).includes('dir:' + mid))) unpressed(live); });
   F.onClose = off;
   return F;
+}
+
+// A member's name, as everyone in the team sees it: an admin changes anyone's, their own first of all.
+const ownName = () => { const n = String(((store.personalDb ? store.personalDb() : {}).profile || {}).name || '').trim(); return n === 'Your Name' ? '' : n; };   // (the sample data's stand-in is no name)
+export function nameSheet(team, mid, after = () => {}) {
+  if (refusedOut(team)) return;
+  css('people');
+  const m = team.member(mid) || {}, me = mid === team.me.mid, title = me ? 'Your name' : 'Change name';
+  const F = flow(title, { keeps: true }), box = h('input', { id: 'org-member-name', type: 'text', maxLength: LIMITS.nameChars, autocomplete: 'off', 'aria-describedby': 'org-member-name-hint', value: m.name || (me ? ownName() : '') });
+  const go = act(F, 'Save', async () => {
+    const v = box.value.trim(); if (!v) { box.focus(); throw said('Type a name.'); }
+    const may = team.allows('edit'); if (may !== true) throw said(may);
+    await team.admin.named(mid, v); after(); toast('The name is changed.'); F.close();   // (drawn again first: closing gives the focus to the button as it is now)
+  }, 'btn primary', { team });
+  onEnter(box, go);
+  F.step(title, field('org-member-name', me ? 'Name' : `Name for ${m.name || m.email || 'this member'}`, box, 'Everyone in the team sees it.'), h('div', { class: 'actions' }, go, closeBtn(F, 'Cancel')));
+  return F;
+}
+// Whoever started a team before a start asked for their name has none: offered once at the top of the Team page, until a
+// name is there or they say Not now on this device (NAME_KEY holds the team's id; space.js takes it away with the team).
+const NAME_KEY = 'logi-team-name', offerShut = new WeakSet();
+export function nameOffer(team, redraw) {
+  const me = team.member(team.me.mid);
+  if (!team.can('admin') || out(team) || !team.admin.named || team.allows('edit') !== true || !me || me.name || !me.email || offerShut.has(team)) return null;
+  try { if (localStorage.getItem(NAME_KEY) === team.tid) return null; } catch { /* blocked storage: for this visit only */ }
+  // (the button is gone once it is answered: the focus goes to the page's title)
+  const gone = () => { redraw(); setTimeout(() => { const t = document.querySelector('.org-head h1'); if (t) t.focus({ preventScroll: true }); }, 0); };
+  return h('section', { class: 'card org-card', 'data-name-offer': '', 'aria-label': 'Your name' },
+    h('p', null, 'Your team sees your email address, because you have not added your name.'),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', 'data-fk': 'org-name-add', onclick: () => nameSheet(team, team.me.mid, gone) }, 'Add your name'),
+      h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'org-name-later', onclick: () => { try { localStorage.setItem(NAME_KEY, team.tid); } catch { /* blocked storage */ } offerShut.add(team); gone(); } }, 'Not now')));
 }
 
 // `before`: awaited before anything is sent (inviteSheet()); it throws to stop that.

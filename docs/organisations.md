@@ -928,3 +928,8 @@ made for clients stay open until they are removed; and a domain that stops being
   team it can hold the team's pages, new things and single sections of the Team page and of Settings, only those the
   person may see. The list stays on their device (`logi-team-favs`, apart from their own Vdex's `logi-favs`): the
   server and teammates never have it, a second device starts without one, and leaving the team takes it away.
+- **Names.** Starting a team asks for **Your name** (it may be left empty: the team then sees the address). An admin
+  changes anyone's name, their own too, under Team → People → Members → the person → **Change name**; a member asks an
+  admin. Every screen shows the new name once each device has synced. Files already saved, and an @mention already typed
+  in a chat, keep the old one. Whoever started a team before this is offered **Add your name** at the top of the Team
+  page, until they add it or press **Not now**.
