@@ -63,6 +63,11 @@ const B = require(path.join(REPO, 'tests/org-browser.cjs'));
     await edit('Camera one', '1750'); r = await p.evaluate(() => O.look('Camera one'));
     ok('…and a new value for an item that had one', good(r, 1750), r);
 
+    r = await p.evaluate(async () => { const S = O.store, log = [{ id: 'l1', date: '2026-01-02', kind: 'service', note: 'x', cost: 55 }];
+      S.upsert('gear', { id: 'both', name: 'Camera five', qty: 1, value: 2300, updatedAt: Date.now() }); const sent = O.team._.ridKey.has('gmoney:both');
+      S.upsert('gear', { ...S.byId('gear', 'both'), log }); const l = await O.look('Camera five'); return { ...l, sent, cost: ((S.byId('gear', 'both').log || [])[0] || {}).cost, plain: JSON.stringify(O.row('gear:both')).includes('"cost"') }; });
+    ok('…and a cost typed while its money part still waits to be sent', !r.sent && good(r, 2300) && r.cost === 55 && !r.plain, r);
+
     const said1 = await p.evaluate(async () => {
       const x = O.team._, T = () => [...document.querySelectorAll('.toast')].map(t => t.textContent).join(' '), out = {};
       const tryIt = async (name, fn) => { x.told = false; document.querySelectorAll('.toast').forEach(t => t.remove()); fn(); out[name] = /not every device in the team has the newest Vdex/i.test(T()); await O.settle(); };
@@ -77,7 +82,7 @@ const B = require(path.join(REPO, 'tests/org-browser.cjs'));
 
     /* ---- the member without Money ---- */
     const seen = await b.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return O.store.db.gear.some(g => g.name === 'No money part'); }, 15000);
-      const x = O.team._, all = JSON.stringify([...x.rows.values()].map(r => r.body)) + JSON.stringify(O.store.db.gear); return { n: O.store.db.gear.length, value: /"value"|1700|1750|1800|1900|2100/.test(all), parts: [...x.ridKey.keys()].filter(k => k.startsWith('gmoney:')).length }; });
+      const x = O.team._, all = JSON.stringify([...x.rows.values()].map(r => r.body)) + JSON.stringify(O.store.db.gear); return { n: O.store.db.gear.length, value: /"value"|1700|1750|1800|1900|2100|2300/.test(all), parts: [...x.ridKey.keys()].filter(k => k.startsWith('gmoney:')).length }; });
     ok('a member without Money has the items and never a value', seen.n >= 5 && !seen.value && seen.parts === 0, seen);
     ok('no page errors', !a.errors.length && !b.errors.length, [a.errors, b.errors]);
   } catch (e) { ok('ran without crashing: ' + (e && e.stack || e), false); }
