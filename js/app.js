@@ -133,12 +133,14 @@ function drawPage() {
   const y = window.scrollY;
   const holder = page.firstElementChild;
   if (!holder) return;
+  page.style.cssText = `min-height:${page.offsetHeight}px;overflow-anchor:none`; // (held while late parts arrive: no jump)
   redrawKeeping(holder, () => {
     cleanup && cleanup();
     holder.replaceChildren();
     cleanup = p.render(holder) || null;
     window.scrollTo(0, y);
   }, { typed });
+  setTimeout(() => { page.style.cssText = ''; }, 600);
 }
 store.subscribe(reason => {
   if (!rolodex) return; // a team opened before the first page is drawn: the lines below draw it all
