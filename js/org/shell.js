@@ -761,6 +761,30 @@ export async function open(t, { front = false } = {}) {
   follow();
   return t;
 }
+// offer(fresh): this person was let in while they were in their own Vdex, and the team is behind the switch. They are
+// asked, once nothing is open over the app and they are not typing, so that what is meant for the team is not added to
+// their own by mistake. Asked again at the next start if Vdex was closed before they answered (OFFER keeps the team).
+const OFFER = 'logi-team-offer';
+const busyTyping = () => { const el = document.activeElement; return !!el && el.matches('input, textarea, select, [contenteditable]'); };
+export async function offer(fresh = false) {
+  const t = team; if (!t) return;
+  if (fresh) ls.set(OFFER, t.tid);
+  if (ls.get(OFFER) !== t.tid) return;
+  const app = document.getElementById('app');
+  if (fresh && app && (app.inert || busyTyping())) toast(`You are in ${name()} now. Use the switch at the top to open it.`);
+  await css('shell');
+  for (let i = 0; i < 20 && team === t && !t.name; i++) await wait(250);   // (its name comes with the first pull)
+  do { await clear(); if (busyTyping()) await wait(500); } while (team === t && (busyTyping() || document.getElementById('app').inert));
+  const over = () => { try { localStorage.removeItem(OFFER); } catch { /* blocked storage */ } };
+  if (team !== t || goneWhy() || ls.get(OFFER) !== t.tid) return;
+  if (shown()) { over(); return; }
+  const n = t.name || 'your team', s = sheet(`You are in ${n} now`, h('div', { class: 'stack' },
+    h('p', null, `You are looking at your own Vdex. What you add here is only yours: ${n} does not get it.`),
+    h('p', null, `To see the team’s work and add to it, open ${n}. The switch at the top changes between the two at any time.`),
+    h('div', { class: 'actions' },
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { s.close(); show('team'); } }, `Open ${n}`),
+      h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Stay in my own Vdex'))), { onClose: over });
+}
 // bring(t) → true when shown: a team that opened behind no screen of its own (a start finished at the next start) is
 // shown the way the switch shows it (§5.6's order), but only while nothing is open over the app and no walkthrough
 // runs. Otherwise it waits behind the switch: what the person is typing in their own Vdex stays theirs.
@@ -794,7 +818,7 @@ export async function resume(at = '') {
     askedOut = /^sso\./.test(at);
     const t = await open(r);
     if (t && !at) halfWay(t).catch(e => console.warn('org:', e));
-    if (under) toast(`${name()} is open. Use the switch at the top to show it.`);
+    if (under) toast(`${name()} is open. Use the switch at the top to show it.`); else if (t && !at) offer().catch(e => console.warn('org:', e));
     // An admin who came back in by the recovery key and closed Vdex before the new key was set: the team takes nothing until it is.
     if (t && !goneWhy() && t.me.role === 'admin' && t.state.recovery && t.state.recovery.used && t.state.recovery.did === t.me.did) clear().then(() => import('./first-use.js')).then(m => m.newKey(t)).catch(() => {});
     return t;

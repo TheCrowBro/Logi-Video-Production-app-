@@ -1515,6 +1515,11 @@ each year, `peek`, the admins' format and list, drafts that take their numbers o
   `out` item naming the rid, in one IndexedDB transaction. Sealing and IndexedDB are asynchronous, so the write is
   not finished when `update()` returns: until it is, the change is held in memory, and a page that is closed in that
   instant is asked to wait (`beforeunload`), as a form with typing is.
+  The write waits its turn behind a push or a pull on its way, which may hang for as long as a request may take. So an
+  edit that has to wait is also put into `out` at once as an `edit` item (as a following tab hands one over, with `own`,
+  this page's mark): the next start takes it in, and the transaction that writes the edit itself deletes it (`jot()`).
+  Where the record beside it has moved on meanwhile (merged with a newer version, or sent), the copy is the older and is
+  dropped. A tab that opens while another leads reads the cache as a follower from the first, so it takes in neither.
 - **Two things `space.changed()` puts right before it queues anything:**
   1. **A kind the member may not write** (`mayWriteKind`: the team's settings and profile, templates, billing
      settings, the price list) is never queued. The assembled copy is put back in the team's database, and the person
@@ -2619,7 +2624,12 @@ A person in a team already (on any device) can only add this device to that team
    as Sam: iPhone. Safety code 12345 67890 …. If this was not you, remove it."), with **Remove**; the member gets one
    `device` email. The notice stays until seen.
 6. If no team device is open, the screen says "Waiting for someone in your team to open Vdex. You can close this: you
-   will be let in the next time one of them does." and the request waits (for the invitation's life).
+   will be let in the next time one of them does. Until then, what you add in Vdex is in your own Vdex, not in the
+   team." and the request waits (for the invitation's life).
+7. Let in behind a closed screen, the team does not take the place of the person's own Vdex. Once nothing is open over
+   the app and they are not typing, a sheet says "You are looking at your own Vdex. What you add here is only yours",
+   with **Open <team>** and **Stay in my own Vdex**; it is asked again at the next start if Vdex was closed before they
+   answered (`logi-team-offer`).
 
 **The admin's own second device** is never let in automatically (§7.3). Its screen says "Open Vdex on a device where
 you are already in the team, and approve this one there (Team → Devices)", and shows its safety code to compare. Or:

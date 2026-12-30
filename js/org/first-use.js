@@ -343,18 +343,20 @@ async function joinNow(F, target) {
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', onclick: () => recover(F, target.tid) }, 'I have the recovery key'), cancel, closeBtn(F)));
   } else if (r === 'strict') {
     F.step('Waiting for your admin',
-      h('p', { role: 'status' }, 'Waiting for your admin. They let each new device in themselves. You can close this: you will be let in when they do.'),
+      h('p', { role: 'status' }, 'Waiting for your admin. They let each new device in themselves. You can close this: you will be let in when they do. ' + OWN),
       S.company ? h('p', null, 'Your company has said who you are. Your admin still lets each new device in.') : null,
       safety ? h('p', null, 'Your admin will ask you to read them this safety code:') : null, safety ? codeEl(safety) : null,
       h('div', { class: 'actions' }, cancel, closeBtn(F)));
   } else {
     F.step('Waiting to be let in',
-      h('p', { role: 'status' }, 'Waiting for someone in your team to open Vdex. You can close this: you will be let in the next time one of them does.'),
+      h('p', { role: 'status' }, 'Waiting for someone in your team to open Vdex. You can close this: you will be let in the next time one of them does. ' + OWN),
       h('div', { class: 'actions' }, cancel, closeBtn(F)));
   }
   waitIn(m, F);
 }
-// Let in: with the screen still open the team shows at once; behind a closed one it opens and a line says so.
+const OWN = 'Until then, what you add in Vdex is in your own Vdex, not in the team.';
+// Let in: with the screen still open the team shows at once; behind a closed one the person is asked which to show
+// (shell.js offer(): a new member who goes on in their own Vdex would add things there that the team never gets).
 let waitingIn = null;
 function waitIn(m, F) {
   if (waitingIn) { waitingIn.F = F; return; }
@@ -404,7 +406,7 @@ async function arrived(m, F, t) {
   const open = !!(F && F.alive);
   await m.shell.open(t, { front: open });
   if (open) F.close();
-  toast(open ? `You are in ${t.name || 'your team'} now.` : `You are in ${t.name || 'your team'} now. Use the switch at the top to open it.`);
+  if (open) toast(`You are in ${t.name || 'your team'} now.`); else m.shell.offer(true);
 }
 
 /* ------------------------------------------------ the recovery key ------------------------------------------------ */
