@@ -69,6 +69,8 @@ async function drum() {
     ok('with a scroll bar that takes room, the drum stays where it is on every section, long or short', xs.length === 1, xs);
     await page.evaluate(() => document.body.append(Object.assign(document.createElement('div'), { className: 'prompter' })));
     ok('…and the prompter keeps the whole width of a short page', await page.evaluate(() => getComputedStyle(document.documentElement).overflowY) === 'visible');
+    const phone = await open(browser, { viewport: { width: 375, height: 700 }, isMobile: true, hasTouch: true });
+    ok('…and a phone, whose scroll bar takes no room, keeps its page as it was', await phone.evaluate(() => getComputedStyle(document.documentElement).overflowY) === 'visible');
   } finally { await browser.close(); }
 }
 

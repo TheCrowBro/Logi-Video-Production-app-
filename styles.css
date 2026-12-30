@@ -44,7 +44,7 @@
 :root[data-palette=dji][data-scheme=light] { --bg: #eef1f3; --bg2: #e1e6e9; --card: #fbfcfd; --line: #cbd4d9; --text: #171c1f; --muted: #5f6b72; --accent: #3b6b85; --accent-ink: #ffffff; --paper: #fbf9f4; --paper-ink: #24211d; color-scheme: light; --edit: #d84315; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; font-size: 100%; }
-@media screen { html:not(:has(.prompter)) { overflow-y: scroll; } } /* a short page keeps the scroll bar too: without it everything, the Rolodex first, jumped sideways between a short section and a long one */
+@media screen and (pointer: fine) { html:not(:has(.prompter)) { overflow-y: scroll; } } /* with a mouse (a phone's scroll bar takes no room, and its page is left alone), a short page keeps the scroll bar too: without it everything, the Rolodex first, jumped sideways between a short section and a long one */
 html[data-text=large] { font-size: 118%; } html[data-text=xlarge] { font-size: 138%; }
 html[data-targets=large] { --hit: 54px; }
 @media (pointer: coarse) { :root { --hit: 48px; } html[data-targets=large] { --hit: 58px; } }
