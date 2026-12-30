@@ -102,6 +102,21 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('the sheet gives the focus back to the pencil', await page.evaluate(() => document.activeElement.classList.contains('fav-edit')));
   await page.evaluate(() => { localStorage.setItem('logi-favs', '{broken'); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); });
   ok('a list that cannot be read is no list', (await page.locator('#favs').count()) === 0);
+  // another window changes the list while the sheet is open here: what is pressed next acts on the list as it is now
+  const put = (l, q = page) => q.evaluate(x => { localStorage.setItem('logi-favs', JSON.stringify(x)); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); }, l);
+  await put(['p:me', 'p:gear', 'p:field']); await page.locator('.fav-edit').click(); await page.waitForSelector('.fav-sheet'); await page.locator('[data-at="downp:gear"]').focus();
+  const other = await ctx.newPage(); await other.goto(URL); await other.waitForSelector('#favs'); await put(['p:gear', 'p:field', 'p:me'], other); await page.waitForFunction(() => document.querySelector('.fav-row').textContent.includes('Equipment'), null, { timeout: 3000 }).catch(() => {}); await other.close(); await page.bringToFront();
+  ok('the sheet follows a change made in another window, the focus where it was', (await page.locator('.fav-row .grow').allInnerTexts()).join() === 'Equipment,Field,Me' && (await page.evaluate(() => document.activeElement.dataset.at)) === 'downp:gear', await page.locator('.fav-row .grow').allInnerTexts());
+  await page.locator('[data-at="downp:gear"]').click();
+  ok('…and ▼ moves the one it stands by', (await kept(page)).join() === 'p:field,p:gear,p:me', await kept(page)); await closeSheet(page);
+  // Budget comes with a licence, and its form does not get round that
+  await put(['n:cost', 'p:me']); await page.evaluate(async () => { const s = await import('./js/store.js'); s.setPaid(false, null, { links: false }); });
+  await page.locator('#favs [data-fav="n:cost"]').click(); await page.waitForSelector('.bu-locked'); await sleep(400);
+  ok('New cost without a licence shows the page that says so, and no form', (await page.locator('.sheet').count()) === 0); await page.evaluate(() => { document.querySelectorAll('.sheet .sheet-tools button:last-child').forEach(b => b.click()); });
+  // a browser with no room left
+  await page.evaluate(() => window.logiGo('venues')); await page.evaluate(() => { window.realSet = Storage.prototype.setItem; Storage.prototype.setItem = function (k, v) { if (k === 'logi-favs') throw new DOMException('full', 'QuotaExceededError'); return window.realSet.call(this, k, v); }; });
+  await page.locator('.fav-star').click();
+  ok('with no room to keep the list, a change still holds while Vdex is open', (await names(page)).includes('Venues'), await names(page)); await page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
   // backups and an erase
   await page.evaluate(() => { localStorage.setItem('logi-favs', '["p:gear"]'); localStorage.setItem('logi-team-favs', '["p:gear"]'); });
   ok('the list is in no backup', !(await page.evaluate(() => import('./js/store.js').then(s => s.exportJSON()))).includes('p:gear'));

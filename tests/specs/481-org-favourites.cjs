@@ -48,6 +48,10 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
     ok('at the next start in a team the bar is the team\'s, without what the person may not see', (await names(q)).join() === 'Projects,Team', await names(q));
     await openSheet(q); const his = await ids(q);
     ok('…who is offered neither the admins\' sections nor those of pages they lack', his.includes('members') && !['settings', 'sso', 'activity', 'rates', 'wishes'].some(x => his.includes(x)), his);
+    // the sheet open as the team gives way to My Vdex: it is that list from then on, and nothing of the team's goes in it
+    await q.evaluate(() => O.space.show(false)); await q.waitForFunction(() => window.logiShell.tabs().some(t => t.id === 'me'));
+    ok('the sheet left open across a change of Vdex becomes the other one\'s', (await ids(q)).length === 0 && /every page of My Vdex, on this device/.test(await q.locator('.fav-sheet').innerText()) && (await q.locator('.fav-row').count()) === 0);
+    await q.evaluate(() => O.space.show(true)); await q.waitForFunction(() => window.logiShell.tabs().some(t => t.id === 'team'));
     await q.keyboard.press('Escape');
     await q.evaluate(() => import('./js/org/space.js').then(s => s.remove())); await q.waitForFunction(() => localStorage.getItem('logi-team-favs') === null, null, { timeout: 15000 });
     ok('with the team off the device its list is gone too', (await q.evaluate(() => localStorage.getItem('logi-space'))) === null);

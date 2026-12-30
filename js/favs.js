@@ -18,10 +18,10 @@ const me = () => ((window.vdexTeam && window.vdexTeam.team) || {}).me || {};
 const outside = () => ['guest', 'freelancer'].includes(me().role);
 
 /* ------------------------------------------------ the lists ------------------------------------------------ */
-const held = {}; // where the browser keeps nothing, the lists last as long as the page
+const held = {}; // where the browser keeps nothing (blocked, or full), a list changed lasts as long as the page
 const key = () => (inTeam() ? TEAM : OWN);
 function read(k = key()) {
-  let v = held[k]; try { v = JSON.parse(localStorage.getItem(k)) || v; } catch { /* blocked, or not a list */ }
+  let v = held[k]; if (!v) try { v = JSON.parse(localStorage.getItem(k)); } catch { /* blocked, or not a list */ }
   return Array.isArray(v) ? [...new Set(v.filter(x => typeof x === 'string'))] : [];
 }
 function write(list) {
@@ -61,7 +61,7 @@ const ok = may => { try { return !may || !!may(); } catch { return false; } };
 function what(id) {
   const kind = id.slice(0, 2), rest = id.slice(2), tabs = shell.tabs(), tab = p => tabs.find(t => t.id === p);
   if (kind === 'p:') { const t = tab(rest); return t ? { label: t.label, ico: t.icon, open: () => openPage(rest) } : null; }
-  if (kind === 'n:') { const n = NEW.find(x => x[0] === rest); return n && tab(n[2]) && ok(n[4]) ? { label: n[1], ico: '＋', open: async () => { await window.logiGo(n[2]); await n[3](); } } : null; }
+  if (kind === 'n:') { const n = NEW.find(x => x[0] === rest); return n && tab(n[2]) && ok(n[4]) ? { label: n[1], ico: '＋', open: async () => { await window.logiGo(n[2]); if (window.logiPage() === n[2]) await n[3](); } } : null; }
   if (kind === 's:') { const s = SETTINGS.find(x => x[0] === rest), t = tab('settings'); return s && t && ok(s[1]) ? { label: rest, ico: t.icon, why: 'in Settings', open: async () => (await import('./pages/settings.js')).openSettingsSection(rest) } : null; }
   if (kind === 't:') { const s = SECTIONS.find(x => x[0] === rest), t = inTeam() && tab('team'); return s && t && ok(s[2]) ? { label: s[1], ico: t.icon, why: 'on the Team page', open: () => openSection(...s) } : null; }
   return null;
@@ -71,7 +71,7 @@ const icon = i => h('span', { class: 'fav-ico', 'aria-hidden': 'true' }, i && i.
 /* ------------------------------------------------ opening one ------------------------------------------------ */
 let going = 0;
 async function open(id) {
-  const it = what(id), n = ++going; if (!it) return;
+  const it = what(id), n = ++going; if (!it) return draw(); // (theirs no longer: it leaves the bar)
   let done; try { done = await it.open(); } catch (e) { console.error(e); toast(`${it.label} could not be opened. Check the connection and try again.`); return; }
   if (done === false && n === going) toast(`${it.label} is not ${id[0] === 's' ? 'in Settings' : 'on the Team page'} just now.`);
   if (id[0] === 's' || id[0] === 't') window.logiShowNav?.(true); // the jump is Vdex's own: the Rolodex stays in sight
@@ -125,11 +125,12 @@ function draw() {
 }
 
 /* ------------------------------------------------ changing them ------------------------------------------------ */
+let repaint = () => {};
 export function editFavs() {
-  const top = h('div'), more = h('div', { class: 'stack' }), team = inTeam(), unfolded = new Set();
+  const top = h('div'), more = h('div', { class: 'stack' }), about = h('p', { class: 'muted small' }), unfolded = new Set();
   // focus: the button that has the focus once it is all drawn again, as the one pressed has gone.
   const paint = focus => {
-    const has = read(), named = has.map(id => [id, what(id)]), move = (i, to) => { const l = read(); l.splice(to, 0, ...l.splice(i, 1)); write(l); announce(`${named[i][1] ? named[i][1].label : 'Moved'}, now ${to + 1} of ${l.length}`); };
+    const team = inTeam(), has = read(), named = has.map(id => [id, what(id)]), move = (i, to) => { const l = read(); l.splice(to, 0, ...l.splice(i, 1)); write(l); announce(`${named[i][1] ? named[i][1].label : 'Moved'}, now ${to + 1} of ${l.length}`); };
     const row = ([id, w], i) => {
       const name = w ? w.label : 'Something not here now', btn = (act, label, sign, off, fn) => h('button', { class: 'icon-btn', type: 'button', 'data-at': act + id, 'aria-label': label, title: label, disabled: off, onclick: fn }, sign);
       return h('li', { class: 'fav-row' }, icon(w ? w.ico : '…'), h('span', { class: 'grow' }, name, (!w || w.why) && h('span', { class: 'muted small' }, w ? ' ' + w.why : ' (it stays in your list)')),
@@ -137,6 +138,7 @@ export function editFavs() {
         btn('down', `Move ${name} down`, '▼', i === has.length - 1, () => { move(i, i + 1); paint((i < has.length - 2 ? 'down' : 'up') + id); }),
         btn('off', `Remove ${name}`, '✕', false, () => { toggle(id); announce(`${name} removed`); const l = read(); paint(l.length ? 'off' + l[Math.min(i, l.length - 1)] : ''); }));
     };
+    about.textContent = `What you choose stays in a bar on every page of ${team ? 'your team’s Vdex. Only you see it, on this device. My Vdex has a list of its own.' : 'My Vdex, on this device.'}`;
     top.replaceChildren(has.length ? h('ol', { class: 'fav-rows', 'aria-label': 'Your favourites, in order' }, named.map(row)) : h('p', { class: 'muted fav-none' }, 'None yet. Tap one below to add it.'));
     const chip = id => { const w = what(id), on = has.includes(id); return w && h('button', { class: 'chip fav-add' + (on ? ' on' : ''), type: 'button', 'data-at': id, 'aria-pressed': String(on), onclick: () => { toggle(id); paint(id); } }, icon(on ? '✓' : w.ico), w.label, id === 'p:' + shell.current() ? h('span', { class: 'fav-here' }, '(this page)') : null); };
     const set = (title, ids, fold) => {
@@ -150,14 +152,15 @@ export function editFavs() {
       team && set('Sections of the Team page', SECTIONS.map(s => 't:' + s[0]), true), set('Sections of Settings', SETTINGS.map(s => 's:' + s[0]), true)].filter(Boolean));
     if (focus != null) (el.querySelector(`[data-at="${CSS.escape(focus)}"]:not([disabled])`) || el.querySelector('[data-at]:not([disabled])'))?.focus({ preventScroll: true });
   };
-  const el = h('div', { class: 'stack fav-sheet' },
-    h('p', { class: 'muted small' }, `What you choose stays in a bar on every page of ${team ? 'your team’s Vdex. Only you see it, on this device. My Vdex has a list of its own.' : 'My Vdex, on this device.'}`), top, more);
+  const el = h('div', { class: 'stack fav-sheet' }, about, top, more);
   paint();
+  // changed under it, in another window or by a change of team: drawn again, or a press would act on the list as it was
+  repaint = () => { if (!el.isConnected) return; const f = document.activeElement; paint(el.contains(f) ? f.dataset.at || '' : null); };
   styled.then(() => sheet('Favourites', el));
 }
 
 /* ------------------------------------------------ starting ------------------------------------------------ */
 // The styles come first, so the bar is never drawn without them. (Not there: the bar still works, in the app's own.)
 const styled = new Promise(res => { const l = h('link', { rel: 'stylesheet', href: new URL('./favs.css', import.meta.url).href }); l.onload = l.onerror = () => res(); document.head.append(l); });
-export const ready = styled.then(() => { shell.onShow(draw); if (shell.current()) draw(); });
-addEventListener('storage', e => { if (e.key === OWN || e.key === TEAM || e.key === null) draw(); }); // changed in another window
+export const ready = styled.then(() => { shell.onShow(() => { draw(); repaint(); }); if (shell.current()) draw(); });
+addEventListener('storage', e => { if (e.key === OWN || e.key === TEAM || e.key === null) { delete held[e.key]; draw(); repaint(); } }); // changed in another window
