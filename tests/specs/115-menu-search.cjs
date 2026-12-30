@@ -64,7 +64,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   await page.locator('#menuBtn').click(); await page.locator('#menu').waitFor({ state: 'visible' }); await sleep(350);
   const r0 = await rows(page);
-  ok('in a browser the menu lists the tutorial, Install, text size and theme, and storage, in that order', JSON.stringify(r0) === JSON.stringify(['Tutorial for this page', 'Install Vdex', 'Text size and theme', 'Storage, sync & backups']), r0.join(' | '));
+  ok('in a browser the menu lists the tutorial, Install, text size and theme, and storage, in that order', JSON.stringify(r0) === JSON.stringify(['Tutorial for this page', 'Install Vdex', 'Text size and theme', 'Favourites', 'Storage, sync & backups']), r0.join(' | '));
   const plain0 = await page.evaluate(() => { const s = document.getElementById('menuStatus'), cs = getComputedStyle(s); return { tag: s.tagName, border: cs.borderTopColor, bg: cs.backgroundColor, cursor: cs.cursor, h: Math.round(s.getBoundingClientRect().height) }; });
   ok('with nothing to do about the storage, the status at the top is plain words: not a button, and with no box drawn round it like the rows below', plain0.tag === 'DIV' && /rgba\(0, 0, 0, 0\)|transparent/.test(plain0.border) && /rgba\(0, 0, 0, 0\)|transparent/.test(plain0.bg) && plain0.cursor !== 'pointer', JSON.stringify(plain0));
   const top0 = await page.evaluate(() => ({ title: document.getElementById('menuStatusTitle').textContent, text: document.getElementById('menuStatusText').textContent, row: document.getElementById('cloudLabel').textContent, version: document.getElementById('menuVersion').textContent, statusFirst: document.getElementById('menuStatus').getBoundingClientRect().bottom <= document.getElementById('helpBtn').getBoundingClientRect().top, versionLast: document.getElementById('menuVersion').getBoundingClientRect().top >= document.getElementById('cloudBtn').getBoundingClientRect().bottom }));
@@ -73,7 +73,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('open: the hamburger says expanded, the page behind is out of reach and the first row has the focus', s1.open && s1.expanded === 'true' && s1.inert && s1.focus === 'helpBtn', JSON.stringify(s1));
   const geo = await page.evaluate(() => { const m = document.getElementById('menu'), r = m.getBoundingClientRect(); const hit = [...m.querySelectorAll('button')].filter(b => b.offsetParent).map(b => { const q = b.getBoundingClientRect(); return [b.id, Math.round(q.width), Math.round(q.height), q.left >= r.left && q.right <= r.right]; }); return { left: Math.round(r.left), right: Math.round(r.right), top: Math.round(r.top), bottom: Math.round(r.bottom), fits: m.scrollWidth <= m.clientWidth && document.documentElement.scrollWidth <= innerWidth, hit, anim: getComputedStyle(m).animationName, z: Number(getComputedStyle(document.getElementById('menuBack')).zIndex) }; });
   ok('the panel is at the right, the full height, leaving a strip of the page to tap; nothing in it is clipped sideways', geo.right === 360 && geo.left >= 40 && geo.top === 0 && geo.bottom === 740 && geo.fits, JSON.stringify(geo));
-  ok('its rows are large (at least 60 px tall) and the ✕ is a 44 px target, all inside the panel', geo.hit.length === 5 && geo.hit.every(([id, w, h, inside]) => inside && w >= 44 && h >= (id === 'menuClose' ? 44 : 60)), JSON.stringify(geo.hit));
+  ok('its rows are large (at least 60 px tall) and the ✕ is a 44 px target, all inside the panel', geo.hit.length === 6 && geo.hit.every(([id, w, h, inside]) => inside && w >= 44 && h >= (id === 'menuClose' ? 44 : 60)), JSON.stringify(geo.hit));
   ok('it slides in, and sits under sheets (100), walkthroughs (150) and the lock (300)', geo.anim === 'menuIn' && geo.z < 100, `${geo.anim}, z ${geo.z}`);
   ok('the menu shows no price, Buy button or link', (await page.locator('#menu a').count()) === 0 && !/\$|£|€|buy/i.test(await page.locator('#menu').innerText()));
   await page.locator('#menuStatus').click(); await sleep(200);
@@ -105,11 +105,11 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   /* ------------------------------------ the keyboard ------------------------------------ */
   await page.locator('#menuBtn').focus(); await page.keyboard.press('Enter'); await page.locator('#menu').waitFor({ state: 'visible' });
   const k = [await focusId(page)];
-  for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) { await page.keyboard.press(key); k.push(await focusId(page)); }
-  ok('Enter on the hamburger opens it; Tab and Shift+Tab go round inside it, and the arrow keys move up and down the rows', k.join(' ') === 'helpBtn menuClose cloudBtn menuClose helpBtn installBtn displayBtn cloudBtn menuClose cloudBtn', k.join(' '));
+  for (const key of ['Shift+Tab', 'Shift+Tab', 'Tab', 'Tab', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp']) { await page.keyboard.press(key); k.push(await focusId(page)); }
+  ok('Enter on the hamburger opens it; Tab and Shift+Tab go round inside it, and the arrow keys move up and down the rows', k.join(' ') === 'helpBtn menuClose cloudBtn menuClose helpBtn installBtn displayBtn favBtn cloudBtn menuClose cloudBtn', k.join(' '));
   for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowRight']) await page.keyboard.press(key);
   ok('the arrow keys stay in the menu: the Rolodex behind it does not turn', (await page.evaluate(() => window.logiPage())) === 'bookings', await page.evaluate(() => window.logiPage()));
-  await page.keyboard.press('ArrowUp'); // Text size and theme
+  await page.keyboard.press('ArrowUp'); await page.keyboard.press('ArrowUp'); // Text size and theme
   await page.keyboard.press('Enter'); await page.waitForSelector('.sheet');
   const s5 = await menuState(page);
   ok('Enter on a row closes the menu and then opens what the row is for', !s5.open && s5.expanded === 'false' && (await page.locator('.sheet[aria-label="Display & accessibility"]').count()) === 1, JSON.stringify(s5));
@@ -325,10 +325,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ({ ctx, page } = await open({ installed: true }));
   await openMenu(page); await sleep(250);
   const r1 = await rows(page);
-  ok('once installed, Install is not listed', JSON.stringify(r1) === JSON.stringify(['Tutorial for this page', 'Text size and theme', 'Storage, sync & backups']) && (await page.locator('#installBtn').isHidden()), r1.join(' | '));
+  ok('once installed, Install is not listed', JSON.stringify(r1) === JSON.stringify(['Tutorial for this page', 'Text size and theme', 'Favourites', 'Storage, sync & backups']) && (await page.locator('#installBtn').isHidden()), r1.join(' | '));
   const k2 = [await focusId(page)];
-  for (const key of ['ArrowDown', 'ArrowDown', 'Tab', 'Tab']) { await page.keyboard.press(key); k2.push(await focusId(page)); }
-  ok('…and the keyboard skips it', k2.join(' ') === 'helpBtn displayBtn cloudBtn menuClose helpBtn', k2.join(' '));
+  for (const key of ['ArrowDown', 'ArrowDown', 'Tab', 'Tab', 'Tab']) { await page.keyboard.press(key); k2.push(await focusId(page)); }
+  ok('…and the keyboard skips it', k2.join(' ') === 'helpBtn displayBtn favBtn cloudBtn menuClose helpBtn', k2.join(' '));
   await ctx.close();
 
   /* ------------------------------ a wide screen, and reduced motion ------------------------------ */

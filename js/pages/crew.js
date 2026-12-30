@@ -103,6 +103,7 @@ export async function showPerson(id) {
 }
 // For the search (js/search.js): the list with nothing filtered away, so the person it opens is on it; a group's fold
 // opened, so the group it opens is in sight.
+export const addNew = () => edit(); // (js/favs.js)
 export const showAll = () => { clear(); };
 export const showGroup = which => { clear(); S.open[which] = true; };
 

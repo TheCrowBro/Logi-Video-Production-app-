@@ -261,6 +261,7 @@ const allowedNow = () => (allowed() ? 'yes' : store.licenceMissing() ? 'missing'
 subscribe(reason => { if (reason !== 'licence' || !S.root) return; if (!S.root.isConnected) { S.root = null; return; } if (allowedNow() !== S.allowed) redraw(); });
 // Opens a fold (and, for a cost, all of them: a cost from another month is listed under All time) before the
 // search shows something in it.
+export const addNew = () => editCost(); // (js/favs.js)
 export const showFold = (key, all = false) => { S.open.add(key); if (all) S.period = 'all'; };
 const redraw = () => { const r = S.root; if (!r || !r.isConnected) return; r.replaceChildren(); budget.render(r); };
 

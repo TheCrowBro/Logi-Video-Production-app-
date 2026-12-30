@@ -181,6 +181,7 @@ const inTeam = !!orgAt('logi-space');
 const orgBoot = () => { const get = () => import('./org/boot.js'); return (window.vdexTwice ? window.vdexTwice(get, window.__vdexLink) : get()).then(m => m.boot(), () => null); };   // (a file that did not come is asked for once more)
 let org = inTeam || orgAt('vdex-org-status') || teamLink || (window.vdexDesktop && window.vdexDesktop.org) ? orgBoot() : null;
 if (inTeam) await Promise.race([org, new Promise(r => setTimeout(r, 1500))]);
+if (orgAt('logi-favs') || orgAt('logi-team-favs')) await Promise.race([import('./favs.js').then(m => m.ready).catch(() => {}), new Promise(r => setTimeout(r, 800))]); // the favourites bar, there with the first page
 drum(...(kept || [mine, startAt()]));
 // The Rolodex bar: hidden by a slide while the page scrolls down, back the moment it scrolls up, and always there near
 // the top, when a section changes, when something in it takes the focus, when a tour starts, and when Vdex itself has
@@ -192,7 +193,7 @@ window.logiShowNav = showNav;
 // Whatever the browser scrolls into view lands below the Rolodex bar, not under it: a control reached with Shift+Tab
 // (the upward scroll is what brings the bar back), a section a line of the checklist jumps to, a search result. The
 // bar's height changes with the window's width and the text size, so it is measured whenever it changes.
-{ const clear = () => { document.documentElement.style.scrollPaddingTop = `${nav.offsetHeight + 12}px`; }; clear(); if (window.ResizeObserver) new ResizeObserver(clear).observe(nav); else window.addEventListener('resize', clear); }
+{ const clear = () => { document.documentElement.style.scrollPaddingTop = `calc(${nav.offsetHeight + 12}px + var(--fav-top, 0px))`; }; clear(); if (window.ResizeObserver) new ResizeObserver(clear).observe(nav); else window.addEventListener('resize', clear); }
 // The top bar scrolls away with the page and the Rolodex bar does not, so once the top bar's search control is out of
 // sight the Rolodex bar carries a magnifier of its own: the search (and the results just left) stay one tap away from
 // deep in a long list. It comes and goes with the bar it sits on.

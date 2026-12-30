@@ -146,7 +146,7 @@ export const TUTORIALS = {
     T('What to type', 'A name, a place, a serial number, a quote or invoice number, or a word from your notes. Several words narrow it down: every one of them must be there, in any order. Capitals and accents do not matter. It all happens on this device: nothing you type is sent anywhere or saved.', '#searchInput', { search: true }),
     T('What comes back', (word ? `Here Vdex has looked for “${word}”, a word from your own records. ` : '') + 'Results are grouped by the page they live on, the best match first, with the words you typed marked. The chips keep the results to one page and show how many each has. Tap a result to open that booking, person or item where it lives.', '#search .search-chips', '#search .search-blank', { search: true, before: () => window.logiSearch?.open({ show: true, query: word }) }),
     T('How syncing is going', 'The top of the menu says in words what the dot means: kept on this device only, synced, saving, paused, asking you to sign in again, or what went wrong.', '#menuStatus', { menu: true }),
-    T('The menu', 'Text size and theme opens Display & accessibility. Storage, sync & backups links your cloud storage and holds the backups.' + (native.isApp ? '' : ' Install Vdex is listed until Vdex is installed.') + ' The version of Vdex is at the bottom.', '#menu .menu-list', { menu: true }),
+    T('The menu', 'Text size and theme opens Display & accessibility. Favourites makes your own bar of shortcuts, on every page. Storage, sync & backups links your cloud storage and holds the backups.' + (native.isApp ? '' : ' Install Vdex is listed until Vdex is installed.') + ' The version of Vdex is at the bottom.', '#menu .menu-list', { menu: true }),
     T('Tutorial for this page', 'On any page, open the menu and tap this for that page’s tutorial. The first card has “Other pages…” to read about a page you are not on.', '#helpBtn', { menu: true }),
     T('The running clock', 'While the clock runs, this strip shows the time on every page: stop work or take a timed break from anywhere. Start it in the Hours box of the booking.', '#clockbar:not([hidden])'),
   ]; } },
@@ -400,6 +400,11 @@ export const TUTORIALS = {
     C('Keys', 'A clicker or keyboard on this device drives it too: Space plays and pauses, Page Down and Page Up move a paragraph, ← → and ↑ ↓ the speed, R rolls and cuts, F marks, G and N rate the take just cut.'),
     T('Close', '✕ closes the remote and the prompter on the other screen. A take rolled from it in free run ends with it; in record run it stays rolling until Cut on the log.', '.pr-close'),
   ] },
+  favs: { name: 'Favourites', page: null, sheet: true, steps: [
+    T('Your favourites', 'What is in your bar, in its order. ▲ and ▼ move one, ✕ takes it out. The bar is under the top bar on a wide screen and along the bottom on a phone; swipe it when it holds more than fits.', '.fav-rows', '.fav-none'),
+    T('Add to it', 'Tap a page, something new or a single section to add it, and again to take it out. From then on the ☆ in the bar does the same for the page you are on.', '.fav-set'),
+    C('Whose list it is', 'Yours, on this device only: it is in no backup and goes to no other device. In a team it has a list of its own, which your teammates do not see.'),
+  ] },
   tcexport: { name: 'Timecode: exporting notes', page: null, sheet: true, steps: [
     T('Text or spreadsheet', 'Share as text for anyone, or as a spreadsheet (CSV) with the timecode, the note, the script line and the time it was captured, for the edit suite.', '.sheet-body'),
     T('Markers for the edit', 'A file for Avid Media Composer, DaVinci Resolve, Premiere Pro or Final Cut Pro, with every note that has the camera’s timecode as a marker there: takes with their rating, ⚑ marks, notes, and the script line each is pinned to. Under each, where to import it.', '.tc-markers'),
@@ -419,7 +424,7 @@ export function currentContext() {
   const q = s => !!document.querySelector(s);
   const page = (window.logiPage && window.logiPage()) || 'bookings';
   const sheets = document.querySelectorAll('.sheet[aria-label]'), title = sheets.length ? sheets[sheets.length - 1].getAttribute('aria-label') : '';
-  const bySheet = { 'Sync timecode': 'tcsync', 'Link another device': 'tclink', 'Add script': 'tcimport', 'Replace script': 'tcimport', 'Export notes': 'tcexport' }[title];
+  const bySheet = { 'Sync timecode': 'tcsync', 'Link another device': 'tclink', 'Add script': 'tcimport', 'Replace script': 'tcimport', 'Export notes': 'tcexport', 'Favourites': 'favs' }[title];
   if (bySheet) return bySheet;
   if (q('.pr-remote')) return 'tcremote';
   if (q('.prompter')) return 'tcprompt';
