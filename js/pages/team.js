@@ -13,7 +13,7 @@ import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
 import { signedOutWhy } from '../org/api.js';
-import { css, storeApp, unfold, STOPPED } from '../org/where.js';
+import { css, storeApp, STOPPED } from '../org/where.js';
 import { ROOM_GENERAL } from '../org/proto.js';
 import { levelRow } from '../org/smaller-ui.js';
 import { guestsEnding } from '../org/log.js';
@@ -78,10 +78,10 @@ export const team = {
     const PAY = ['deleted', 'last-week', 'read-only', 'over-seats', 'late', 'seats'];
     // The groups and their sections, both A to Z: [id, icon, name, what waits → [[how many, words]…], sections], and each
     // section [id, title, who sees it, draw]. A section or group nobody here may see is not shown; `now` marks one that is
-    // drawn with the page even while its group is closed (its notices come from it).
+    // drawn with the page even while its group is closed (its notices come from it, or only it knows whether it is offered).
     const GROUPS = [
       ['chat', '💬', 'Chat & notices', () => { const u = unread(ROOM_GENERAL), n = (M.needs ? M.needs(T).notices : 0) + noticeRows().length; return [u.n && [u.n, plural(u.n, 'unread message') + (u.mention ? ', you were mentioned' : '')], n && [n, plural(n, 'notice')]]; }, [
-        ['digest', 'Email summary', always, () => keepSlot(T, offs, () => import('../org/digest.js'))],
+        ['digest', 'Email summary', always, () => keepSlot(T, offs, () => import('../org/digest.js')), 'now'],
         ['general', 'General chat', always, () => slot('org-chat-slot', V.chatCard)],
         ['notices', 'Notices', always, () => part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), noticeRows()))]]],
       ['devices', '📱', 'Devices & sign-in', () => { const n = M.needs ? M.needs(T).joins : 0; return [n && [n, plural(n, 'device') + ' waiting to be let in']]; }, [
@@ -91,7 +91,7 @@ export const team = {
         ['devices', 'Devices', always, () => part('devices', () => M.devicesCard(T, all))],
         ['scim', 'Staff list', admin, () => scimSlot(T, offs, again), 'now']]],   // (B6: the one their provider keeps)
       ['files', '🗄️', 'Files & storage', () => { const n = archMod ? archMod.waiting() : 0; return [n && [n, plural(n, 'booking') + ' ready to archive'], full('files', 'Files'), full('text', 'Text')]; }, [
-        ['archive', 'Archive', always, () => slot('org-arch-slot', V.archiveCard)],
+        ['archive', 'Archive', () => admin() || T.archived().length > 0, () => slot('org-arch-slot', V.archiveCard)],
         ['everything', 'Download everything', always, () => everythingCard(V)],
         ['keeping', 'Keeping', always, () => keepSlot(T, offs, () => import('../org/keeping.js'))],
         ['storage', 'Storage', always, () => keepSlot(T, offs, () => import('../org/storage.js'))],
@@ -128,11 +128,11 @@ export const team = {
         h('div', { class: 'twirl-body' }, secs.map(s => s.el)));
       const say = (at, words) => { if (at.textContent !== words) at.textContent = words; };
       const show = () => {
-        for (const s of secs) { s.el.hidden = !s.may(); if (!s.done && !s.el.hidden && (el.open || s.when)) { s.done = true; const card = s.draw(); s.el.append(card); if (s.when) { const ob = new MutationObserver(paint); ob.observe(card, { childList: true }); offs.push(() => ob.disconnect()); } } }
+        for (const s of secs) { s.el.hidden = !s.may(); if (!s.done && !s.el.hidden && (el.open || s.when)) { s.done = true; const card = s.draw(); s.el.append(card); if (s.when) { const ob = new MutationObserver(paint); ob.observe(card, { childList: true, subtree: s.sid === 'digest', attributeFilter: ['hidden'] }); offs.push(() => ob.disconnect()); } } }
         const seen = secs.filter(s => !s.el.hidden), waits = seen.length ? needs().filter(Boolean) : [];
         el.hidden = !seen.length;
-        say(sub, seen.filter(s => !(s.when && storeApp() && !s.el.querySelector('.card'))).map(s => s.title).join(', '));   // (a store app may show no card for company sign-in and the staff list)
-         say(need, waits.map(w => w[1]).join(' · ')); say(chip, waits.length ? String(waits.reduce((n, w) => n + w[0], 0)) : '');
+        say(sub, seen.filter(s => !(s.when && (storeApp() || s.sid === 'digest') && !s.el.querySelector('.card:not([hidden])'))).map(s => s.title).join(', '));   // (a store app may show no card for company sign-in and the staff list; the email summary is not always offered)
+        say(need, waits.map(w => w[1]).join(' · ')); say(chip, waits.length ? String(waits.reduce((n, w) => n + w[0], 0)) : '');
       };
       return { id, el, secs, show };
     });
@@ -152,7 +152,7 @@ export const team = {
     const go = id => {
       const g = groups.find(x => x.id === id && !x.secs.some(s => s.sid === id)) || groups.find(x => x.secs.some(s => s.sid === id)), s = g && g.secs.find(x => x.sid === id);
       if (!g || g.el.hidden || (s && s.el.hidden)) return false;
-      unfold(g.el); g.show();
+      g.el.open = true; g.show();
       const at = s ? s.el : g.el, to = s ? s.el : g.el.querySelector('summary'); let on = true; if (s) s.el.tabIndex = -1;
       const stop = () => { on = false; for (const e of ['pointerdown', 'keydown', 'wheel']) removeEventListener(e, stop, true); }, put = () => { if (on && !left) at.scrollIntoView({ block: 'start' }); };
       for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, stop, true);
@@ -161,11 +161,21 @@ export const team = {
     };
     goTo = go; if (wanted) { const id = wanted; wanted = ''; setTimeout(() => { if (!left) go(id); }, 50); }
 
+    // What the Availability and Expense claims cards do unseen as they are drawn, done with their groups closed too: this
+    // person's days and claims sealed again for whoever may read them now (js/org/avail.js, claims.js reseal).
+    let sealed = false;
+    const seal = async () => {
+      const has = id => !!root.querySelector(`[data-section=${id}] > *`);
+      try {
+        if (!sealed && !has('availability') && (admin() || (T.db.availability || []).length)) { const A = await import('../org/avail.js'); if (left) return; sealed = T.apprReady; if (admin()) await A.repair(T); await A.reseal(T); }
+        if (!left && !has('claims') && (T.db.claims || []).length) { const C = await import('../org/claims.js'); if (!left) await C.reseal(T); }
+      } catch (e) { console.warn('org:', e); }
+    };
     // The counts that need a module of their own, or claims opened.
     let countT = 0;
     const count = () => { clearTimeout(countT); countT = setTimeout(async () => {
       try {
-        if (notGuest()) { apprMod = apprMod || await import('../org/approvals.js'); await apprMod.refresh(T); }
+        if (notGuest()) { await seal(); apprMod = apprMod || await import('../org/approvals.js'); await apprMod.refresh(T); }
         let n = 0; if (inside() && T.can('money') && (T.db.claims || []).length) { const C = await import('../org/claims.js'); n = C.owed(await C.readable(T)).reduce((k, g) => k + g.items.length, 0); }
         owing = n;
       } catch (e) { console.warn('org:', e); }

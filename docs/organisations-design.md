@@ -3738,7 +3738,9 @@ A group is closed until it is opened, and the device remembers which are open (`
 Its line names the sections this person has and says what waits in it: unread messages, notices, devices to let in,
 bookings to archive, room running out, claims to pay back, approvals, a subscription that needs attention. A section is
 drawn, and its module fetched, the first time its group opens (company sign-in and the staff list are drawn at once: their
-notices come from them). A section or group with nothing for this person is not shown. `reveal(id)` in
+notices come from them; so is the email summary, named only where it is offered). A person's days and claims are sealed
+again for whoever may read them now as the page opens, whatever is closed. A section or group with nothing for this person
+is not shown. `reveal(id)` in
 `js/pages/team.js` opens the page, the group and goes to the section: anything that leads to one uses it. The cards:
 
 1. **Banners.** Above everything, while this device is out of its team: the history alert's reason and the shell's

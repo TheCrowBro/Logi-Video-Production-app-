@@ -283,7 +283,7 @@ export function card(el, team) {
     const ul = h('ul', { class: 'org-act-list', 'data-act-list': '' }), count = h('p', { class: 'muted small', 'data-act-count': '' });
     const list = () => { const s = search(got.rows, { text, group }); count.textContent = s.length + (s.length === 1 ? ' entry' : ' entries') + (got.unread ? ` (${got.unread} could not be opened on this device)` : ''); ul.replaceChildren(...s.slice(0, 500).map(r => h('li', { class: 'small org-act-row' }, h('time', { datetime: new Date(r.at).toISOString() }, new Date(r.at).toLocaleString()), ' ', line(r), r.detail ? h('span', { class: 'muted' }, ' · ' + r.detail) : ''))); };
     box.append(h('div', { class: 'field wide' }, q), h('div', { class: 'field wide' }, pick), count, ul,
-      h('p', { class: 'muted small' }, 'Entries are kept for ' + span(got.keep) + ' (Keeping, above). Devices on an older Vdex add no entries of their own.'),
+      h('p', { class: 'muted small' }, 'Entries are kept for ' + span(got.keep) + ' (Keeping, in Files & storage). Devices on an older Vdex add no entries of their own.'),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', 'data-act-csv': '', onclick: async () => { const { saveOrShare } = await import('../backup.js'); if (await saveOrShare(await csv(search(got.rows, { text, group })), 'vdex-team-activity-' + new Date().toISOString().slice(0, 10) + '.csv', 'text/csv')) toast('The activity log is saved.'); } }, 'Export CSV'),
         h('button', { class: 'btn ghost', type: 'button', onclick: load }, 'Refresh')));
     list(); void shown;

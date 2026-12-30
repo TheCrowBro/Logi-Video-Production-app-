@@ -39,11 +39,11 @@ const join = async (org, a, d, who) => {
     let v = await look(a);
     ok('the Team page is seven groups, all closed the first time', v.length === 7 && v.every(x => !x.open), v.map(x => [x.name, x.open]));
     ok('…A to Z', sorted(v.map(x => x.name)), v.map(x => x.name));
-    ok('…and the sections of each are A to Z, by the names on its line', v.every(x => sorted(x.titles) && x.titles.length === x.secs.length), v.map(x => x.titles));
+    ok('…and the sections of each are A to Z, by the names on its line (no email summary: none is offered here)', v.every(x => sorted(x.titles) && x.titles.length === x.secs.filter(y => y !== 'digest').length), v.map(x => x.titles));
     ok('every section of the page is in a group', await a.page.evaluate(() => [...document.querySelectorAll('#page .org-card, #page .org-chat-card')].every(c => c.closest('.org-group, .org-out-card'))));
     const cards = await a.page.evaluate(() => [...document.querySelectorAll('#page .org-sec')].filter(s => s.childElementCount).map(s => s.dataset.section));
-    ok('a closed group draws none of its sections, but for company sign-in and the staff list, whose notices come from them', JSON.stringify(cards) === '["sso","scim"]', cards);
-    const loaded = await a.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(u => /\/js\/org\/(storage|keeping|digest|devlock-admin|avail-ui)\.js/.test(u)));
+    ok('a closed group draws none of its sections, but for company sign-in and the staff list, whose notices come from them, and the email summary, which may not be offered', JSON.stringify(cards) === '["digest","sso","scim"]', cards);
+    const loaded = await a.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(u => /\/js\/org\/(storage|keeping|devlock-admin|avail-ui)\.js/.test(u)));
     ok('…and does not fetch them', loaded.length === 0, loaded);
     if (SHOTS) { await shot(a, 'team-groups-desktop-dark-closed.png', { width: 1280, height: 860 }); await shot(a, 'team-groups-phone-dark-closed.png', { width: 375, height: 780 }); await a.page.setViewportSize({ width: 420, height: 860 }); }
 
@@ -65,11 +65,15 @@ const join = async (org, a, d, who) => {
     await teamPage(b); v = await look(b);
     ok('a member sees no empty group, and none of the admin’s sections', v.every(x => x.secs.length) && !v.some(x => x.secs.some(s => ['settings', 'sso', 'scim', 'activity', 'numbers', 'rates'].includes(s))) && v.find(x => x.id === 'team').secs.join() === 'leave', v.map(x => [x.id, x.secs]));
 
+    const named = d => d.page.evaluate(async () => { for (const x of document.querySelectorAll('.org-group:not([open]) > summary')) x.click(); await new Promise(r => setTimeout(r, 2500)); return [...document.querySelectorAll('#page .org-group')].flatMap(g => { const names = g.querySelector('.org-need + .twirl-sub').textContent, seen = [...g.querySelectorAll('.org-sec')].filter(s => s.offsetHeight > 0).length; return g.hidden || names.split(', ').length === seen ? [] : [[names, seen]]; }); });
+    ok('…and each section named to a member is there to see', (await named(b)).length === 0, await named(b));
+
     /* ---- what waits shows on the closed line ---- */
     await closeAll(a); await teamPage(a);
     await b.page.evaluate(async () => { const C = await import('./js/org/chat.js'); C.open({ room: 'g' }); });
     await b.page.locator('.org-chat-sheet textarea').fill('Van leaves at seven'); await b.page.keyboard.press('Enter');
     await b.page.evaluate(() => O.settle());
+    await b.page.keyboard.press('Escape'); await until(() => b.page.evaluate(() => !document.querySelector('.org-chat-sheet')));
     await until(async () => { await pull(a); return /unread/.test((await group(a, 'chat')).need); });
     v = await group(a, 'chat');
     ok('a message not read shows on the closed Chat group', !v.open && /1 unread message/.test(v.need) && v.chip !== '', v);
@@ -88,6 +92,14 @@ const join = async (org, a, d, who) => {
     ok('a device waiting to be let in shows on the closed Devices group', !!waits && waits.chip === '1' && !waits.open, waits || [await group(a, 'devices'), await b2.page.evaluate(() => window.joinErr)]);
     if (SHOTS) { await shot(a, 'team-groups-phone-dark-waiting.png', { width: 375, height: 780 }); await a.page.evaluate(() => { document.documentElement.dataset.scheme = 'light'; }); await shot(a, 'team-groups-phone-light-waiting.png', { width: 375, height: 780 }); await a.page.evaluate(() => { delete document.documentElement.dataset.scheme; }); await a.page.setViewportSize({ width: 420, height: 860 }); }
 
+    /* ---- what a card did unseen as the page opened is still done with its group closed ---- */
+    await b.page.evaluate(async () => { const A = await import('./js/org/avail.js'), C = await import('./js/org/claims.js'); await O.wait(() => O.team.apprReady && O.team.budgetReady); await A.save(O.team, O.team.me.mid, [{ from: '2027-03-01', kind: 'unavailable', note: 'x' }]); await C.make(O.team, { what: 'Parking', amount: 5, date: '2027-03-01', cat: 'Travel' }); await O.settle(); });
+    await a.page.evaluate(async () => { await O.team.admin.settings({ admit: 'auto' }); await O.settle(); });
+    const did2 = await until(async () => { await pull(a); await pull(b); return b.page.evaluate(() => { const d = O.team.member(O.team.me.mid).devices.find(x => !x.me); return d && d.did; }); });
+    await closeAll(b); await teamPage(b);
+    const boxed = () => b.page.evaluate(did => { const s = O.team.db, has = l => (l || []).filter(r => r.box).map(r => did in r.box); return [has(s.availability).join(), has(s.claims).join()]; }, did2);
+    ok('a member’s days and claims are sealed again for a new device of theirs as the page opens, its groups closed', !!did2 && await until(async () => (await boxed()).join() === 'true,true') && (await look(b)).every(x => !x.open), [did2, await boxed()]);
+
     /* ---- a link to a section opens its group ---- */
     await a.page.evaluate(async () => { (await import('./js/pages/team.js')).reveal('devices'); });
     const at = () => a.page.evaluate(() => { const s = document.querySelector('[data-section="devices"]'), r = s.getBoundingClientRect(); return { open: s.closest('details').open, top: r.top, focus: document.activeElement === s, h: innerHeight }; });
@@ -105,7 +117,14 @@ const join = async (org, a, d, who) => {
       await join(org, a, g, { email: 'gus.grp@example.com', name: 'Gus', role: 'guest', pages: [], until: Date.now() + 20 * 86400e3 });
       await teamPage(g); v = await look(g);
       ok('a guest has no Money or People group, and no empty one', v.length > 0 && !v.some(x => ['money', 'people'].includes(x.id)) && v.every(x => x.secs.length), v.map(x => [x.id, x.secs]));
+      ok('…and each section named to a guest is there to see', (await named(g)).length === 0, await named(g));
     } else ok('the team reads guests', false);
+
+    /* ---- Settings, My devices ---- */
+    await closeAll(b); await b.page.evaluate(() => window.logiGo('settings'));
+    await b.page.evaluate(async () => { await (await import('./js/pages/settings.js')).openSettingsSection('Account'); });
+    ok('(Settings has My devices)', await until(() => b.page.evaluate(() => { const x = [...document.querySelectorAll('#page button')].find(e => e.textContent === 'My devices'); if (x) x.click(); return !!x; })));
+    ok('My devices in Settings goes to Devices, its group open', await until(() => b.page.evaluate(() => { const s = document.querySelector('#page [data-section="devices"]'); return !!s && s.closest('details').open && document.activeElement === s && s.getBoundingClientRect().top < innerHeight; })), await b.page.evaluate(() => document.activeElement.outerHTML.slice(0, 200)));
 
     /* ---- the memory goes with the team ---- */
     await b.page.evaluate(async () => { localStorage.setItem('logi-team-open', '["people"]'); await O.space.remove(); });
