@@ -4204,8 +4204,9 @@ stay, written from then on by an admin or member only.
   saved at once (`setDay`), in place of all that day said; a longer span is cut around it and keeps its kind, note and
   approval on both sides (`avail.js without`). An admin has it for anyone, everyone else in their own row only: other
   squares are plain labelled images. Time off that needs approval is asked for as from the sheet, and its request is
-  withdrawn when the last day of it goes; an admin marking someone else's decides it. Where this device cannot read the
-  kind of the person's other days, the sheet opens instead, which says so before anything is written over. The squares are
+  withdrawn when the last day of it goes; an admin marking someone else's decides it. Time off already there without a request
+  (decided so) is not asked for again when other days are set. A day past `AVAIL.keepDays` has no menu: it is not kept. Where this device cannot open the
+  person's kinds of day at all, the sheet opens instead, which says so before anything is written over. The squares are
   one stop for Tab, then the arrow keys, Home and End. The card moves into the page drawn again after a save, so the
   menu, the focus and the scrolling stay.
 - **My days**: a sheet that lists the person's spans (Change, Remove) and adds one (From, To, Part of the day, What it is,

@@ -76,14 +76,14 @@ export function card(el, T) {
       const sp = priv.get(m.mid), mine = sp ? sp.filter(s => s.from <= d && s.to >= d) : [];
       const detail = mine.map(s => [A.KIND_WORDS[s.kind], s.part ? A.PART_WORDS[s.part].toLowerCase() : '', s.ask && askWord(T, s.ask) !== 'approved' ? askWord(T, s.ask) : '', s.note ? '“' + s.note + '”' : ''].filter(Boolean).join(', ')).join('; ');
       const words = [nameOf(m), fmtShort(d), bk.length ? 'on ' + plural(bk.length, 'booking') + ' (' + bk.map(b => b.title || 'a booking').join(', ') + ')' : '', detail || WORD[st]].filter(Boolean).join(', ');
-      const may = mayMark(T, m.mid);
+      const may = d >= A.oldest() && mayMark(T, m.mid);   // (a day too long ago is not kept)
       const inner = [h('span', { 'aria-hidden': 'true', class: 'org-av-mark' }, MARK[st]), bk.length ? h('span', { 'aria-hidden': 'true', class: 'org-av-bk' }, 'B') : null];
       return h('td', { class: 'org-av-cell org-av-' + (st || 'none') + (bk.length ? ' org-av-booked' : '') },
-        may ? h('button', { type: 'button', class: 'org-av-btn', 'aria-label': words, title: words, tabindex: '-1', 'data-fk': `av-${m.mid}-${d}`, 'aria-haspopup': U.openMore ? 'menu' : null, 'aria-expanded': U.openMore ? 'false' : null, onfocus: e => { stop(e.currentTarget); C.focus = true; }, onblur: e => { const b = e.currentTarget; setTimeout(() => { if (b.isConnected && document.activeElement !== b) C.focus = false; }); }, onclick: e => dayMenu(T, m, d, sp || [], e.currentTarget, () => draw()) }, inner) : h('span', { class: 'org-av-btn', role: 'img', 'aria-label': words, title: words }, inner));
+        may ? h('button', { type: 'button', class: 'org-av-btn', 'aria-label': words, title: words, tabindex: '-1', 'data-fk': `av-${m.mid}-${d}`, 'aria-haspopup': U.openMore ? 'menu' : null, 'aria-expanded': U.openMore ? 'false' : null, onfocus: e => { stop(e.currentTarget); C.focus = true; }, onblur: e => { const b = e.currentTarget; setTimeout(() => { if (b.isConnected && document.activeElement !== b) C.focus = false; }); }, onclick: e => dayMenu(T, m, d, sp || [], e.currentTarget, () => C.draw()) }, inner) : h('span', { class: 'org-av-btn', role: 'img', 'aria-label': words, title: words }, inner));
     };
-    const deptPick = all.length ? h('div', { class: 'field' }, h('label', { for: 'org-av-dept' }, 'Department'), h('select', { id: 'org-av-dept', onchange: e => { dept = e.target.value; draw(); } }, h('option', { value: '' }, 'Everyone'), all.map(d => h('option', { value: d.id, selected: d.id === dept }, d.name)))) : null;
-    const rolePick = h('div', { class: 'field' }, h('label', { for: 'org-av-role' }, 'Role'), h('select', { id: 'org-av-role', onchange: e => { role = e.target.value; draw(); } }, [['', 'Everyone'], ['admin', 'Admins'], ['member', 'Members'], ['freelancer', 'Freelancers']].map(([v, w]) => h('option', { value: v, selected: v === role }, w))));
-    const move = k => { start = span === 'week' ? A.addDays(monday(start), 7 * k) : (() => { const [y, m] = from.split('-').map(Number), t = new Date(y, m - 1 + k, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-01`; })(); draw().then(() => announce('Showing ' + label())); };
+    const deptPick = all.length ? h('div', { class: 'field' }, h('label', { for: 'org-av-dept' }, 'Department'), h('select', { id: 'org-av-dept', onchange: e => { dept = e.target.value; C.draw(); } }, h('option', { value: '' }, 'Everyone'), all.map(d => h('option', { value: d.id, selected: d.id === dept }, d.name)))) : null;
+    const rolePick = h('div', { class: 'field' }, h('label', { for: 'org-av-role' }, 'Role'), h('select', { id: 'org-av-role', onchange: e => { role = e.target.value; C.draw(); } }, [['', 'Everyone'], ['admin', 'Admins'], ['member', 'Members'], ['freelancer', 'Freelancers']].map(([v, w]) => h('option', { value: v, selected: v === role }, w))));
+    const move = k => { start = span === 'week' ? A.addDays(monday(start), 7 * k) : (() => { const [y, m] = from.split('-').map(Number), t = new Date(y, m - 1 + k, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-01`; })(); C.draw().then(() => announce('Showing ' + label())); };
     const label = () => (span === 'week' ? 'the week of ' + fmtShort(from) : new Date(from + 'T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
     const card = h('section', { class: 'card org-card org-avail', 'aria-labelledby': 'org-avail-h' },
       h('h2', { id: 'org-avail-h' }, 'Availability'),
@@ -91,7 +91,7 @@ export function card(el, T) {
         !mayMark(T) ? '' : admin(T) ? ' Choose a square to say what that day is, for anyone.' : ' Choose a square in your own row to say what that day is.'),
       T.apprReady === false ? h('p', { class: 'muted small', role: 'note' }, 'Not every device in the team has the newest Vdex yet: days can be marked once they have.') : null,
       h('div', { class: 'org-av-tools' },
-        h('div', { class: 'org-av-seg', role: 'group', 'aria-label': 'Show' }, [['week', 'Week'], ['month', 'Month']].map(([v, w]) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': String(span === v), onclick: () => { span = v; draw(); } }, w))),
+        h('div', { class: 'org-av-seg', role: 'group', 'aria-label': 'Show' }, [['week', 'Week'], ['month', 'Month']].map(([v, w]) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': String(span === v), onclick: () => { span = v; C.draw(); } }, w))),
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Previous week' : 'Previous month', onclick: () => move(-1) }, '‹'),
         h('span', { class: 'org-av-when', 'aria-live': 'polite' }, label()),
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Next week' : 'Next month', onclick: () => move(1) }, '›'),
@@ -125,10 +125,10 @@ export function card(el, T) {
     const tr = b.closest('tr'), i = [...tr.children].indexOf(b.parentNode), row = [...tr.querySelectorAll('button')], k = row.indexOf(b);
     let to = side ? row[k + side] : e.key === 'Home' ? row[0] : e.key === 'End' ? row[row.length - 1] : null;
     if (up) for (let r = tr; !to && (r = up < 0 ? r.previousElementSibling : r.nextElementSibling);) to = r.children[i].querySelector('button');
-    if (to) to.focus();
+    if (to) { to.focus(); to.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }   // (whole, not half under the names)
   };
   const again = () => { if (el.isConnected) draw(); };
-  draw();
+  C.draw = draw; draw();   // (the card moved here from the page before answers with this one's)
   const offs = [T.on('change', again), T.on('sync', again)];
   return () => { clearTimeout(later); setTimeout(() => { if (last && !last.node.isConnected) last = null; }, 2000); offs.forEach(o => { try { o(); } catch { /* gone */ } }); };
 }
@@ -155,8 +155,12 @@ let line = Promise.resolve();
 export function setDay(T, mid, d, kind, part = '') {
   const go = async () => {
     const rec = A.recordOf(T, mid), list = rec ? await A.spansOf(T, rec) : [], rest = A.without(list, d);
-    if (rest.some(s => !s.known)) { markSheet(T, mid, d); return null; }   // (kinds this device cannot read would be written over: the sheet says so first)
-    const saved = await keep(T, mid, kind ? [...rest, { id: A.newId(), from: d, to: d, part, kind, note: '', ask: null }] : rest);
+    if (d < A.oldest()) throw new Error(`Days more than ${AVAIL.keepDays} days ago are not kept.`);
+    if (kind && rest.length >= AVAIL.entries) throw new Error('Too many days are marked. Clear some first.');   // (the last of them would be left out)
+    // Kinds this device cannot read would be written over: the sheet says so first. (Where it reads the record but not one
+    // of its days, two devices marked days at once and that day's kind was lost to everyone: it goes on as busy or free.)
+    if (rest.some(s => !s.known) && !(await A.privOf(T, rec))) { markSheet(T, mid, d); return null; }
+    const saved = await keep(T, mid, kind ? [...rest, { id: A.newId(), from: d, to: d, part, kind, note: '', ask: null }] : rest, rest);
     // A request for time off that is all gone waits for nobody any more.
     if (mid === T.me.mid) for (const s of list) if (s.ask && !rest.some(r => r.ask === s.ask)) { const P = await import('./approvals.js'), a = P.byId(s.ask); if (a && P.stateNow(a.id) === 'waiting') await P.decide(T, a, 'withdraw'); }
     return kind === 'off' && saved.some(s => s.from <= d && s.to >= d && s.ask);
@@ -164,8 +168,10 @@ export function setDay(T, mid, d, kind, part = '') {
   return (line = line.then(go, go));
 }
 // Saves a person's spans, first asking for the time off that needs approval (B4b, idea 3). → the spans as saved.
-async function keep(T, mid, list) {
-  if (needsOff(T)) list = await (await import('./approvals.js')).offAsks(T, mid, list);
+// `was`: those that were there already and stay as they are; time off among them without a request was decided as it was
+// marked (by an admin, or before the rule), so it is not asked for again.
+async function keep(T, mid, list, was) {
+  if (needsOff(T)) { const P = await import('./approvals.js'), out = []; for (const s of list) out.push(...(was.includes(s) ? [s] : await P.offAsks(T, mid, [s]))); list = out; }
   await A.save(T, mid, list); return list;
 }
 
@@ -175,11 +181,11 @@ export async function markSheet(T, mid, day = '') {
   await css('avail');
   const m = T.member(mid) || { mid, name: 'Someone' }, mine = mid === T.me.mid, rec = A.recordOf(T, mid);
   let list = rec ? await A.spansOf(T, rec) : [];
-  const unknown = list.some(s => !s.known);
+  const was = list, unknown = list.some(s => !s.known);
   const box = h('div', { class: 'stack org-av-sheet' });
   const s = sheet(mine ? 'My days' : 'Days of ' + nameOf(m), box, { dismissOnBackdrop: false });
   const wf = rec ? A.writerOf(T, rec) : null;
-  const draw = () => box.replaceChildren(
+  const draw = () => box.replaceChildren(...[   // (null would be written out as a word)
     h('p', { class: 'muted small' }, mine ? 'Mark the days you are unavailable, on hold for something, or available. Everyone in the team sees only busy or free; your note and the kind of day are for the admins.' : `You are marking ${nameOf(m)}’s days for them. It is recorded as marked by you.`),
     wf && !wf.self ? h('p', { class: 'muted small' }, 'Last marked by ' + nameOf(T.member(wf.mid)) + ' for ' + (mine ? 'you' : nameOf(m)) + '.') : null,
     unknown ? h('p', { class: 'muted small', role: 'note' }, 'Some days were marked on another device: this one shows only busy or free for them until they are saved again.') : null,
@@ -190,7 +196,7 @@ export async function markSheet(T, mid, day = '') {
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': 'Remove ' + A.KIND_WORDS[x.kind].toLowerCase() + ' ' + when(x), onclick: () => { list = list.filter(y => y !== x); draw(); } }, 'Remove'))))) : h('p', { class: 'muted' }, 'No days marked.'),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'btn ghost', 'data-av-add': '', onclick: () => edit(null) }, 'Add days'),
-      h('button', { type: 'button', class: 'btn primary', 'data-av-save': '', onclick: save }, 'Save')));
+      h('button', { type: 'button', class: 'btn primary', 'data-av-save': '', onclick: save }, 'Save'))].filter(Boolean));
   const edit = x => {
     const f = x ? { ...x } : { from: day || A.today(), to: day || A.today(), part: '', kind: 'unavailable', note: '' };
     const id = n => 'org-av-' + n;
@@ -214,7 +220,7 @@ export async function markSheet(T, mid, day = '') {
   };
   async function save() {
     try {
-      list = await keep(T, mid, list); s.close(); toast(mine ? 'Your days are saved.' : `${nameOf(m)}’s days are saved.`);
+      list = await keep(T, mid, list, was); s.close(); toast(mine ? 'Your days are saved.' : `${nameOf(m)}’s days are saved.`);
     } catch (e) { toast(e.message || 'Could not save.'); }
   }
   draw();

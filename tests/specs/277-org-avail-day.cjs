@@ -112,6 +112,34 @@ const closed = d => until(() => d.page.evaluate(() => !document.querySelector('.
     await sleep(500); await a.page.click(cell(bm, wk(6))); await a.page.click(item('Time off'));
     ok('an admin marking someone\'s time off decides it as they mark it', !!(await until(async () => (await daysOf(a, bm)).some(x => x === `${wk(6)}|${wk(6)}|off|||`))), await daysOf(a, bm));
 
+    // …and stays decided: the person setting another of their days does not turn it into a request, nor does saving the sheet
+    await pull(b); await b.page.evaluate(async ([mid, d]) => { const u = await import('./js/org/avail-ui.js'); await u.setDay(O.team, mid, d, 'unavailable'); }, [bm, wk(0)]);
+    const stays = async () => (await daysOf(b, bm)).includes(`${wk(6)}|${wk(6)}|off|||`);
+    const afterDay = await stays(); await b.page.click('[data-av-mine]'); await b.page.click('[data-av-save]'); await until(() => b.page.evaluate(() => !document.querySelector('.sheet')));
+    ok('…and what an admin decided stays decided when the person sets another day, or saves My days', afterDay && await stays(), [afterDay, await daysOf(b, bm)]);
+    const quick = await b.page.evaluate(async ([mid, d]) => {
+      const A = await import('./js/org/avail.js'), u = await import('./js/org/avail-ui.js');
+      await u.setDay(O.team, mid, d, ''); const p = u.setDay(O.team, mid, d, 'off'), q = u.setDay(O.team, mid, d, ''); await p; const had = O.P.list().filter(x => x.mid === mid).pop().id; await q; await O.P.refresh(O.team); return O.P.stateNow(had);
+    }, [bm, wk(0)]);
+    ok('time off asked for and cleared at once leaves no request waiting', quick === 'withdrawn', quick);
+
+    /* ---- the person (offline) and an admin at once ---- */
+    await a.page.evaluate(async mid => { const A = await import('./js/org/avail.js'); await A.save(O.team, mid, []); await O.settle(); }, bm); await pull(b); await sleep(500);
+    await b.ctx.setOffline(true); await b.page.click(cell(bm, wk(5))); await b.page.click(item('Free')); await until(async () => (await b.page.evaluate(() => O.team.pending().n)) > 0);
+    await a.page.evaluate(async ([mid, d]) => { const u = await import('./js/org/avail-ui.js'); await u.setDay(O.team, mid, d, 'unavailable'); await O.settle(); }, [bm, wk(6)]);
+    await b.ctx.setOffline(false); await pull(b); await sleep(500);
+    await b.page.click(cell(bm, wk(0))); await b.page.click(item('Busy'));
+    const both = await until(async () => { const l = await daysOf(b, bm); return l.length === 3 && l; });
+    ok('days set offline by the person and by an admin meanwhile are all kept, and the next choice is still saved at once', !!both && both.map(x => x.split('|')[2]).join() === 'unavailable,available,unavailable' && await b.page.evaluate(() => !document.querySelector('.sheet')), await daysOf(b, bm));
+    await b.page.click('[data-av-mine]'); const sheetWords = await b.page.textContent('.org-av-sheet'); await b.page.keyboard.press('Escape'); await until(() => b.page.evaluate(() => !document.querySelector('.sheet')));
+    ok('My days has no stray word in it', !/null|undefined/.test(sheetWords), sheetWords);
+
+    /* ---- days too long ago to be kept ---- */
+    const old = await b.page.evaluate(async mid => { const A = await import('./js/org/avail.js'), u = await import('./js/org/avail-ui.js'); try { await u.setDay(O.team, mid, A.addDays(A.today(), -61), 'unavailable'); return 'said saved'; } catch (e) { return e.message; } }, bm);
+    for (let i = 0; i < 10; i++) { const was = await b.page.textContent('.org-av-when'); await b.page.click('[aria-label="Previous week"]'); await until(async () => await b.page.textContent('.org-av-when') !== was); }
+    const oldSquares = await b.page.evaluate(() => document.querySelectorAll('button.org-av-btn').length);
+    ok('a day too long ago to be kept is never said to be saved, and its square is no button', /60 days/.test(old) && oldSquares === 0, { old, oldSquares });
+
     /* ---- the name ---- */
     const name = await a.page.evaluate(am => { const row = document.querySelector(`[data-fk^="av-${am}-"]`).closest('tr'), n = row.querySelector('.org-av-name'), r = document.createRange(); r.selectNodeContents(n); return { lines: new Set([...r.getClientRects()].map(x => Math.round(x.top))).size, title: n.title, text: n.textContent }; }, am);
     ok('someone with no name shows their address on one line, whole in its title', name.lines === 1 && name.title === name.text && /@/.test(name.text), name);
@@ -122,6 +150,9 @@ const closed = d => until(() => d.page.evaluate(() => !document.querySelector('.
     await until(() => a.page.evaluate(() => document.querySelectorAll('.org-av-grid thead th').length >= 29));
     const phone = await a.page.evaluate(am => { const n = document.querySelector(`[data-fk^="av-${am}-"]`).closest('tr').querySelector('.org-av-name'); return { cut: n.scrollWidth > n.clientWidth && getComputedStyle(n).textOverflow === 'ellipsis', side: document.documentElement.scrollWidth - innerWidth }; }, am);
     ok('at 375px the address ends in … and the page never scrolls sideways', phone.cut && phone.side <= 0, phone);
+    await a.page.focus('button.org-av-btn[tabindex="0"]'); await a.page.keyboard.press('End');
+    const under = []; for (let i = 0; i < 28; i++) { await a.page.keyboard.press('ArrowLeft'); const u = await a.page.evaluate(() => { const e = document.activeElement, th = e.closest('tr').querySelector('th'); return e.getBoundingClientRect().left < th.getBoundingClientRect().right - 2 ? e.dataset.fk.slice(-2) : ''; }); if (u) under.push(u); }
+    ok('the arrow keys bring each day whole into sight, never half under the names', !under.length, under);
     const last = await a.page.evaluate(mid => { const l = [...document.querySelectorAll(`[data-fk^="av-${mid}-"]`)]; return l[l.length - 1].dataset.fk.slice(-10); }, am);
     await a.page.locator(cell(am, last)).scrollIntoViewIfNeeded();
     const scrolled = await a.page.evaluate(() => document.querySelector('.org-av-wrap').scrollLeft);
