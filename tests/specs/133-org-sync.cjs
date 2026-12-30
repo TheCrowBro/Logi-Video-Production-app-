@@ -2253,6 +2253,7 @@ async function laterGroup(browser, org) {
   ok('(the device was given the newest 50 keys of the team\'s page and not the oldest)', made.e === 51 && !r.keys.includes(1) && r.keys.includes(2) && r.keys.includes(51), [made, r.keys.length, r.err]);
   ok('a device that does not hold the key of the messages before a change of key yet: the message after the change, which names one of them, is shown, and nobody is named for anything; the places of those it cannot open yet count as held', r.room.join('|') === 'm3|m4' && r.hist.length === 0 && r.by === 0 && r.alerts.length === 0 && r.gone === '' && r.lo === 1 && r.hi === 4, r);
   // (the device restarts meanwhile: what waits for a key is remembered in the cache)
+  await q.page.evaluate(() => localStorage.setItem('logi-team-open', '["chat"]'));   // (the General card's group on the Team page is open, so its thread is drawn: see below)
   await q.page.close(); await openPage(q); for (const tl of [recTools, chatTools, badTools]) await q.page.evaluate(tl);
   await q.page.evaluate(async () => { O.team = await O.space.resume(); O.listen(); await O.room('g'); });
   await p.page.evaluate(async () => { await O.pullNow(); await O.pullNow(); });

@@ -110,7 +110,7 @@ function show(i, dir = 0) {
   showing = pageOf(tabs[i]).then(p => {
     if (token !== showToken) return; // the drum moved on while this section was loading
     cleanup && cleanup();
-    cleanup = null;
+    cleanup = null; page.style.cssText = ''; // (another page: the hold of drawPage() ends)
     const holder = h('section', { class: 'page-card' + (dir ? ' fade-in' : ''), 'aria-label': p.label });
     page.replaceChildren(holder);
     cleanup = p.render(holder) || null;

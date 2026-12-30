@@ -57,7 +57,7 @@ module.exports = {
       'roll-members': { run: async () => DEFAULT_PAGES.map(p => PAGE_LABEL[p]).join() === 'Bookings,Contacts,Equipment,Venues', spec: [[S4, 'as a member, with the pages the card names']] },
 
       'token-secret': { code: [[UI, /Treat it like a password: anyone who has it can lock your staff out/]], spec: [[S1, 'and still found and read'], [S2, 'and is let into nothing'], [S0, 'refused at another team']] },
-      'token-card': { code: [[UI, /title: `Staff list from \$\{p\}`/]], spec: [[S4, 'the card stands on the Team page straight after Company sign-in, once']] },
+      'token-card': { code: [[UI, /title: `Staff list from \$\{p\}`/]], spec: [[S4, 'the card stands on the Team page after Devices, once']] },
       'token-first': { code: [[UI, /may = got\.ent && got\.strict && got\.domains\.length/], [UI, /'Prove a domain', 'dom', domains/], [UI, /'Turn that on', 'strict'/]] },
       'token-setup': { code: [[UI, /pinOk\(`make a token for/]], spec: [[S4, 'setup, first: who keeps the list']] },
       'token-once': { spec: [[S4, 'then the address and the token, shown once'], [S4, 'once the sheet is closed the token is nowhere on this device']] },
