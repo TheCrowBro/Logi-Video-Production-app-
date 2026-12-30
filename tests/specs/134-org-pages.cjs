@@ -167,7 +167,7 @@ async function pageSet(admin, m, pages, round) {
   const tools = await m.page.evaluate(async () => { document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 150)); const t = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('|'); document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 100)); return t; });
   ok(`[${label}] Bookings offers Money only with Money, and neither Hours nor Calendar & email in a team`, /Pipeline/.test(tools) && /Call sheets/.test(tools) && /Money/.test(tools) === has('money') && !/Hours & statistics/.test(tools + month) && !/Calendar & email/.test(tools + month), [tools, month.slice(0, 400)]);
   const hires = await m.page.evaluate(() => window.vdexTeam.team.db.bookings.find(b => b.id === 'b1').hires.length);
-  ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, month.includes(`🎥 1 items · 👥 ${1 + hires} crew`), [hires, month.slice(0, 600)]);
+  ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, / 1 items · +(\d+) crew/.exec(month)?.[1] === String(1 + hires), [hires, month.slice(0, 600)]);
   const detail = await openBooking(m);
   ok(`[${label}] the booking's page: crew by name only with Crew, else a count`, has('crew') ? /TEAM-ONLY Cam/.test(detail) : !/TEAM-ONLY Cam|No crew assigned/.test(detail) && /Crew \(1\)/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …equipment by name only with Equipment, else "1 items"`, has('gear') ? /TEAM-ONLY Arri/.test(detail) && /Equipment\s+2 units/i.test(detail) : !/TEAM-ONLY Arri/.test(detail) && /Equipment\s+1 items/i.test(detail) && !/Save as kit|Open equipment list/.test(detail), detail.slice(0, 2000));
@@ -575,9 +575,9 @@ async function stateGroup(browser, org, admin, m) {
   r = await m.page.evaluate(async () => {
     const tc = await import('./js/pages/tcnotes.js'), st = await import('./js/store.js'), wait = ms => new Promise(x => setTimeout(x, ms)), btn = t => [...document.querySelectorAll('#page button')].find(b => b.textContent.includes(t));
     await tc.openLog('t1'); await wait(200);
-    btn('‹ Logs')?.click(); await wait(250);
+    btn(' Logs')?.click(); await wait(250);
     btn('TEAM-ONLY log')?.click(); await wait(250);
-    btn('‹ Logs')?.click(); await wait(250);
+    btn(' Logs')?.click(); await wait(250);
     btn('+ New log')?.click(); await wait(300);
     const f = [...document.querySelectorAll('.sheet')].pop(); f.querySelector('input').value = 'TEAM-ONLY new log'; f.querySelector('input').dispatchEvent(new Event('input', { bubbles: true })); f.querySelector('button[type=submit]').click(); await wait(400);
     const made = st.db.logs.find(l => l.title === 'TEAM-ONLY new log'), ids = st.db.logs.map(l => l.id);

@@ -1,9 +1,10 @@
 // Field tools: sun planner, Polaris finder, white balance reader, sound meter.
+import { icon } from '../icons.js';
 import { h, fmtTime, todayISO, parseISO, toast, pad } from '../util.js';
 import { getPosition, getTimes, polarisPosition, compassPoint } from '../suncalc.js';
 import { range } from '../range.js';
 
-const TOOLS = [['sun', '☀ Sun'], ['polaris', '★ Polaris'], ['wb', '🌡 WB'], ['noise', '🔊 Noise'], ['range', '📏 Range']];
+const TOOLS = [['sun', 'Sun', 'sun'], ['polaris', 'Polaris', 'polaris'], ['wb', 'WB', 'temp'], ['noise', 'Noise', 'sound'], ['range', 'Range', 'range']];
 const S = { tool: 'sun', date: null, declination: 0 };
 try { S.declination = Number(localStorage.getItem('logi-decl')) || 0; } catch { /* ignore */ }
 // The times the sun graph can show, each switched on or off with a chip under the graph and remembered on this device.
@@ -23,7 +24,7 @@ try { const m = JSON.parse(localStorage.getItem('logi-sun-marks') || 'null'); if
 const saveMarks = () => { try { localStorage.setItem('logi-sun-marks', JSON.stringify([...S.marks])); } catch { /* ignore */ } };
 
 export const field = {
-  id: 'field', label: 'Field', icon: '☀️', static: true,
+  id: 'field', label: 'Field', static: true,
   render(root) {
     let stop = null;
     const body = h('div', { class: 'tool-body' });
@@ -34,7 +35,7 @@ export const field = {
       body.replaceChildren();
       stop = ({ sun, polaris, wb, noise, range })[tool](body) || null;
     };
-    const seg = h('div', { class: 'seg tools', role: 'tablist' }, TOOLS.map(([t, l]) => h('button', { 'data-t': t, role: 'tab', onclick: () => open(t) }, l)));
+    const seg = h('div', { class: 'seg tools', role: 'tablist' }, TOOLS.map(([t, l, i]) => h('button', { 'data-t': t, role: 'tab', onclick: () => open(t) }, icon(i), ' ' + l)));
     root.append(h('div', null, h('div', { class: 'page-head' }, h('h1', null, 'Field tools')), seg, body));
     open(S.tool);
     return () => stop && stop();
@@ -47,7 +48,7 @@ const setLoc = l => { try { localStorage.setItem('logi-loc', JSON.stringify(l));
 
 function locBar(onChange) {
   const label = h('span', { class: 'loc-label' });
-  const paint = () => { const l = getLoc(); label.textContent = l ? `📍 ${l.lat.toFixed(4)}°, ${l.lon.toFixed(4)}°` : '📍 No location set'; };
+  const paint = () => { const l = getLoc(); label.replaceChildren(icon('venues'), l ? ` ${l.lat.toFixed(4)}°, ${l.lon.toFixed(4)}°` : ' No location set'); };
   const lat = h('input', { type: 'number', step: 'any', min: -90, max: 90, placeholder: 'Latitude', 'aria-label': 'Latitude' });
   const lon = h('input', { type: 'number', step: 'any', min: -180, max: 180, placeholder: 'Longitude', 'aria-label': 'Longitude' });
   const manual = h('div', { class: 'row-edit manual', hidden: true }, lat, lon, h('button', {
@@ -83,6 +84,7 @@ function finder(getTarget, label) {
     if (e.beta != null) pitch = e.beta - 90;
     paint();
   };
+  const pointer = deg => { const el = icon('up'); el.classList.add('arrow'); el.style.transform = `rotate(${deg}deg)`; return el; }; // (it turns about its own middle)
   const paint = () => {
     const t = getTarget();
     if (!t || heading == null) return;
@@ -92,7 +94,7 @@ function finder(getTarget, label) {
     const ok = Math.abs(dAz) < 3 && Math.abs(dAlt) < 3;
     out.className = 'finder' + (ok ? ' lock' : '');
     out.replaceChildren(
-      h('div', { class: 'arrow', style: `transform: rotate(${dAz}deg)` }, '▲'),
+      pointer(dAz),
       h('div', null, ok ? `On ${label}!` : `${Math.abs(dAz) < 3 ? 'Heading good' : `Turn ${dAz > 0 ? 'right' : 'left'} ${Math.abs(dAz).toFixed(0)}°`} · ${Math.abs(dAlt) < 3 ? 'tilt good' : `tilt ${dAlt > 0 ? 'up' : 'down'} ${Math.abs(dAlt).toFixed(0)}°`}`),
       h('small', { class: 'muted' }, `Heading ${trueHeading.toFixed(0)}° true · pitch ${(pitch ?? 0).toFixed(0)}°`));
   };

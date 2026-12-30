@@ -1,3 +1,4 @@
+import { icon } from '../icons.js';
 import { h, uid, telUrl, safeUrl, empty, fmtShort, todayISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, toast } from '../util.js';
 import * as U from '../util.js';
 import { db, remove, crewBookings, endOf, touch, update } from '../store.js';
@@ -117,7 +118,7 @@ const keepTall = root => {
 };
 
 export const crew = {
-  id: 'crew', label: 'Contacts', icon: '👥',
+  id: 'crew', label: 'Contacts',
   render(root) {
     const draw = () => {
       const clients = CT.clientsShown(), groups = CT.groupsShown();
@@ -160,10 +161,10 @@ export const crew = {
       root.replaceChildren(h('div', { class: people.length > 200 ? 'crew-many' : null }, // a long list is laid out as it scrolls into view (styles.css)
         h('div', { class: 'page-head' }, h('h1', null, 'Contacts'), h('div', { class: 'actions' },
           moreOr([
-            { ico: '🔗', label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink },
-            groups && { ico: '👥', label: 'New crew team', sub: 'A named group of crew to add to a booking in one tap', onclick: () => CT.editTeam() },
-            groups && clients && { ico: '🏢', label: 'New company', sub: 'A client company, with its billing details for quotes and invoices', onclick: () => CT.editCompany() },
-            fromBookings.length > 0 && { ico: '📇', label: 'Clients from your bookings…', sub: 'Turn client names you typed on bookings into contacts', onclick: () => CT.allUnsaved(draw) },
+            { ico: icon('link', 'key'), label: 'Add from a link', sub: 'A contact card someone shared with you from Vdex', onclick: addFromLink },
+            groups && { ico: icon('people', 'key'), label: 'New crew team', sub: 'A named group of crew to add to a booking in one tap', onclick: () => CT.editTeam() },
+            groups && clients && { ico: icon('company', 'key'), label: 'New company', sub: 'A client company, with its billing details for quotes and invoices', onclick: () => CT.editCompany() },
+            fromBookings.length > 0 && { ico: icon('crew', 'key'), label: 'Clients from your bookings…', sub: 'Turn client names you typed on bookings into contacts', onclick: () => CT.allUnsaved(draw) },
           ], { name: 'More contact tools', fk: 'crew-more' }),
           h('button', { class: 'btn primary', onclick: newPerson }, '+ Add'))),
         searchable && h('input', { class: 'search', type: 'search', placeholder: 'Search contacts…', value: S.q, 'aria-label': 'Search contacts', oninput: e => { S.q = e.target.value; draw(); const i = root.querySelector('.search'); i.focus(); i.setSelectionRange(S.q.length, S.q.length); } }),
@@ -212,20 +213,20 @@ function teamCard(t) {
   const ps = CT.membersOf(t, 'crewTeams').filter(CT.isCrew);
   return holdDel(h('div', { class: 'card team-card', 'data-id': t.id },
     h('div', { class: 'card-row' },
-      h('div', { class: 'grow' }, h('strong', null, '👥 ' + t.name), h('div', { class: 'muted small' }, ps.length ? `${people(ps.length)}: ${names(ps)}` : 'Nobody in it yet')),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Edit ' + t.name, onclick: () => CT.editTeam(t) }, '✎')),
+      h('div', { class: 'grow' }, h('strong', null, icon('people'), ' ' + t.name), h('div', { class: 'muted small' }, ps.length ? `${people(ps.length)}: ${names(ps)}` : 'Nobody in it yet')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Edit ' + t.name, onclick: () => CT.editTeam(t) }, icon('edit'))),
     t.notes && h('div', { class: 'muted small prewrap' }, t.notes)), 'crew team', t.name, () => remove('crewTeams', t.id));
 }
 function companyCard(c) {
   const ps = CT.membersOf(c, 'companies').filter(CT.isClient);
   return holdDel(h('div', { class: 'card company-card', 'data-id': c.id },
     h('div', { class: 'card-row' },
-      h('div', { class: 'grow' }, h('strong', null, '🏢 ' + c.name), h('div', { class: 'muted small' }, ps.length ? `${people(ps.length)}: ${names(ps)}` : 'Nobody at it on your Contacts yet')),
-      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Edit ' + c.name, onclick: () => CT.editCompany(c) }, '✎')),
+      h('div', { class: 'grow' }, h('strong', null, icon('company'), ' ' + c.name), h('div', { class: 'muted small' }, ps.length ? `${people(ps.length)}: ${names(ps)}` : 'Nobody at it on your Contacts yet')),
+      h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Edit ' + c.name, onclick: () => CT.editCompany(c) }, icon('edit'))),
     (c.phone || c.email || safeUrl(c.website)) && h('div', { class: 'actions' },
-      c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, '📞 Call'),
-      c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email'),
-      safeUrl(c.website) && h('a', { class: 'btn ghost small', href: safeUrl(c.website), target: '_blank', rel: 'noopener noreferrer' }, '🌐 Website')),
+      c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, icon('call'), ' Call'),
+      c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, icon('mail'), ' Email'),
+      safeUrl(c.website) && h('a', { class: 'btn ghost small', href: safeUrl(c.website), target: '_blank', rel: 'noopener noreferrer' }, icon('web'), ' Website')),
     money() && billing(c),
     c.notes && h('div', { class: 'muted small prewrap' }, c.notes)), 'company', c.name, () => remove('companies', c.id));
 }
@@ -244,16 +245,16 @@ function card(c, clients, idx, cos = CT.companiesOf(c)) {
       h('div', { class: 'avatar', 'aria-hidden': 'true' }, (c.name || '?').split(/\s+/).map(w => [...w][0]).slice(0, 2).join('').toUpperCase()),
       h('div', { class: 'grow' }, h('strong', null, c.name), kind !== 'crew' && h('span', { class: 'pill kind-' + kind }, kind === 'both' ? 'Crew and client' : 'Client'),
         h('div', { class: 'muted' }, kind === 'client' ? clientLine : crewLine),
-        kind === 'both' && h('div', { class: 'muted small' }, ['🏢 Client', clientLine].filter(Boolean).join(' · '))),
-      h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + c.name, onclick: () => edit(c) }, '✎')),
+        kind === 'both' && h('div', { class: 'muted small' }, icon('company'), [' Client', clientLine].filter(Boolean).join(' · '))),
+      h('button', { class: 'icon-btn', 'aria-label': 'Edit ' + c.name, onclick: () => edit(c) }, icon('edit'))),
     h('div', { class: 'actions' },
-      link && h('a', { class: 'btn ghost small', href: link, target: '_blank', rel: 'noopener noreferrer' }, '▶ View work'),
-      c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, '📞 Call'),
-      c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) }, '💬 Text'),
-      c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, '✉ Email'),
+      link && h('a', { class: 'btn ghost small', href: link, target: '_blank', rel: 'noopener noreferrer' }, icon('play'), ' View work'),
+      c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, icon('call'), ' Call'),
+      c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) }, icon('chat'), ' Text'),
+      c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email }, icon('mail'), ' Email'),
       // The emergency contact: a button of its own on a full row under the others (a phone to call), or a line (a name alone).
-      crewish && c.emergencyPhone && h('a', { class: 'btn ghost small crew-emergency', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}` }, '🆘 ' + (c.emergencyName ? 'Emergency: ' + c.emergencyName : 'Emergency contact'))),
-    crewish && c.emergencyName && !c.emergencyPhone && h('div', { class: 'muted small crew-emergency' }, `🆘 Emergency contact: ${c.emergencyName} (no phone)`),
+      crewish && c.emergencyPhone && h('a', { class: 'btn ghost small crew-emergency', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}` }, icon('emergency'), ' ' + (c.emergencyName ? 'Emergency: ' + c.emergencyName : 'Emergency contact'))),
+    crewish && c.emergencyName && !c.emergencyPhone && h('div', { class: 'muted small crew-emergency' }, icon('emergency'), ` Emergency contact: ${c.emergencyName} (no phone)`),
     clientish && money() && billing(c),
     next.length > 0 && h('div', { class: 'muted small' }, 'Booked: ' + next.map(b => `${fmtShort(b.date)} (${b.title})`).join(', ')),
     forThem.length > 0 && h('div', { class: 'muted small ct-client-on' }, 'Client on: ' + forThem.map(b => `${fmtShort(b.date)} (${b.title})`).join(', ')),
