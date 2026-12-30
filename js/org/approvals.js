@@ -172,7 +172,7 @@ export async function refresh(T) {
 }
 export function aboutWords(T, a) {
   if (MONEY_WHAT.includes(a.what)) return moreWords(T, a);
-  if (a.what === 'timeoff') { const rec = (store.db.availability || []).find(r => r && r.id === a.mid), s = rec && Array.isArray(rec.days) ? rec.days.find(x => x && x.id === a.ref) : null; return 'time off' + (s ? ' ' + fmtShort(s.from) + (s.to && s.to !== s.from ? ' – ' + fmtShort(s.to) : '') : ''); }
+  if (a.what === 'timeoff') { const rec = (store.db.availability || []).find(r => r && r.id === a.mid), s = rec && Array.isArray(rec.days) ? rec.days.filter(x => x && (x.id === a.ref || x.ask === a.id)) : []; return 'time off' + (s.length ? ' ' + s.map(x => fmtShort(x.from) + (x.to && x.to !== x.from ? ' – ' + fmtShort(x.to) : '')).join(', ') : ''); }   // (every part of it: a day in the middle may since have been set to something else)
   const b = (store.db.bookings || []).find(x => x && x.id === a.ref);
   return (b ? '“' + (b.title || 'A booking') + '” (' + fmtShort(b.date) + ')' : 'a booking') + ' to ' + (a.want || 'Confirmed') + (b && amount(T) !== null && needs(T, 'costs') && costsOf(b) > amount(T) ? ', its costs above the amount' : '') + (a.about === 'older' ? ' (set by an older Vdex)' : '');
 }

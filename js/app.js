@@ -120,7 +120,7 @@ function show(i, dir = 0) {
 
 // Re-render the active page when data changes (field tools keep their own live state).
 // Redraws are coalesced: a burst of changes in one go (an import, a template applied, a merge) draws the page once.
-let redrawQueued = false, asStored = false;
+let redrawQueued = false, asStored = false, hold = 0;
 // The control that had the focus has it again afterwards, with what was being typed in it (redrawKeeping in js/util.js);
 // not after a change that was refused (store.redraw()): the box then shows what is stored, not what was typed.
 // Not under a press (unpressed in js/util.js): a box that saves as it is left (a call time, a rate in Settings) is left
@@ -133,12 +133,14 @@ function drawPage() {
   const y = window.scrollY;
   const holder = page.firstElementChild;
   if (!holder) return;
+  page.style.cssText = `min-height:${page.offsetHeight}px;overflow-anchor:none`; // (no jump as late parts arrive)
   redrawKeeping(holder, () => {
     cleanup && cleanup();
     holder.replaceChildren();
     cleanup = p.render(holder) || null;
     window.scrollTo(0, y);
   }, { typed });
+  clearTimeout(hold); hold = setTimeout(() => { page.style.cssText = ''; }, 600); // (from the latest)
 }
 store.subscribe(reason => {
   if (!rolodex) return; // a team opened before the first page is drawn: the lines below draw it all

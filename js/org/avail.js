@@ -50,6 +50,15 @@ export function midOfCrew(team, c) {
   const m = team.members().find(p => p.state !== 'gone' && String(p.email || '').toLowerCase() === email);
   return m ? m.mid : '';
 }
+// A person's spans with the day `d` taken out of them: one that goes on before or after it is kept there, with its kind,
+// note and approval (what is left of it first keeps its id, which its approval names; a second part gets its own).
+export function without(list, d) {
+  return list.flatMap(e => {
+    const to = e.to || e.from; if (e.from > d || to < d) return [e];
+    const a = e.from < d ? [{ ...e, to: addDays(d, -1) }] : [];
+    return to > d ? [...a, { ...e, id: a.length ? newId() : e.id, from: addDays(d, 1), to }] : a;
+  });
+}
 // Who wrote the record as it stands: the person themself, or an admin for them → { mid, self }.
 export function writerOf(team, rec) {
   const x = team._, k = x.ridKey.get('avail:' + rec.id), row = k ? x.rows.get(k) : null;
@@ -82,11 +91,13 @@ export async function privOf(team, rec) {
   if (opened.size > 500) opened.clear();
   opened.set(key, out); return out;
 }
+// The first day still kept.
+export const oldest = () => addDays(today(), -AVAIL.keepDays);
 const clip = (v, n) => String(v == null ? '' : v).slice(0, n);
 // The record for a person's spans as given: [{ id, from, to, part, kind, note, ask }]. Spans that ended more than
 // AVAIL.keepDays ago are left out; at most AVAIL.entries, the soonest first.
 export async function recordFor(team, mid, list) {
-  const x = team._, keep = addDays(today(), -AVAIL.keepDays);
+  const x = team._, keep = oldest();
   const clean = list.filter(e => isObj(e) && DAY.test(e.from) && AVAIL.kinds.includes(e.kind)).map(e => ({ id: typeof e.id === 'string' && e.id ? e.id : newId(), from: e.from, to: DAY.test(e.to) && e.to >= e.from ? e.to : e.from, part: AVAIL.parts.includes(e.part) ? e.part : '', kind: e.kind, note: clip(e.note, AVAIL.note).trim(), ask: typeof e.ask === 'string' && e.ask ? e.ask : null }))
     .filter(e => e.to >= keep).sort((a, b) => a.from.localeCompare(b.from)).slice(0, AVAIL.entries);
   const days = clean.map(e => ({ id: e.id, from: e.from, to: e.to, part: e.part, busy: AVAIL.busy.includes(e.kind) && !e.ask, ...(e.ask ? { ask: e.ask } : {}) }));

@@ -4238,9 +4238,19 @@ stay, written from then on by an admin or member only.
   off asked for (?) or nothing, and B where the person is already on a team booking (a booking, not cancelled or
   archived, with a crew card carrying their address). An admin's cells name the kind of day and its note; everyone
   else's only busy or free. The grid scrolls inside its own box; every cell is a 44px button (or a labelled image) whose
-  label says it all in words.
+  label says it all in words. A person with no name shows their address on one line, cut with … and whole in its title.
+- **A day's menu** (spec 277): choosing a square opens the app's own menu (`util.js openMore`) beside it: Free, Busy, Busy in
+  the morning or the afternoon, On hold, Time off, Clear this day, and More days, or a note (the sheet below). A choice is
+  saved at once (`setDay`), in place of all that day said; a longer span is cut around it and keeps its kind, note and
+  approval on both sides (`avail.js without`). An admin has it for anyone, everyone else in their own row only: other
+  squares are plain labelled images. Time off that needs approval is asked for as from the sheet, and its request is
+  withdrawn when the last day of it goes; an admin marking someone else's decides it. Time off already there without a request
+  (decided so) is not asked for again when other days are set. A day past `AVAIL.keepDays` has no menu: it is not kept. Where this device cannot open the
+  person's kinds of day at all, the sheet opens instead, which says so before anything is written over. The squares are
+  one stop for Tab, then the arrow keys, Home and End. The card moves into the page drawn again after a save, so the
+  menu, the focus and the scrolling stay.
 - **My days**: a sheet that lists the person's spans (Change, Remove) and adds one (From, To, Part of the day, What it is,
-  a note for the admins). An admin taps anyone's day to mark it for them ("Days of …", recorded as theirs; the sheet then
+  a note for the admins). An admin opens anyone's from their day's menu to mark days for them ("Days of …", recorded as theirs; the sheet then
   says who last marked them).
 - **The booking editor.** Its crew list gets each person's days for the dates in the form (Unavailable, Busy part of the
   day, Time off asked for, Free), kept up to date as the dates change (the shell watches the form; `js/form.js` gives a

@@ -1,11 +1,13 @@
 // Vdex for Organisations: crew availability on screen (B4b, idea 2; docs/organisations-design.md §15.15). The Team
 // page's Availability card: a grid of people down and days across (a week or a month), filtered by department and role,
+// where a day's square opens a small menu to say what that day is (one's own; an admin: anyone's), saved at once, and
 // that also shows the days each person is already on a team booking; "My days", the sheet where a person marks their
 // own days (and an admin someone else's, recorded as theirs); the booking editor's crew list, which says each person's
 // days for the booking's dates; and the editor's Save, which warns (Save anyway) when someone unavailable is added.
 // Worked out on the device from what it holds (js/org/avail.js): no request, nothing new on the server. Loaded with
 // import() only.
-import { h, toast, announce, sheet, fmtShort } from '../util.js';
+import { h, toast, announce, sheet, fmtShort, redrawKeeping } from '../util.js';
+import * as U from '../util.js';
 import * as store from '../store.js';
 import { AVAIL } from './proto.js';
 import * as A from './avail.js';
@@ -36,6 +38,13 @@ const MARK = { busy: '✕', part: '◐', free: '✓', asked: '?', '': '' };
 
 /* --------------------------------------------------- the card --------------------------------------------------- */
 let span = 'week', start = '', dept = '', role = '';
+// The card drawn last: { T, node, at (the square the arrow keys are on), focus (it has the focus), days, x (scrolled so
+// far) }. Any change in the team draws the whole Team page again; the card is put back in its new place at once, so an
+// open menu, the focus and the days in view stay. Let go once the page is left.
+let last = null;
+const unpressed = f => (U.unpressed ? U.unpressed(f) : f());   // (openMore and unpressed are newer than some builds a page may have started on)
+// What a day's menu offers: its mark, words, kind and part of the day.
+const PICKS = [['✓', 'Free', 'available', ''], ['✕', 'Busy', 'unavailable', ''], ['◐', 'Busy in the morning', 'unavailable', 'am'], ['◐', 'Busy in the afternoon', 'unavailable', 'pm'], ['✕', 'On hold', 'hold', ''], ['✕', 'Time off', 'off', '']];
 const monday = d => { const [y, m, dd] = d.split('-').map(Number), t = new Date(y, m - 1, dd), back = (t.getDay() + 6) % 7; return A.addDays(d, -back); };
 const firstOfMonth = d => d.slice(0, 8) + '01';
 const monthLen = d => { const [y, m] = d.split('-').map(Number); return new Date(y, m, 0).getDate(); };
@@ -44,51 +53,126 @@ export function card(el, T) {
   if (!start) start = monday(A.today());
   if (T.me.role === 'admin') A.repair(T).catch(() => {});   // (a freelancer's days someone else wrote first: B4b review)
   A.reseal(T).catch(() => {});   // (boxes for the readers as they are now: an admin made or unmade, B6)
+  const C = last && last.T === T && !last.node.isConnected ? last : { T, node: h('div'), at: '', focus: false, days: '', x: 0 };
+  const by = k => (k ? el.querySelector(`[data-fk="${CSS.escape(k)}"]`) : null), scroll = () => { const w = el.querySelector('.org-av-wrap'); if (w) w.scrollLeft = C.x; };
+  if (C === last) {
+    el.append(C.node);
+    queueMicrotask(() => { scroll(); const b = by(C.at); if (C.focus && b && document.activeElement === document.body) b.focus({ preventScroll: true }); });   // (once the page has put `el` in its place)
+  }
+  last = C;
+  let turn = 0, later = 0;
   const draw = async () => {
+    const mine = ++turn;
     const from = span === 'week' ? monday(start) : firstOfMonth(start), n = span === 'week' ? 7 : monthLen(from), ds = days(from, n), to = ds[ds.length - 1];
     let ps = people(T);
     const D = await import('./depts.js').catch(() => null), all = D ? D.list(T) : [];
     if (dept && D && D.byId(T, dept)) ps = ps.filter(m => (m.depts || []).includes(dept)); else dept = '';
     if (role) ps = ps.filter(m => m.role === role);
     ps.sort((a, b) => (a.mid === T.me.mid ? -1 : b.mid === T.me.mid ? 1 : nameOf(a).localeCompare(nameOf(b))));
-    const priv = new Map(); if (admin(T)) for (const m of ps) { const rec = A.recordOf(T, m.mid); if (rec) priv.set(m.mid, await A.spansOf(T, rec)); }
+    const priv = new Map(); for (const m of ps) if (admin(T) || m.mid === T.me.mid) { const rec = A.recordOf(T, m.mid); if (rec) priv.set(m.mid, await A.spansOf(T, rec)); }
     const approved = approvedOf(T);
     const cell = (m, d) => {
       const rec = A.recordOf(T, m.mid), st = rec ? A.dayOf(rec, d, approved) : '', bk = bookedOf(T, m, d, d);
       const sp = priv.get(m.mid), mine = sp ? sp.filter(s => s.from <= d && s.to >= d) : [];
-      const detail = mine.map(s => [A.KIND_WORDS[s.kind], s.part ? A.PART_WORDS[s.part].toLowerCase() : '', s.note ? '“' + s.note + '”' : ''].filter(Boolean).join(', ')).join('; ');
+      const detail = mine.map(s => [A.KIND_WORDS[s.kind], s.part ? A.PART_WORDS[s.part].toLowerCase() : '', s.ask && askWord(T, s.ask) !== 'approved' ? askWord(T, s.ask) : '', s.note ? '“' + s.note + '”' : ''].filter(Boolean).join(', ')).join('; ');
       const words = [nameOf(m), fmtShort(d), bk.length ? 'on ' + plural(bk.length, 'booking') + ' (' + bk.map(b => b.title || 'a booking').join(', ') + ')' : '', detail || WORD[st]].filter(Boolean).join(', ');
-      const may = mayMark(T, m.mid);
+      const may = d >= A.oldest() && mayMark(T, m.mid);   // (a day too long ago is not kept)
       const inner = [h('span', { 'aria-hidden': 'true', class: 'org-av-mark' }, MARK[st]), bk.length ? h('span', { 'aria-hidden': 'true', class: 'org-av-bk' }, 'B') : null];
       return h('td', { class: 'org-av-cell org-av-' + (st || 'none') + (bk.length ? ' org-av-booked' : '') },
-        may ? h('button', { type: 'button', class: 'org-av-btn', 'aria-label': words, title: words, onclick: () => markSheet(T, m.mid, d) }, inner) : h('span', { class: 'org-av-btn', role: 'img', 'aria-label': words, title: words }, inner));
+        may ? h('button', { type: 'button', class: 'org-av-btn', 'aria-label': words, title: words, tabindex: '-1', 'data-fk': `av-${m.mid}-${d}`, 'aria-haspopup': U.openMore ? 'menu' : null, 'aria-expanded': U.openMore ? 'false' : null, onfocus: e => { stop(e.currentTarget); C.focus = true; }, onblur: e => { const b = e.currentTarget; setTimeout(() => { if (b.isConnected && document.activeElement !== b) C.focus = false; }); }, onclick: e => dayMenu(T, m, d, sp || [], e.currentTarget, () => C.draw()) }, inner) : h('span', { class: 'org-av-btn', role: 'img', 'aria-label': words, title: words }, inner));
     };
-    const deptPick = all.length ? h('div', { class: 'field' }, h('label', { for: 'org-av-dept' }, 'Department'), h('select', { id: 'org-av-dept', onchange: e => { dept = e.target.value; draw(); } }, h('option', { value: '' }, 'Everyone'), all.map(d => h('option', { value: d.id, selected: d.id === dept }, d.name)))) : null;
-    const rolePick = h('div', { class: 'field' }, h('label', { for: 'org-av-role' }, 'Role'), h('select', { id: 'org-av-role', onchange: e => { role = e.target.value; draw(); } }, [['', 'Everyone'], ['admin', 'Admins'], ['member', 'Members'], ['freelancer', 'Freelancers']].map(([v, w]) => h('option', { value: v, selected: v === role }, w))));
-    const move = k => { start = span === 'week' ? A.addDays(monday(start), 7 * k) : (() => { const [y, m] = from.split('-').map(Number), t = new Date(y, m - 1 + k, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-01`; })(); draw().then(() => announce('Showing ' + label())); };
+    const deptPick = all.length ? h('div', { class: 'field' }, h('label', { for: 'org-av-dept' }, 'Department'), h('select', { id: 'org-av-dept', onchange: e => { dept = e.target.value; C.draw(); } }, h('option', { value: '' }, 'Everyone'), all.map(d => h('option', { value: d.id, selected: d.id === dept }, d.name)))) : null;
+    const rolePick = h('div', { class: 'field' }, h('label', { for: 'org-av-role' }, 'Role'), h('select', { id: 'org-av-role', onchange: e => { role = e.target.value; C.draw(); } }, [['', 'Everyone'], ['admin', 'Admins'], ['member', 'Members'], ['freelancer', 'Freelancers']].map(([v, w]) => h('option', { value: v, selected: v === role }, w))));
+    const move = k => { start = span === 'week' ? A.addDays(monday(start), 7 * k) : (() => { const [y, m] = from.split('-').map(Number), t = new Date(y, m - 1 + k, 1); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-01`; })(); C.draw().then(() => announce('Showing ' + label())); };
     const label = () => (span === 'week' ? 'the week of ' + fmtShort(from) : new Date(from + 'T12:00').toLocaleDateString(undefined, { month: 'long', year: 'numeric' }));
-    el.replaceChildren(h('section', { class: 'card org-card org-avail', 'aria-labelledby': 'org-avail-h' },
+    const card = h('section', { class: 'card org-card org-avail', 'aria-labelledby': 'org-avail-h' },
       h('h2', { id: 'org-avail-h' }, 'Availability'),
-      h('p', { class: 'muted small' }, admin(T) ? 'Who is free when, and who is already booked. You see each day’s kind and note; others see only busy or free.' : 'Who is free when, and who is already booked. Only admins see why someone is busy.'),
+      h('p', { class: 'muted small' }, admin(T) ? 'Who is free when, and who is already booked. You see each day’s kind and note; others see only busy or free.' : 'Who is free when, and who is already booked. Only admins see why someone is busy.',
+        !mayMark(T) ? '' : admin(T) ? ' Choose a square to say what that day is, for anyone.' : ' Choose a square in your own row to say what that day is.'),
       T.apprReady === false ? h('p', { class: 'muted small', role: 'note' }, 'Not every device in the team has the newest Vdex yet: days can be marked once they have.') : null,
       h('div', { class: 'org-av-tools' },
-        h('div', { class: 'org-av-seg', role: 'group', 'aria-label': 'Show' }, [['week', 'Week'], ['month', 'Month']].map(([v, w]) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': String(span === v), onclick: () => { span = v; draw(); } }, w))),
+        h('div', { class: 'org-av-seg', role: 'group', 'aria-label': 'Show' }, [['week', 'Week'], ['month', 'Month']].map(([v, w]) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': String(span === v), onclick: () => { span = v; C.draw(); } }, w))),
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Previous week' : 'Previous month', onclick: () => move(-1) }, '‹'),
         h('span', { class: 'org-av-when', 'aria-live': 'polite' }, label()),
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Next week' : 'Next month', onclick: () => move(1) }, '›'),
         deptPick, rolePick),
-      ps.length ? h('div', { class: 'org-av-wrap', tabindex: '0', role: 'region', 'aria-label': 'Availability grid' }, h('table', { class: 'org-av-grid' },
+      ps.length ? h('div', { class: 'org-av-wrap', tabindex: '0', role: 'region', 'aria-label': mayMark(T) ? 'Availability grid. The arrow keys move between the days you may set' : 'Availability grid', onkeydown: arrows, onscroll: e => { if (e.currentTarget.isConnected) C.x = e.currentTarget.scrollLeft; } }, h('table', { class: 'org-av-grid' },
         h('caption', { class: 'sr-only' }, 'Availability, ' + label()),
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Person'), ds.map(d => h('th', { scope: 'col', abbr: fmtShort(d) }, h('span', { class: 'org-av-dow' }, new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'narrow' })), h('span', null, String(Number(d.slice(8)))))))),
-        h('tbody', null, ps.map(m => h('tr', null, h('th', { scope: 'row', class: 'org-av-who' }, nameOf(m), m.role === 'freelancer' ? h('span', { class: 'muted small' }, ' freelancer') : null), ds.map(d => cell(m, d)))))))
+        h('tbody', null, ps.map(m => h('tr', null, h('th', { scope: 'row', class: 'org-av-who' }, h('span', { class: 'org-av-name' + (m.name ? '' : ' org-av-mail'), title: nameOf(m) }, nameOf(m)), m.role === 'freelancer' ? h('span', { class: 'muted small' }, ' freelancer') : null), ds.map(d => cell(m, d)))))))
         : h('p', { class: 'muted' }, 'Nobody to show.'),
       h('p', { class: 'muted small org-av-key' }, '✓ free · ✕ busy · ◐ busy part of the day · ? time off asked for · B on a booking'),
-      h('div', { class: 'actions' }, mayMark(T) ? h('button', { type: 'button', class: 'btn primary', 'data-av-mine': '', onclick: () => markSheet(T, T.me.mid) }, 'My days') : h('p', { class: 'muted small' }, T._.ring.team ? '' : 'Your admin marks your days for you.'))));
+      h('div', { class: 'actions' }, mayMark(T) ? h('button', { type: 'button', class: 'btn primary', 'data-av-mine': '', onclick: () => markSheet(T, T.me.mid) }, 'My days') : h('p', { class: 'muted small' }, T._.ring.team ? '' : 'Your admin marks your days for you.')));
+    // Not under a press, nor while a day's menu is open on it (the menu would go with its square): then a little later.
+    // The focus stays on its square, whose name says the new state, and the days stay scrolled where they were.
+    const put = () => {
+      if (mine !== turn || !el.isConnected) return;
+      if (el.querySelector('.org-av-btn[aria-expanded="true"]')) { clearTimeout(later); later = setTimeout(again, 300); return; }
+      const f = document.activeElement, fk = el.contains(f) ? f.dataset.fk : '', w = el.querySelector('.org-av-wrap');
+      if (C.days !== from + n) { C.x = 0; C.days = from + n; } else if (w) C.x = w.scrollLeft;
+      redrawKeeping(el, () => el.replaceChildren(C.node = card)); scroll();
+      const b = by(C.at) || by(`av-${T.me.mid}-${A.today()}`) || el.querySelector('button.org-av-btn'); if (b) stop(b);
+      const back = by(fk); if (back) back.focus({ preventScroll: true });
+    };
+    unpressed(put);
   };
-  draw();
+  // One square is the grid's stop for Tab; the arrow keys, Home and End go on from it.
+  const stop = b => { for (const o of el.querySelectorAll('button.org-av-btn[tabindex="0"]')) o.tabIndex = -1; b.tabIndex = 0; C.at = b.dataset.fk; };
+  const arrows = e => {
+    const b = e.target.closest('button.org-av-btn'), side = { ArrowLeft: -1, ArrowRight: 1 }[e.key], up = { ArrowUp: -1, ArrowDown: 1 }[e.key];
+    if (!b || e.altKey || e.ctrlKey || e.metaKey || !(side || up || e.key === 'Home' || e.key === 'End')) return;
+    e.preventDefault(); e.stopPropagation();   // (the arrows would turn the page's drum)
+    const tr = b.closest('tr'), i = [...tr.children].indexOf(b.parentNode), row = [...tr.querySelectorAll('button')], k = row.indexOf(b);
+    let to = side ? row[k + side] : e.key === 'Home' ? row[0] : e.key === 'End' ? row[row.length - 1] : null;
+    if (up) for (let r = tr; !to && (r = up < 0 ? r.previousElementSibling : r.nextElementSibling);) to = r.children[i].querySelector('button');
+    if (to) { to.focus(); to.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }   // (whole, not half under the names)
+  };
   const again = () => { if (el.isConnected) draw(); };
+  C.draw = draw; draw();   // (the card moved here from the page before answers with this one's)
   const offs = [T.on('change', again), T.on('sync', again)];
-  return () => offs.forEach(o => { try { o(); } catch { /* gone */ } });
+  return () => { clearTimeout(later); setTimeout(() => { if (last && !last.node.isConnected) last = null; }, 2000); offs.forEach(o => { try { o(); } catch { /* gone */ } }); };
+}
+
+/* --------------------------------------------------- a day's menu --------------------------------------------------- */
+const gone = (T, s) => !!s.ask && ['declined', 'withdrawn'].includes(askWord(T, s.ask));   // (time off that came to nothing: it may be asked for again)
+function dayMenu(T, m, d, list, btn, after) {
+  if (!U.openMore) return markSheet(T, m.mid, d);
+  const mine = m.mid === T.me.mid, day = list.filter(s => s.from <= d && s.to >= d), one = day.length === 1 && !gone(T, day[0]) ? day[0] : null;
+  const pick = (words, kind, part) => async () => {
+    try {
+      const asked = await setDay(T, m.mid, d, kind, part); if (asked === null) return;
+      toast(`${mine ? '' : nameOf(m) + ', '}${fmtShort(d)}: ${asked ? 'time off asked for' : words}.`); after();
+    } catch (e) { toast(e.message || 'Could not save.'); }
+  };
+  U.openMore(btn, [
+    ...PICKS.map(([ico, label, kind, part]) => { const on = !!one && one.kind === kind && one.part === part; return { ico, label, on, sub: kind === 'off' && mine && needsOff(T) ? 'Asks for approval' : '', onclick: on ? () => {} : pick(label.toLowerCase(), kind, part) }; }),
+    day.length ? { ico: '', label: 'Clear this day', onclick: pick('nothing said', '', '') } : null,
+    { ico: '…', label: 'More days, or a note', onclick: () => markSheet(T, m.mid, d) }].filter(Boolean), `${nameOf(m)}, ${fmtShort(d)}`);
+}
+// One day set to one kind (or to nothing said: ''), in place of what that day was; the days around it stay as they were.
+// One after another, so two quick choices never lose one. → true: time off was asked for; null: left to the sheet.
+let line = Promise.resolve();
+export function setDay(T, mid, d, kind, part = '') {
+  const go = async () => {
+    const rec = A.recordOf(T, mid), list = rec ? await A.spansOf(T, rec) : [], rest = A.without(list, d);
+    if (d < A.oldest()) throw new Error(`Days more than ${AVAIL.keepDays} days ago are not kept.`);
+    if (kind && rest.length >= AVAIL.entries) throw new Error('Too many days are marked. Clear some first.');   // (the last of them would be left out)
+    // Kinds this device cannot read would be written over: the sheet says so first. (Where it reads the record but not one
+    // of its days, two devices marked days at once and that day's kind was lost to everyone: it goes on as busy or free.)
+    if (rest.some(s => !s.known) && !(await A.privOf(T, rec))) { markSheet(T, mid, d); return null; }
+    const saved = await keep(T, mid, kind ? [...rest, { id: A.newId(), from: d, to: d, part, kind, note: '', ask: null }] : rest, rest);
+    // A request for time off that is all gone waits for nobody any more.
+    if (mid === T.me.mid) for (const s of list) if (s.ask && !rest.some(r => r.ask === s.ask)) { const P = await import('./approvals.js'), a = P.byId(s.ask); if (a && P.stateNow(a.id) === 'waiting') await P.decide(T, a, 'withdraw'); }
+    return kind === 'off' && saved.some(s => s.from <= d && s.to >= d && s.ask);
+  };
+  return (line = line.then(go, go));
+}
+// Saves a person's spans, first asking for the time off that needs approval (B4b, idea 3). → the spans as saved.
+// `was`: those that were there already and stay as they are; time off among them without a request was decided as it was
+// marked (by an admin, or before the rule), so it is not asked for again.
+async function keep(T, mid, list, was) {
+  if (needsOff(T)) { const P = await import('./approvals.js'), out = []; for (const s of list) out.push(...(was.includes(s) ? [s] : await P.offAsks(T, mid, [s]))); list = out; }
+  await A.save(T, mid, list); return list;
 }
 
 /* ------------------------------------------------ marking days ------------------------------------------------ */
@@ -97,11 +181,11 @@ export async function markSheet(T, mid, day = '') {
   await css('avail');
   const m = T.member(mid) || { mid, name: 'Someone' }, mine = mid === T.me.mid, rec = A.recordOf(T, mid);
   let list = rec ? await A.spansOf(T, rec) : [];
-  const unknown = list.some(s => !s.known);
+  const was = list, unknown = list.some(s => !s.known);
   const box = h('div', { class: 'stack org-av-sheet' });
   const s = sheet(mine ? 'My days' : 'Days of ' + nameOf(m), box, { dismissOnBackdrop: false });
   const wf = rec ? A.writerOf(T, rec) : null;
-  const draw = () => box.replaceChildren(
+  const draw = () => box.replaceChildren(...[   // (null would be written out as a word)
     h('p', { class: 'muted small' }, mine ? 'Mark the days you are unavailable, on hold for something, or available. Everyone in the team sees only busy or free; your note and the kind of day are for the admins.' : `You are marking ${nameOf(m)}’s days for them. It is recorded as marked by you.`),
     wf && !wf.self ? h('p', { class: 'muted small' }, 'Last marked by ' + nameOf(T.member(wf.mid)) + ' for ' + (mine ? 'you' : nameOf(m)) + '.') : null,
     unknown ? h('p', { class: 'muted small', role: 'note' }, 'Some days were marked on another device: this one shows only busy or free for them until they are saved again.') : null,
@@ -112,7 +196,7 @@ export async function markSheet(T, mid, day = '') {
         h('button', { type: 'button', class: 'btn ghost small', 'aria-label': 'Remove ' + A.KIND_WORDS[x.kind].toLowerCase() + ' ' + when(x), onclick: () => { list = list.filter(y => y !== x); draw(); } }, 'Remove'))))) : h('p', { class: 'muted' }, 'No days marked.'),
     h('div', { class: 'actions' },
       h('button', { type: 'button', class: 'btn ghost', 'data-av-add': '', onclick: () => edit(null) }, 'Add days'),
-      h('button', { type: 'button', class: 'btn primary', 'data-av-save': '', onclick: save }, 'Save')));
+      h('button', { type: 'button', class: 'btn primary', 'data-av-save': '', onclick: save }, 'Save'))].filter(Boolean));
   const edit = x => {
     const f = x ? { ...x } : { from: day || A.today(), to: day || A.today(), part: '', kind: 'unavailable', note: '' };
     const id = n => 'org-av-' + n;
@@ -136,9 +220,7 @@ export async function markSheet(T, mid, day = '') {
   };
   async function save() {
     try {
-      const Ap = needsOff(T) ? await import('./approvals.js').catch(() => null) : null;
-      if (Ap) list = await Ap.offAsks(T, mid, list);   // time off that needs approval: asked for (B4b, idea 3)
-      await A.save(T, mid, list); s.close(); toast(mine ? 'Your days are saved.' : `${nameOf(m)}’s days are saved.`);
+      list = await keep(T, mid, list, was); s.close(); toast(mine ? 'Your days are saved.' : `${nameOf(m)}’s days are saved.`);
     } catch (e) { toast(e.message || 'Could not save.'); }
   }
   draw();
