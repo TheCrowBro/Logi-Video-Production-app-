@@ -566,9 +566,9 @@ async function joinGroup(browser, org) {
   ok('…and no device lets it in by itself', !(await look(kay.page)).sw);
   await tap(kay.page, 'Close'); await noSheet(kay.page);
   await cora2.page.evaluate(async did => { const T = window.vdexTeam.team; await T.admin.admit(T.notices().find(y => y.kind === 'join' && y.did === did).req); }, r.n.did);
-  await kay.page.waitForSelector('#orgSwitch', { timeout: 45000 });
+  await kay.page.waitForFunction(() => /^You are in .* now$/.test((document.querySelector('.sheet') || document.body).getAttribute('aria-label') || ''), null, { timeout: 45000 }).catch(() => {});
   s = await look(kay.page);
-  ok('let in by the admin’s tap after the screen was closed: the team opens behind, the person’s own Vdex stays showing, and a line says where the team is', /You are in .* now\. Use the switch at the top to open it\./.test(s.toast) && s.sw.name === 'My Vdex' && s.tabs.includes('Me'), s);
+  ok('let in by the admin’s tap after the screen was closed: the team opens behind, the person’s own Vdex stays showing, and a dialog says so and offers the team', /^You are in .* now$/.test(s.sheet) && /You are looking at your own Vdex/.test(s.text) && s.sw.name === 'My Vdex' && s.tabs.includes('Me'), s);
   await kay.ctx.close();
   const lee = await strict('lee@example.com');
   r = await asked(lee);

@@ -185,7 +185,8 @@ async function build(db) {
     dir: new Map(), devs: new Map(), arch: new Map(), name: '', due: [], planted: new Set(), supplied: new Set(), joinsSeen: new Set(), waiting: new Map(),
     leader: true, locked: false, stopped: false, told: false, q: Promise.resolve(), offs: [], listeners, calls: new Map(), direct: new Map(),
     emit(event, data) { for (const fn of [...listeners[event]]) { try { fn(data); } catch (e) { console.warn('org:', e); } } },
-    run(fn) { const p = x.q.then(fn, fn); x.q = p.catch(() => {}); return p; },
+    on: 0,   // (how much is in the queue of turns: 0, it is free)
+    run(fn) { x.on++; const p = x.q.then(fn, fn), end = () => { x.on--; }; x.q = p.then(end, end); return p; },
     async req(name, o = {}) {
       try { return await api.request(name, { ...o, params: { t: x.tid, ...(o.params || {}) }, head: x.head.n }); } catch (e) {
         if (e instanceof ApiError && (e.code === 'removed' || e.code === 'ended') && x.sync) { if (x.leader) await x.sync.out(e); else x.tell({ t: 'out' }); } // believed only from the entries it carries (§11.7)
