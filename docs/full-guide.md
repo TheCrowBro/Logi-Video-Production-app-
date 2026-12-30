@@ -404,6 +404,8 @@ Open the menu **☰** and tap **Text size and theme** (or go to Settings → *Ge
 - **Vibration feedback** has no effect on an iPhone: iPhones don't let web apps vibrate.
 - Everything works with VoiceOver.
 
+**Favourites: your own bar of shortcuts.** Open the menu **☰** and tap **Favourites**, then tap what you use most: any page, a new booking or other new things, or a single section of Settings. They stay in a bar on every page, along the bottom edge. Tap the **star** in the bar to add or take out the page you are on, and the **pencil** to change the order. The list is kept on this device only and is in no backup; in a team you have a separate list, with the sections of the Team page to choose from too, and nobody else sees it.
+
 ### Lock it: PIN, Face ID and Touch ID
 
 1. Vdex asked for the PIN before it could be used (4 to 20 digits); **Change PIN…** under Settings → **Security** sets a new one. The lock screen shows a dot for each digit, in two rows when the PIN has more than ten, and opens by itself at the last digit. If your PIN was set while PINs stopped at 8 digits, Vdex asks once, after you next unlock, whether to **Set a new PIN** or **Keep my current PIN**; either way it does not ask again.
@@ -860,6 +862,8 @@ Open the menu **☰** and tap **Text size and theme** (or go to Settings → *Ge
 - **Vibration feedback** gives a small buzz on taps; turn it off here if you'd rather not.
 - Everything works with TalkBack.
 
+**Favourites: your own bar of shortcuts.** Open the menu **☰** and tap **Favourites**, then tap what you use most: any page, a new booking or other new things, or a single section of Settings. They stay in a bar on every page, along the bottom edge. Tap the **star** in the bar to add or take out the page you are on, and the **pencil** to change the order. The list is kept on this device only and is in no backup; in a team you have a separate list, with the sections of the Team page to choose from too, and nobody else sees it.
+
 ### Lock it: PIN, fingerprint and face
 
 1. Vdex asked for the PIN before it could be used (4 to 20 digits); **Change PIN…** under Settings → **Security** sets a new one. The lock screen shows a dot for each digit, in two rows when the PIN has more than ten, and opens by itself at the last digit. If your PIN was set while PINs stopped at 8 digits, Vdex asks once, after you next unlock, whether to **Set a new PIN** or **Keep my current PIN**; either way it does not ask again.
@@ -961,6 +965,7 @@ The installed app opens in its own window, works offline, and keeps its data on 
 - The PIN lock works the same way (every computer has a PIN too, 4 to 20 digits; Settings → *Security* changes it), with Windows Hello or Touch ID where the browser offers it. On the lock screen you can type the PIN on the keyboard, or paste it. It locks when the window goes to the background or when you press 🔒.
 - **Updates:** the desktop app checks download.crowmade.app for a new version when it starts and every few hours. Windows, Linux and a signed Mac download it in the background and install it on the next restart (Settings → *General* → *About & Licence* shows progress and has **Restart to update**). On an unsigned Mac, Settings → *General* → *About & Licence* shows the new version with a download link instead, because Apple only allows silent updates for code-signed apps. The browser version updates like the phone apps do.
 - **Search from the keyboard:** press **/** (when you are not typing in a box) or **Ctrl+K** (**⌘K** on a Mac) on any page to open the search, the **↑ ↓** arrow keys to move through the results, **Enter** to open the one that is marked (with none marked, Enter marks the first) and **Esc** to close. In a wide window the search is a box in the top bar rather than a magnifier.
+- **Favourites:** menu ☰ → **Favourites** makes your own bar of shortcuts, which stays under the top bar on every page as you scroll. The star in it adds or takes out the page you are on; the pencil changes the order.
 - **What changed:** Settings → *General* → *About & Licence* → **What’s new** has every version's notes; after a big update they open by themselves once (a tick box there turns that off).
 - **Report a problem or send an idea:** Settings → **Report a problem or send feedback**, the button at the top. It opens your email program with the details filled in; with no email program set up, **Copy the details** and paste them into an email to support@crowmade.app from your webmail.
 - To link a phone: the computer shows the code, the phone scans it and shows a reply; scan the reply with the webcam, or copy and paste it.
