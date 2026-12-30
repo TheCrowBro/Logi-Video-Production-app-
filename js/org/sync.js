@@ -20,7 +20,7 @@ import { LIST_KIND, SINGLE_KIND, MONEY_SPLIT, LIMITS, BILLING, SCOPES, archiveRu
 import { dayOfRoom } from './proto.js';   // (B5b: a shoot day's room)
 import { SMALLER_LEVELS, sendDefaults } from './proto.js';   // Make smaller (§9.6.1); the sending defaults
 import { b64u, hashOf, utf8, verify as verifySig, unwrap, wrap, blindOf, blindAt, ringWith, canon, safetyCode, KeyError } from './keys.js';
-import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError } from './log.js';
+import { reduce, checkWrap, checkJoin, scopesOf, roleOf, memberOf, recipient, holders, OrgLogError, allRead } from './log.js';
 import { openRecord, openMessage, EnvelopeError } from './envelope.js';
 import { merge3, MergeError } from './merge3.js';
 import { join, keepRows } from './split.js';
@@ -29,6 +29,7 @@ const CLIENT_INTO = CLIENT_SPLIT.crew.into;
 import { check } from './shape.js';
 import { ApiError } from './api.js';
 import { ACT } from './proto.js'; // the admin activity log's upkeep (B2, idea 9)
+import { VALUE_READS } from './proto.js';
 import { BUDGET_READS } from './proto.js'; // what this build reads (space.js label, the newest level): a kind refused by an older build is taken again (B4a)
 // A member's dir record as space.js members() reads it: name and address, their departments (B2, idea 8), and for a
 // freelancer or guest the crew card that is theirs and the bookings shared with them (B2, §13.7; admin.link()).
@@ -718,10 +719,11 @@ function doAssemble(x) {
   if (legacy.length && money && !x.gone && x.team.gearReady && x.team.can('gear') && x.team.can('edit') && mayWriteKind(x.role(), 'gear')) { for (const rid of legacy) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
   // …and so are an item's value and price (an owner's decision: VALUE_READS), once every device reads them in the money
   // part; when none is left in an item's record, an admin's device marks the team (team:main gearVals), after which one
-  // found there is planted.
+  // found there is planted. (Marked only once each has said so itself: Vdex 1.8.3 keeps a new item's value in its record
+  // before the mark, and after it drops one while a device has said nothing.)
   if (!x.vals && money && !x.gone && x.team.valuesReady && x.team.can('gear') && x.team.can('edit') && mayWriteKind(x.role(), 'gear')) {
     if (legacyV.length) { for (const rid of legacyV) raw.set(rid, ''); setTimeout(() => x.team.changed(), 0); }
-    else if (x.role() === 'admin' && !x.valsSaid) { x.valsSaid = true; setTimeout(() => x.team.admin.gearVals().catch(e => { x.valsSaid = false; console.warn('org:', e); }), 0); }
+    else if (x.role() === 'admin' && !x.valsSaid) { x.valsSaid = allRead(x, VALUE_READS, true); if (x.valsSaid) setTimeout(() => x.team.admin.gearVals().catch(e => { x.valsSaid = false; console.warn('org:', e); }), 0); }
   }
   for (const p of fresh.crew) delete dead[p.id];   // (a crew card deleted as its person became a client alone is no deletion of them: Contacts)
   fresh.deleted = dead;
