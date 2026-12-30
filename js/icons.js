@@ -1,8 +1,9 @@
 // A proposal, not used by the app yet: Vdex's own icons, to stand where the device's emoji are. Style A, "Call sheet
 // line", drawn for Vdex: a 24px grid, a 2px line with square corners in the colour of the words around it, and one part
 // of each in the theme's accent. Each entry: [the lines, the accent's filled part, the accent's lines, that part's turn].
-// icon(name) → a new <svg>, unseen by screen readers (the control's words name it). Any other text (a template's emoji,
-// chosen by the person) comes back as it was, so what people typed still shows.
+// icon(name) → a new <svg>, unseen by screen readers (the control's words name it). Any text that is not a name
+// here (an emoji not drawn yet) comes back as it was. Never give it what a person typed: a template whose icon is the
+// word "gear" would turn into a drawing. Those are shown as they are, without icon(). An <option> can't hold a drawing.
 const I = {
   bookings: ['M3 5h18v16H3zM3 10h18M8 2v5M16 2v5', 'M13 13h5v5h-5z'], // Bookings
   budget: ['M3 8h18v12H3zM3 8l14-4v4', 'M13 12h9v4h-9z'], // Budget
@@ -41,5 +42,5 @@ export function icon(name) {
 }
 // The styles it needs, for styles.css when it is adopted:
 // .vi { display: inline-block; width: 1.25em; height: 1.25em; vertical-align: -.25em; flex: none; fill: none; stroke: currentColor; stroke-width: 2; --vi-2: var(--accent-text); }
-// .vi-a { stroke: var(--vi-2); } .vi-f { fill: var(--vi-2); stroke: none; } .btn.primary .vi { --vi-2: currentColor; }
-// .tab .vi { --vi-2: color-mix(in srgb, var(--accent) 62%, var(--paper-ink)); } .tab-ico .vi, .menu-ico .vi { width: 24px; height: 24px; }
+// .vi-a { stroke: var(--vi-2); } .vi-f { fill: var(--vi-2); stroke: none; } :is(.btn.primary, .on, [aria-checked=true], [aria-pressed=true]) .vi { --vi-2: currentColor; }
+// .tab .vi { --vi-2: color-mix(in srgb, var(--accent) 62%, var(--paper-ink)); } .tab-ico .vi, .menu-ico .vi { width: 24px; height: 24px; } .menu-ico .vi { color: var(--text); }
