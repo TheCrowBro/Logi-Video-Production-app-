@@ -11,7 +11,7 @@ const URL0 = process.env.VDEX_URL;
 let ips = 0;
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (!cond ? ' — ' + JSON.stringify(extra) : ''));
 const fresh = async (browser, at = '') => {
-  const ctx = await browser.newContext({ viewport: { width: 1100, height: 860 }, extraHTTPHeaders: { 'X-Test-IP': '10.87.0.' + ++ips } });
+  const ctx = await browser.newContext({ deviceScaleFactor: process.env.SHOTS ? 2 : 1, viewport: { width: 1100, height: 860 }, extraHTTPHeaders: { 'X-Test-IP': '10.87.0.' + ++ips } });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} }); await ctx.addInitScript(acceptTerms());
   const d = { ctx, errors: [] }; await open(d, at); return d;
@@ -131,6 +131,19 @@ const TEAM = 'TEAM-SECRET films';
       await put(d, 'Not Allowed'); await sleep(300);
       const left = await d.page.evaluate(() => window.vdexTeam.team.db.gear.length + window.vdexTeam.team.pending().n);
       ok('…and one put there anyway is put back, not kept as if it were sent', left === 0 && !(await T.sees('Not Allowed', 1000)), left);
+    });
+    await part('before the keys come', async () => {
+      // a team whose device lets the new one in and gives it no key yet (it is closed that moment), then does
+      const p = await org.person('slowkeys@example.com'); await org.trialClear(p.email); await p.signIn('start'); await p.startTeam();
+      const inv = await p.invite('early@example.com', ['bookings', 'gear']), d = await fresh(browser, 'index.html#team=join'); await sheetIs(d.page, 'Join a team'); await signIn(org, d, 'early@example.com'); await sheetIs(d.page, 'You are invited'); await tap(d.page, 'Join'); await sheetIs(d.page, 'Waiting to be let in');
+      const j = (await p.sync()).body.joins || [], q = j.map(x => x.req || x).find(x => x.mid === inv.mid);
+      const r = await p.post('admit', { mid: q.mid, device: { did: q.did, sign: q.sign, dh: q.dh }, via: 'auto', req: q });
+      await sleep(8000);
+      const tabs = () => d.page.evaluate(() => [...document.querySelectorAll('#rolodex .tab .tab-name')].map(t => t.textContent).join()), early = [r.status, !!(await d.page.$('#orgSwitch')), await tabs()];
+      await p.supply(); await d.page.waitForSelector('#orgSwitch', { timeout: 40000 }); await d.page.waitForFunction(() => /Equipment/.test(document.getElementById('rolodex').innerText), null, { timeout: 40000 });
+      ok('let in before any key has come: no team page offers itself to add to', r.status === 200 && early[1] && early[2] === 'Field,Settings,Team', early);
+      await put(d, 'Key Light'); let got = false; for (let i = 0; i < 40 && !got; i++) { await sleep(250); await p.sync(); for (const rec of Object.values(p.recs)) { const o = await p.openRec(rec).catch(() => null); if (o && JSON.stringify(o).includes('Key Light')) got = true; } }
+      ok('…and once they come, what is added is the team’s', got); await d.ctx.close();
     });
     await part('removed, and left', async T => {
       const d = await T.member('gone@example.com'); await put(d, 'Goner’s Light');
