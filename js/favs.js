@@ -104,6 +104,8 @@ const bar = h('nav', { id: 'favs', class: 'favs', 'aria-label': 'Favourites' }, 
 const measure = () => { if (bar.isConnected) document.documentElement.style.setProperty('--fav-h', bar.offsetHeight + 'px'); };
 const ends = () => { const x = Math.abs(list.scrollLeft), room = list.scrollWidth - list.clientWidth; list.classList.toggle('more-start', x > 4); list.classList.toggle('more-end', room - x > 4); };
 list.addEventListener('scroll', ends, { passive: true });
+// A mouse's wheel turns the row where it holds more than fits (a phone swipes it).
+list.addEventListener('wheel', e => { if (e.ctrlKey || e.shiftKey || e.deltaX || list.scrollWidth <= list.clientWidth) return; e.preventDefault(); list.scrollLeft += e.deltaY * (e.deltaMode ? 30 : 1); }, { passive: false });
 if (window.ResizeObserver) { const r = new ResizeObserver(() => { measure(); ends(); }); r.observe(bar); r.observe(list); }
 
 const toggle = (id, l = read()) => write(l.includes(id) ? l.filter(x => x !== id) : [...l, id]);

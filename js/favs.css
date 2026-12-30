@@ -1,8 +1,7 @@
 /* The favourites bar and its sheet (js/favs.js), fetched with them. */
 .favs { z-index: 21; background: var(--bg); }
 .fav-in { display: flex; align-items: center; justify-content: center; gap: 2px; }
-.fav-list { flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; margin: 0; padding: 4px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; scroll-padding: 0 28px; }
-.fav-list::-webkit-scrollbar { display: none; }
+.fav-list { position: relative; /* (it holds the words for a screen reader too: past the end of the row, those would widen the page) */ flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; margin: 0; padding: 4px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--muted) transparent; scroll-padding: 0 28px; }
 .fav-list.more-end { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } .fav-list.more-start { mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
 .fav-list.more-start.more-end { mask-image: linear-gradient(to right, transparent, #000 28px calc(100% - 28px), transparent); }
 .fav-list li { flex: none; }
@@ -23,7 +22,7 @@
 /* A phone: along the bottom edge. The page ends above it, and so does everything else that floats there. */
 @media (max-width: 699.98px) {
   .favs { position: fixed; left: 0; right: 0; bottom: 0; padding: 2px max(6px, env(safe-area-inset-right)) 2px max(6px, env(safe-area-inset-left)); padding-bottom: calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px #0003; }
-  .fav-in { gap: 0; } .fav-list { flex: 1 1 auto; gap: 2px; padding: 2px 0; }
+  .fav-in { gap: 0; } .fav-list::-webkit-scrollbar { display: none; } .fav-list { scrollbar-width: none; flex: 1 1 auto; gap: 2px; padding: 2px 0; }
   /* (as the buttons along the bottom of a phone's own apps: the picture, and its name under it) */
   .fav { flex-direction: column; justify-content: center; gap: 1px; min-width: 60px; max-width: 5.6rem; padding: 3px 6px; border-color: transparent; border-radius: 12px; background: transparent; font-size: .74rem; line-height: 1.2; }
   .fav-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .fav .fav-ico { font-size: 1.15rem; line-height: 1.25; } .fav[aria-current] { background: var(--card); }

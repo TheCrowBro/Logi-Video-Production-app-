@@ -401,7 +401,7 @@ export const TUTORIALS = {
     T('Close', '✕ closes the remote and the prompter on the other screen. A take rolled from it in free run ends with it; in record run it stays rolling until Cut on the log.', '.pr-close'),
   ] },
   favs: { name: 'Favourites', page: null, sheet: true, steps: [
-    T('Your favourites', 'What is in your bar, in its order. ▲ and ▼ move one, ✕ takes it out. The bar is under the top bar on a wide screen and along the bottom on a phone; swipe it when it holds more than fits.', '.fav-rows', '.fav-none'),
+    T('Your favourites', 'What is in your bar, in its order. ▲ and ▼ move one, ✕ takes it out. The bar is under the top bar on a wide screen and along the bottom on a phone; swipe it, or turn the mouse wheel on it, when it holds more than fits.', '.fav-rows', '.fav-none'),
     T('Add to it', 'Tap a page, something new or a single section to add it, and again to take it out. From then on the ☆ in the bar does the same for the page you are on.', '.fav-set'),
     C('Whose list it is', 'Yours, on this device only: it is in no backup and goes to no other device. In a team it has a list of its own, which your teammates do not see.'),
   ] },

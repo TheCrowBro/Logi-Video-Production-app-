@@ -165,6 +165,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('with the last one gone the bar goes, nothing is kept, and the focus is on the menu', (await page.locator('#favs').count()) === 0 && (await kept(page)) === null && (await page.evaluate(() => document.activeElement.id)) === 'menuBtn');
   await ctx.close();
 
+  // more than fits on a wide screen, where the bar is part of the page
+  ({ ctx, page } = await open({ w: 760, h: 700, favs: [...many, 'p:me', 'p:venues', 'n:policy', 's:Quotes & invoices', 'p:field'] })); await page.waitForSelector('#favs');
+  ok('a long list on a wide screen does not widen the page', await page.evaluate(() => { const l = document.querySelector('.fav-list'); return l.scrollWidth > l.clientWidth && document.documentElement.scrollWidth <= innerWidth; }), await page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]));
+  await page.locator('.fav-list').hover(); await page.mouse.wheel(0, 3000); await sleep(300);
+  ok('…and a mouse gets to its end with the wheel, the page staying where it is', await page.evaluate(() => { const l = document.querySelector('.fav-list'), e = l.lastElementChild.getBoundingClientRect(); return e.right <= l.getBoundingClientRect().right + 1 && scrollY === 0; }));
+  await ctx.close();
+
   /* ------------------------------ light, and the lock ------------------------------ */
   ({ ctx, page } = await open({ w: 375, h: 740, favs: many, scheme: 'light', touch: true })); await sleep(300);
   await page.screenshot({ path: S + '/favourites-phone-light.png' });
