@@ -113,6 +113,13 @@ const OFFER = '[data-name-offer]';
     const rec = await p.evaluate(m => O.dir(m), b.mid);
     ok('only the name in the record changed', rec.name === 'Sam Okafor' && rec.email === 'sam.member@example.com' && rec.crew === 'card1' && rec.shares.join() === 'bk1', rec);
     ok('the member’s open page shows both new names by itself', await until(async () => { await b.page.evaluate(() => O.pull()); const r = await rows(b); return r.includes('Sam Okafor (you)') && r.includes('Robin Hale-Moss'); }), await rows(b));
+    // another device changes the name while one is being typed: the sheet under it is drawn again and takes nothing
+    await member(a, b.mid); await tap(p, 'Change name'); await sheetIs(p, 'Change name'); await p.fill('#org-member-name', 'Sam'); const other = n => p.evaluate(async ([m, n]) => { await O.team.admin.named(m, n); await O.settle(); }, [b.mid, n]);
+    await other('Sam Elsewhere'); await sleep(200); await p.keyboard.type(' Typed'); const under = () => p.locator('.sheet').first().locator('h2').first().innerText();
+    ok('a name changed elsewhere draws the sheet beneath again, and what is being typed goes on', (await p.inputValue('#org-member-name')) === 'Sam Typed' && (await under()) === 'Sam Elsewhere', [await p.inputValue('#org-member-name'), await under()]);
+    ok('nothing is said of a crew card where none is found by the name', (await p.locator('#org-member-name-hint').innerText()) === 'Everyone in the team sees it.');
+    await tap(p, 'Cancel'); await p.locator('.sheet button', { hasText: 'Change pages' }).focus(); await other('Sam Okafor'); await sleep(200);
+    ok('…and a button with the focus in that sheet keeps it', (await under()) === 'Sam Okafor' && await p.evaluate(() => document.activeElement.textContent) === 'Change pages', await p.evaluate(() => document.activeElement.outerHTML.slice(0, 120))); await shut(p);
     // an invited person, and a name too long
     const inv = await p.evaluate(() => O.team.admin.invite({ email: 'kit.invited@example.com', name: '', pages: ['bookings'] }).then(r => r.mid));
     await onTeam(a); await until(async () => (await rows(a)).includes('kit.invited@example.com')); await member(a, inv); await tap(p, 'Change name'); await sheetIs(p, 'Change name'); await p.fill('#org-member-name', 'Kit Lane'); await tap(p, 'Save'); await sheetIs(p, 'Kit Lane'); await shut(p);
@@ -145,7 +152,12 @@ const OFFER = '[data-name-offer]';
     await b.page.evaluate(t => [...document.querySelectorAll(t + ' [role=menuitem]')].find(x => x.textContent === 'Edit').click(), thread);
     await b.page.fill(thread + ' .org-input', (await b.page.inputValue(thread + ' .org-input')) + ' today'); await b.page.locator(thread + ' button', { hasText: /^Save$/ }).click();
     const edited = await until(() => b.page.evaluate(async () => { await O.settle(); const m = (await O.sync.room(O.team, 'g')).find(x => / today$/.test(x.text)); return m && !m.pending && { text: m.text, mentions: m.mentions }; }));
-    ok('editing a message written under an older name keeps whom it mentions', edited && edited.mentions.join() === a.mid && /@Robin Hale-Moss/.test(edited.text), edited); await shut(b.page);
+    ok('editing a message written under an older name keeps whom it mentions', edited && edited.mentions.join() === a.mid && /@Robin Hale-Moss/.test(edited.text), edited);
+    await b.page.evaluate(t => document.querySelector(t + ' .org-msg-more').click(), thread); await b.page.waitForSelector(thread + ' [role=menuitem]');
+    await b.page.evaluate(t => [...document.querySelectorAll(t + ' [role=menuitem]')].find(x => x.textContent === 'Edit').click(), thread);
+    await b.page.fill(thread + ' .org-input', 'Morning all, later'); await b.page.locator(thread + ' button', { hasText: /^Save$/ }).click();
+    const fewer = await until(() => b.page.evaluate(async () => { await O.settle(); const m = (await O.sync.room(O.team, 'g')).find(x => / later$/.test(x.text)); return m && !m.pending && { mentions: m.mentions }; }));
+    ok('…and with that mention taken out of the text, it names nobody', fewer && fewer.mentions.length === 0, fewer); await shut(b.page);
     const page = await until(async () => { const t = await p.locator('#page').innerText(); return /Robyn Hale/.test(t) && t; }), av = await until(() => p.locator('.org-av-slot').innerText().then(t => /Robyn Hale/.test(t) && t), 8000);
     ok('Availability names them, and no old name or address stands in its place', !!av && /Samira Okafor/.test(av) && !/Hale-Moss|@example/.test(av), av);
     ok('…nor anywhere on the Team page but in what was typed and the activity log’s words', !/robin\.starter@|sam\.member@/.test(String(page)), page);
@@ -164,7 +176,14 @@ const OFFER = '[data-name-offer]';
     ok('a freelancer is given the writer’s name with a booking’s chat', await saw('Samira Okafor'), await f.page.evaluate(() => O.team.sharedChats()));
     await p.evaluate(async m => { await O.team.admin.named(m, 'Sam Okafor'); await O.settle(); }, b.mid);
     ok('…and the new one after a change', await saw('Sam Okafor'), await f.page.evaluate(() => O.team.sharedChats()));
-    await onTeam(a); await member(a, f.mid); ok('a freelancer’s row has Change name too', (await p.locator('.sheet button', { hasText: 'Change name' }).count()) === 1); await shut(p);
+    await onTeam(a); await member(a, f.mid); ok('a freelancer’s row has Change name too', (await p.locator('.sheet button', { hasText: 'Change name' }).count()) === 1);
+    // their calendar feed finds their bookings by their name where their device has it: said in the sheet
+    const hint = async (chat, name = '') => { await shut(p); await p.evaluate(async ([m, chat]) => { await O.team.admin.role(m, { role: 'freelancer', chat }); await O.settle(); }, [f.mid, chat]); await onTeam(a); await member(a, f.mid); await tap(p, 'Change name'); await sheetIs(p, 'Change name'); if (name) { await p.fill('#org-member-name', name); await tap(p, 'Save'); await sheetIs(p, name); await p.evaluate(() => O.settle()); return ''; } return p.locator('#org-member-name-hint').innerText(); };
+    const quiet = await hint(false), warned = await hint(true);
+    ok('a freelancer in the team’s chat: the sheet says their calendar feed goes by the name', quiet === 'Everyone in the team sees it.' && /Their calendar feed finds their bookings by it, so keep it the same as on their crew card\./.test(warned), [quiet, warned]);
+    const feed = () => f.page.evaluate(async () => { await O.pull(); const m = await import('./js/org/feed.js'); return (m.textFor(O.team, { title: true }).match(/BEGIN:VEVENT/g) || []).length; });
+    await share(); const had = await until(async () => (await feed()) === 1); await hint(true, 'Lee Freeman'); const lost = await until(async () => (await feed()) === 0); await hint(true, 'Lee Free'); const back = await until(async () => (await feed()) === 1);
+    ok('…which is so: another name empties their feed, and the card’s name fills it again', had && lost && back, [had, lost, back]); await shut(p);
 
     /* ---- two of the admin's devices, both offline ---- */
     const a2 = await newDevice(browser, 'index.html#team=join'); all.push(a2); await sheetIs(a2.page, 'Join a team'); await signIn(org, a2, 'robin.starter@example.com');   // (their own team: it asks to be let in at once)

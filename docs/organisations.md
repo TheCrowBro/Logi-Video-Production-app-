@@ -933,3 +933,5 @@ made for clients stay open until they are removed; and a domain that stops being
   admin. Every screen shows the new name once each device has synced. Files already saved, and an @mention already typed
   in a chat, keep the old one. Whoever started a team before this is offered **Add your name** at the top of the Team
   page, until they add it or press **Not now**.
+  A freelancer's calendar feed finds their bookings by their name (a member's too, where their crew card has neither
+  their address nor a link to them), so keep the name the same as on the crew card: the sheet says so there.

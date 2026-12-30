@@ -535,13 +535,24 @@ export function memberSheet(team, mid, redraw = () => {}) {
       h('div', { class: 'actions' }, closeBtn(F)));
   };
   draw();
-  const live = () => { if (F.alive) draw(); }, off = team.on('change', e => { if (F.alive && e && (e.log || (e.rids || []).includes('dir:' + mid))) unpressed(live); });
+  // (drawn again by itself, it takes no focus: from a sheet over it, where a name is being typed, or from its own button)
+  const live = () => {
+    if (!F.alive) return;
+    const el = document.activeElement, over = el && el !== document.body && !F.s.el.contains(el);
+    if (over || !U.redrawKeeping) { draw(); if (over && el.isConnected) el.focus({ preventScroll: true }); } else U.redrawKeeping(F.s.el, draw);
+  }, off = team.on('change', e => { if (F.alive && e && (e.log || (e.rids || []).includes('dir:' + mid))) unpressed(live); });
   F.onClose = off;
   return F;
 }
 
 // A member's name, as everyone in the team sees it: an admin changes anyone's, their own first of all.
 const ownName = () => { const n = String(((store.personalDb ? store.personalDb() : {}).profile || {}).name || '').trim(); return n === 'Your Name' ? '' : n; };   // (the sample data's stand-in is no name)
+// Is their crew card, and so their own calendar feed (feed.js), found by their name? A freelancer's or guest's always is.
+const byName = (team, m) => {
+  if (ROLE_WORD[m.role]) return !!m.chat;   // (without the team's chat their device is given no name)
+  const low = v => String(v || '').trim().toLowerCase(), crew = (team.db && team.db.crew) || [];
+  return !!m.name && !m.crew && !crew.some(c => m.email && low(c.email) === low(m.email)) && crew.some(c => low(c.name) === low(m.name));
+};
 export function nameSheet(team, mid, after = () => {}) {
   if (refusedOut(team)) return;
   css('people');
@@ -553,7 +564,7 @@ export function nameSheet(team, mid, after = () => {}) {
     await team.admin.named(mid, v); after(); toast('The name is changed.'); F.close();   // (drawn again first: closing gives the focus to the button as it is now)
   }, 'btn primary', { team });
   onEnter(box, go);
-  F.step(title, field('org-member-name', me ? 'Name' : `Name for ${m.name || m.email || 'this member'}`, box, 'Everyone in the team sees it.'), h('div', { class: 'actions' }, go, closeBtn(F, 'Cancel')));
+  F.step(title, field('org-member-name', me ? 'Name' : `Name for ${m.name || m.email || 'this member'}`, box, 'Everyone in the team sees it.' + (byName(team, m) ? ` ${me ? 'Your' : 'Their'} calendar feed finds ${me ? 'your' : 'their'} bookings by it, so keep it the same as on ${me ? 'your' : 'their'} crew card.` : '')), h('div', { class: 'actions' }, go, closeBtn(F, 'Cancel')));
   return F;
 }
 // Whoever started a team before a start asked for their name has none: offered once at the top of the Team page, until a

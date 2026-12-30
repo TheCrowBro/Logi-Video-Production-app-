@@ -709,7 +709,8 @@ function mount(el, opts = {}) {
     const shut = shutWhy(); if (shut) return say(shut, true);
     const text = input.value.replace(/\s+$/, '');
     if (chars(text) > LIMITS.messageText) return count();
-    const mentions = [...new Set(picks.filter(p => p.old || text.includes('@' + p.name)).map(p => p.mid))].slice(0, LIMITS.mentions);
+    const ats = s => s.split('@').length, kept = editing && ats(text) >= ats(editing.text);   // (an @ taken out: whom it named cannot be told from an old name, so it names nobody)
+    const mentions = [...new Set(picks.filter(p => (p.old && kept) || text.includes('@' + p.name)).map(p => p.mid))].slice(0, LIMITS.mentions);
     if (editing) {
       const m = editing;
       if (!text.trim() && !(m.files || []).length) return say('An empty message can’t be saved. Delete it instead.', true);
