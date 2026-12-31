@@ -88,7 +88,10 @@ const shut = d => d.page.evaluate(() => document.querySelectorAll('.sheet-back')
     await shot(a, 'availability', '.org-avail');
     await a.page.click(`[data-fk="av-${inv.mid}-${wk(1)}"]`); await a.page.waitForSelector('.more-menu');
     r = await look(a, '.more-menu'); ok('a day’s menu has a key on every row', good(r) && r.keys.join() === 'check,close,half,half,close,close,erase,more', r);
-    if (SHOTS) await a.page.screenshot({ path: path.join(SHOTS, 'icons-team-day-menu-phone.png') });
+    if (SHOTS) { await sleep(600); await a.page.screenshot({ path: path.join(SHOTS, 'icons-team-day-menu-phone.png') }); }
+    await a.page.emulateMedia({ forcedColors: 'active' }); await sleep(300); if (SHOTS) await a.page.screenshot({ path: path.join(SHOTS, 'icons-team-day-menu-forced.png') });
+    const on = await a.page.evaluate(() => { const p = document.createElement('i'); p.style.cssText = 'forced-color-adjust:none;background:Highlight;color:HighlightText'; document.body.append(p); const q = x => { const c = getComputedStyle(x); return c.backgroundColor + ' ' + c.color; }, want = q(p); p.remove(); return ['.org-av-seg [aria-pressed="true"]', '.more-item[aria-checked="true"]', '.org-av-seg [aria-pressed="false"]'].map(s => q(document.querySelector(s)) === want); });
+    ok('in the device’s own colours what is chosen (Week, the day’s kind) has its colours for that', on.join() === 'true,true,false', on); await a.page.emulateMedia({ forcedColors: 'none' });
     await a.page.keyboard.press('Escape'); await a.page.waitForSelector('.more-menu', { state: 'detached' });
 
     /* ---- chat ---- */

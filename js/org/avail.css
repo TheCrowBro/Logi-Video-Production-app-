@@ -6,7 +6,7 @@
 .org-av-seg { display: inline-flex; gap: 4px; }
 .org-av-seg [aria-pressed="true"] { background: var(--accent, #3b6fd8); color: var(--accent-ink, #fff); }
 .org-av-move { display: inline-flex; align-items: center; gap: 4px 10px; max-width: 100%; }
-.org-av-when { font-weight: 600; min-width: 0; }
+.org-av-when { font-weight: 600; min-width: 0; text-wrap: balance; }
 .org-av-wrap { scroll-padding-inline-start: calc(clamp(7rem, 34vw, 18rem) + 20px); max-width: 100%; overflow-x: auto; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 10px; }
 .org-av-wrap:focus-visible { outline: 2px solid var(--accent, #3b6fd8); outline-offset: 2px; }
 .org-av-grid { border-collapse: collapse; font-variant-numeric: tabular-nums; }
@@ -35,3 +35,4 @@ button.org-av-btn[aria-expanded="true"] { box-shadow: inset 0 0 0 2px var(--acce
 .org-av-list .btn, .org-av-sheet .btn, .org-av-warn .btn { min-height: 44px; }
 .org-av-chip { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 8px; font-size: .85em; border: 1px solid var(--line, rgba(127,127,127,.4)); }
 .org-av-chip.org-av-busy, .org-av-chip.org-av-part { border-color: rgba(192, 57, 43, .6); }
+@media (forced-colors: active) { .org-av-seg [aria-pressed="true"], .more-item[aria-checked="true"] { forced-color-adjust: none; background: Highlight; color: HighlightText; } } /* (which one is on, where the colours are the device's own) */
