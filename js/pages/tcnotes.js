@@ -16,7 +16,7 @@ import { CLOUD_APPS } from '../cloud-config.js';
 import * as native from '../native.js';
 import { csvText } from '../backup.js';
 // More (util.js 1.7.1); a phone still on an older util.js gets the tools as a row of buttons.
-const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, it.ico, ' ' + it.label))));
 const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 
 // pending = frames captured when the user started typing the next note; target = the script line/selection about to be marked

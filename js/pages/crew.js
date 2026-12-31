@@ -8,7 +8,7 @@ import { groupNames, groupOf, roleWords, fold, MY_ROLES } from '../roles.js';
 import * as CT from '../contacts.js';
 // More (moreButton) is newer than the start-up util.js of a page still running an older build, which can fetch this file
 // after a deploy (tools/compat-any.mjs): there the tools come as the row of buttons they were.
-const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, it.ico, ' ' + it.label))));
 const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 
 // The Contacts page (the section's id stays 'crew', as do the records' list and the tab kept on the device, so nothing
