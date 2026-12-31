@@ -1,6 +1,7 @@
 // Settings: everything that isn't a record. Two fold-down groups first (General: display, profile, about and the
 // licence; Work & billing: templates, quotes and invoices, hours and breaks), then the sections used while working, in
 // the order people reach for them: calendar, field tools, storage and backups, security, and installing.
+import { icon } from '../icons.js';
 import { h, toast, nodes } from '../util.js';
 import { acceptance } from '../terms.js';
 import { db, update } from '../store.js';
@@ -162,7 +163,7 @@ export const settings = {
       team ? teamNote() : '',
       // Its own button above the fold-downs, so that nobody has to look for it (js/feedback.js, fetched on the first tap).
       h('div', { class: 'card feedback-card' },
-        h('button', { class: 'btn primary feedback-btn', type: 'button', 'data-fk': 'feedback', onclick: () => import('../feedback.js').then(m => m.openFeedback(), e => { console.error(e); toast('Could not open it. Check the connection and try again, or write to support@crowmade.app'); }) }, '💬 Report a problem or send feedback'),
+        h('button', { class: 'btn primary feedback-btn', type: 'button', 'data-fk': 'feedback', onclick: () => import('../feedback.js').then(m => m.openFeedback(), e => { console.error(e); toast('Could not open it. Check the connection and try again, or write to support@crowmade.app'); }) }, icon('feedback'), ' Report a problem or send feedback'),
         h('p', { class: 'small muted' }, 'Something not working, or an idea? It opens an email to us with your Vdex version and device already in it.')),
       // Settings → Account: only once this device was told that teams are on (js/org/boot.js), in both Vdexes.
       account() || '',

@@ -8,6 +8,7 @@
 // Fetched on the button's first tap. It takes from the start-up modules only names that 1.4.0 has too, so a page still
 // running 1.4.0 that fetches it after an update can open it as well.
 import { h, sheet, toast } from './util.js';
+import { icon } from './icons.js';
 import { VERSION, BUILD, BUILT } from './version.js';
 import { isApp } from './native.js';
 import { prefsSummary } from './a11y.js';
@@ -72,12 +73,12 @@ export function openFeedback() {
   sheet('Report a problem or send feedback', h('div', { class: 'stack feedback' },
     h('p', null, 'Something not working, or an idea for Vdex? Your email app opens with a message to ', h('b', null, SUPPORT), '. Say what happened in your own words: Vdex adds the details below. Nothing is sent until you send it.'),
     h('div', { class: 'actions' },
-      h('a', { class: 'btn primary feedback-problem', href: problem }, '🐞 Report a problem'),
-      h('a', { class: 'btn ghost feedback-idea', href: idea }, '💡 Send an idea or feedback')),
+      h('a', { class: 'btn primary feedback-problem', href: problem }, icon('bug'), ' Report a problem'),
+      h('a', { class: 'btn ghost feedback-idea', href: idea }, icon('idea'), ' Send an idea or feedback')),
     h('div', { class: 'pref-label' }, 'What the email includes'),
     pre,
     h('p', { class: 'small muted' }, 'Nothing from your bookings, crew, kit or notes. A screenshot helps too: add it to the email.'),
     h('p', { class: 'small muted' }, 'No email app opens? Copy the details and paste them into an email to ', h('b', null, SUPPORT), ' from wherever you write email.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost feedback-copy', type: 'button', onclick: copy }, '📋 Copy the details')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost feedback-copy', type: 'button', onclick: copy }, icon('clipboard'), ' Copy the details')),
     h('p', { class: 'small muted' }, 'What we do with an email you send: ', h('a', { href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'privacy policy'), '.')));
 }

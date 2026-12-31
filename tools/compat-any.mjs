@@ -30,7 +30,7 @@ const FIXTURE = existsSync(fixtureIn(root)) || process.argv[2] === '--write' ? f
 const NEWER = {
   'js/store.js': ['personalDb', 'personalUpdatedAt', 'spaceShown', 'showSpace', 'can', 'updatePersonal', 'vaultRevision', 'blankDb', 'dropTeam', 'budgetAllowed'],
   'js/lock.js': ['onLock', 'orgKey'],
-  'js/util.js': ['unpressed', 'moreButton', 'closeMore', 'openMore', 'holdDelete'],
+  'js/util.js': ['unpressed', 'moreButton', 'closeMore', 'openMore', 'holdDelete', 'icon'],
   'js/calendar.js': ['outlookSyncShown'],
   'js/native.js': ['http'],
   'js/crypto.js': ['squeezes'],

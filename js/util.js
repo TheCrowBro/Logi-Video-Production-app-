@@ -72,6 +72,19 @@ export function toast(msg) {
   setTimeout(() => t.remove(), 2700);
 }
 
+// Vdex's icons for the modules that are there from the start. Their names and how they are used are in js/icons.js, which
+// is fetched for the first one that is not in the page yet: its place is kept, and filled when the file has come.
+let marks = null;
+export function icon(name, key) {
+  if (marks) return marks.icon(name, key);
+  if (!name || !/^[a-z]+(-[a-z]+)*$/.test(name)) return name || '';
+  const at = document.querySelector(`svg.vi[data-i=${name}]:not(:empty)`), svg = at ? at.cloneNode(true) : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const set = (k, v) => svg.setAttribute(k, v);
+  set('class', key ? 'vi vi-key' : 'vi'); set('data-i', name); set('aria-hidden', 'true'); set('viewBox', key ? '0 0 24 24' : '2 2 20 20');
+  if (!at) import('./icons.js').then(m => { marks = m; const d = m.icon(name, key); if (!d.nodeType) return svg.replaceWith(d); for (const a of d.attributes) if (a.name !== 'class') set(a.name, a.value); svg.replaceChildren(...d.childNodes); }, () => {});
+  return svg;
+}
+
 // Screen-reader announcements.
 export function announce(msg) {
   let r = document.getElementById('sr-live');
@@ -220,7 +233,7 @@ export function moreButton(items, { name = 'More tools', fk = null } = {}) {
   if (!list.length) return null;
   const btn = h('button', { class: 'btn ghost more-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name, 'data-fk': fk, onclick: () => openMore(btn, list, name),
     onkeydown: e => { if (e.key === 'ArrowDown' && !moreOpen) { e.preventDefault(); openMore(btn, list, name); } } },
-    h('span', { class: 'more-dots', 'aria-hidden': 'true' }, '⋯'), 'More');
+    h('span', { class: 'more-dots', 'aria-hidden': 'true' }, icon('more')), 'More');
   return btn;
 }
 
@@ -263,7 +276,7 @@ export function sheet(title, body, { onClose, dismissOnBackdrop = true } = {}) {
     else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
   };
   const box = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    h('div', { class: 'sheet-head' }, h('h2', null, title), h('div', { class: 'sheet-tools' }, window.logiHelp && h('button', { class: 'icon-btn sheet-help', 'aria-label': 'Tutorial for this', title: 'Tutorial', onclick: () => window.logiHelp() }, '?'), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '✕'))),
+    h('div', { class: 'sheet-head' }, h('h2', null, title), h('div', { class: 'sheet-tools' }, window.logiHelp && h('button', { class: 'icon-btn sheet-help', 'aria-label': 'Tutorial for this', title: 'Tutorial', onclick: () => window.logiHelp() }, icon('help')), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('close')))),
     h('div', { class: 'sheet-body' }, body));
   back.append(box);
   // A tap beside the sheet closes it, on the whole tap and not on its first touch (as the menu and the search do): the
@@ -364,7 +377,7 @@ export function holdDelete(el, what, name, del) {
   el.classList.add('hold-del');
   hold(el, 3000, () => { navigator.vibrate?.(20);
     const { close } = sheet(`Delete this ${what}?`, h('div', { class: 'stack' }, name && h('p', null, h('strong', null, name)), h('p', { class: 'small muted' }, 'Are you sure? This cannot be undone.'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, '🗑 Delete'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, icon('bin'), ' Delete'),
         h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Keep it')))); });
   // The tap the hold ends in goes nowhere: caught on the document, ahead of every listener on the element itself.
   if (!holdDelete.on) { holdDelete.on = 1; document.addEventListener('click', e => { const t = e.target.closest?.('.hold-del'); if (t && wasHeld(t)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); }

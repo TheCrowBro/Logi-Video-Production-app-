@@ -17,9 +17,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const PIN = '246813';
 
-// index.html as it was before the organisation build began (step 0). It must not change: its preload list is the
+// index.html as it was before the organisation build began (step 0), but for one change since: the owner's own icons, drawn
+// in the page so that none is waited for (spec 490 holds them to js/icons.js). It must not change: its preload list is the
 // start-up graph, and a page of the build before must keep working with the modules of this one.
-const INDEX_SHA256 = '4bac4b6ab79e0c85a77260e82457bd9a085b498a969ee079510f116aa096e556';
+const INDEX_SHA256 = '6eba2f5d2cb2b37331940ceada91395f5f4e19472c9e996637ba4cbd04cbc285';
 // What the two start-up modules this track changes weighed before it began. When a fix to Vdex itself is merged into
 // the organisation's branch, whoever merges it raises these by what the fix added, as with START_BYTES in spec 50.
 const WAS = { 'js/app.js': 22030, 'js/rolodex.js': 5029 };
@@ -30,7 +31,7 @@ const ORG_REQ = q => /\/org(\/|$|\?)|\/js\/org\/|pages\/team\.js|zip-write\.js|o
 /* ================================= 1, 2, 5, 6: the files ================================= */
 async function files() {
   const index = read('index.html');
-  ok('index.html is byte for byte what it was before the organisation build', crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex') === INDEX_SHA256, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex'));
+  ok('index.html is byte for byte what it was before the organisation build, but for the icons drawn in it', crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex') === INDEX_SHA256, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex'));
   const { BUDGET, STORAGE } = await import('data:text/javascript,' + encodeURIComponent(read('js/org/proto.js')));
   const startup = ['js/app.js', ...[...index.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(m => m[1])];
   ok('the start-up modules are the 35 of the build before', startup.length === BUDGET.startupModules && startup.length === 35 && !startup.some(ORG_FILE), startup.length);

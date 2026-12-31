@@ -6,6 +6,7 @@
 // rebuilt when the data changes, and dropped, with what was typed, when Vdex locks. Searching changes nothing, so it
 // works in read-only mode too. Fetched the first time the search is opened.
 import { h, toast, announce, fmtShort, fmtLong, parseISO, todayISO } from './util.js';
+import { icon as mark } from './icons.js';
 import * as store from './store.js';
 import { typeLabel, hiredPeople, rentalsOf } from './workflow.js';
 import { sheetOf, sheetState } from './callsheet.js';
@@ -80,7 +81,7 @@ function bookingEntries(out, db) {
   each(db.bookings, b => {
     if (!b.id) return;
     const venue = venues.get(b.venueId), people = ids(b.crew).map(id => crew.get(id)).filter(Boolean);
-    entry(out, 'bookings', 'booking', b.id, '📅', b.title, join(span(b), b.client, b.status), [
+    entry(out, 'bookings', 'booking', b.id, 'bookings', b.title, join(span(b), b.client, b.status), [
       ['Project', b.title, 100, { shown: true }], ['Client', b.client, 70, { shown: true }], ['Stage', b.status, 40, { shown: true }], ['Job type', b.type && typeLabel(b.type), 35],
       ['Date', join(dayText(b.date), dayText(b.endDate)), 30], ['Address', b.address, 45], ['Venue', venue && venue.name, 30],
       ...list(b.stakeholders).map(s => ['Contact', join(s.name, s.role, s.phone, s.email), 55, { at: 'bk-stakeholders', tel: s.phone }]),
@@ -107,7 +108,7 @@ function bookingEntries(out, db) {
     const billed = [['Project', b.title, 60, { shown: true }], ['Client', to, 45, { shown: true }], to !== txt(b.client) && ['Client on the booking', b.client, 30]].filter(Boolean);
     for (const kind of can('money') ? ['quote', 'invoice'] : []) {
       const doc = b[kind]; if (!doc || typeof doc !== 'object') continue;
-      entry(out, 'money', kind, b.id, kind === 'quote' ? '🧾' : '💰', `${KINDS[kind].label} ${txt(doc.number)}`, join(b.title, to, doc.status, shortDay(doc.date)), [
+      entry(out, 'money', kind, b.id, kind === 'quote' ? 'receipt' : 'money', `${KINDS[kind].label} ${txt(doc.number)}`, join(b.title, to, doc.status, shortDay(doc.date)), [
         ['Number', `${KINDS[kind].label} ${txt(doc.number)}`, 100, { shown: true }], ...billed, ['Status', doc.status, 40, { shown: true }], ['Date', join(dayText(doc.date), dayText(doc.due), dayText(doc.until)), 25],
         ...list(doc.lines).map(l => ['Line', l.desc, 40]), ...list(doc.payments).map(p => ['Payment', join(methodLabel(p.method), p.note, dayText(p.date)), 25]), ['Notes', doc.notes, 20],
       ], doc.date || b.date);
@@ -115,13 +116,13 @@ function bookingEntries(out, db) {
     if (b.callSheet && typeof b.callSheet === 'object') {
       const cs = sheetOf(b), own = [...cs.schedule.map(r => ['Schedule', [r.time, r.item].map(txt).filter(Boolean).join(' '), 45]), ['On set', cs.attendees, 35], ['Instructions', cs.notes, 35],
         ['Emergency contact', cs.emergency, 35, { tel: cs.emergency }], ['Dress code / bring', cs.dress, 25], ['Lunch', cs.lunch, 20], ['Weather', cs.weather, 20]].filter(f => txt(f[1]));
-      if (own.length) entry(out, 'callsheets', 'callsheet', b.id, '📋', b.title, join('Call sheet', span(b), SHEET[sheetState(b)]), [...about, ...own], b.date);
+      if (own.length) entry(out, 'callsheets', 'callsheet', b.id, 'callsheet', b.title, join('Call sheet', span(b), SHEET[sheetState(b)]), [...about, ...own], b.date);
     }
     if (b.board && Array.isArray(b.board.list)) {
       const bd = boardOf(b), scenes = bd.list.filter(x => x.type === 'scene');
       const own = [...scenes.map(x => ['Scene', join(x.scene && 'Scene ' + x.scene, [ieOf(x), x.set].filter(Boolean).join(' '), x.tod, x.desc, x.cast.join(', '), x.notes), 40, { at: x.id }]),
         ...bd.list.filter(x => x.type === 'banner').map(x => ['Banner', x.text, 25, { at: x.id }]), ['Cast', bd.cast.join(', '), 30]].filter(f => txt(f[1]));
-      if (own.length) entry(out, 'strips', 'strips', b.id, '🎬', b.title, join('Stripboard', `${scenes.length} scene${scenes.length === 1 ? '' : 's'}`, span(b)), [...about, ...own], b.date);
+      if (own.length) entry(out, 'strips', 'strips', b.id, 'strips', b.title, join('Stripboard', `${scenes.length} scene${scenes.length === 1 ? '' : 's'}`, span(b)), [...about, ...own], b.date);
     }
   });
 }
@@ -136,42 +137,42 @@ function listEntries(out, db) {
     if (!clients && CT.kindOf(c) === 'client') return;
     const kind = clients ? CT.kindOf(c) : 'crew';
     const crewish = kind !== 'client', clientish = kind !== 'crew', cos = clientish && groups ? CT.companiesOf(c, db) : [], tms = crewish && groups ? CT.teamsOf(c, db) : [];
-    entry(out, 'crew', 'crew', c.id, kind === 'client' ? '🏢' : '👥', c.name, join(crewish ? c.role : c.jobTitle, names(cos), c.phone, c.email), [
+    entry(out, 'crew', 'crew', c.id, kind === 'client' ? 'company' : 'person', c.name, join(crewish ? c.role : c.jobTitle, names(cos), c.phone, c.email), [
       ['Name', c.name, 100, { shown: true }], crewish && ['Role', c.role, 60, { shown: true }], clientish && ['Job title', c.jobTitle, 60, { shown: true }], cos.length > 0 && ['Company', names(cos), 55, { shown: true }],
       ['Phone', c.phone, 50, { shown: true, tel: c.phone }], ['Email', c.email, 50, { shown: true }], crewish && ['Link to their work', c.link, 30], ['Notes', c.notes, 20], tms.length > 0 && ['Crew team', names(tms), 30],
       clientish && billing && ['Billing address', c.billingAddress, 20], clientish && billing && ['VAT or tax number', c.taxNumber, 40],
       crewish && ['Emergency contact', join(c.emergencyName, c.emergencyPhone), 15, { tel: c.emergencyPhone }], // on this device only, as on the card
       ...(crewish ? roleFields(c.role) : [])].filter(Boolean));
   });
-  if (groups && clients) each(db.companies, co => entry(out, 'crew', 'company', co.id, '🏢', co.name, join('Company', co.phone, co.email), [
+  if (groups && clients) each(db.companies, co => entry(out, 'crew', 'company', co.id, 'company', co.name, join('Company', co.phone, co.email), [
     ['Company', co.name, 100, { shown: true }], ['Phone', co.phone, 50, { shown: true, tel: co.phone }], ['Email', co.email, 50, { shown: true }], ['Website', co.website, 25], ['Notes', co.notes, 20],
     ['People', names(CT.membersOf(co, 'companies', db)), 20], billing && ['Billing address', co.billingAddress, 20], billing && ['VAT or tax number', co.taxNumber, 40]].filter(Boolean)));
-  if (groups) each(db.crewTeams, t => entry(out, 'crew', 'team', t.id, '👥', t.name, join('Crew team', people(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew).length)), [
+  if (groups) each(db.crewTeams, t => entry(out, 'crew', 'team', t.id, 'people', t.name, join('Crew team', people(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew).length)), [
     ['Crew team', t.name, 100, { shown: true }], ['People', names(CT.membersOf(t, 'crewTeams', db).filter(CT.isCrew)), 20], ['Notes', t.notes, 20]]));
-  each(db.gear, g => entry(out, 'gear', 'gear', g.id, '🎥', g.name, join(g.category, g.serial && 'S/N ' + g.serial, g.location && '📍 ' + g.location), [
+  each(db.gear, g => entry(out, 'gear', 'gear', g.id, 'gear', g.name, join(g.category, g.serial && 'S/N ' + g.serial, g.location), [
     ['Item', g.name, 100, { shown: true }], ['Serial number', g.serial, 80, { shown: true }], ['Category', g.category, 40, { shown: true }], ['Where it is', g.location, 45, { shown: true }], ['Firmware', g.firmware, 25],
     ...list(g.log).map(e => ['Service log', join(e.note, shortDay(e.date)), 20, { at: 'service' }]), ...(kitsOf.get(g.id) || []).map(n => ['Kit', n, 12]), ['Notes', g.notes, 20]]));
   const gear = new Map(list(db.gear).map(g => [g.id, g]));
-  each(db.kits, k => entry(out, 'gear', 'kit', k.id, '🧰', k.name, join('Kit', k.description, `${ids(k.gear).length} item${ids(k.gear).length === 1 ? '' : 's'}`), [
+  each(db.kits, k => entry(out, 'gear', 'kit', k.id, 'kit', k.name, join('Kit', k.description, `${ids(k.gear).length} item${ids(k.gear).length === 1 ? '' : 's'}`), [
     ['Kit', k.name, 100, { shown: true }], ['Type of shoot', k.description, 50, { shown: true }], ...ids(k.gear).map(id => ['In this kit', gear.get(id) && gear.get(id).name, 25]), ['Notes', k.notes, 20]]));
-  each(db.venues, v => entry(out, 'venues', 'venue', v.id, '📍', v.name, join(v.type, txt(v.address).replace(/\s*\n\s*/g, ', ')), [
+  each(db.venues, v => entry(out, 'venues', 'venue', v.id, 'venues', v.name, join(v.type, txt(v.address).replace(/\s*\n\s*/g, ', ')), [
     ['Venue', v.name, 100, { shown: true }], ['Type', v.type, 40, { shown: true }], ['Address', txt(v.address).replace(/\s*\n\s*/g, ', '), 60, { shown: true }], ['Contact', join(v.contact, v.phone, v.email), 50, { tel: v.phone }],
     ['Rules', v.rules, 30], ...PERMS.filter(([k]) => v.perms && PERM[v.perms[k]]).map(([k, l]) => ['Equipment rules', `${l}: ${PERM[v.perms[k]]}`, 20]),
     ['Permit', join(v.permit !== 'Unknown' && v.permit, v.permitNotes), 30], ['Access', v.access, 30], ['Parking', v.parking, 30], ['Power', v.power, 25], ['Hospital', v.hospital, 25], ['Notes', v.notes, 20]]));
-  each(db.insurance, p => entry(out, 'insurance', 'policy', p.id, '🛡️', p.type || 'Policy', join(p.provider, p.policy && '#' + p.policy, isDay(p.renewal) && 'renews ' + shortDay(p.renewal)), [
+  each(db.insurance, p => entry(out, 'insurance', 'policy', p.id, 'insurance', p.type || 'Policy', join(p.provider, p.policy && '#' + p.policy, isDay(p.renewal) && 'renews ' + shortDay(p.renewal)), [
     ['Type of cover', p.type, 90, { shown: true }], ['Provider', p.provider, 80, { shown: true }], ['Policy number', p.policy, 80, { shown: true }], ['Provider phone', p.phone, 40, { tel: p.phone }], ['Claims line', p.claims, 40, { tel: p.claims }],
     ['Renewal', dayText(p.renewal), 25], ['Link to policy document', p.link, 20], ['Notes', p.notes, 25]]));
   // The Budget section's own records (in the person's own Vdex: a team has no Budget section).
   if (!team()) {
-    each(db.costs, c => entry(out, 'budget', c.kind === 'mile' ? 'journey' : 'cost', c.id, c.kind === 'mile' ? '🚗' : '🧾', c.kind === 'mile' ? join(c.from && c.to ? `${c.from} → ${c.to}` : c.from || c.to, 'Journey') : c.supplier || c.note || c.cat || 'Cost', join(c.kind === 'mile' ? 'Mileage' : c.cat, shortDay(c.date)), [
+    each(db.costs, c => entry(out, 'budget', c.kind === 'mile' ? 'journey' : 'cost', c.id, c.kind === 'mile' ? 'car' : 'receipt', c.kind === 'mile' ? join(c.from && c.to ? `${c.from} → ${c.to}` : c.from || c.to, 'Journey') : c.supplier || c.note || c.cat || 'Cost', join(c.kind === 'mile' ? 'Mileage' : c.cat, shortDay(c.date)), [
       ['Paid to', c.supplier, 80, { shown: true }], ['What it was', c.note, 60, { shown: !c.supplier }], ['Category', c.kind === 'mile' ? 'Travel & mileage' : c.cat, 30, { shown: true }], ['From', c.from, 50], ['To', c.to, 50], ['Date', dayText(c.date), 20]], c.date));
-    each(db.gearPlans, p => entry(out, 'budget', 'plan', p.id, '🎯', p.name, join('Gear to save for', p.boughtAt ? 'bought' : p.priority && `${p.priority} priority`), [['Gear to save for', p.name, 100, { shown: true }], ['Notes', p.notes, 20]]));
-    each(db.regulars, r => entry(out, 'budget', 'regular', r.id, '🔁', r.name, join('Regular cost', r.cat, isDay(r.next) && 'next ' + shortDay(r.next)), [['Regular cost', r.name, 100, { shown: true }], ['Paid to', r.supplier, 60], ['Category', r.cat, 30, { shown: true }]]));
+    each(db.gearPlans, p => entry(out, 'budget', 'plan', p.id, 'target', p.name, join('Gear to save for', p.boughtAt ? 'bought' : p.priority && `${p.priority} priority`), [['Gear to save for', p.name, 100, { shown: true }], ['Notes', p.notes, 20]]));
+    each(db.regulars, r => entry(out, 'budget', 'regular', r.id, 'repeat', r.name, join('Regular cost', r.cat, isDay(r.next) && 'next ' + shortDay(r.next)), [['Regular cost', r.name, 100, { shown: true }], ['Paid to', r.supplier, 60], ['Category', r.cat, 30, { shown: true }]]));
   }
   const titles = new Map(list(db.bookings).map(b => [b.id, b.title]));
   each(db.logs, l => {
     const sc = l.script && Array.isArray(l.script.paras) ? l.script : null;
-    entry(out, 'tcnotes', 'log', l.id, '⏱️', l.title, join(l.camera, titles.get(l.bookingId), `${list(l.notes).length} note${list(l.notes).length === 1 ? '' : 's'}`, sc && 'script'), [
+    entry(out, 'tcnotes', 'log', l.id, 'tcnotes', l.title, join(l.camera, titles.get(l.bookingId), `${list(l.notes).length} note${list(l.notes).length === 1 ? '' : 's'}`, sc && 'script'), [
       ['Log', l.title, 100, { shown: true }], ['Camera / card', l.camera, 50, { shown: true }], ['Booking', titles.get(l.bookingId), 30, { shown: true }],
       ...list(l.notes).flatMap(n => [['Note', n.text, 35, { at: { note: n.id } }], ['Marked line', n.quote, 15, { at: { note: n.id } }]]),
       ['Script', sc && sc.name, 30], ...(sc ? list(sc.paras).map(p => ['Script', p.text, 12, { at: { para: p.id } }]) : [])], l.created);
@@ -181,20 +182,20 @@ function listEntries(out, db) {
 function ownEntries(out, db) {
   // One thing each (your details, each template, the checklists, the price list, the billing texts), kept apart like
   // the records above: an odd one costs only itself.
-  if (!team()) each([db.profile || {}], p => entry(out, 'me', 'me', 'me', '🪪', 'Your details', join(p.name, p.business), [['Name', p.name, 70, { shown: true }], ['Business', p.business, 70, { shown: true }], ['Title', p.title, 40], ['Phone', p.phone, 40, { tel: p.phone }],
+  if (!team()) each([db.profile || {}], p => entry(out, 'me', 'me', 'me', 'me', 'Your details', join(p.name, p.business), [['Name', p.name, 70, { shown: true }], ['Business', p.business, 70, { shown: true }], ['Title', p.title, 40], ['Phone', p.phone, 40, { tel: p.phone }],
     ['Email', p.email, 40], ['Website', p.website, 40], ['Location', p.location, 40], ['About', p.bio, 20]]));
   each(db.projectTemplates, t => {
     if (!t.id) return;
-    entry(out, 'settings', 'template', t.id, '📐', t.name, 'Project template', [['Template', t.name, 80, { shown: true }], ...list(t.deliverables).map(d => ['Deliverable', join(d.name, d.duration), 30]),
+    entry(out, 'settings', 'template', t.id, 'template', t.name, 'Project template', [['Template', t.name, 80, { shown: true }], ...list(t.deliverables).map(d => ['Deliverable', join(d.name, d.duration), 30]),
       ...txt(t.shots).split('\n').map(s => ['Shot', s, 25]), ...list(t.schedule).map(r => ['Schedule', [r.time, r.item].map(txt).filter(Boolean).join(' '), 25]), ['Instructions', t.instructions, 20], ['Notes', t.notes, 20]]);
   });
   each([db.templates || {}], all => {
     const custom = Object.entries(all).filter(([, v]) => v && typeof v === 'object').flatMap(([type, stages]) => Object.entries(stages).filter(([, lines]) => Array.isArray(lines)).flatMap(([stage, lines]) => lines.map(t => [stage, t, 25, { at: { type, stage, line: txt(t) } }])));
-    entry(out, 'settings', 'checklists', 'checklists', '✅', 'Workflow templates', 'Your checklist lines for each stage', custom);
+    entry(out, 'settings', 'checklists', 'checklists', 'done', 'Workflow templates', 'Your checklist lines for each stage', custom);
   });
   if (!can('money')) return; // the price list and the billing texts are part of Money
-  each([db.priceList || {}], pl => entry(out, 'settings', 'pricelist', 'pricelist', '🏷️', 'Price list', 'The lines you pick into quotes and invoices', list(pl.list).map(l => [txt(l.cat) || 'Line', l.desc, 30, { at: l.id && { line: String(l.id) } }])));
-  each([db.billing || {}], bl => entry(out, 'settings', 'billing', 'billing', '🧾', 'Quotes & invoices', 'Payment terms and how to pay', [['Payment terms', bl.terms, 30], ['How to pay', bl.payment, 30], ['Account name', bl.accountName, 30], ['Pay link', join(bl.payLinkLabel, bl.payLink), 20]]));
+  each([db.priceList || {}], pl => entry(out, 'settings', 'pricelist', 'pricelist', 'tag', 'Price list', 'The lines you pick into quotes and invoices', list(pl.list).map(l => [txt(l.cat) || 'Line', l.desc, 30, { at: l.id && { line: String(l.id) } }])));
+  each([db.billing || {}], bl => entry(out, 'settings', 'billing', 'billing', 'receipt', 'Quotes & invoices', 'Payment terms and how to pay', [['Payment terms', bl.terms, 30], ['How to pay', bl.payment, 30], ['Account name', bl.accountName, 30], ['Pay link', join(bl.payLinkLabel, bl.payLink), 20]]));
 }
 
 let index = null; // { rev, entries, groups: the pages that have something }
@@ -364,7 +365,7 @@ function marked(text, terms, excerpt = false) {
 }
 
 function build() {
-  const glass = btn.querySelector('svg').cloneNode(true); glass.setAttribute('class', 'search-glass');
+  const glass = mark('search'); glass.classList.add('search-glass');
   input = h('input', { id: 'searchInput', type: 'search', role: 'combobox', placeholder: 'Search everything…', 'aria-label': 'Search everything in Vdex', 'aria-controls': 'searchList', 'aria-expanded': 'false', 'aria-autocomplete': 'list', 'aria-describedby': 'searchStatus', autocomplete: 'off', enterKeyHint: 'search' });
   input.setAttribute('autocapitalize', 'none'); input.setAttribute('autocorrect', 'off'); input.setAttribute('spellcheck', 'false');
   chips = h('div', { class: 'chips search-chips', role: 'group', 'aria-label': 'Show results from' });
@@ -372,7 +373,7 @@ function build() {
   listbox = h('div', { id: 'searchList', class: 'search-list', role: 'listbox', 'aria-label': 'Search results', hidden: true });
   blank = h('div', { class: 'search-blank' });
   panel = h('div', { id: 'search', class: 'search-panel', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Search' },
-    h('div', { class: 'search-head' }, glass, input, h('button', { id: 'searchClose', class: 'icon-btn', type: 'button', 'aria-label': 'Close search', onclick: () => closeSearch() }, '✕')),
+    h('div', { class: 'search-head' }, glass, input, h('button', { id: 'searchClose', class: 'icon-btn', type: 'button', 'aria-label': 'Close search', onclick: () => closeSearch() }, mark('close'))),
     chips, status, listbox, blank);
   back = h('div', { id: 'searchBack', class: 'search-back', hidden: true }, panel);
   document.body.append(back);
@@ -414,7 +415,7 @@ function option(r, terms) {
   const body = h('span', { class: 'sr-body' }, h('span', { class: 'sr-title' }, marked(r.e.title, terms)), r.e.meta && h('span', { class: 'sr-meta' }, marked(r.e.meta, terms)),
     snippets.map(f => h('span', { class: 'sr-snip' }, h('span', { class: 'sr-label' }, f.label + ': '), marked(f.text, terms, true))));
   // Read out line by line: the name, the second line, then where the words were found.
-  return h('div', { class: 'sr', role: 'option', id: 'sr-' + i, 'aria-selected': 'false', 'aria-label': [...body.children].map(c => c.textContent).join('. '), 'data-i': i, 'data-kind': r.e.kind }, h('span', { class: 'sr-ico', 'aria-hidden': 'true' }, r.e.icon), body);
+  return h('div', { class: 'sr', role: 'option', id: 'sr-' + i, 'aria-selected': 'false', 'aria-label': [...body.children].map(c => c.textContent).join('. '), 'data-i': i, 'data-kind': r.e.kind }, h('span', { class: 'sr-ico', 'aria-hidden': 'true' }, mark(r.e.icon, 'key')), body);
 }
 const more = (text, act) => { const i = options.length; options.push({ more: act }); return h('div', { class: 'sr sr-more', role: 'option', id: 'sr-' + i, 'aria-selected': 'false', 'data-i': i }, text); };
 
