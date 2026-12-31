@@ -12,7 +12,6 @@
 // Only the view buttons save the view on this device (logi-cal-view, a display preference like the last tab: not in
 // backups, kept by Erase all data).
 import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, empty, toast, backBtn, announce, wasHeld } from './util.js';
-import { icon } from './icons.js';
 import * as U from './util.js';
 import { db, covers, editDaysOf, endOf, bookingsOn } from './store.js';
 import { slugStatus, openPipeline } from './workflow.js';
@@ -24,6 +23,7 @@ import { forecastLine, locationFor } from './weather.js';
 import { getTimes, getPosition, sunClock } from './suncalc.js';
 // Outside calendars (1.7.10): the person's other calendars as grey, read-only blocks in every view (js/outside-cal.js).
 import * as XC from './outside-cal.js';
+const icon = U.icon || (await import('./icons.js')).icon; // the start's own, which keeps a drawing's place and fills it, so that the first page never waits for js/icons.js; that file itself in a page open since before it
 export { clashNote, watchForm, clashesWithOutside } from './outside-cal.js';
 // The page (js/pages/bookings.js) hands over how to draw itself again when an outside calendar has been read anew.
 export const wireOutside = redraw => { XC.onOutside(redraw); XC.startOutside(); };
