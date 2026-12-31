@@ -6,7 +6,7 @@
 .org-av-seg { display: inline-flex; gap: 4px; }
 .org-av-seg [aria-pressed="true"] { background: var(--accent, #3b6fd8); color: var(--accent-ink, #fff); }
 .org-av-move { display: inline-flex; align-items: center; gap: 4px 10px; max-width: 100%; }
-.org-av-when { font-weight: 600; min-width: 8rem; }
+.org-av-when { font-weight: 600; min-width: 0; }
 .org-av-wrap { scroll-padding-inline-start: calc(clamp(7rem, 34vw, 18rem) + 20px); max-width: 100%; overflow-x: auto; border: 1px solid var(--line, rgba(127,127,127,.3)); border-radius: 10px; }
 .org-av-wrap:focus-visible { outline: 2px solid var(--accent, #3b6fd8); outline-offset: 2px; }
 .org-av-grid { border-collapse: collapse; font-variant-numeric: tabular-nums; }
