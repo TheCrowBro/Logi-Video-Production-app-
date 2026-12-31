@@ -687,7 +687,7 @@ function mount(el, opts = {}) {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && (e.ctrlKey || e.metaKey || matchMedia('(hover: hover) and (pointer: fine)').matches)) { e.preventDefault(); send(); }
   });
   function startEdit(m) {
-    editing = m; picks = (m.mentions || []).map(mid => ({ mid, name: person(mid) }));
+    editing = m; picks = (m.mentions || []).map(mid => ({ mid, name: person(mid), old: !m.text.includes('@' + person(mid)) }));   // (old: written under a name they had before, kept as it was)
     for (const a of tray) if (a.url) URL.revokeObjectURL(a.url); tray = []; drawTray();
     editBar.replaceChildren(h('span', null, m.mine ? 'Editing your message' : `Editing ${person(m.mid)}’s message`), h('button', { class: 'btn ghost small', type: 'button', onclick: stopEdit }, 'Cancel'));
     editBar.hidden = false; attachBtn.hidden = shootBtn.hidden = true; sendBtn.textContent = 'Save';
@@ -702,7 +702,8 @@ function mount(el, opts = {}) {
     const shut = shutWhy(); if (shut) return say(shut, true);
     const text = input.value.replace(/\s+$/, '');
     if (chars(text) > LIMITS.messageText) return count();
-    const mentions = [...new Set(picks.filter(p => text.includes('@' + p.name)).map(p => p.mid))].slice(0, LIMITS.mentions);
+    const ats = s => s.split('@').length, kept = editing && ats(text) >= ats(editing.text);   // (an @ taken out: whom it named cannot be told from an old name, so it names nobody)
+    const mentions = [...new Set(picks.filter(p => (p.old && kept) || text.includes('@' + p.name)).map(p => p.mid))].slice(0, LIMITS.mentions);
     if (editing) {
       const m = editing;
       if (!text.trim() && !(m.files || []).length) return say('An empty message can’t be saved. Delete it instead.', true);
@@ -753,7 +754,8 @@ function mount(el, opts = {}) {
     t.room = room; root.dataset.room = room;
     threads.add(t);
     const mine = d => d && (d.room === room || (Array.isArray(d.rooms) && d.rooms.includes(room)));
-    teamOffs.push(T.on('change', d => { if (mine(d) || (d && d.log)) refresh(); }), T.on('unread', d => { if (mine(d)) refresh(); }), T.on('sync', d => { if (mine(d)) refresh(); if (d && d.why === 'poll' && live.state() !== 'socket') fresh(room); }),
+    const named = d => d && (d.rids || []).some(r => String(r).startsWith('dir:'));   // (somebody's name)
+    teamOffs.push(T.on('change', d => { if (mine(d) || named(d) || (d && d.log)) refresh(); }), T.on('unread', d => { if (mine(d)) refresh(); }), T.on('sync', d => { if (mine(d)) refresh(); if (d && d.why === 'poll' && live.state() !== 'socket') fresh(room); }),
       T.on('refused', d => { if (mine(d)) refresh(); }), T.on('billing', () => { footState = null; render(); }), T.on('gone', () => { footState = null; render(); }), T.on('alert', () => { footState = null; render(); }),
       api.on('online', () => { render(); fresh(room); }), api.on('offline', () => render()));
     if (io) io.observe(end);

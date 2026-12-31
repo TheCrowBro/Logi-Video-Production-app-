@@ -40,7 +40,7 @@ const join = async (org, a, d, who) => {
     ok('the Team page is seven groups, all closed the first time', v.length === 7 && v.every(x => !x.open), v.map(x => [x.name, x.open]));
     ok('…A to Z', sorted(v.map(x => x.name)), v.map(x => x.name));
     ok('…and the sections of each are A to Z, by the names on its line (no email summary: none is offered here)', v.every(x => sorted(x.titles) && x.titles.length === x.secs.filter(y => y !== 'digest').length), v.map(x => x.titles));
-    ok('every section of the page is in a group', await a.page.evaluate(() => [...document.querySelectorAll('#page .org-card, #page .org-chat-card')].every(c => c.closest('.org-group, .org-out-card'))));
+    ok('every section of the page is in a group', await a.page.evaluate(() => [...document.querySelectorAll('#page .org-card, #page .org-chat-card')].every(c => c.closest('.org-group, .org-out-card, [data-name-offer]'))));
     const cards = await a.page.evaluate(() => [...document.querySelectorAll('#page .org-sec')].filter(s => s.childElementCount).map(s => s.dataset.section));
     ok('a closed group draws none of its sections, but for company sign-in and the staff list, whose notices come from them, and the email summary, which may not be offered', JSON.stringify(cards) === '["digest","sso","scim"]', cards);
     const loaded = await a.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(u => /\/js\/org\/(storage|keeping|devlock-admin|avail-ui)\.js/.test(u)));

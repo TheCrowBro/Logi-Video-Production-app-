@@ -571,7 +571,7 @@ team's device hears `closed` quickly.
 | Read-only rule | The personal licence (`js/licence.js`) | The team's billing state and the member's standing (§12, §13). The personal licence is never asked (decision 12) |
 | Erased by | Erase all data, the wrong-PIN wipe | The same two, and Leave team |
 
-Leaving a team deletes `logi-team`, `logi-space`, `logi-team-tab` and `logi-team-open`. It touches nothing else (item 13).
+Leaving a team deletes `logi-team`, `logi-space`, `logi-team-tab`, `logi-team-open` and `logi-team-name`. It touches nothing else (item 13).
 
 ### 5.2 `js/store.js`: two databases behind one live binding
 
@@ -2654,7 +2654,9 @@ and a repeat is no new request.
 1. **Sign in** with the admin's address (`start`), tick the organisation terms. `teams/check` says whether the free
    trial is there: `free`; `used` ("This address has had its free trial. You can start the team and pay to use it.");
    `full` ("All free trials are taken just now. You can start and pay, or try again in a few days.").
-2. **Name the team** (kept sealed).
+2. **Name the team** (kept sealed), and **Your name** beside it: filled in from the person's own profile where it has
+   one, and never required. It is sealed with the start (`person` in `meta.draft`) and written into their `dir` record
+   as the team opens. Left empty, the team sees their address, and the Team page offers it once (§15.4).
 3. **The recovery key.** The device makes everything locally: its keys, all eight scope keys, the recovery key and
    bundle, the genesis entry. It shows the recovery key with **Copy**, **Print**, and "Write it down. Vdex cannot show
    it again. Without it, losing your devices loses the team's admin rights for good." Nothing has been sent.
@@ -3772,7 +3774,11 @@ is not shown. `reveal(id)` in
 3. **Notices**: new devices to check, merge notices, Not saved, problems (refused records), each with its action. The
    kinds, with suggested words, are in §22.5; a kind with no words of its own is still shown.
 4. **Members**: everyone's name and role. The admin sees pages, devices and invitations, with Invite, a member's
-   sheet (pages, devices with safety codes, Remove), and for a waiting invitation Send again and Cancel.
+   sheet (pages, devices with safety codes, Remove), and for a waiting invitation Send again and Cancel. **Change name**
+   is on every row for an admin, their own too (`admin.named()`: the name in `dir:<mid>`, the rest of the record kept);
+   a member who is no admin asks one, since other devices take a `dir` record from admins alone. An admin with no name
+   of their own is offered **Add your name** at the top of the page until they add it or press **Not now**
+   (`logi-team-name` holds the team's id on that device).
 5. **Devices**: this member's devices and safety codes; the admin's approvals in strict mode.
 6. **Archive** (`archiveCard(el)`, admin) and **Archived bookings**.
 7. **Download everything**.

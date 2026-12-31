@@ -373,6 +373,16 @@ function makeTeam(x) {
       async role(mid, g) { const grant = roleGrant(g); if (grant.role && !t.rolesReady) throw new ApiError('roles', { status: 409 }); await logOp(s => ({ op: 'pages', body: { mid, ...grant }, ...(grant.role === 'freelancer' && s.members[mid] && s.members[mid].role !== 'freelancer' ? { extra: { own: ownKeys(x, mid) } } : {}) })); return true; },   // (own: B4b review)
       // Who a freelancer is on the crew list, and the bookings shared with a freelancer or guest (B2, §13.7): dir:<mid>.
       async link(mid, { crew, shares }) { const d = effOf(x, 'dir:' + mid) || {}; write('dir:' + mid, { ...d, ...(crew !== undefined ? { crew: crew || '' } : {}), ...(shares !== undefined ? { shares: [...new Set(shares)].slice(0, LIMITS.sharesPerMember) } : {}), updatedAt: Date.now() }); return true; },
+      // A member's name (theirs or the admin's own), in dir:<mid> beside their address; the rest of it stays as it is.
+      async named(mid, name) {
+        const rid = 'dir:' + mid, m = has(x.state.members, mid) ? x.state.members[mid] : null, d = effOf(x, rid);
+        if (!m || m.state === 'gone' || (!d && x.ridKey.has(rid))) throw new ApiError('not-found', { status: 404 });
+        const to = personName(name); if (!to) throw new ApiError('bad-request', { status: 400 });
+        if (d && d.name === to) return true;
+        write(rid, { ...(d || {}), name: to, updatedAt: Date.now() });   // (no record here: no address is written, so one the server holds stays)
+        x.emit('change', { rids: [rid] });
+        return true;
+      },
       remove: async mid => { await kept(mid); await logOp(() => ({ op: 'remove', body: { mid } })); return true; },
       drop: did => logOp(() => ({ op: 'drop', body: { did } })).then(() => true),
       // Letting a device in by the admin's own tap (strict mode, and the admin's own second device): `req` is the
@@ -553,6 +563,8 @@ async function recheck(x, t) {
 // What an edit of a record starts from: the version this device holds, or null for a record made here.
 const baseOf = (x, rid) => { const had = x.local.get(rid); if (had) return had.base; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.ver > 0 ? { ver: row.ver, body: row.body } : null; };
 // What the device holds of a record now: the edit that waits, or the version the server confirmed.
+// A person's name as it is kept: one line, no longer than the record takes, and never half a character at its end.
+const personName = s => String(s || '').replace(/\s+/g, ' ').trim().slice(0, LIMITS.nameChars).replace(/[\ud800-\udbff]$/, '').trim();
 const effOf = (x, rid) => { const l = x.local.get(rid); if (l) return l.body; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return row && row.ok && row.body ? row.body : null; };
 const rowOf = (x, rid) => { const k = x.ridKey.get(rid); return k ? x.rows.get(k) || null : null; };
 const confirmedText = (x, rid) => { if (has(x.texts, rid)) return x.texts[rid]; const k = x.ridKey.get(rid), row = k ? x.rows.get(k) : null; return (x.texts[rid] = row && row.ok && row.ver > 0 ? x.sync.text(kindOf(rid), row.body) : 'gone'); };
@@ -939,11 +951,11 @@ function reads(t) {
 }
 // The first things a device writes into a team it has just opened: its own label, and for the one who started it,
 // the team's name and their own line in the directory.
-async function settle(t, { name, email } = {}) {
+async function settle(t, { name, email, person } = {}) {
   const x = t._, kind = api.signIn.kind || (window.vdexDesktop ? 'desktop' : 'web');
   const put = (rid, body) => { x.local.set(rid, { body, text: x.sync.text(kindOf(rid), body), base: null, at: Date.now() }); outbox.record(t, rid); };
   if (!x.ridKey.has('dev:' + x.me.did) && x.scopes().includes('team')) put('dev:' + x.me.did, { label: '', kind, reads: ADMINS_READS, updatedAt: Date.now() });   // (what this Vdex reads from its first record: a new device never counts as an older one, B2)
-  if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: '', email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
+  if (name !== undefined) { put('team:main', { name: String(name).slice(0, 200), updatedAt: Date.now() }); put('dir:' + x.mid(), { name: personName(person), email: String(email || '').trim().toLowerCase(), updatedAt: Date.now() }); }
   sync.assemble(t);
 }
 // A team this device has just come into: the verified log, the keys it was given, and the mark that it is in one.
@@ -955,7 +967,7 @@ function adopt(them) {
   w.then(() => { if (adopting === w) adopting = null; });   // (the first to hear it: whoever waits on `adopting` finds it cleared)
   return p;
 }
-async function take({ tid, entries, state, ring, mid, name, email }) {
+async function take({ tid, entries, state, ring, mid, name, email, person }) {
   const db = await idb.open();
   await db.tx(['log', 'meta'], async t => {
     let st = null; for (const e of entries) { st = await reduce(st, e); t.put('log', e.n, e.n % 32 === 0 ? { e, s: st } : { e }); }
@@ -965,7 +977,7 @@ async function take({ tid, entries, state, ring, mid, name, email }) {
   ls.set(STORAGE.space, JSON.stringify({ v: 1, tid, show: 'team' }));
   const t = await build(db);
   await begin(t);
-  await settle(t, { name, email });
+  await settle(t, { name, email, person });
   return t;
 }
 // The typed-back recovery key against the one shown: the first group that is wrong, 1 to 8 (§19).
@@ -988,10 +1000,11 @@ async function sendDraft() {
   if (!d) { if (team) return team; throw new Error('no team is being started'); }
   await api.request('teams', { body: { genesis: d.genesis, bundle: d.bundle, wraps: d.wraps, terms: d.terms } });   // (the request helper adds the address this device signed in with)
   const state = await verify([d.genesis], d.tid);
-  return adopt({ tid: d.tid, entries: [d.genesis], state, ring: ringIn(d.ring), mid: d.mid, name: d.name, email: d.email });
+  return adopt({ tid: d.tid, entries: [d.genesis], state, ring: ringIn(d.ring), mid: d.mid, name: d.name, email: d.email, person: d.person });   // (a start an older Vdex sealed has no `person`)
 }
 export const start = {
-  async draft({ name, email }) {
+  // person: the name of whoever starts it, as the team sees them ('' is none)
+  async draft({ name, email, person }) {
     await tidy();
     const s = await api.session(); if (!s) throw new ApiError('unauthorised', { status: 401 });
     const db = await idb.open(), dev = await db.get('meta', 'device'), me = await openDevice(dev.jwk, dev.pub), mid = newMid(), rec = await newRecovery(), ring = {}, kcs = {}, wraps = [];
@@ -999,7 +1012,7 @@ export const start = {
     for (const sc of SCOPES) { const k = newScope(); ring[sc] = { blind: k.blind, keys: { 1: k.key } }; kcs[sc] = await kcOf(k.key, k.blind); }
     const g = await genesis({ me, admin: { mid, ah: s.ah }, recovery: { sign: rec.pub.sign, dh: rec.pub.dh, kc: rec.kc }, kcs, terms: ORG_TERMS_VERSION, at: Date.now() });
     for (const sc of SCOPES) for (const [to, toDh] of [[me.did, me.pub.dh], ['recovery', rec.pub.dh]]) wraps.push(await wrap({ tid: g.tid, s: sc, e: 1, key: ring[sc].keys[1], blind: ring[sc].blind, to, toDh, by: me }));
-    starting = { secret: rec.secret, sealed: { genesis: g.entry, tid: g.tid, mid, bundle: rec.bundle, wraps, ring: ringOut(ring), name: String(name || ''), email: signedIn || String(email || '').trim().toLowerCase(), terms: ORG_TERMS_VERSION } };
+    starting = { secret: rec.secret, sealed: { genesis: g.entry, tid: g.tid, mid, bundle: rec.bundle, wraps, ring: ringOut(ring), name: String(name || ''), person: personName(person), email: signedIn || String(email || '').trim().toLowerCase(), terms: ORG_TERMS_VERSION } };
     return { secret: rec.secret };
   },
   async confirm(typed) {
@@ -1154,7 +1167,7 @@ async function removeLocal() {
     ls.del('logi-team-favs');   // (js/favs.js: what they chose for the bar in this team)
     if (waiter) { waiter.stop(); waiter = null; }
     await idb.destroy();
-    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock); ls.del('logi-team-open');   // (js/pages/team.js OPEN_KEY)
+    ls.del(STORAGE.space); ls.del(STORAGE.tab); ls.del(STORAGE.tabLock); ls.del('logi-team-open'); ls.del('logi-team-name');   // (js/pages/team.js OPEN_KEY; members.js NAME_KEY)
     await mark(false);
   } finally { through(); }
 }

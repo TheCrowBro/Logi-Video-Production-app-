@@ -142,7 +142,7 @@ export const team = {
     let left = false;
     offs.push(() => { left = true; if (goTo === go) goTo = null; }, () => sessionOff());
     root.append(
-      part('head', () => h('div', { class: 'page-head org-head' }, h('div', null, h('h1', null, T.name || 'Your team'), h('p', { class: 'muted small' }, youAre())))),
+      part('head', () => [h('div', { class: 'page-head org-head' }, h('div', null, h('h1', { tabindex: '-1' }, T.name || 'Your team'), h('p', { class: 'muted small' }, youAre()))), M.nameOffer ? M.nameOffer(T, () => again('head', 'members')) : null]),
       part('out', () => outPart(T)),
       part('banner', () => B.banner(T)),
       ...groups.map(g => g.el));
