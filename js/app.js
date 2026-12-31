@@ -140,8 +140,10 @@ function drawPage() {
     cleanup = p.render(holder) || null;
     window.scrollTo(0, y);
   }, { typed });
-  clearTimeout(hold); hold = setTimeout(() => { page.style.cssText = ''; }, 600); // (from the latest)
+  clearTimeout(hold); hold = setTimeout(free, 600); // (from the latest)
 }
+const free = () => { page.style.cssText = ''; };
+addEventListener('click', free, true); // (what is pressed may be shorter)
 store.subscribe(reason => {
   if (!rolodex) return; // a team opened before the first page is drawn: the lines below draw it all
   paintCloud();
