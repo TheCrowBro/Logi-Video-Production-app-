@@ -83,7 +83,7 @@ let writing = false;
 function change(list) { writing = true; try { (inTeam() ? changeTeam : changeOwn)(list); } finally { writing = false; } look(); }
 // Does the list on show go to the person's other devices? → the words for it.
 function whose() {
-  if (inTeam()) { const t = teamNow(), all = inside() && !!t && !!t.my && !!t.my.favs; return `your team’s Vdex, on ${all ? 'all your devices' : 'this device'}. Only you can see it. My Vdex has a list of its own.`; }
+  if (inTeam()) { const t = teamNow(), all = inside() && !!t && !!t.my && !!t.my.favs; return `your team’s Vdex, on ${all ? 'all your devices' : 'this device'}.${all && t.gate && !t.gate({ quiet: true }) ? ' Changes wait here while the team is read-only.' : ''} Only you can see it. My Vdex has a list of its own.`; }
   const c = store.cloud, on = !!mine() && !!c.adapter;
   return 'My Vdex, ' + (on && !c.paused ? 'on all your devices.' : on ? 'on this device. Your cloud storage is paused, so it goes to no other.' : mine() ? 'on this device. Link cloud storage to have it on your others.' : 'on this device.');
 }

@@ -7,7 +7,6 @@
 // while apart end with the same list. A device writes only when no record of theirs already holds all it knows for all of
 // their devices: once for a change, and once more when a device joined or two changed apart.
 // A freelancer's and a guest's device may write no record, so theirs stays on the device.
-import * as store from '../store.js';
 import { sealFor, openFor } from './keys.js';
 
 const WAIT = 3000, PAD = 2048, BOXES = 40, ENTRIES = 200, BOX = 16 * 1024, V = 1; // (putting a list in order is one write; a box says little by its size)
@@ -54,7 +53,7 @@ async function pull(t, kept) {
   return want !== '{}' && !all.some(r => text(r.m) === want && mine.every(did => r.to.includes(did)));
 }
 async function push(t, kept) {
-  if (!mayWrite(t) || !t.my.favs || !store.canChangeQuietly() || !(await pull(t, kept))) return;
+  if (!mayWrite(t) || !t.my.favs || !t.gate({ quiet: true }) || !(await pull(t, kept))) return;
   const x = t._, mid = t.me.mid, from = x.me.did, plain = JSON.stringify({ v: V, tid: x.tid, mid, did: from, m: tidy(kept.get()) });
   const raw = enc.encode(plain), bytes = new Uint8Array(Math.ceil(raw.length / PAD) * PAD).fill(32), box = {}; bytes.set(raw);
   for (const [did, dh] of devices(t)) box[did] = await sealFor({ toDh: dh, bytes, aad: aad(x, mid, from, did) });

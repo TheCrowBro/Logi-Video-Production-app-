@@ -82,6 +82,10 @@ const until = async (fn, ms = 15000) => { const end = Date.now() + ms; for (;;) 
     await b.page.evaluate(() => { O.team.my.favs = window.kept; }); await pull(b); await b.page.evaluate(() => window.vdexTeam.team._.emit('sync', { recs: [], rooms: [] }));
     ok('…and sends it when it can', await until(async () => { await pull(b2); return (await list(b2)).includes('s:About & Licence'); }));
 
+    // whether it may be sent is the team's to say, whichever Vdex the person has gone to meanwhile
+    const away = (d, billing, id) => d.page.evaluate(async ([billing, id]) => { const V = await import('./js/store.js'), x = O.team._, was = x.billing, n = window.writes; V.setGate(() => !!billing); if (billing) x.billing = { ...(was || {}), state: billing }; document.querySelector(`.fav-sheet .fav-add[data-at="${id}"]`).click(); await new Promise(r => setTimeout(r, 50)); const says = document.querySelector('.fav-sheet > p').innerText; O.space.show(false); const mine = V.spaceShown() === null; await new Promise(r => setTimeout(r, 4500)); x.billing = was; V.setGate(null); O.space.show(true); return [mine, window.writes - n, /wait here while the team is read-only/.test(says)]; }, [billing, id]);
+    await sheet(b); const went = await away(b, '', 'p:settings'), held = await (await sheet(b), away(b, 'readonly', 'n:item'));
+    ok('gone to a read-only My Vdex, what was chosen in the team is still sent; from a read-only team nothing is, and the sheet says so', went.join() === 'true,1,false' && held.join() === 'true,0,true', [went, held]);
     // a second window on the same device: the one that leads writes for it
     await b.page.keyboard.press('Escape'); const two = await b.ctx.newPage(); two.on('pageerror', e => b.errors.push(e.message)); await two.goto(process.env.VDEX_URL || 'http://localhost:8123/');
     await two.waitForFunction(() => window.vdexTeam && window.vdexTeam.team && document.querySelector('#favs .fav-star'), null, { timeout: 30000 }); await two.evaluate(() => window.logiGo('field')); await two.locator('#favs .fav-star:not(.on)').click();
