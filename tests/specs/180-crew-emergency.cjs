@@ -4,7 +4,7 @@
 //  2. the card shows "Emergency: <name>" as a button of its own, a full row under Call, Text and Email, that calls the
 //     emergency phone (named for a screen reader); a phone alone is "Emergency contact"; a name with no phone is a line;
 //     a card with neither shows nothing of it;
-//  3. on a booking's People, a crew row with an emergency phone has a small 🆘 call link, named for a screen reader;
+//  3. on a booking's People, a crew row with an emergency phone has a small emergency call link, named for a screen reader;
 //     a row without one has none;
 //  4. it is NOT on the call sheet (its text, its print document, the data the PDF is drawn from), NOT in the crew
 //     link (the snapshot, the cleaned booking share, the crew page it opens), NOT in a contact card or its vCard,
@@ -86,10 +86,10 @@ const leaks = t => { const s = String(t); return s.includes('Robin Quill') || s.
   await page.evaluate(() => window.logiGo('bookings')); await page.waitForFunction(x => import('./js/pages/bookings.js').then(m => m.openBooking(x)), ids.b); await page.waitForSelector('.bk-detail'); await sleep(300);
   await openTwirl(page, 'bk-crew'); await sleep(200);
   const row = page.locator('#bk-crew .crew-line', { hasText: 'Avery Stone' });
-  const sosLink = row.locator('a', { hasText: '🆘' });
-  ok('3. on a booking\'s People, the crew row has a 🆘 link that calls the emergency phone', (await sosLink.count()) === 1 && (await sosLink.getAttribute('href')) === 'tel:+15550911');
+  const sosLink = row.locator('a:has(.vi[data-i="emergency"])');
+  ok('3. on a booking\'s People, the crew row has an emergency link that calls the emergency phone', (await sosLink.count()) === 1 && (await sosLink.getAttribute('href')) === 'tel:+15550911');
   ok('3. …named for a screen reader with the person and the contact', (await sosLink.getAttribute('aria-label')) === 'Call Avery Stone’s emergency contact, Robin Quill, sister');
-  ok('3. a row without an emergency phone has no 🆘 link', (await page.locator('#bk-crew .crew-line', { hasText: 'Blake Plain' }).locator('a', { hasText: '🆘' }).count()) === 0);
+  ok('3. a row without an emergency phone has no emergency link', (await page.locator('#bk-crew .crew-line', { hasText: 'Blake Plain' }).locator('a:has(.vi[data-i="emergency"])').count()) === 0);
 
   // ---------------------------------- 4. never shared ----------------------------------
   const out = await page.evaluate(async x => {
