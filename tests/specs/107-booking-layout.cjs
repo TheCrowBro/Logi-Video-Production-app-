@@ -54,7 +54,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   await page.locator('.bk-detail .wx-bar > summary').click();
   ok('Share calendar event says it shares the calendar event, not the project', /calendar file, not the project/.test(shareSub), shareSub);
   const back = page.locator('.bk-detail .page-head .back-btn');
-  ok('the back button is the ringed return mark with the day it goes to', (await back.count()) === 1 && (await back.locator('.back-arrow').count()) === 1 && /^‹ \w{3}, (\d+ \w{3}|\w{3} \d+)$/.test((await back.textContent()).trim()) && await back.evaluate(e => e.classList.contains('shine') && getComputedStyle(e, '::after').animationName === 'back-shine'), await back.textContent());
+  ok('the back button is the ringed return mark with the day it goes to', (await back.count()) === 1 && (await back.locator('.back-arrow').count()) === 1 && /^\w{3}, (\d+ \w{3}|\w{3} \d+)$/.test((await back.textContent()).trim()) && await back.evaluate(e => e.classList.contains('shine') && getComputedStyle(e, '::after').animationName === 'back-shine'), await back.textContent());
 
   // ---- the folded box ----
   const fold = page.locator('#bk-work');
@@ -115,7 +115,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   const csText = await page.locator('.cs-doc').innerText(), emailBtn = await page.locator('.cs-page a', { hasText: 'Email crew' }).innerText();
   ok('the call sheet lists the hired person with the crew and emails them too', /Dana Fox/.test(csText) && /Gaffer/.test(csText) && /Email crew \(3\)/.test(emailBtn), emailBtn);
   ok('the call sheet page comes back with the ringed back button', (await page.locator('.cs-page .page-head .back-btn').count()) === 1);
-  await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Booking$/ }).click(); await sleep(300);
   const snap = await page.evaluate(id => import('./js/store.js').then(s => import('./js/crew-link.js').then(m => m.crewSnapshot(s.byId('bookings', id)))), seed.id);
   const dana = (snap.crew || []).find(c => c.name === 'Dana Fox');
   ok('the crew link carries the hired person with name, role, phone, email and call, and no rate or days', !!dana && dana.role === 'Gaffer' && dana.phone && dana.email && 'call' in dana && !('rate' in dana) && !('days' in dana) && !/400/.test(JSON.stringify(snap)), JSON.stringify(dana));
@@ -147,7 +147,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   const cal = await page.evaluate(id => import('./js/store.js').then(s => import('./js/calendar.js').then(c => { const b = s.byId('bookings', id); const ev = c.editEvents([b]); const ics = c.icsFor([b], ev, b.title); return { n: ev.length, ids: ev.map(e => e.id), allDay: ev.map(e => e.allDay), events: (ics.match(/BEGIN:VEVENT/g) || []).length, title: ev[1] && ev[1].title, feed: /Edit: Harbour/.test(c.feedIcs()), summary: c.summaryText(b) }; })), seed.id);
   ok('each edit day is a calendar event of its own: in the booking’s file, the feed and the email text', cal.n === 2 && cal.ids.every(i => i.startsWith('edit:')) && cal.allDay[0] === true && cal.allDay[1] === false && cal.events === 3 && /^Edit: Harbour/.test(cal.title) && cal.feed && /Edit days: /.test(cal.summary), JSON.stringify(cal));
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
   await page.evaluate(() => { document.querySelector('.cal-nav .btn')?.click(); }); await sleep(200);
   const today = await page.evaluate(() => { const d = new Date(); const label = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }); const el = [...document.querySelectorAll('.cal .day')].find(x => x.getAttribute('aria-label')?.startsWith(label)); return el ? { cls: el.className, label: el.getAttribute('aria-label'), dots: [...el.querySelectorAll('.dots i')].map(i => i.className), mini: [...el.querySelectorAll('.mini')].map(m => m.className + ':' + m.textContent) } : null; });
   ok('on the calendar an edit day is marked in the edit colour, and says so', !!today && /edit-day/.test(today.cls) && /edit day/.test(today.label) && (today.dots.some(c => /\bedit\b/.test(c)) || today.mini.some(c => /\bedit\b/.test(c))), JSON.stringify(today));
@@ -157,7 +157,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   ok('no strip under the Rolodex while the clock is not running', await page.locator('#clockbar').evaluate(e => e.hidden));
   await dayCard.click(); await page.waitForSelector('.bk-detail'); await sleep(200);
   const clock = page.locator('#bk-hours .card-clock');
-  ok('the booking’s Hours box holds the clock and knows it is an edit day', (await clock.count()) === 1 && /✂ Edit day/.test(await clock.innerText()) && (await clock.getByRole('button', { name: 'Start edit session' }).count()) === 1, await clock.innerText());
+  ok('the booking’s Hours box holds the clock and knows it is an edit day', (await clock.count()) === 1 && /Edit day/.test(await clock.innerText()) && (await clock.getByRole('button', { name: 'Start edit session' }).count()) === 1, await clock.innerText());
   await clock.getByRole('button', { name: 'Start edit session' }).click(); await sleep(400);
   const live = await page.evaluate(() => import('./js/hours.js').then(hh => { const r = hh.running(); return r && { kind: hh.kindOf(r), bookingId: r.bookingId }; }));
   ok('Start work on an edit day logs the hours as editing on that project', live && live.kind === 'edit' && live.bookingId === seed.id, JSON.stringify(live));
@@ -166,7 +166,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   await strip.getByRole('button', { name: 'Stop work' }).click(); await sleep(400);
   ok('Stop work from the strip stops it everywhere and the strip goes away', await page.locator('#clockbar').evaluate(e => e.hidden) && (await clock.getByRole('button', { name: 'Start edit session' }).count()) === 1);
   const todayShort = await page.evaluate(() => import('./js/util.js').then(u => u.fmtShort(u.todayISO())));
-  ok('back from the booking goes to the day it was opened from (today), and the hours say the session was editing', (await page.locator('.bk-detail .page-head .back-btn').textContent()).trim() === '‹ ' + todayShort && /all editing/.test(await page.locator('#bk-hours').innerText()), await page.locator('#bk-hours').innerText().then(t => t.replace(/\n/g, ' | ').slice(0, 120)));
+  ok('back from the booking goes to the day it was opened from (today), and the hours say the session was editing', (await page.locator('.bk-detail .page-head .back-btn').textContent()).trim() === todayShort && /all editing/.test(await page.locator('#bk-hours').innerText()), await page.locator('#bk-hours').innerText().then(t => t.replace(/\n/g, ' | ').slice(0, 120)));
 
   // ---- the shot list import fills the stripboard ----
   await page.locator('#bk-shots button', { hasText: 'Import shot list' }).click(); await page.waitForSelector('.sheet textarea[aria-label="Pasted shot list"]');

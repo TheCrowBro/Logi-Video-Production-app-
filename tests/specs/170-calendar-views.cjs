@@ -48,12 +48,12 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('Back from a booking opens its day: the Day view, Day pressed, for this visit only', /Tuesday,? 12 January 2027/.test(await title()) && (await views()).endsWith('Day*') && (await page.evaluate(() => localStorage.getItem('logi-cal-view'))) === null, await title());
 
   // ---- 7. the Day view keeps what the Day page had ----
-  ok('the Day view keeps the sun line, the list of the day’s bookings and Back', /Rise .* Set .* Golden hour/.test(await page.locator('.bk-dayview .sunline').innerText()) && (await page.locator('.bk-dayview > .list .card.tap').count()) === 3 && (await page.getByRole('button', { name: '‹ Calendar' }).count()) === 1);
+  ok('the Day view keeps the sun line, the list of the day’s bookings and Back', /Rise .* Set .* Golden hour/.test(await page.locator('.bk-dayview .sunline').innerText()) && (await page.locator('.bk-dayview > .list .card.tap').count()) === 3 && (await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).count()) === 1);
   // ---- 3. the working day's hours ----
-  const grid = () => page.evaluate(() => { const g = document.querySelector('.bk-grid-body'); return g && { from: +g.dataset.from, to: +g.dataset.to, hours: [...document.querySelectorAll('.bk-hour')].map(x => x.textContent), blocks: [...document.querySelectorAll('.bk-block')].map(x => x.querySelector('.bk-block-title').textContent), any: [...document.querySelectorAll('.bk-ev-any')].map(x => x.textContent) }; });
+  const grid = () => page.evaluate(() => { const g = document.querySelector('.bk-grid-body'); return g && { from: +g.dataset.from, to: +g.dataset.to, hours: [...document.querySelectorAll('.bk-hour')].map(x => x.textContent), blocks: [...document.querySelectorAll('.bk-block')].map(x => x.querySelector('.bk-block-title').textContent.trim()), any: [...document.querySelectorAll('.bk-ev-any')].map(x => x.textContent) }; });
   let g = await grid();
   ok('the Day view adds the time grid: 07:00 to 19:00 when nothing asks for more', g && g.from === 420 && g.to === 1140 && g.hours[0] === '07:00' && g.hours[g.hours.length - 1] === '18:00', JSON.stringify(g));
-  ok('…each timed booking a block at its time, the one with no time in the All day row', g.blocks.includes('Brand film') && g.blocks.includes('✂ Wedding') && g.any.some(t => /Doc series/.test(t)), JSON.stringify(g));
+  ok('…each timed booking a block at its time, the one with no time in the All day row', g.blocks.includes('Brand film') && g.blocks.includes('Wedding') && g.any.some(t => /Doc series/.test(t)), JSON.stringify(g));
   const brand = await page.evaluate(() => { const el = document.querySelector('#bk-ev-cv-a-2027-01-12'); return { top: parseFloat(el.style.top), height: parseFloat(el.style.height) }; });
   ok('a block sits at its start and is as tall as its hours (10:00 to 14:00 at 48 px an hour)', brand.top === 144 && brand.height === 192, JSON.stringify(brand));
   // ---- 4. the sun ----
@@ -117,7 +117,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('…3 days, after a reload', (await views()).includes('3 days*') && (await page.locator('.bk-month .bk-grid').count()) === 1);
   await page.locator('.bk-grid-head').nth(1).click(); await sleep(300);
   ok('a day’s name opens that day, the Day view for this visit: the saved view stays 3 days, the heading has the focus', (await views()).endsWith('Day*') && (await page.evaluate(() => localStorage.getItem('logi-cal-view'))) === 'three' && (await page.evaluate(() => document.activeElement && document.activeElement.matches('[data-view-head]'))));
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
   ok('…and Back goes back to 3 days', (await views()).includes('3 days*'));
   await press('day');
   // the tools and Add from a link are under the heading's More (js/util.js moreButton)
@@ -162,7 +162,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await press('month');
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cv-a'))); await page.waitForSelector('.bk-detail');
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
   await page.locator('#bk-sq-2027-01-12').focus(); await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowDown');
   ok('arrow keys move between the days of the month', await page.evaluate(() => document.activeElement.id === 'bk-sq-2027-01-20'));
   await page.keyboard.press('Enter'); await sleep(300);
@@ -196,13 +196,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // ---- 5. the chips; 6. edit days in their own colour in every view ----
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cv-a'))); await page.waitForSelector('.bk-detail');
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
-  ok('the chips: All, Shoot days, Edit days, All pressed', (await page.evaluate(() => [...document.querySelectorAll('.bk-filters .chip')].map(c => c.textContent + (c.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(','))) === 'All*,🎬 Shoot days,✂ Edit days' && (await page.locator('.bk-filters[role=group][aria-label="Show"]').count()) === 1);
+  ok('the chips: All, Shoot days, Edit days, All pressed', (await page.evaluate(() => [...document.querySelectorAll('.bk-filters .chip')].map(c => c.textContent.replace(/^[^A-Z]+/, '') + (c.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(','))) === 'All*,Shoot days,Edit days' && (await page.locator('.bk-filters[role=group][aria-label="Show"]').count()) === 1);
   const edit = await editColour();
   const editIn = sel => page.evaluate(([s, c]) => { const el = document.querySelector(s); return !!el && getComputedStyle(el).borderLeftColor === c; }, [sel, edit]);
   ok('Day: the edit day is a block in the edit colour', await editIn('#bk-ev-cv-d-2027-01-12.edit'));
   await page.locator('#bk-only-edit').click(); await sleep(250);
   g = await grid();
-  ok('Edit days: only the edit day on the grid and in the day’s list', JSON.stringify(g.blocks) === '["✂ Wedding"]' && g.any.length === 0 && (await page.locator('.bk-dayview > .list .card.tap').count()) === 1 && /Edit day/.test(await page.locator('.bk-dayview > .list').innerText()), JSON.stringify(g));
+  ok('Edit days: only the edit day on the grid and in the day’s list', JSON.stringify(g.blocks) === '["Wedding"]' && g.any.length === 0 && (await page.locator('.bk-dayview > .list .card.tap').count()) === 1 && /Edit day/.test(await page.locator('.bk-dayview > .list').innerText()), JSON.stringify(g));
   ok('…the chip keeps the focus and says it is pressed', await page.evaluate(() => document.activeElement.id === 'bk-only-edit' && document.activeElement.getAttribute('aria-pressed') === 'true'));
   await page.locator('#bk-only-shoot').click(); await sleep(250);
   g = await grid();
@@ -247,13 +247,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('#bk-gh-2027-02-14').click(); await sleep(300);
   const tail = await page.evaluate(() => { const b = document.querySelector('.bk-block[data-id="cv-g"]'); const g = document.querySelector('.bk-grid-body'); return b && { sub: b.querySelector('.bk-block-sub').textContent, top: parseFloat(b.style.top), from: +g.dataset.from, sr: b.querySelector('.sr-only').textContent }; });
   ok('…its last date, alone in the Day view, shows the morning it ends: from midnight to 02:00, said so', tail && tail.from === 0 && tail.top === 0 && /–02:00/.test(tail.sub) && !/22:00/.test(tail.sub) && /Until 02:00, from the night before/.test(tail.sr), JSON.stringify(tail));
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
 
   // free days: the hours, the sun and the swipe all stay
   await page.evaluate(() => localStorage.setItem('logi-loc', JSON.stringify({ lat: 51.5, lon: -0.12 })));
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cv-g'))); await page.waitForSelector('.bk-detail');
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
   for (let i = 0; i < 6; i++) await step(1); // 3 days from 13 Feb, six steps on: 3 to 5 March, nothing booked
   const free = await page.evaluate(() => ({ grid: !!document.querySelector('.bk-grid-body'), sun: document.querySelectorAll('.bk-sun').length, legend: /Golden hour/.test((document.querySelector('.bk-sun-legend') || {}).textContent || ''), note: (document.querySelector('.bk-none') || {}).textContent || '' }));
   ok('3 free days keep the working day’s hours, the sun and its legend, with a line that nothing is booked', free.grid && free.sun > 0 && free.legend && /Nothing booked/.test(free.note), JSON.stringify(free) + ' ' + (await title()));
@@ -265,13 +265,13 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('a free day in the Day view keeps its hours and sun', freeDay.grid && freeDay.sun > 0 && freeDay.body > 300, JSON.stringify(freeDay));
   await swipeAt(350); const d1 = await title(); await swipeAt(350); const d2 = await title();
   ok('…and the swipe goes on past it, day after free day', /11 March 2027/.test(d1) && /12 March 2027/.test(d2), d1 + ' → ' + d2);
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
   await page.evaluate(() => localStorage.removeItem('logi-loc'));
 
   // the legend names every day it leaves unshaded: a venue on another clock, and days with no place at all
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('cv-e'))); await page.waitForSelector('.bk-detail');
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
-  await page.getByRole('button', { name: '‹ Calendar' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Calendar$/ }).click(); await sleep(300);
   const leg = await page.locator('.bk-sun-legend').innerText();
   ok('3 days with a far venue and two days with no place: both said, the days joined with “and”', /No sun shading on Wed,? 20 Jan: the venue is on another clock/.test(leg) && /No sun shading on Thu,? 21 Jan and Fri,? 22 Jan: no venue pinned/.test(leg), leg);
 

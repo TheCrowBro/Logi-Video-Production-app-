@@ -106,7 +106,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const kilnId = await idOf('Product shots'), kilnAt = (await byTitle('Product shots')).updatedAt;
   await open(kilnId);
   const saveBtn = page.locator('.bk-detail .hero .ct-save-client');
-  ok('5. a name that is nobody offers ＋ Save to Contacts', (await saveBtn.innerText()) === '＋ Save to Contacts' && await page.locator('.bk-detail .hero .ct-open-client').count() === 0);
+  ok('5. a name that is nobody offers ＋ Save to Contacts', (await saveBtn.innerText()) === 'Save to Contacts' && await page.locator('.bk-detail .hero .ct-open-client').count() === 0);
   await saveBtn.click();
   const ss = page.locator('.sheet[aria-label="Save “Kiln & Co” to Contacts"]'); await ss.waitFor();
   await ss.getByRole('button', { name: 'As a client' }).click(); await sleep(300);

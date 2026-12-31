@@ -78,10 +78,10 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
 
   // ---- 1. Bookings → More → Paste a date ----
   await page.locator('.bk-home .more-btn').click(); await page.waitForSelector('.more-menu');
-  const items = await page.locator('.more-menu .more-item').evaluateAll(l => l.map(b => ({ name: b.querySelector('.more-name').textContent, sub: b.querySelector('.more-sub')?.textContent, ico: b.querySelector('.more-ico').textContent })));
+  const items = await page.locator('.more-menu .more-item').evaluateAll(l => l.map(b => ({ name: b.querySelector('.more-name').textContent, sub: b.querySelector('.more-sub')?.textContent, ico: b.querySelector('.more-ico .vi-key')?.dataset.i })));
   await page.keyboard.press('Escape');
   const paste = items.find(i => i.name === 'Paste a date');
-  ok('1. Bookings → More has 📋 Paste a date, second, with its line', items[1] && items[1].name === 'Paste a date' && paste.sub === 'Turn a date someone sent into a booking' && paste.ico === '📋', JSON.stringify(items.map(i => i.name)));
+  ok('1. Bookings → More has 📋 Paste a date, second, with its line', items[1] && items[1].name === 'Paste a date' && paste.sub === 'Turn a date someone sent into a booking' && paste.ico === 'clipboard', JSON.stringify(items.map(i => i.name)));
   await page.evaluate(t => navigator.clipboard.writeText(t), MSG);
   await moreTool(page, 'Paste a date'); await page.waitForSelector('.sheet .pd-text');
   await page.waitForFunction(() => document.querySelector('.sheet .pd-text').value.length > 0, null, { timeout: 4000 }).catch(() => {});
@@ -161,7 +161,7 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   await page.evaluate(t => import('./js/share-in.js').then(m => m.arrived(new File([t], 'Shared text.txt', { type: 'text/plain' }))), 'Wedding enquiry\nAre you free on 20th Dec, 11am to 7pm?');
   await page.waitForSelector('.sheet[aria-label="A file for Vdex"] .share-date');
   const shareBtn = page.locator('.sheet .share-date');
-  ok('3. shared text with a date offers 📅 New booking from this date, first and primary', (await shareBtn.innerText()) === '📅 New booking from this date' && await shareBtn.evaluate(b => b.classList.contains('primary') && !b.parentElement.querySelector('.btn.primary:not(.share-date)')) && /Script for TC Notes/.test(await page.locator('.sheet').innerText()));
+  ok('3. shared text with a date offers 📅 New booking from this date, first and primary', (await shareBtn.innerText()) === 'New booking from this date' && await shareBtn.evaluate(b => b.classList.contains('primary') && !b.parentElement.querySelector('.btn.primary:not(.share-date)')) && /Script for TC Notes/.test(await page.locator('.sheet').innerText()));
   await shareBtn.click(); await page.waitForSelector('.sheet[aria-label="Paste a date"] .pd-text');
   ok('3. …which opens Paste a date with the text in it', (await page.locator('.sheet .pd-text').inputValue()).startsWith('Wedding enquiry') && /Sun 20 Dec 2026 · 11:00–19:00/.test(await reads(page)), await reads(page));
   await page.locator('.sheet .pd-go').click(); await page.waitForSelector('.sheet form [data-key="date"]');
@@ -171,7 +171,7 @@ const MSG = 'Hi! Are you free Saturday 12th Dec for a wedding, 2pm till 10pm at 
   ok('3. saved, the booking opens on the Bookings page', await page.evaluate(() => window.logiPage() === 'bookings' && /Wedding enquiry/.test(document.querySelector('.bk-detail h2')?.textContent || '')));
   await page.evaluate(() => import('./js/share-in.js').then(m => m.arrived(new File(['INT. KITCHEN - DAY\nWide: the kettle\nClose: steam'], 'Shared text.txt', { type: 'text/plain' }))));
   await page.waitForSelector('.sheet[aria-label="A file for Vdex"]');
-  ok('3. shared text with no date: no booking button, the script stays the first choice', (await page.locator('.sheet .share-date').count()) === 0 && (await page.locator('.sheet .btn.primary').innerText()) === '🎬 Script for TC Notes');
+  ok('3. shared text with no date: no booking button, the script stays the first choice', (await page.locator('.sheet .share-date').count()) === 0 && (await page.locator('.sheet .btn.primary').innerText()) === 'Script for TC Notes');
   await page.keyboard.press('Escape'); await sleep(200);
 
   // ---- 4. Copy dates & times ----

@@ -149,7 +149,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   state = await S(x => import('./js/store.js').then(s => s.db.crew.find(c => c.name === 'Cleo Both').companies), state);
   ok('7. emptying it takes the first company off and keeps the others', JSON.stringify(state) === JSON.stringify([(await S(() => import('./js/store.js').then(s => s.db.companies.find(c => /Harbour/.test(c.name)).id)))]), JSON.stringify(state));
   const both = page.locator('.crew-card', { hasText: 'Cleo Both' });
-  ok('8. a both card: the crew line, a client line, the "Crew and client" badge', (await both.locator('.pill.kind-both').innerText()) === 'Crew and client' && /🏢 Client · Producer · Harbour Brewing Co\./.test(await both.innerText()), await both.innerText());
+  ok('8. a both card: the crew line, a client line, the "Crew and client" badge', (await both.locator('.pill.kind-both').innerText()) === 'Crew and client' && /Client · Producer · Harbour Brewing Co\./.test(await both.innerText()), await both.innerText());
   ok('8. …and their billing lines', /Billing: 1 Foundry Lane/.test(await both.innerText()) && /VAT or tax number: GB999/.test(await both.innerText()));
 
   // ---------------------------------- 9. sizes ----------------------------------

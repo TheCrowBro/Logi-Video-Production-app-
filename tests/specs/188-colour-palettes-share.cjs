@@ -679,7 +679,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   // A new start with every fold closed: until a sheet shows colours, nothing here has asked for the colour maths.
   const restart = async () => { await A.page.evaluate(() => localStorage.removeItem('logi-bk-open')); coreAsked.length = 0; await A.page.reload(); await A.page.waitForSelector('#rolodex .drum-btn'); await toBooking(A.page); };
   const toSheet = async () => { await openCallSheet(A.page); await A.page.waitForSelector('.cs-page .cs-doc'); };
-  const backToBooking = async () => { await A.page.getByRole('button', { name: '‹ Booking' }).click(); await A.page.waitForSelector('.bk-detail'); await sleep(200); };
+  const backToBooking = async () => { await A.page.getByRole('button', { name: /^(‹ )?Booking$/ }).click(); await A.page.waitForSelector('.bk-detail'); await sleep(200); };
   const toggles = () => A.page.evaluate(() => [...document.querySelectorAll('.cs-doc .cs-include .cs-toggle')].map(l => l.textContent + (l.querySelector('input').checked ? ' ✓' : '')).join('|'));
   const status = () => A.page.locator('.cs-page .status-line').innerText();
   const foldSays = () => A.page.locator('#bk-callsheet > summary .twirl-sub').innerText();

@@ -40,7 +40,7 @@ const settings = async (page, scope, tab, twirl) => {
   await sleep(1200);
   ok('two devices linked, and the open log with its script reached the other', (await B.evaluate(() => import('./js/store.js').then(s => !!(s.db.logs.find(l => l.practice) || {}).script))));
   await A.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.showView('prompter'))); await sleep(400);
-  ok('the Prompter view offers to prompt on the linked device', /^🔗 Prompt on /.test(await A.locator('.pr-on-peer').innerText()));
+  ok('the Prompter view offers to prompt on the linked device', /^Prompt on /.test(await A.locator('.pr-on-peer').innerText()));
   await A.locator('.pr-on-peer').click(); await B.waitForSelector('.prompter', { timeout: 6000 }); await sleep(600);
   ok('Prompt on… opens the prompter there and the remote here', (await A.locator('.pr-remote').count()) === 1 && (await B.locator('.prompter').count()) === 1 && /paused · \d+:\d\d left/.test(await A.locator('.pr-rstatus').innerText()), await A.locator('.pr-rstatus').innerText());
   await A.locator('.pr-remote .pr-next').click(); await sleep(500);
@@ -51,7 +51,7 @@ const settings = async (page, scope, tab, twirl) => {
   await A.locator('.pr-ritem', { hasText: 'That colour' }).locator('button').click(); await sleep(500);
   ok('a tap on a line in the remote’s script sends the prompter there', /^That colour/.test(await nowLine(B)), await nowLine(B));
   await A.keyboard.press('r'); await sleep(1100);
-  ok('R on the remote rolls: a pickup take from that line, running there with REC showing', (await state(B)) === 'running' && (await B.evaluate(() => !document.querySelector('.pr-rec').hidden)) && /^● REC take 1/.test(await A.locator('.pr-rstatus').innerText()));
+  ok('R on the remote rolls: a pickup take from that line, running there with REC showing', (await state(B)) === 'running' && (await B.evaluate(() => !document.querySelector('.pr-rec').hidden)) && /^REC take 1/.test(await A.locator('.pr-rstatus').innerText()));
   await A.keyboard.press('r'); await sleep(500);
   ok('R again cuts: it stops there, and the remote asks how the take went', (await state(B)) === 'paused' && (await A.locator('.pr-remote .pr-ratebox').isVisible()));
   await A.screenshot({ path: S + '/prompter-remote.png' });
@@ -94,7 +94,7 @@ const settings = async (page, scope, tab, twirl) => {
   ok('→ pressed in the window speeds it up, and the remote follows', (await page.locator('.pr-remote .pr-wpm').innerText()) === '145 wpm', await page.locator('.pr-remote .pr-wpm').innerText());
   await win.keyboard.press('ArrowLeft'); await sleep(300);
   await win.keyboard.press('Space'); await sleep(400);
-  ok('Space pressed in the window pauses it, and the remote follows', (await state(win)) === 'paused' && (await page.locator('.pr-remote .pr-play').innerText()) === '▶ Play');
+  ok('Space pressed in the window pauses it, and the remote follows', (await state(win)) === 'paused' && (await page.locator('.pr-remote .pr-play').innerText()) === 'Play');
   await win.keyboard.press('r'); await sleep(900);
   ok('R pressed in the window rolls a take on the log in the main window', (await takes(page)).length === 1 && (await state(win)) === 'running');
   await win.keyboard.press('r'); await sleep(500); await win.keyboard.press('n'); await sleep(300);
