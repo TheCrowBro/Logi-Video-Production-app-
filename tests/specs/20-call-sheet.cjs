@@ -82,7 +82,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('Web page file saved', /\.html$/.test(dl2.suggestedFilename()));
 
   // Back to the booking; the button there shows the state; the list shows it too
-  await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(300);
+  await page.getByRole('button', { name: /^(‹ )?Booking$/ }).click(); await sleep(300);
   ok('the booking’s Call sheet fold shows the call sheet’s state', /^Sent ✅/.test(await page.locator('#bk-callsheet > summary .twirl-sub').innerText()));
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); // day view
   await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300); // month view
@@ -163,7 +163,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const aheadSent = [await aheadState(), (await page.locator('.cs-page .status-line').innerText()).replace(/\s+/g, ' ')];
   await page.getByRole('button', { name: 'Edit sheet' }).click(); await page.waitForSelector('.cs-paper.editing');
   await page.locator('.cs-doc .cs-time input[aria-label="Lunch"]').fill('13:30'); await page.locator('.cs-doc .cs-time input[aria-label="Lunch"]').blur(); await sleep(100);
-  await page.getByRole('button', { name: '✓ Done' }).click(); await sleep(300);
+  await page.getByRole('button', { name: 'Done' }).click(); await sleep(300);
   ok('a sheet written where the clock runs ahead reads Sent once it is marked sent here, and Changed once it is edited here afterwards', aheadSent[0] === 'sent' && /Sent/.test(aheadSent[1]) && !/Changed/.test(aheadSent[1]) && (await aheadState()) === 'changed', JSON.stringify([aheadSent, await aheadState()]));
   await page.evaluate(() => import('./js/store.js').then(s => s.remove('bookings', 'cf-ahead'))); await sleep(200);
   // Sent, then the booking changes: the sheet says it changed; and a sheet sent as built is no "Draft"

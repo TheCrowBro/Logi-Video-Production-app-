@@ -571,7 +571,7 @@ team's device hears `closed` quickly.
 | Read-only rule | The personal licence (`js/licence.js`) | The team's billing state and the member's standing (§12, §13). The personal licence is never asked (decision 12) |
 | Erased by | Erase all data, the wrong-PIN wipe | The same two, and Leave team |
 
-Leaving a team deletes `logi-team`, `logi-space`, `logi-team-tab` and `logi-team-open`. It touches nothing else (item 13).
+Leaving a team deletes `logi-team`, `logi-space`, `logi-team-tab`, `logi-team-open` and `logi-team-name`. It touches nothing else (item 13).
 
 ### 5.2 `js/store.js`: two databases behind one live binding
 
@@ -2654,7 +2654,9 @@ and a repeat is no new request.
 1. **Sign in** with the admin's address (`start`), tick the organisation terms. `teams/check` says whether the free
    trial is there: `free`; `used` ("This address has had its free trial. You can start the team and pay to use it.");
    `full` ("All free trials are taken just now. You can start and pay, or try again in a few days.").
-2. **Name the team** (kept sealed).
+2. **Name the team** (kept sealed), and **Your name** beside it: filled in from the person's own profile where it has
+   one, and never required. It is sealed with the start (`person` in `meta.draft`) and written into their `dir` record
+   as the team opens. Left empty, the team sees their address, and the Team page offers it once (§15.4).
 3. **The recovery key.** The device makes everything locally: its keys, all eight scope keys, the recovery key and
    bundle, the genesis entry. It shows the recovery key with **Copy**, **Print**, and "Write it down. Vdex cannot show
    it again. Without it, losing your devices loses the team's admin rights for good." Nothing has been sent.
@@ -3772,7 +3774,11 @@ is not shown. `reveal(id)` in
 3. **Notices**: new devices to check, merge notices, Not saved, problems (refused records), each with its action. The
    kinds, with suggested words, are in §22.5; a kind with no words of its own is still shown.
 4. **Members**: everyone's name and role. The admin sees pages, devices and invitations, with Invite, a member's
-   sheet (pages, devices with safety codes, Remove), and for a waiting invitation Send again and Cancel.
+   sheet (pages, devices with safety codes, Remove), and for a waiting invitation Send again and Cancel. **Change name**
+   is on every row for an admin, their own too (`admin.named()`: the name in `dir:<mid>`, the rest of the record kept);
+   a member who is no admin asks one, since other devices take a `dir` record from admins alone. An admin with no name
+   of their own is offered **Add your name** at the top of the page until they add it or press **Not now**
+   (`logi-team-name` holds the team's id on that device).
 5. **Devices**: this member's devices and safety codes; the admin's approvals in strict mode.
 6. **Archive** (`archiveCard(el)`, admin) and **Archived bookings**.
 7. **Download everything**.
@@ -5019,6 +5025,35 @@ server fetches one (no preview, no icon), and Vdex sends Frame.io nothing.
   links: a freelancer's or guest's device keeps the ones it holds, but one that starts anew shows none until an updated
   admin's device next starts and puts the share again.
 
+### 15.23 A person's favourites on all their devices (the owner's choice, 30 December 2026)
+
+`js/favs.js` is the bar; `js/org/favs-sync.js` (fetched only where a list is or was kept) carries a team's list between
+the person's own devices. No rule in `proto.js` and no server code changed.
+
+- **On the device.** `logi-team-favs`: the ids in the list, in order; no key, and nothing is fetched at a start.
+  `logi-team-favs-at`: `{ v, tid, m }`, where `m` is `{ id: [when, place, 1 | 0] }`; 0 is taken out. An id only the first
+  key has is taken in with the time 1, so it never beats what another device did. Both go when the team leaves the device.
+- **In the team.** `dev:<did>` `favs: { box: { <device id>: sealed } }`: `m`, with the team, member and device it is
+  from, padded to a multiple of 2,048 bytes and sealed (`keys.js` `sealFor`) for each of the **person's own** devices and
+  nobody else's, at most 40. The record is signed by its device, which alone may write it, and the activity log leaves
+  `dev:` out. `my.label()`, `my.lockReport()` and `my.favs()` each keep what the others wrote.
+- **Merging.** Item by item: the later time wins, a tie by the text, alike on every device. An id a device does not know
+  stays in. At most 200 are kept.
+- **Writing.** Three seconds after the last tap, and only when no record of the person's current devices holds all this
+  device knows for all of them. So a change is one write; a device that joins costs one more, and two devices changed
+  apart about one more each. Nothing is written while the team is read-only, locked or closed on this device; the list on
+  the device changes all the same and goes later. A page is not drawn again for such a record.
+- **Who.** Admins and members. A freelancer's and a guest's device may not write a `dev:` record, so theirs stays on the
+  device, which the sheet says.
+- **Limits.** Nobody can bring back the list of someone who loses their only device. A new device has none until another of
+  theirs has opened the team since it joined. A teammate's device can see that a record has boxes, for how many devices
+  and when it was last written.
+- **Older Vdex.** 1.8.3 lets the field through and shows nothing; it leaves the field out of its own device's record
+  only. A page of an older build has no `my.favs`: its list stays on the device until it is updated.
+- **Their own Vdex.** `js/store.js` `favs`: `{ id, pos, updatedAt }`, merged, marked as deleted, restored and stamped as
+  every other list is. A device on 1.8.3 leaves it out of the cloud copy it writes, and the next updated device puts it
+  back; until every device is updated, each of the two builds uploads at its syncs.
+
 ## 16. Quotas and the cost model (decisions 13 and 15)
 
 ### 16.1 Quotas
@@ -5307,6 +5342,9 @@ What B5d adds (recalculated 16 December 2026 with the same prices; one team amon
   (from about 755.53), against about 1,750; an unpaid team's 14-day life unchanged (about 2.50). A team's words hold
   at most 16.4 MB with 1,050 devices. A device the rule closes stops polling and its socket (review) and asks the
   rule once an hour (GET keep, one row read): fewer requests than before, not more; the figures stand.
+- **Favourites (§15.23)**: a `dev:` record written again when its person changes their list, at most once every three
+  seconds of tapping: an ordinary counted push within the day's write budget, about 2.9 KB for each device the person
+  has. Not worked out in money; the caps on a day's writes are unchanged.
 - **Freelancers' and guests' words (owner's decision after B5d)**: one row a device in `lockword`, written only when
   its lock or its readers change (at most `LOCK.wordsDay`, 24, a person a day; at most `LOCK.boxes` boxes of 1,024
   characters, about 61 KB at the very worst, usually two or three boxes, under 1 KB), read by an admin's Team page card

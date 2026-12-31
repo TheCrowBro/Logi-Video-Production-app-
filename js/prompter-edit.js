@@ -4,6 +4,7 @@
 // (the words a mark was on, if they are still there, else the whole line, with the new words as its quote); a line
 // taken out lets its marks go, keeping their quote; a new line is a paragraph of its own. Loaded with the prompter.
 import { h, uid, toast } from './util.js';
+import { icon } from './icons.js';
 import { saveOrShare } from './backup.js';
 import { byId, update } from './store.js';
 import { wordCount, clock, P } from './prompter-stage.js';
@@ -172,7 +173,7 @@ export function editView(logId, { onPrompt = () => {}, onImport = () => {} } = {
     h('button', { type: 'button', class: 'btn ghost', onclick: clear }, 'Clear'),
     h('button', { type: 'button', class: 'btn ghost', onclick: save }, 'Save .txt'),
     h('span', { class: 'spacer' }),
-    h('button', { type: 'button', class: 'btn primary pr-to-prompt', onclick: () => onPrompt() }, '▶ Prompt'));
+    h('button', { type: 'button', class: 'btn primary pr-to-prompt', onclick: () => onPrompt() }, icon('play'), ' Prompt'));
   ta.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); flush(); } });
   const el = h('div', { class: 'pr-edit' }, tools, ta, foot,
     h('p', { class: 'small muted pr-edit-help' }, 'A line for each paragraph. A line starting with § is a chapter. Lines you don’t change keep their notes and marks.'));

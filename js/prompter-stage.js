@@ -14,6 +14,7 @@
 // left, which the talent reads through the glass of a rig) and never the buttons around it. These settings belong to
 // the screen, so they are kept on the device; which speaker's lines are read belongs to the script.
 import { h, hold, wasHeld } from './util.js';
+import { icon } from './icons.js';
 
 /* -------------------------------- settings -------------------------------- */
 const KEY = 'logi-prompter';
@@ -175,7 +176,7 @@ export function makeStage({ onState = () => {}, onTap = null, onHold = null, onL
   const marker = h('div', { class: 'pr-marker' }, handle, handle2);
   const count = h('div', { class: 'pr-count', 'aria-hidden': 'true', hidden: true });
   const left = h('div', { class: 'pr-left', 'aria-hidden': 'true' });
-  const rec = h('div', { class: 'pr-rec', 'aria-hidden': 'true', hidden: true }, '● REC');
+  const rec = h('div', { class: 'pr-rec', 'aria-hidden': 'true', hidden: true }, icon('roll'), ' REC');
   const el = h('div', { class: 'pr-stage' }, track, marker, count, left, rec);
 
   /* the script on the stage: [directions] dimmed, and the stress the file gave (em-b bold, em-i italic, em-u underlined) */

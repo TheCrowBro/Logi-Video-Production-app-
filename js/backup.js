@@ -1,6 +1,6 @@
 // Redundancy: how recent the last off-device copy is, backup files (plain or passphrase-encrypted), restoring one of
 // the automatic cloud backups, and an asset register of the kit for insurers and police.
-import { h, sheet, toast, nodes, todayISO } from './util.js';
+import { h, sheet, toast, nodes, todayISO, icon } from './util.js';
 import * as store from './store.js';
 import * as C from './crypto.js';
 import { askSecret } from './lock.js';
@@ -48,7 +48,7 @@ function healthText() {
   if (!store.isPaid()) return h('p', { class: 'small muted' }, 'Backup files and cloud storage come with a Vdex licence. Your data is kept on this device.');
   const hl = health();
   return h('p', { class: hl.level === 'ok' ? 'status-line' : hl.level === 'empty' ? 'small muted' : 'warn small', 'data-state': hl.level === 'ok' ? 'synced' : undefined },
-    (hl.level === 'ok' ? '✅ ' : hl.level === 'empty' ? '' : '⚠ ') + hl.text + (store.cloud.adapter ? '' : ' Link a cloud storage for a daily automatic backup.'));
+    hl.level === 'empty' ? '' : [icon(hl.level === 'ok' ? 'done' : 'warn'), ' '], hl.text + (store.cloud.adapter ? '' : ' Link a cloud storage for a daily automatic backup.'));
 }
 // A quiet reminder at most every three days when the only copy is on this device or the last copy is old.
 export function nudgeIfStale() {
@@ -119,7 +119,7 @@ const holds = data => { const n = k => (Array.isArray(data[k]) ? data[k].filter(
 // here and not in it is deleted (and counted, kind by kind, before anything is replaced); a list the file does not
 // carry at all (a backup from before hours or logs existed, a file with one list in it) is no part of the backup, and
 // the one here stays (replaceAll in js/store.js).
-const KINDS = [['bookings', 'booking', 'bookings'], ['crew', 'person', 'people'], ['gear', 'item', 'items'], ['kits', 'kit', 'kits'], ['venues', 'venue', 'venues'], ['insurance', 'policy', 'policies'], ['shifts', 'day of hours', 'days of hours'], ['logs', 'timecode log', 'timecode logs'], ['projectTemplates', 'job type', 'job types'], ['costs', 'cost or journey', 'costs and journeys'], ['gearPlans', 'gear plan', 'gear plans'], ['regulars', 'regular cost', 'regular costs'], ['crewTeams', 'crew team', 'crew teams'], ['companies', 'company', 'companies']];
+const KINDS = [['bookings', 'booking', 'bookings'], ['crew', 'person', 'people'], ['gear', 'item', 'items'], ['kits', 'kit', 'kits'], ['venues', 'venue', 'venues'], ['insurance', 'policy', 'policies'], ['shifts', 'day of hours', 'days of hours'], ['logs', 'timecode log', 'timecode logs'], ['projectTemplates', 'job type', 'job types'], ['costs', 'cost or journey', 'costs and journeys'], ['gearPlans', 'gear plan', 'gear plans'], ['regulars', 'regular cost', 'regular costs'], ['crewTeams', 'crew team', 'crew teams'], ['companies', 'company', 'companies'], ['favs', 'favourite', 'favourites']];
 const listed = (a, last = 'and') => (a.length > 1 ? `${a.slice(0, -1).join(', ')} ${last} ${a[a.length - 1]}` : a.join(''));
 function goes(data) {
   const lost = [], stay = [];

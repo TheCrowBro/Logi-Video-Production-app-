@@ -4,6 +4,7 @@
 //  - Tilt method: any phone with a motion sensor. Enter the camera height, aim at the point where the
 //    subject meets the ground; distance = height / tan(angle). Aim at the top for the subject's height.
 import { h, toast } from './util.js';
+import { icon } from './icons.js';
 import { haptic } from './a11y.js';
 import * as native from './native.js';
 
@@ -27,7 +28,7 @@ export function range(root, stops = []) {
   stops.splice(0).forEach(f => f());
   const unitSeg = h('div', { class: 'seg', role: 'group', 'aria-label': 'Units' }, [['m', 'Metres'], ['ft', 'Feet']].map(([u, l]) => h('button', { type: 'button', class: units === u ? 'on' : '', 'aria-pressed': units === u, onclick: () => { units = u; LS.set('logi-units', u); root.replaceChildren(); range(root, stops); } }, l)));
   root.append(
-    h('div', { class: 'warn small' }, native.isApp ? '⚠ Measuring by camera (AR) is not available here yet. The tilt method works on most phones but is an estimate, about ±10%, and needs level ground.' : '⚠ Not every phone can measure distance. AR measuring needs an Android phone with ARCore, in Chrome. iPhones can’t do it in a browser yet. The tilt method works on most phones but is an estimate, about ±10%, and needs level ground.'),
+    h('div', { class: 'warn small' }, icon('warn'), native.isApp ? ' Measuring by camera (AR) is not available here yet. The tilt method works on most phones but is an estimate, about ±10%, and needs level ground.' : ' Not every phone can measure distance. AR measuring needs an Android phone with ARCore, in Chrome. iPhones can’t do it in a browser yet. The tilt method works on most phones but is an estimate, about ±10%, and needs level ground.'),
     h('div', { class: 'card-row' }, h('strong', null, 'Range finder'), unitSeg),
     arCard(stops), tiltCard(stops));
   return () => stops.splice(0).forEach(f => f());
@@ -36,7 +37,7 @@ export function range(root, stops = []) {
 /* ---------------------------------- AR ---------------------------------- */
 function arCard(stops) {
   const note = h('p', { class: 'muted small' }, 'Checking whether this phone can measure in AR…');
-  const btn = h('button', { class: 'btn primary', hidden: true, onclick: () => startAR().catch(e => toast('AR failed: ' + (e.message || e))) }, '📐 Measure in AR');
+  const btn = h('button', { class: 'btn primary', hidden: true, onclick: () => startAR().catch(e => toast('AR failed: ' + (e.message || e))) }, icon('range'), ' Measure in AR');
   arSupported().then(ok => {
     btn.hidden = !ok;
     note.textContent = ok

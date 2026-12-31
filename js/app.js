@@ -1,4 +1,4 @@
-import { h, sheet, toast, redrawKeeping, unpressed } from './util.js';
+import { h, sheet, toast, redrawKeeping, unpressed, icon } from './util.js';
 import { createRolodex } from './rolodex.js';
 import * as store from './store.js';
 import { storagePanel, backupPanel } from './storage-ui.js';
@@ -80,19 +80,19 @@ import { bookings } from './pages/bookings.js';
 
 // The Bookings card is the usual start, so it loads with the app. Every other section is fetched and parsed the first
 // time it is opened (the service worker keeps them all offline regardless), which keeps the start-up parse small.
-const section = (id, label, icon, load) => ({ id, label, icon, load });
+const section = (id, label, load) => ({ id, label, icon: icon(id, 'key'), load: () => load().then(m => m[id]) });
 // In alphabetical order of the names shown (1.7.14): a new section goes where its name falls.
 const mine = [
-  { id: bookings.id, label: bookings.label, icon: bookings.icon, page: bookings },
-  section('budget', 'Budget', '📊', () => import('./pages/budget.js').then(m => m.budget)),
-  section('crew', 'Contacts', '👥', () => import('./pages/crew.js').then(m => m.crew)),
-  section('gear', 'Equipment', '🎥', () => import('./pages/gear.js').then(m => m.gear)),
-  section('field', 'Field', '☀️', () => import('./pages/field.js').then(m => m.field)),
-  section('insurance', 'Insurance', '🛡️', () => import('./pages/insurance.js').then(m => m.insurance)),
-  section('me', 'Me', '🪪', () => import('./pages/me.js').then(m => m.me)),
-  section('settings', 'Settings', '⚙️', () => import('./pages/settings.js').then(m => m.settings)),
-  section('tcnotes', 'TC Notes', '⏱️', () => import('./pages/tcnotes.js').then(m => m.tcnotes)),
-  section('venues', 'Venues', '📍', () => import('./pages/venues.js').then(m => m.venues)),
+  { id: bookings.id, label: bookings.label, icon: icon('bookings', 'key'), page: bookings },
+  section('budget', 'Budget', () => import('./pages/budget.js')),
+  section('crew', 'Contacts', () => import('./pages/crew.js')),
+  section('gear', 'Equipment', () => import('./pages/gear.js')),
+  section('field', 'Field', () => import('./pages/field.js')),
+  section('insurance', 'Insurance', () => import('./pages/insurance.js')),
+  section('me', 'Me', () => import('./pages/me.js')),
+  section('settings', 'Settings', () => import('./pages/settings.js')),
+  section('tcnotes', 'TC Notes', () => import('./pages/tcnotes.js')),
+  section('venues', 'Venues', () => import('./pages/venues.js')),
 ];
 let tabs = mine; // the sections on the drum: these, or a team's (window.logiShell, below)
 const pageOf = t => (t.page ? Promise.resolve(t.page) : (t.loading || (t.loading = t.load().then(p => { t.page = p; return p; }))));
@@ -110,7 +110,7 @@ function show(i, dir = 0) {
   showing = pageOf(tabs[i]).then(p => {
     if (token !== showToken) return; // the drum moved on while this section was loading
     cleanup && cleanup();
-    cleanup = null;
+    cleanup = null; page.style.cssText = ''; // (another page: the hold of drawPage() ends)
     const holder = h('section', { class: 'page-card' + (dir ? ' fade-in' : ''), 'aria-label': p.label });
     page.replaceChildren(holder);
     cleanup = p.render(holder) || null;
@@ -312,7 +312,7 @@ const idle = window.requestIdleCallback ? fn => requestIdleCallback(fn, { timeou
 idle(() => { import('./pages/gear.js').then(m => m.serviceNudge()); import('./money.js').then(m => m.moneyNudge()); });
 // Google's sign-in window has to open straight from a tap, so have its library ready before anyone taps "Sign in again".
 let provider = null; try { provider = localStorage.getItem('logi-provider'); } catch { /* blocked storage */ }
-if (provider === 'gdrive' || store.personalDb().calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {}); // service and overdue-invoice reminders, once the first paint is out of the way
+if (provider === 'gdrive' || store.personalDb().calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {});
 // First launch: the set-up walkthrough (your details, calendar, sample people), once the licence's answer is in, 2 s at
 // most: where it says teams are on, the question "Personal or Organisation?" comes first, and a team has no walkthrough.
 if (firstStart) { const t0 = Date.now(); Promise.race([store.licenceKnown(), new Promise(r => setTimeout(r, 2000))]).then(async () => {

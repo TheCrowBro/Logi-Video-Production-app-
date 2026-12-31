@@ -2,7 +2,7 @@
 // while the clock runs, a slim strip under the Rolodex shows the time and the same buttons on every page, so the day can
 // be stopped or paused from anywhere. On an edit day the hours are logged as editing. The strip's loop also owns the
 // break countdown's side effects: the notification, the wake lock, the "break's up" and "allowance used" warnings.
-import { h, nodes, toast, announce, todayISO, fmtShort } from './util.js';
+import { h, nodes, toast, announce, todayISO, fmtShort, icon } from './util.js';
 import { personalDb as own, spaceShown, subscribe, isEditDay, covers } from './store.js';
 import { running, onBreak, workedMs, breakMs, startShift, stopShift, startBreak, endBreak, currentBreak, BREAK_CHOICES, breakLabel, fmtClock, fmtHm, allowanceFor, openHoursSheet, kindOf } from './hours.js';
 import { sheet } from './util.js';
@@ -29,11 +29,11 @@ const subLine = st => (st.mine
   : `${st.workedToday ? fmtHm(st.workedToday) + ' logged today' : 'not started'}`);
 function buttons(b, st) {
   if (st.mine) return [
-    h('button', { class: 'btn primary', onclick: () => { const s = stopShift(); if (s) { toast(`Logged ${fmtHm(workedMs(s))} on ${byId('bookings', s.bookingId)?.title || 'the booking'}`); haptic(30); } } }, '■ Stop work'),
-    h('button', { class: 'btn ghost' + ((st.breaking && st.brLeft != null && st.brLeft <= 0) || st.over >= 0 ? ' over' : ''), onclick: () => { if (st.breaking) { endBreak(); haptic(); } else chooseBreak(b, st.allowance, st.breaksToday); }, 'aria-pressed': st.breaking }, st.breaking ? '▶ Back to work' : '☕ Break'),
+    h('button', { class: 'btn primary', onclick: () => { const s = stopShift(); if (s) { toast(`Logged ${fmtHm(workedMs(s))} on ${byId('bookings', s.bookingId)?.title || 'the booking'}`); haptic(30); } } }, icon('stop'), ' Stop work'),
+    h('button', { class: 'btn ghost' + ((st.breaking && st.brLeft != null && st.brLeft <= 0) || st.over >= 0 ? ' over' : ''), onclick: () => { if (st.breaking) { endBreak(); haptic(); } else chooseBreak(b, st.allowance, st.breaksToday); }, 'aria-pressed': st.breaking }, st.breaking ? [icon('play'), ' Back to work'] : [icon('cup'), ' Break']),
   ];
   const edit = !covers(b, todayISO()); // not a shoot day: the hours count as editing
-  return [h('button', { class: 'btn primary', disabled: !!st.live, title: st.live ? 'The clock is already running on another booking' : '', onclick: () => { startShift(b.id, edit ? 'edit' : 'shoot'); haptic(30); announce('Clock started'); } }, edit ? '✂ Start edit session' : '● Start work')];
+  return [h('button', { class: 'btn primary', disabled: !!st.live, title: st.live ? 'The clock is already running on another booking' : '', onclick: () => { startShift(b.id, edit ? 'edit' : 'shoot'); haptic(30); announce('Clock started'); } }, edit ? [icon('cut'), ' Start edit session'] : [icon('roll'), ' Start work'])];
 }
 const breakLines = st => [
   st.mine && st.breaking && h('div', { class: 'clock-break small' + (st.over >= 0 ? ' overrun' : ' muted') }, st.over >= 0 ? `Over today’s approved ${st.allowance} min by ${fmtClock(st.over)}` : `Breaks today ${fmtHm(st.breaksToday)} · ${fmtClock(-st.over)} of the approved ${st.allowance} min left`),
@@ -59,17 +59,17 @@ function paintCard(el) {
   const b = byId('bookings', el.dataset.id); if (!b) { el.replaceChildren(); return; }
   const st = stateFor(b);
   el.className = 'clock card-clock' + (st.mine ? (st.breaking ? ' on-break' : ' working') : '');
-  const label = st.mine ? (kindOf(st.mine) === 'edit' ? '✂ Editing' : 'Shoot day') : editToday(b) ? '✂ Edit day' : covers(b, todayISO()) ? 'Shoot day' : 'Not a shoot day';
+  const label = st.mine ? (kindOf(st.mine) === 'edit' ? [icon('cut'), ' Editing'] : 'Shoot day') : editToday(b) ? [icon('cut'), ' Edit day'] : covers(b, todayISO()) ? 'Shoot day' : 'Not a shoot day';
   repaint(el, () => el.replaceChildren(...nodes(
     h('div', { class: 'clock-head' }, h('span', { class: 'clock-title' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), label), h('span', { class: 'clock-sub muted small' }, subLine(st))),
     st.live && !st.mine && h('p', { class: 'small muted' }, `The clock is running on “${byId('bookings', st.live.bookingId)?.title || 'another booking'}”: stop it there, or in the strip at the top, before starting here.`),
     h('div', { class: 'clock-btns' }, ...buttons(b, st)),
     ...breakLines(st))));
   const live = el.closest('details')?.querySelector('.clock-live'); // the Hours fold's line ticks with the clock
-  if (live) live.textContent = clockLine(b);
+  if (live) live.replaceChildren(...nodes(clockLine(b)));
 }
 // The clock on one booking as the line on its closed Hours fold: '' unless it runs there.
-export const clockLine = b => { const st = stateFor(b); return st.mine ? '● ' + subLine(st) : ''; };
+export const clockLine = b => { const st = stateFor(b); return st.mine ? [icon('roll'), ' ' + subLine(st)] : ''; };
 
 export function initClockBar(root) {
   if (!root) return;
@@ -85,9 +85,9 @@ export function initClockBar(root) {
       if (st.breaking && st.over >= 0 && S.warned !== live.id) { S.warned = live.id; haptic(60); announce('Approved break used up'); toast('Approved break for today used up'); if (document.hidden) notify.notifyAllowanceUsed(); }
       repaint(root, () => root.replaceChildren(h('div', { class: 'clock strip' + (st.breaking ? ' on-break' : ' working') },
         h('div', { class: 'clock-head' },
-          h('span', { class: 'clock-title' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), kindOf(live) === 'edit' ? '✂ ' : '', b ? b.title : 'Deleted booking'),
+          h('span', { class: 'clock-title' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), kindOf(live) === 'edit' ? [icon('cut'), ' '] : '', b ? b.title : 'Deleted booking'),
           h('span', { class: 'clock-sub muted small' }, subLine(st))),
-        h('div', { class: 'clock-btns' }, ...buttons(b || { id: live.bookingId }, st), h('button', { class: 'icon-btn', 'aria-label': 'Hours and statistics', onclick: () => openHoursSheet() }, '📊')))));
+        h('div', { class: 'clock-btns' }, ...buttons(b || { id: live.bookingId }, st), h('button', { class: 'icon-btn', 'aria-label': 'Hours and statistics', onclick: () => openHoursSheet() }, icon('chart'))))));
     } else { root.replaceChildren(); notify.scheduleBreak(null, '', null); notify.holdScreen(false); }
     for (const el of cards) { if (!el.isConnected) cards.delete(el); else paintCard(el); }
   };
@@ -116,7 +116,7 @@ function chooseBreak(booking, allowance, usedMs) {
 function notifyLine() {
   const perm = notify.permission(), on = notify.notifyPrefs().enabled;
   if (perm === 'unsupported') return null;
-  if (perm === 'granted' && on) return h('p', { class: 'small muted' }, '🔔 You’ll get a notification when the break is up.');
-  if (perm === 'denied') return h('p', { class: 'small muted' }, '🔕 Notifications are blocked for this site in the browser settings.');
-  return h('button', { class: 'btn ghost small', onclick: async e => { const r = await notify.requestPermission(); e.target.replaceWith(h('p', { class: 'small muted' }, r === 'granted' ? '🔔 You’ll get a notification when the break is up.' : '🔕 Notifications not allowed.')); } }, '🔔 Notify me when the break is up');
+  if (perm === 'granted' && on) return h('p', { class: 'small muted' }, icon('bell'), ' You’ll get a notification when the break is up.');
+  if (perm === 'denied') return h('p', { class: 'small muted' }, icon('bell-off'), ' Notifications are blocked for this site in the browser settings.');
+  return h('button', { class: 'btn ghost small', onclick: async e => { const r = await notify.requestPermission(); e.target.replaceWith(h('p', { class: 'small muted' }, icon(r === 'granted' ? 'bell' : 'bell-off'), r === 'granted' ? ' You’ll get a notification when the break is up.' : ' Notifications not allowed.')); } }, icon('bell'), ' Notify me when the break is up');
 }

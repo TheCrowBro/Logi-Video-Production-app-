@@ -1,4 +1,4 @@
-import { h, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, moreButton, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
+import { h, ymd, todayISO, parseISO, fmtLong, fmtShort, fmtTime, groupBy, mapsUrl, telUrl, empty, uid, toast, backBtn, moreButton, icon, sheet, hold, wasHeld, redrawKeeping, unpressed } from '../util.js';
 import { haptic } from '../a11y.js';
 import { db, byId, gearClash, upsert, remove, update, endOf, covers, onDay, editDaysOf, qtyOf, usedQty, subscribe, can, spaceShown } from '../store.js';
 import { openForm } from '../form.js';
@@ -43,7 +43,7 @@ const pill = s => h('span', { class: 'pill st-' + slugStatus(s) }, s);
 const editDayText = d => fmtShort(d.date) + (d.start ? ` ${d.start}${d.end ? '–' + d.end : ''}` : '');
 
 export const bookings = {
-  id: 'bookings', label: 'Bookings', icon: '📅',
+  id: 'bookings', label: 'Bookings',
   render(root) {
     import('../contacts.js').then(m => { CT = m; }, () => {});
     // A page drawn again in place (after a form was saved, a line added) gives the focus back to the control that had
@@ -138,7 +138,7 @@ function editBooking(b, go, vals = b, notes = []) {
 
 // Paste a date (paste-date.js); share-in.js uses the two exports.
 const paste = (fn, w) => import('../paste-date.js').then(fn).catch(e => toast(`Could not open ${w}: ` + (e.message || e)));
-const pasteTool = b => form => h('button', { type: 'button', class: 'btn ghost small pd-fill', onclick: () => paste(m => m.fillForm(form, b.id), 'Paste date & time') }, h('span', { 'aria-hidden': 'true' }, '📋 '), 'Paste date & time');
+const pasteTool = b => form => h('button', { type: 'button', class: 'btn ghost small pd-fill', onclick: () => paste(m => m.fillForm(form, b.id), 'Paste date & time') }, icon('clipboard'), ' Paste date & time');
 const manyIn = go => ({ blank: d => blankBooking(d), shown: d => go({ view: 'month', day: d }) });
 const pasteNew = go => paste(m => m.openPasteDate({ onBooking: fromEvent(go), many: manyIn(go) }), 'Paste a date');
 const goBk = p => { const to = () => GO && GO(p), r = window.logiPage && window.logiPage() !== 'bookings' && window.logiGo ? window.logiGo('bookings') : null; r && r.then ? r.then(to) : to(); };
@@ -172,9 +172,11 @@ function deleteSheet(b) {
     h('p', null, h('strong', null, b.title), h('div', { class: 'muted small' }, [dateRange(b, fmtShort), b.client].filter(Boolean).join(' · '))),
     h('p', { class: 'small muted' }, spaceShown() ? 'It is deleted for everyone in the team, with its call sheet, stripboard, shot list and all else on it. This cannot be undone.' : 'Its call sheet, stripboard, shot list, budget, quote and invoice go with it, and it leaves your calendar and your cloud copy. Hours logged on it stay in your statistics, unassigned. This cannot be undone.'),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn danger', onclick: () => { close(); if (remove('bookings', b.id) !== false) { toast('Booking deleted'); haptic(30); } } }, '🗑 Delete booking'),
+      h('button', { class: 'btn danger', onclick: () => { close(); if (remove('bookings', b.id) !== false) { toast('Booking deleted'); haptic(30); } } }, icon('bin'), ' Delete booking'),
       h('button', { class: 'btn ghost', onclick: () => close() }, 'Keep it'))));
 }
+// A line of parts with a dot between them (a part may be a mark and its words), and a warning's mark with its words.
+const mid = parts => parts.filter(Boolean).map((p, i) => (i ? [' · ', p] : p)), warned = t => [icon('warn'), ' ' + t];
 const holdToDelete = (el, b) => { hold(el, HOLD_MS, () => { haptic(20); deleteSheet(byId('bookings', b.id) || b); }); return el; };
 // Without the page in a team (its list is empty there) the ids are counted as they are.
 const count = (b, k) => (b[k] || []).filter(id => !can(k) || byId(k, id)).length;
@@ -184,10 +186,10 @@ function bookingCard(b, onclick, showDate, day = null) {
     h('div', { class: 'card-row' },
       h('div', null,
         h('strong', null, b.title),
-        h('div', { class: 'muted' }, [ed ? `✂ Edit day${ed.start ? ' · ' + ed.start + (ed.end ? '–' + ed.end : '') : ''}` : [(showDate || endOf(b) > b.date) && dateRange(b, fmtShort), b.start && `${b.start}${b.end ? '–' + b.end : ''}`].filter(Boolean).join(' · '), b.client].filter(Boolean).join(' · '))),
+        h('div', { class: 'muted' }, mid([ed ? [icon('cut'), ` Edit day${ed.start ? ' · ' + ed.start + (ed.end ? '–' + ed.end : '') : ''}`] : [(showDate || endOf(b) > b.date) && dateRange(b, fmtShort), b.start && `${b.start}${b.end ? '–' + b.end : ''}`].filter(Boolean).join(' · '), b.client]))),
       h('span', { class: 'pills' }, ed && h('span', { class: 'pill edit' }, 'Edit day'), pill(b.status))),
-    b.address && h('div', { class: 'muted small' }, '📍 ' + b.address.split('\n')[0]),
-    h('div', { class: 'muted small' }, `🎥 ${count(b, 'gear')} items · 👥 ${count(b, 'crew') + hiredPeople(b).length} crew`)); // what exists, as the booking's own page counts
+    b.address && h('div', { class: 'muted small' }, icon('venues'), ' ' + b.address.split('\n')[0]),
+    h('div', { class: 'muted small' }, icon('gear'), ` ${count(b, 'gear')} items · `, icon('people'), ` ${count(b, 'crew') + hiredPeople(b).length} crew`)); // what exists, as the booking's own page counts
   if (window.logiHook) window.logiHook('booking-row', card, b);
   return holdToDelete(card, b);
 }
@@ -195,7 +197,7 @@ function bookingCard(b, onclick, showDate, day = null) {
 /* -------------------------------- day -------------------------------- */
 // The sun at the venue (or the saved location) on a day; a venue on another clock: the times name their zone.
 const sunAt = (iso, b) => { const loc = locationFor(b || null); if (!loc) return null; const noon = new Date(parseISO(iso).getTime() + 12 * 36e5), t = getTimes(noon, loc.lat, loc.lon), f = loc.venue ? sunClock(noon, loc.lon).fmt : fmtTime; return { rise: f(t.sunrise), set: f(t.sunset), gold: f(t.goldenHour) }; };
-const sunText = (iso, b) => { const s = sunAt(iso, b); return s ? `☀ Rise ${s.rise} · Set ${s.set} · Golden hour ${s.gold}` : ''; };
+const sunText = (iso, b) => { const s = sunAt(iso, b); return s ? [icon('sun'), ` Rise ${s.rise} · Set ${s.set} · Golden hour ${s.gold}`] : ''; };
 // The day's weather and sun over a booking: one thin line that opens onto the full forecast (js/weather.js).
 const dayBar = b => { const s = sunAt(b.date, b); return forecastBar(locationFor(b), b.date, { sun: sunText(b.date, b), when: fmtLong(b.date), rise: s ? `Sunrise ${s.rise} · Sunset ${s.set}` : '', open: OPEN.has('wx'), onToggle: on => keepOpen('wx', on) }); };
 
@@ -230,17 +232,17 @@ function detail(go) {
   const rentals = rentalsOf(b), gearOn = can('gear');
   // The booking's tools, under ⋯ More beside Edit: each says what it does, so nothing floats on the page unexplained.
   const more = moreButton([
-    { ico: '👥', label: 'Share with crew', sub: 'A read-only page for cast and crew, never any prices', onclick: () => import('../crew-link.js').then(m => m.openCrewShare(b)).catch(e => toast('Could not open sharing: ' + (e.message || e))) },
-    { ico: '📆', label: 'Add to calendar', sub: 'Google, Outlook, Apple or this device', onclick: () => openAddToCalendar(b) },
-    { ico: '📤', label: 'Share calendar event', sub: 'The dates and times as a calendar file, not the project', onclick: () => shareBooking(b) },
-    { ico: '📋', label: 'Copy dates & times', sub: 'The days and times as text, to send to someone', onclick: () => paste(m => m.copyDates(byId('bookings', b.id) || b), 'Copy dates & times') },
-    { ico: '✉', label: 'Email', sub: 'A new email with the booking’s details', onclick: () => h('a', { href: mailtoLink(b) }).click() },
-    !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'The hours on this job, breaks and overtime', onclick: actions.hours }, // a team's hours are not kept (§5.3)
-    gearOn && (gear.length > 0 || rentals.length > 0) && { ico: '🖨', label: 'Gear list', sub: 'Print or export it with Out and In boxes', fk: 'bk-gear-list', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) },
-    gearOn && gear.length > 0 && { ico: '＋', label: 'Save as kit', sub: 'This equipment as a kit for next time', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) },
-    can('admin') && { ico: '📐', label: 'Save as template', sub: 'Start future jobs from this one', onclick: () => saveBookingAsTemplate(b, t => t && toast(`Saved as the “${t.name}” template`)) },
-    templateById(b.type) && { ico: '↻', label: 'Apply template items', sub: 'Add what the job type’s template still has', onclick: () => { const n = applyTemplateExtras(b.id, templateById(b.type)); toast(n ? `${n} item${n === 1 ? '' : 's'} added from the template` : 'Nothing missing from the template'); } },
-    gearOn && { ico: '📦', label: 'Equipment page', sub: 'All your equipment and kits', onclick: () => window.logiGo('gear') },
+    { ico: icon('people', 'key'), label: 'Share with crew', sub: 'A read-only page for cast and crew, never any prices', onclick: () => import('../crew-link.js').then(m => m.openCrewShare(b)).catch(e => toast('Could not open sharing: ' + (e.message || e))) },
+    { ico: icon('cal-add', 'key'), label: 'Add to calendar', sub: 'Google, Outlook, Apple or this device', onclick: () => openAddToCalendar(b) },
+    { ico: icon('share', 'key'), label: 'Share calendar event', sub: 'The dates and times as a calendar file, not the project', onclick: () => shareBooking(b) },
+    { ico: icon('clipboard', 'key'), label: 'Copy dates & times', sub: 'The days and times as text, to send to someone', onclick: () => paste(m => m.copyDates(byId('bookings', b.id) || b), 'Copy dates & times') },
+    { ico: icon('mail', 'key'), label: 'Email', sub: 'A new email with the booking’s details', onclick: () => h('a', { href: mailtoLink(b) }).click() },
+    !spaceShown() && { ico: icon('chart', 'key'), label: 'Hours & statistics', sub: 'The hours on this job, breaks and overtime', onclick: actions.hours }, // a team's hours are not kept (§5.3)
+    gearOn && (gear.length > 0 || rentals.length > 0) && { ico: icon('print', 'key'), label: 'Gear list', sub: 'Print or export it with Out and In boxes', fk: 'bk-gear-list', onclick: () => import('../gear-list.js').then(m => m.openBookingList(b.id)).catch(e => toast('Could not open the gear list: ' + (e.message || e))) },
+    gearOn && gear.length > 0 && { ico: icon('plus', 'key'), label: 'Save as kit', sub: 'This equipment as a kit for next time', onclick: () => editKit({ name: b.title, description: '', gear: b.gear, gearQty: b.gearQty || {}, notes: '' }) },
+    can('admin') && { ico: icon('template', 'key'), label: 'Save as template', sub: 'Start future jobs from this one', onclick: () => saveBookingAsTemplate(b, t => t && toast(`Saved as the “${t.name}” template`)) },
+    templateById(b.type) && { ico: icon('refresh', 'key'), label: 'Apply template items', sub: 'Add what the job type’s template still has', onclick: () => { const n = applyTemplateExtras(b.id, templateById(b.type)); toast(n ? `${n} item${n === 1 ? '' : 's'} added from the template` : 'Nothing missing from the template'); } },
+    gearOn && { ico: icon('gear', 'key'), label: 'Equipment page', sub: 'All your equipment and kits', onclick: () => window.logiGo('gear') },
   ], { name: 'More booking tools', fk: 'bk-detail-more' });
 
   const stake = b.stakeholders || [], hires = hiredPeople(b), crewN = can('crew') ? crew.length : count(b, 'crew');
@@ -256,48 +258,48 @@ function detail(go) {
     holdToDelete(h('div', { class: 'card hero', title: 'Press and hold to delete this booking' },
       h('div', { class: 'card-row' }, h('h2', null, b.title), pill(b.status)),
       h('div', { class: 'muted' }, [dateRange(b, fmtLong), b.start && `${b.start}${b.end ? ' – ' + b.end : ''}`, typeLabel(b.type)].filter(Boolean).join(' · ')),
-      ed.length > 0 && h('div', { class: 'small edit-days' }, '✂ Edit days: ' + ed.map(editDayText).join(', ')),
+      ed.length > 0 && h('div', { class: 'small edit-days' }, icon('cut'), ' Edit days: ' + ed.map(editDayText).join(', ')),
       cal?.clashNote?.(b, { make: fromEvent(go) }), // the outside calendars it clashes with
-      b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, `🔗 ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
-      stake.some(s => s.email) && h('div', { class: 'muted small' }, '✉ ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
-      b.client && (CT?.clientLine(b, stay) || h('div', null, '🏢 ', b.client)),
-      b.address && h('div', null, '📍 ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
+      b.shared && b.shared.at && h('div', { class: 'muted small shared-by' }, icon('link'), ` ${b.shared.by ? 'Shared by ' + b.shared.by : 'Added from a shared link'} · ${b.shared.updated ? 'updated ' + new Date(b.shared.updated).toLocaleDateString() : 'added ' + new Date(b.shared.at).toLocaleDateString()}`), // js/share-import.js
+      stake.some(s => s.email) && h('div', { class: 'muted small' }, icon('mail'), ' ' + stake.filter(s => s.email).map(s => s.email).join(', ')),
+      b.client && (CT?.clientLine(b, stay) || h('div', null, icon('company'), ' ', b.client)),
+      b.address && h('div', null, icon('venues'), ' ', h('a', { href: mapsUrl(b.address.replace(/\n/g, ', ')), target: '_blank', rel: 'noopener' }, b.address))), b),
     foldGroup('production', 'Production',
       callTwirl(b, actions.callsheet), stripTwirl(b, go, plan),
-      palFolds(b, plan, stay, twirl('shots', '🎞', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b, palMod && palMod.lookup(b).dots))),
-      b.notes && twirl('notes', '📝', 'Notes', b.notes.trim().split('\n')[0], h('p', { class: 'prewrap' }, b.notes))),
+      palFolds(b, plan, stay, twirl('shots', 'film', 'Shot list', shots.length ? `${shots.length} shot${shots.length === 1 ? '' : 's'} · ${shots.filter(x => x.done).length} done` : 'No shots yet', shotsBlock(b, palMod && palMod.lookup(b).dots))),
+      b.notes && twirl('notes', 'notes', 'Notes', b.notes.trim().split('\n')[0], h('p', { class: 'prewrap' }, b.notes))),
     foldGroup('people', 'People & places',
-      twirl('people', '👥', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
+      twirl('people', 'people', 'People', [`${crewN} crew`, `${yes} confirmed`, `${hires.length} hire${hires.length === 1 ? '' : 's'}`, `${stake.length} stakeholder${stake.length === 1 ? '' : 's'}`].join(' · '),
         h('div', { class: 'sub', id: 'bk-stakeholders' }, h('h4', null, `Stakeholders (${stake.length})`),
           stake.length
             ? h('div', { class: 'list' }, stake.map((s, i) => h('div', { class: 'card-row card' },
               h('div', null, h('strong', null, CT?.rowMark(s), s.name || '—'), h('div', { class: 'muted' }, s.role || ''), CT?.rowSave(b, s, i)),
-              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, '📞 ' + s.phone))))
+              s.phone && h('a', { class: 'btn ghost small', href: telUrl(s.phone) }, icon('call'), ' ' + s.phone))))
             : h('p', { class: 'muted small' }, 'No stakeholders added: Edit the booking to add the client’s contacts.')),
         h('div', { class: 'sub', id: 'bk-crew' }, h('div', { class: 'card-row' }, h('h4', null, `Crew (${crewN})`), CT?.teamButton(b)),
           !can('crew') ? null : crew.length ? fold(`${b.id}:crew`, crew, list => h('div', { class: 'list' }, list.map(c => crewRow(b, c))), stay) : h('p', { class: 'muted small' }, 'No crew assigned: Edit the booking to add people from your Contacts.')),
         hiresBlock(b)),
       venueBlock(b, gear)),
     foldGroup('gear', 'Gear & media',
-      twirl('kit', '🎥', 'Equipment', [gearOn ? `${units} unit${units === 1 ? '' : 's'}` : `${count(b, 'gear')} items`, gearOn && gear.length > 0 && `${db.profile.currency || '$'}${total.toLocaleString()}`, rentals.length > 0 && `${rentals.length} rented`, clashes.length > 0 && `⚠ ${clashes.length} clash${clashes.length === 1 ? '' : 'es'}`].filter(Boolean).join(' · '), !gearOn ? rentalsBlock(b) : [
+      twirl('kit', 'gear', 'Equipment', mid([gearOn ? `${units} unit${units === 1 ? '' : 's'}` : `${count(b, 'gear')} items`, gearOn && gear.length > 0 && `${db.profile.currency || '$'}${total.toLocaleString()}`, rentals.length > 0 && `${rentals.length} rented`, clashes.length > 0 && warned(`${clashes.length} clash${clashes.length === 1 ? '' : 'es'}`)]), !gearOn ? rentalsBlock(b) : [
         (b.kits || []).length > 0 && h('div', { class: 'muted small' }, 'Kits: ' + b.kits.map(id => byId('kits', id)?.name).filter(Boolean).join(', ')),
-        clashes.length > 0 && h('div', { class: 'warn' }, `⚠ ${clashes.length} item${clashes.length > 1 ? 's are' : ' is'} also booked on another job that overlaps these dates.`),
+        clashes.length > 0 && h('div', { class: 'warn' }, warned(`${clashes.length} item${clashes.length > 1 ? 's are' : ' is'} also booked on another job that overlaps these dates.`)),
         gear.length
           ? fold(`${b.id}:gear`, [...gearGroups].flatMap(([cat, items]) => items.map(g => [cat, g])), shown => [...groupBy(shown, x => x[0])].map(([cat, items]) => h('div', { class: 'gear-group' }, h('h4', null, cat),
             items.map(([, g]) => {
               const c = gearClash(b, g.id);
               return h('div', { class: 'card-row gear-line' + (c.length ? ' clash' : '') },
-                h('span', null, g.name, usedQty(b, g.id) > 1 && h('b', { class: 'qty' }, ` ×${usedQty(b, g.id)}`), c.length > 0 && h('em', { class: 'clash-note' }, ' ⚠ also on: ' + c.map(x => x.title).join(', '))),
-                h('span', { class: 'muted' }, [g.location && '📍 ' + g.location, g.serial].filter(Boolean).join(' · ')), window.logiHook?.('gear-line', g, b));
+                h('span', null, g.name, usedQty(b, g.id) > 1 && h('b', { class: 'qty' }, ` ×${usedQty(b, g.id)}`), c.length > 0 && h('em', { class: 'clash-note' }, ' ', icon('warn'), ' also on: ' + c.map(x => x.title).join(', '))),
+                h('span', { class: 'muted' }, mid([g.location && [icon('venues'), ' ' + g.location], g.serial])), window.logiHook?.('gear-line', g, b));
             }))), stay)
           : h('p', { class: 'muted' }, 'No equipment selected.'),
         gear.length > 0 && h('div', { class: 'muted small' }, `Kit value on this shoot: ${(db.profile.currency || '$')}${total.toLocaleString()}`),
         rentalsBlock(b),
       ]),
-      twirl('media', '💾', 'Media & backups', media.length ? `${media.length} card${media.length === 1 ? '' : 's'} · ${loose ? `⚠ ${loose} not on two drives yet` : 'all on two drives'}` : 'No cards logged', mediaBlock(b))),
+      twirl('media', 'media', 'Media & backups', media.length ? [`${media.length} card${media.length === 1 ? '' : 's'} · `, loose ? warned(`${loose} not on two drives yet`) : 'all on two drives'] : 'No cards logged', mediaBlock(b))),
     foldGroup('delivery', 'Delivery',
-      twirl('deliverables', '📦', 'Deliverables', dl.length ? [`${dl.length} deliverable${dl.length === 1 ? '' : 's'}`, late && `⚠ ${late} overdue`, next && `next due ${fmtShort(next)}`, !open.length && 'all delivered'].filter(Boolean).join(' · ') : 'None yet', deliverablesBlock(b)),
-      twirl('licences', '🎵', 'Music & stock licences', lic.length ? `${lic.length} licence${lic.length === 1 ? '' : 's'}${noNum ? ` · ${noNum} without a number` : ''}` : 'None yet', licencesBlock(b))),
+      twirl('deliverables', 'box', 'Deliverables', dl.length ? mid([`${dl.length} deliverable${dl.length === 1 ? '' : 's'}`, late && warned(`${late} overdue`), next && `next due ${fmtShort(next)}`, !open.length && 'all delivered']) : 'None yet', deliverablesBlock(b)),
+      twirl('licences', 'music', 'Music & stock licences', lic.length ? `${lic.length} licence${lic.length === 1 ? '' : 's'}${noNum ? ` · ${noNum} without a number` : ''}` : 'None yet', licencesBlock(b))),
     foldGroup('business', 'Business',
       !spaceShown() && hoursBlock(b), // a team's hours are not kept (§5.3)
       workFold(b, go, actions)));
@@ -312,7 +314,7 @@ const OPEN = (() => { try { return new Set(JSON.parse(localStorage.getItem('logi
 const keepOpen = (k, on) => { if (on === OPEN.has(k)) return; if (on) OPEN.add(k); else OPEN.delete(k); try { localStorage.setItem('logi-bk-open', JSON.stringify([...OPEN])); } catch { /* storage blocked */ } };
 function twirl(k, ico, name, sub, ...body) {
   const el = h('details', { class: 'twirl bk-tw bk-' + k, id: 'bk-' + k, open: OPEN.has(k) },
-    h('summary', { 'data-fk': 'bk-tw-' + k }, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, ico), h('span', null, h('span', { class: 'twirl-name' }, name), h('span', { class: 'twirl-sub' }, sub))),
+    h('summary', { 'data-fk': 'bk-tw-' + k }, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon(ico, 'key')), h('span', null, h('span', { class: 'twirl-name' }, name), h('span', { class: 'twirl-sub' }, sub))),
     h('div', { class: 'twirl-body' }, ...body));
   el.addEventListener('toggle', () => keepOpen(k, el.open));
   return el;
@@ -340,24 +342,24 @@ function workFold(b, go, actions) {
     inv ? `Invoice ${fmtMoney(totals(inv).total)} ${isOverdue(b) ? 'overdue' : inv.status === 'Sent' ? 'unpaid' : (inv.status || 'Draft').toLowerCase()}` : 'No invoice']),
     b.status === 'Cancelled' ? 'Cancelled' : `${cur} ${pr.done}/${pr.total}`,
   ];
-  return twirl('work', '📋', m ? 'Workflow, budget, quote & invoice' : 'Workflow', parts.join(' · '), workflowBlock(b, actions), budgetBlock(b), moneyBlock(b, go)); // not .stack: that would stretch every button inside to the full width
+  return twirl('work', 'clipboard', m ? 'Workflow, budget, quote & invoice' : 'Workflow', parts.join(' · '), workflowBlock(b, actions), budgetBlock(b), moneyBlock(b, go)); // not .stack: that would stretch every button inside to the full width
 }
 
 // The call sheet's state; it opens as a page of its own.
 function callTwirl(b, open) {
   const st = sheetState(b), cs = sheetOf(b), at = cs.sentAt ? new Date(cs.sentAt).toLocaleDateString() : '';
-  return twirl('callsheet', '🗒', 'Call sheet', { none: 'Not started', draft: 'Draft', sent: `Sent ✅ ${at}`, changed: 'Changed since sent ⚠' }[st],
+  return twirl('callsheet', 'callsheet', 'Call sheet', { none: 'Not started', draft: 'Draft', sent: ['Sent ', icon('done'), ' ' + at], changed: ['Changed since sent ', icon('warn')] }[st],
     h('div', { class: 'card card-row wraps' }, h('div', { class: 'muted small' }, 'One page for the shoot day, built from this booking: call times, venue, crew, kit, the sun and the weather.',
       cs.sentAt ? ` Sent ${at}${cs.version ? ', version ' + cs.version : ''}${st === 'changed' ? ': it has changed since, so send it again.' : '.'}` : ''),
-    h('button', { class: 'btn ghost small', onclick: open }, 'Open the call sheet →')));
+    h('button', { class: 'btn ghost small', onclick: open }, 'Open the call sheet ', icon('next'))));
 }
 // Where the stripboard stands. After a shot-list import the board asks to be checked.
 function stripTwirl(b, go, plan) {
   const n = plan.scenes.length, r = b.shotImportReview, d = plan.days.length;
-  return twirl('strip', '🎬', 'Stripboard', [n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${d} shooting day${d === 1 ? '' : 's'}` : 'No scenes yet', plan.unscheduled && `${plan.unscheduled} not scheduled`, r && '⚠ check the import'].filter(Boolean).join(' · '),
+  return twirl('strip', 'strips', 'Stripboard', mid([n ? `${n} scene${n === 1 ? '' : 's'} · ${fmtPages(plan.eighths)} · ${d} shooting day${d === 1 ? '' : 's'}` : 'No scenes yet', plan.unscheduled && `${plan.unscheduled} not scheduled`, r && warned('check the import')]),
     h('div', { class: 'card stack' },
-      h('div', { class: 'card-row wraps' }, h('div', { class: 'muted small' }, n ? 'The scenes in shooting order, day by day.' : 'No scenes yet: import a shot list or the script, or add scenes on the board.'), h('button', { class: 'btn ghost small sb-open2', onclick: () => go({ view: 'strips', id: b.id }) }, 'Open the board →')),
-      r && h('div', { class: 'warn small review-note' }, `⚠ ${r.scenes} scene${r.scenes === 1 ? '' : 's'} came from the shot list imported on ${new Date(r.at).toLocaleDateString()}: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8: a shot list has no pages). `,
+      h('div', { class: 'card-row wraps' }, h('div', { class: 'muted small' }, n ? 'The scenes in shooting order, day by day.' : 'No scenes yet: import a shot list or the script, or add scenes on the board.'), h('button', { class: 'btn ghost small sb-open2', onclick: () => go({ view: 'strips', id: b.id }) }, 'Open the board ', icon('next'))),
+      r && h('div', { class: 'warn small review-note' }, warned(`${r.scenes} scene${r.scenes === 1 ? '' : 's'} came from the shot list imported on ${new Date(r.at).toLocaleDateString()}: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8: a shot list has no pages). `),
         h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked'))));
 }
 const fmtPages = e => (e > 0 ? `${fmtEighths(e)} ${e === 8 ? 'page' : 'pages'}` : '0 pages');
@@ -368,7 +370,7 @@ let palMod = null, palP = null, palTries = 0;
 const loadPal = () => palP || (palP = import(new URL('../palette.js', import.meta.url).href + (palTries ? `?try=${palTries}` : '')).then(m => (palMod = m), e => { palP = null; palTries++; throw e; }));
 function palFolds(b, plan, stay, shots) {
   const L = lookOf(b), np = L.ps.length, n = plan.scenes.filter(s => L.of(s.id)).length, host = h('div'), had = palMod;
-  const el = twirl('palettes', '🎨', 'Colour palettes', np ? `${np} palette${np === 1 ? '' : 's'}${n ? ` · ${n} scene${n === 1 ? '' : 's'}` : ''}` : 'No palettes yet', host);
+  const el = twirl('palettes', 'palette', 'Colour palettes', np ? `${np} palette${np === 1 ? '' : 's'}${n ? ` · ${n} scene${n === 1 ? '' : 's'}` : ''}` : 'No palettes yet', host);
   let asked = false; // (a fold drawn open is heard twice: here, and in the toggle event its open attribute queued)
   const show = () => {
     if (asked || !el.open) return; asked = true;
@@ -389,7 +391,7 @@ function hoursBlock(b) {
   // The clock itself (Start work, Stop work, breaks) sits here; while it runs a strip under the Rolodex repeats it on
   // every page, and the line on the closed fold ticks with it (js/clock.js).
   const live = clockLine(b), rest = [shifts.length ? `${fmtHm(st.worked)} logged` : !live && 'Not started', st.breaks > 0 && `${fmtHm(st.breaks)} break${st.breaks >= 12e4 ? 's' : ''}`].filter(Boolean).join(' · ');
-  return twirl('hours', '⏱', 'Hours', [h('span', { class: 'clock-live' }, live), live && rest ? ' · ' : '', rest],
+  return twirl('hours', 'clock', 'Hours', [h('span', { class: 'clock-live' }, live), live && rest ? ' · ' : '', rest],
     h('div', { class: 'card box-dark' },
       clockCard(b),
       shifts.length
@@ -403,10 +405,10 @@ function venueBlock(b, gear) {
   const v = b.venueId && byId('venues', b.venueId);
   if (!v) return null;
   const warns = venueWarnings(v, gear);
-  return twirl('venue', '📍', 'Venue', [v.name, warns.length > 0 && `⚠ ${warns.length} warning${warns.length === 1 ? '' : 's'}`].filter(Boolean).join(' · '),
+  return twirl('venue', 'venues', 'Venue', mid([v.name, warns.length > 0 && warned(`${warns.length} warning${warns.length === 1 ? '' : 's'}`)]),
     h('div', { class: 'card' },
-      h('div', { class: 'card-row wraps' }, h('strong', null, v.name), h('button', { class: 'btn ghost small', onclick: () => openVenue(v.id) }, 'Rules & details →')),
-      warns.map(w => h('div', { class: 'warn' }, '⚠ ' + w.text)),
+      h('div', { class: 'card-row wraps' }, h('strong', null, v.name), h('button', { class: 'btn ghost small', onclick: () => openVenue(v.id) }, 'Rules & details ', icon('next'))),
+      warns.map(w => h('div', { class: 'warn' }, warned(w.text))),
       venueChips(v),
       (v.rules || '').trim() && h('div', { class: 'muted small prewrap' }, v.rules.split('\n').slice(0, 3).join('\n')),
       v.access && h('div', { class: 'small prewrap' }, h('span', { class: 'muted' }, 'Access: '), v.access), // prewrap: a map link typed there wraps inside the card

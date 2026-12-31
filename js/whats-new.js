@@ -17,6 +17,16 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.9.0', date: '2026-12-31', big: true,
+    new: [
+      'Vdex has its own icons, drawn for it in brass to match the Rolodex, in place of your device’s emoji. They follow your colour theme, in dark and light, and look the same on every phone and computer.',
+      'Favourites: your own bar of shortcuts that stays on every page. Tap ☆ to add the page you are on, or open the menu ☰ → Favourites to choose pages, new things and single sections of Settings, and to put them in order. With cloud storage linked, your favourites are the same on all your devices.',
+    ],
+    fixed: [
+      'The Rolodex no longer flickers or shows a dark line across its cards as it turns.',
+    ],
+  },
+  {
     version: '1.8.3', date: '2026-12-26', big: false,
     fixed: [
       'With Vdex open in two windows, closing or hiding one just as the other saves could, very rarely, make it forget your cloud storage sign-in. It no longer does.',

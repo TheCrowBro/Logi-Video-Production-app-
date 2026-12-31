@@ -9,6 +9,7 @@
 // Contact card code is made the same way (js/pages/me.js). Opening a link, and booking, quote and invoice links, never
 // need a licence.
 import { h, sheet, toast, groupBy, money } from './util.js';
+import { icon } from './icons.js';
 import { db, byId, qtyOf, usedQty, totalValue, requireLicence } from './store.js';
 import { pack } from './link-pack.js';
 import { SITE } from './version.js';
@@ -28,11 +29,11 @@ function linkPanel(url, { label, title, subject, body, qr = '', tooLong = '' }) 
   const copy = async () => { try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { area.select(); toast('Select the link and copy it'); } };
   const share = async () => { if (navigator.share) { try { await navigator.share({ title, url }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(); };
   const mailTo = h('a', { class: 'btn ghost', href: 'mailto:?' + new URLSearchParams({ subject, body: body(long ? '[Paste the link here]' : url) }).toString().replace(/\+/g, '%20'),
-    onclick: () => { if (long) navigator.clipboard?.writeText(url).then(() => toast('The link is long, so it was copied: paste it into the email'), () => toast('Copy the link above and paste it into the email')); } }, '✉ Email it');
+    onclick: () => { if (long) navigator.clipboard?.writeText(url).then(() => toast('The link is long, so it was copied: paste it into the email'), () => toast('Copy the link above and paste it into the email')); } }, icon('mail'), ' Email it');
   const qrBox = h('div', { class: 'share-qr' + (url.length > QR_LARGE ? ' large' : '') }), qrNote = h('p', { class: 'small muted share-qr-note', style: 'text-align:center', hidden: true }, [qr, qrCaution(url)].filter(Boolean).join('. '));
   if (qr && url.length > QR_MAX) qrBox.replaceChildren(h('p', { class: 'small muted', style: 'text-align:center' }, tooLong));
   else if (qr) import('./qr.js').then(m => m.qrSvg(url, { cellSize: 2 })).then(svg => { if (qrBox.isConnected) { qrBox.innerHTML = svg; qrNote.hidden = false; } }).catch(() => {}); // not into a panel that has been taken away since
-  return { area, nodes: [area, h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: copy }, '📋 Copy link'), h('button', { class: 'btn ghost', type: 'button', onclick: share }, '📤 Share…'), mailTo, h('a', { class: 'btn ghost small', href: url, target: '_blank', rel: 'noopener' }, 'Open preview')), ...(qr ? [qrBox, qrNote] : [])] };
+  return { area, nodes: [area, h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: copy }, icon('clipboard'), ' Copy link'), h('button', { class: 'btn ghost', type: 'button', onclick: share }, icon('share'), ' Share…'), mailTo, h('a', { class: 'btn ghost small', href: url, target: '_blank', rel: 'noopener' }, 'Open preview')), ...(qr ? [qrBox, qrNote] : [])] };
 }
 
 /* ---------------------------------- contact card ---------------------------------- */
@@ -77,7 +78,7 @@ export async function openGearShare() {
   const S = { scope: 'all', kit: db.kits[0] ? db.kits[0].id : '', picked: new Set() };
   const sym = db.profile.currency || '$', count = n => `${n} item${n === 1 ? '' : 's'}`;
   const choice = h('div', { class: 'stack' }), result = h('div', { class: 'stack share-result', 'aria-live': 'polite' });
-  const makeBtn = h('button', { class: 'btn primary', type: 'button' }, '🔗 Make the link');
+  const makeBtn = h('button', { class: 'btn primary', type: 'button' }, icon('link'), ' Make the link');
   let seq = 0;
   const clear = () => { seq++; result.replaceChildren(); makeBtn.disabled = !chosen(S).items.length; };
 

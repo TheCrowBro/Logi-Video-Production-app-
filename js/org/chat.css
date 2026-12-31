@@ -42,7 +42,7 @@
 .org-msg.sys { align-self: center; max-width: 100%; text-align: center; color: var(--muted); font-size: .85rem; padding: 2px 8px; }
 .org-mention { font-weight: 700; color: var(--accent-text); }
 .org-msg-tools { flex: none; }
-.org-msg-more { font-weight: 800; }
+.org-chip-x > .vi { width: 1.1rem; height: 1.1rem; }
 .org-menu { position: absolute; z-index: 5; top: var(--hit); inset-inline-start: 0; display: grid; width: max-content; min-width: min(11rem, 70vw); max-width: min(18rem, 80vw); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 4px; box-shadow: 0 6px 20px #0006; }
 .org-msg.mine .org-menu { inset-inline-start: auto; inset-inline-end: 0; } /* under its message, from the side the message is on, so it is never off the screen */
 .org-menu-item { all: unset; box-sizing: border-box; min-height: var(--hit); padding: 8px 10px; border-radius: 8px; cursor: pointer; overflow-wrap: anywhere; display: flex; align-items: center; }

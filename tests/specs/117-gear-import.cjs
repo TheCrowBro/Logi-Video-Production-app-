@@ -109,7 +109,7 @@ const ODD_XLSX = zip({
   /* ============================== the way in ============================== */
   const A = await open();
   await A.page.evaluate(() => window.logiGo('gear')); await A.page.waitForSelector('#page .empty');
-  ok('an empty Equipment page offers to import a list, beside adding the first item', (await A.page.locator('#page .empty button').allInnerTexts()).join('|') === 'Add first item|📥 Import a list you already have');
+  ok('an empty Equipment page offers to import a list, beside adding the first item', (await A.page.locator('#page .empty button').allInnerTexts()).map(t => t.trim()).join('|') === 'Add first item|Import a list you already have');
   const loadedBefore = await A.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => /gear-import-ui|table-read|gear-columns/.test(n)).length);
   await A.page.evaluate(() => import('./js/store.js').then(s => s.loadSample())); await sleep(200);
   await A.page.locator('#page .more-btn').click(); await A.page.locator('.more-menu').waitFor({ state: 'visible' });
@@ -320,7 +320,7 @@ const ODD_XLSX = zip({
   await openImport(C.page); await paste(C.page, 'Sony FX6,FX6-0001,Cameras,Van,"$6,000.00"\nSigma 18-35,SIG-0002,Lenses,Shelf A,$800.00\nZoom H6,H6-00003,Mics,Shelf A,$300.00\nAputure 600d,AP-00004,Lights,Van,"$1,900.00"\n'); await previewed(C.page);
   const bare = await columns(C.page);
   ok('a list with no headings: Vdex says so, names the columns by letter, and tells them apart by what is in them (words, codes, kinds of kit, money)', (await C.page.locator('.sheet .gi-header input').isChecked()) === false && same(bare, { 'Column A': 'name', 'Column B': 'serial', 'Column C': 'category', 'Column D': '', 'Column E': 'value' }) && (await sum(C.page)) === 'Adds 4.', JSON.stringify(bare) + await sum(C.page));
-  ok('…the first line is an item, not a heading', /Sony FX6/.test(await drawn(C.page, '.sheet .gi-sample')) && !/📍/.test(await drawn(C.page, '.sheet .gi-sample')));
+  ok('…the first line is an item, not a heading', /Sony FX6/.test(await drawn(C.page, '.sheet .gi-sample')) && !/in Van/.test(await drawn(C.page, '.sheet .gi-sample')));
   const titled = await C.page.evaluate(async () => {
     const T = await import('./js/table-read.js'), G = await import('./js/gear-columns.js');
     const t = await T.readTableText('Kit list for the insurer 2026,,,\nSony FX6,FX6-0001,Cameras,6000\nZoom H6,H6-00003,Mics,300\nSigma 18-35,SIG-0002,Lenses,800\n'), L = G.layout(t.sheets[0].rows), b = G.buildItems(L, G.guessColumns(L));
@@ -328,7 +328,7 @@ const ODD_XLSX = zip({
   });
   ok('…and a title line above such a list is passed over, not taken for an item or for the headings', titled.header === false && same(titled.names, ['Sony FX6', 'Zoom H6', 'Sigma 18-35']) && titled.headings === 1, JSON.stringify(titled));
   await setColumn(C.page, 'Column D', 'location'); await sleep(150);
-  ok('correcting a column changes what would be added straight away', (await columns(C.page))['Column D'] === 'location' && /📍 Van/.test(await drawn(C.page, '.sheet .gi-sample')) && (await C.page.locator('.sheet .gi-col.skipped').count()) === 0, await drawn(C.page, '.sheet .gi-sample'));
+  ok('correcting a column changes what would be added straight away', (await columns(C.page))['Column D'] === 'location' && /in Van/.test(await drawn(C.page, '.sheet .gi-sample')) && (await C.page.locator('.sheet .gi-col.skipped').count()) === 0, await drawn(C.page, '.sheet .gi-sample'));
   await C.page.locator('#gi-col-1').focus(); await setColumn(C.page, 'Column B', 'name'); await sleep(150);
   const swapped = await columns(C.page);
   ok('giving a column what another one had takes it from the other, and the focus stays on the control', swapped['Column B'] === 'name' && swapped['Column A'] === '' && /FX6-0001/.test(await drawn(C.page, '.sheet .gi-sample strong')) && await C.page.evaluate(() => document.activeElement.id === 'gi-col-1'), JSON.stringify(swapped));
@@ -543,7 +543,7 @@ const ODD_XLSX = zip({
   await I.page.evaluate(() => window.__handed({ name: 'my kit.csv', type: 'text/csv', data: btoa('Item,Serial number,Value\nSony FX6,FX6-1,6000\nZoom H6,H6-1,300\nRode NTG5,NTG-9,450\n') })); await I.page.waitForSelector('.sheet'); await sleep(200);
   const offered = await I.page.locator('.sheet button.btn').allInnerTexts();
   await I.page.locator('.sheet button', { hasText: 'Kit list for Equipment' }).click(); await previewed(I.page);
-  ok('a spreadsheet handed to Vdex by another app can be imported as the kit list: it opens on the preview, and still nothing is added before the last button', offered.includes('🎥 Kit list for Equipment') && offered.includes('🎬 Script for TC Notes') && (await sum(I.page)) === 'Adds 3.' && /my kit\.csv: 3 rows/.test(await drawn(I.page, '.sheet .gi-source')) && (await gear(I.page)).length === 0, offered.join('|') + ' ' + await sum(I.page));
+  ok('a spreadsheet handed to Vdex by another app can be imported as the kit list: it opens on the preview, and still nothing is added before the last button', offered.includes('Kit list for Equipment') && offered.includes('Script for TC Notes') && (await sum(I.page)) === 'Adds 3.' && /my kit\.csv: 3 rows/.test(await drawn(I.page, '.sheet .gi-source')) && (await gear(I.page)).length === 0, offered.join('|') + ' ' + await sum(I.page));
   await I.ctx.close();
 
   /* ============================== a list that says nothing about quantities ============================== */
@@ -926,15 +926,15 @@ const ODD_XLSX = zip({
   await sp.waitForSelector('.sheet', { timeout: 30000 }); await sleep(200);
   const sharedIn = { title: await sp.locator('.sheet').getAttribute('aria-label'), buttons: await sp.locator('.sheet button.btn').allInnerTexts(), url: sp.url() };
   await sp.locator('.sheet button', { hasText: 'Kit list for Equipment' }).click(); await previewed(sp);
-  ok('a CSV posted to the share target is parked by the service worker, picked up by the app and offered as the kit list; it opens on the preview with nothing added', sharedIn.title === 'A file for Vdex' && sharedIn.buttons.includes('🎥 Kit list for Equipment') && sharedIn.buttons.includes('🎬 Script for TC Notes') && !/share/.test(sharedIn.url) && (await sum(sp)) === 'Adds 2.' && /my kit\.csv: 2 rows/.test(await drawn(sp, '.sheet .gi-source')) && (await gear(sp)).length === 0, JSON.stringify(sharedIn) + ' ' + await sum(sp));
+  ok('a CSV posted to the share target is parked by the service worker, picked up by the app and offered as the kit list; it opens on the preview with nothing added', sharedIn.title === 'A file for Vdex' && sharedIn.buttons.includes('Kit list for Equipment') && sharedIn.buttons.includes('Script for TC Notes') && !/share/.test(sharedIn.url) && (await sum(sp)) === 'Adds 2.' && /my kit\.csv: 2 rows/.test(await drawn(sp, '.sheet .gi-source')) && (await gear(sp)).length === 0, JSON.stringify(sharedIn) + ' ' + await sum(sp));
   await sp.keyboard.press('Escape'); await sleep(250);
   await sp.evaluate(b64 => import('./js/share-in.js').then(m => m.arrived(new File([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], 'kit list.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }))), NUM_XLSX.toString('base64')); await sp.waitForSelector('.sheet'); await sleep(150);
   const workbookIn = await sp.locator('.sheet button.btn').allInnerTexts();
   await sp.locator('.sheet button', { hasText: 'Kit list for Equipment' }).click(); await previewed(sp);
-  ok('an Excel workbook handed to Vdex is offered as the kit list only (it cannot be a script or a shot list), and opens on the preview', same(workbookIn, ['🎥 Kit list for Equipment']) && (await sum(sp)) === 'Adds 3.', workbookIn.join('|') + ' ' + await sum(sp));
+  ok('an Excel workbook handed to Vdex is offered as the kit list only (it cannot be a script or a shot list), and opens on the preview', same(workbookIn, ['Kit list for Equipment']) && (await sum(sp)) === 'Adds 3.', workbookIn.join('|') + ' ' + await sum(sp));
   await sp.keyboard.press('Escape'); await sleep(250);
   await sp.evaluate(() => import('./js/share-in.js').then(m => m.arrived(new File(['Item,Serial number\nSony FX6,FX6-1\n'], 'shared', { type: 'text/csv' })))); await sp.waitForSelector('.sheet'); await sleep(150);
-  ok('a spreadsheet that arrives without a name that says so is known by its type', (await sp.locator('.sheet button.btn').allInnerTexts()).includes('🎥 Kit list for Equipment'));
+  ok('a spreadsheet that arrives without a name that says so is known by its type', (await sp.locator('.sheet button.btn').allInnerTexts()).includes('Kit list for Equipment'));
   await sp.keyboard.press('Escape'); await sleep(200);
   // Text shared with no file (a note with a shot list, a link), and two files shared at once.
   const postForm = (fields, files = []) => sp.evaluate(([fields, files]) => { const f = document.createElement('form'); f.method = 'POST'; f.action = './share'; f.enctype = 'multipart/form-data'; for (const [k, v] of Object.entries(fields)) { const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.append(i); } if (files.length) { const i = document.createElement('input'), dt = new DataTransfer(); i.type = 'file'; i.name = 'file'; i.multiple = true; for (const [name, text] of files) dt.items.add(new File([text], name, { type: 'text/plain' })); i.files = dt.files; f.append(i); } document.body.append(f); f.submit(); }, [fields, files]);

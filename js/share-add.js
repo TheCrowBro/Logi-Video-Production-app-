@@ -5,6 +5,7 @@
 // would be added. Nothing is added without the tap on Add, and nothing in a link is trusted: js/share-data.js cleans
 // it first, and everything is drawn as text. Adding respects read-only mode and needs no licence. Loaded on first use.
 import { h, sheet, toast, fmtLong, money } from './util.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { tourSeen, tourActive } from './tour.js';
@@ -53,7 +54,7 @@ const again = what => h('p', { class: 'note small add-again' }, `Your ${what} ch
 // The read above gets nothing when the storage wants a new sign-in first (Google Drive does an hour after the last
 // one) or cannot be reached, and then no later read puts the preview right before the tap. A preview that would add
 // says so, since the same thing added on another device would then be here twice after the next sync.
-const unread = () => { const c = store.cloud, signIn = c.status === 'needs-permission'; return !!c.adapter && !c.paused && (signIn || c.status === 'error') && h('p', { class: 'note small add-unread', role: 'note' }, `Vdex could not sync with your cloud storage just now${signIn ? `: it needs ${c.adapter.id === 'file' ? 'your permission to use the file again' : 'you to sign in again'} (the menu ☰ at the top, then Storage, sync & backups)` : ''}, so this device may not have what your other devices have added. If one of them has added this already, adding it here makes a second copy.`); };
+const unread = () => { const c = store.cloud, signIn = c.status === 'needs-permission'; return !!c.adapter && !c.paused && (signIn || c.status === 'error') && h('p', { class: 'note small add-unread', role: 'note' }, `Vdex could not sync with your cloud storage just now${signIn ? `: it needs ${c.adapter.id === 'file' ? 'your permission to use the file again' : 'you to sign in again'} (the menu at the top, then Storage, sync & backups)` : ''}, so this device may not have what your other devices have added. If one of them has added this already, adding it here makes a second copy.`); };
 
 // A link that came in with the address. Shown once Vdex is ready; a link that cannot be read says why.
 export async function arrived(link) {
@@ -229,7 +230,7 @@ async function previewGear(g, redrawn = false) {
     go.off = go.disabled = !(c.add + c.update + made);
   };
   const WHY = { ref: r => (mine(r) ? 'This is your own item: the list was made from it' : `Added from this list before${r.match.name !== r.item.name ? `, as “${r.match.name}”` : ''}`), serial: r => `Same serial number as your “${r.match.name}”`, name: r => `Same name as your “${r.match.name}”` };
-  const line = r => { const x = r.item; return [h('div', null, h('strong', null, x.name), x.qty > 1 && ` × ${x.qty}`), h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value !== '' && money(x.value, cur) + (x.qty > 1 ? ' each' : ''), x.location && '📍 ' + x.location].filter(Boolean).join(' · '))]; };
+  const line = r => { const x = r.item; return [h('div', null, h('strong', null, x.name), x.qty > 1 && ` × ${x.qty}`), h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value !== '' && money(x.value, cur) + (x.qty > 1 ? ' each' : ''), x.location && 'in ' + x.location].filter(Boolean).join(' · '))]; };
   const pick = r => { const sel = h('select', { 'aria-label': `What to do with ${r.item.name}`, onchange: e => { r.action = e.target.value; paint(); } }, m.ACTIONS.map(([v, label]) => h('option', { value: v, selected: v === r.action }, label))); selects.push(sel); return sel; };
   const all = dup.length > 1 && h('label', { class: 'add-all small' }, 'All of these: ', h('select', { 'aria-label': 'What to do with every item you already have', onchange: e => { if (!e.target.value) return; dup.forEach(r => { r.action = e.target.value; }); selects.forEach(s => { s.value = e.target.value; }); paint(); } }, h('option', { value: '' }, 'Choose…'), m.ACTIONS.map(([v, label]) => h('option', { value: v }, label))));
   const sh = dialog('Add this equipment?', h('div', { class: 'stack add-preview' },
@@ -292,8 +293,8 @@ export function openAddFromLink() {
     h('p', { class: 'small' }, 'Did someone share a booking, their contact card or an equipment list with you from Vdex? Paste the link here, or scan its QR code. You see what it holds before anything is added.'),
     area, msg,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => go() }, 'Show what it holds'),
-      navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost', type: 'button', onclick: paste }, '📋 Paste'),
-      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && h('button', { class: 'btn ghost', type: 'button', onclick: () => scanNow().catch(() => toast('The camera could not be opened here')) }, '📷 Scan a QR code')),
+      navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost', type: 'button', onclick: paste }, icon('clipboard'), ' Paste'),
+      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && h('button', { class: 'btn ghost', type: 'button', onclick: () => scanNow().catch(() => toast('The camera could not be opened here')) }, icon('scan'), ' Scan a QR code')),
     camBox,
     h('p', { class: 'small muted' }, 'Nothing is sent anywhere: the booking, card or list is inside the link itself.')), { onClose: () => { gone = true; stop(); } });
   setTimeout(() => area.focus(), 60);

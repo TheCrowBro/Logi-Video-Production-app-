@@ -1,4 +1,5 @@
 // Timecode notes: sync the phone to the camera's timecode, then every note is stamped with the running TC.
+import { icon } from '../icons.js';
 import { h, uid, sheet, toast, empty, fmtShort, todayISO, announce, nodes } from '../util.js';
 import * as U from '../util.js';
 import { db, byId, upsert, remove, update, subscribe, mergeLog } from '../store.js';
@@ -15,7 +16,7 @@ import { CLOUD_APPS } from '../cloud-config.js';
 import * as native from '../native.js';
 import { csvText } from '../backup.js';
 // More (util.js 1.7.1); a phone still on an older util.js gets the tools as a row of buttons.
-const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, it.ico, ' ' + it.label))));
 const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 
 // pending = frames captured when the user started typing the next note; target = the script line/selection about to be marked
@@ -173,7 +174,7 @@ function openSync(log) {
       loadOcr().then(() => { result.textContent = 'Fill the box with the camera’s timecode display, then tap Scan.'; }).catch(e => { result.textContent = 'Text reader unavailable (' + (e.message || 'needs a connection the first time') + '). Type the timecode instead.'; });
     } catch (e) { camBtn.disabled = false; result.textContent = 'Camera unavailable: ' + (e.message || e.name) + '. Type the timecode instead.'; }
   };
-  const camBtn = h('button', { class: 'btn ghost tc-cam-btn', onclick: startCam }, '📷 Use camera');
+  const camBtn = h('button', { class: 'btn ghost tc-cam-btn', onclick: startCam }, icon('camera'), ' Use camera');
 
   async function loadOcr() {
     if (ocr) return ocr;
@@ -273,7 +274,7 @@ function openExport(log) {
 function markersCard(log) {
   const n = log.notes.filter(x => Number.isFinite(x.frames)).length;
   return h('div', { class: 'card tc-markers' }, h('strong', null, 'Markers for the edit'),
-    h('p', { class: 'small muted' }, n ? `${n} note${n === 1 ? '' : 's'} with the camera’s timecode, as markers there: takes with their rating, ⚑ marks, notes, and the script line each is pinned to. Try one on a copy of the project first.` : 'No note has the camera’s timecode yet: sync the log, and the notes and takes after it carry it.'),
+    h('p', { class: 'small muted' }, n ? [`${n} note${n === 1 ? '' : 's'} with the camera’s timecode, as markers there: takes with their rating, `, icon('flag'), ' marks, notes, and the script line each is pinned to. Try one on a copy of the project first.'] : 'No note has the camera’s timecode yet: sync the log, and the notes and takes after it carry it.'),
     n > 0 && h('div', { class: 'stack' }, MARKER_FILES.map(f => h('div', { class: 'tc-marker-file' },
       h('button', { class: 'btn ghost', 'data-marker': f.key, onclick: () => store.requirePaid('export') && shareFile(markerFileName(log, f), f.type, f.make(log)) }, f.label),
       h('p', { class: 'small muted' }, f.how)))));
@@ -281,7 +282,7 @@ function markersCard(log) {
 
 /* --------------------------------- page --------------------------------- */
 export const tcnotes = {
-  id: 'tcnotes', label: 'TC Notes', icon: '⏱️', static: true,
+  id: 'tcnotes', label: 'TC Notes', static: true,
   render(root) {
     let timer = null, draw;
     const stop = () => { clearInterval(timer); timer = null; };
@@ -337,14 +338,14 @@ function picker() {
   const logs = [...db.logs].sort((a, b) => (b.created || '').localeCompare(a.created || ''));
   return h('div', null,
     h('div', { class: 'page-head' }, h('h1', null, 'Timecode notes'), h('div', { class: 'actions' },
-      link.link.status === 'connected' && h('button', { class: 'btn ghost linked-pill', onclick: () => openLink(null) }, `🔗 ${link.link.peer?.name || 'Linked'}`),
+      link.link.status === 'connected' && h('button', { class: 'btn ghost linked-pill', onclick: () => openLink(null) }, icon('link'), ` ${link.link.peer?.name || 'Linked'}`),
       moreOr([
-        { ico: '📖', label: 'Guide', sub: 'Timecode, start to finish', onclick: openGuide, fk: 'tc-guide' },
-        link.link.status !== 'connected' && { ico: '🔗', label: 'Link device', sub: 'Share a log with a laptop on the same Wi‑Fi', onclick: () => openLink(null), fk: 'tc-link' },
-        { ico: '📜', label: 'Prompter', sub: 'Read a script full screen to the talent', onclick: quickStart, fk: 'tc-quick' },
+        { ico: icon('book', 'key'), label: 'Guide', sub: 'Timecode, start to finish', onclick: openGuide, fk: 'tc-guide' },
+        link.link.status !== 'connected' && { ico: icon('link', 'key'), label: 'Link device', sub: 'Share a log with a laptop on the same Wi‑Fi', onclick: () => openLink(null), fk: 'tc-link' },
+        { ico: icon('prompter', 'key'), label: 'Prompter', sub: 'Read a script full screen to the talent', onclick: quickStart, fk: 'tc-quick' },
       ], { name: 'More timecode tools', fk: 'tc-more' }),
       h('button', { class: 'btn primary', onclick: newLog }, '+ New log'))),
-    h('p', { class: 'muted small' }, 'Sync the phone to your camera’s timecode once, then every note you jot down is stamped with the camera’s timecode for the edit. 📜 Prompter reads a script full screen to the talent and logs each take.'),
+    h('p', { class: 'muted small' }, 'Sync the phone to your camera’s timecode once, then every note you jot down is stamped with the camera’s timecode for the edit. Prompter reads a script full screen to the talent and logs each take.'),
     S.shared && h('div', { class: 'warn' }, `“${S.shared.name}” is ready to add as a script. Open or create a log to attach it.`),
     logs.length
       ? h('div', { class: 'list' }, logs.map(l => holdDel(h('button', { class: 'card tap', type: 'button', onclick: () => { S.id = l.id; S.view = 'notes'; S.target = null; keepLog(l.id); S.redraw(); } },
@@ -363,13 +364,13 @@ function logView(log, setTimer) {
     : record
       ? `${r.label} · record run · ${rolling ? `recording take ${log.take || 1} since ${when(sync.ms)}` : `camera stopped, holding since ${when(sync.ms)}`}`
       : `${r.label} · free run · synced ${sync.how === 'camera' ? 'by camera scan' : 'by hand'} at ${when(sync.ms)}`);
-  const clockNote = sync && sync.dev && sync.dev !== link.me.id && !link.clockOffset(sync.dev) && h('div', { class: 'warn small' }, '⚠ Synced on another device whose clock hasn’t been measured against this one. Link the devices for closer stamps; until then they may be a second or so out.');
+  const clockNote = sync && sync.dev && sync.dev !== link.me.id && !link.clockOffset(sync.dev) && h('div', { class: 'warn small' }, icon('warn'), ' Synced on another device whose clock hasn’t been measured against this one. Link the devices for closer stamps; until then they may be a second or so out.');
   const peerLog = link.link.status === 'connected' && S.peerLog && S.peerLog !== log.id && byId('logs', S.peerLog);
   const follow = peerLog && h('div', { class: 'warn small card-row' }, h('span', null, `${link.link.peer?.name || 'The linked device'} is on “${peerLog.title}”.`), h('button', { class: 'btn ghost small', onclick: () => { S.id = peerLog.id; S.peerLog = null; S.view = 'notes'; keepLog(peerLog.id); S.redraw(); } }, 'Follow'));
   const rollCut = record && h('div', { class: 'rollcut' },
     rolling
-      ? h('button', { class: 'btn rec-btn cut', onclick: () => cut(log), 'aria-label': 'Cut: stop the timecode count' }, '■ Cut')
-      : h('button', { class: 'btn rec-btn roll', disabled: !sync, onclick: () => roll(log), 'aria-label': 'Roll: start the timecode count' }, '● Roll'),
+      ? h('button', { class: 'btn rec-btn cut', onclick: () => cut(log), 'aria-label': 'Cut: stop the timecode count' }, icon('stop'), ' Cut')
+      : h('button', { class: 'btn rec-btn roll', disabled: !sync, onclick: () => roll(log), 'aria-label': 'Roll: start the timecode count' }, icon('roll'), ' Roll'),
     h('span', { class: 'pill ' + (rolling ? 'st-cancelled rec' : '') }, rolling ? 'REC' : 'STBY'),
     !sync && h('span', { class: 'muted small' }, 'Sync first'));
   setTimer(setInterval(() => { if (sync && !document.hidden) clock.textContent = nowTc(log); }, 1000 / Math.min(r.nominal, 30)));
@@ -405,10 +406,10 @@ function logView(log, setTimer) {
   const tabBtn = (v, label) => h('button', { role: 'tab', class: view === v ? 'on' : '', 'aria-selected': view === v, onclick: () => showView(v) }, label);
   return h('div', null,
     h('div', { class: 'page-head tc-log-head' },
-      h('button', { class: 'btn ghost small', onclick: () => { S.id = null; S.target = null; keepLog(null); S.redraw(); } }, '‹ Logs'),
+      h('button', { class: 'btn ghost small', onclick: () => { S.id = null; S.target = null; keepLog(null); S.redraw(); } }, icon('back'), ' Logs'),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost small' + (link.link.status === 'connected' ? ' linked-pill' : ''), onclick: () => openLink(log) }, link.link.status === 'connected' ? `🔗 ${link.link.peer?.name || 'Linked'}` : '🔗 Link device'),
-        h('button', { class: 'btn ghost small', onclick: () => openExport(log) }, 'Export'), h('button', { class: 'icon-btn', 'aria-label': 'Log settings', onclick: () => editLog(log) }, '⚙'))),
+        h('button', { class: 'btn ghost small' + (link.link.status === 'connected' ? ' linked-pill' : ''), onclick: () => openLink(log) }, icon('link'), ' ' + (link.link.status === 'connected' ? link.link.peer?.name || 'Linked' : 'Link device')),
+        h('button', { class: 'btn ghost small', onclick: () => openExport(log) }, 'Export'), h('button', { class: 'icon-btn', 'aria-label': 'Log settings', onclick: () => editLog(log) }, icon('settings')))),
     h('div', { class: 'card tc-head' },
       h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('h2', null, log.title), h('div', { class: 'muted small' }, [log.camera, log.bookingId && byId('bookings', log.bookingId)?.title].filter(Boolean).join(' · '))),
         h('button', { class: 'btn ' + (sync ? 'ghost' : 'primary'), onclick: () => openSync(log) }, sync ? 'Re-sync' : 'Sync')),
@@ -427,7 +428,7 @@ function logView(log, setTimer) {
 
   function notesPane() { return [
     h('div', { class: 'card tc-composer' },
-      h('div', { class: 'card-row' }, h('span', { class: 'muted small' }, 'Next note at ', stamp), h('button', { class: 'btn ghost small', onclick: mark, title: 'Stamp the current timecode with no text' }, '⏺ Mark now')),
+      h('div', { class: 'card-row' }, h('span', { class: 'muted small' }, 'Next note at ', stamp), h('button', { class: 'btn ghost small', onclick: mark, title: 'Stamp the current timecode with no text' }, icon('stamp'), ' Mark now')),
       input,
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: add }, '+ Add note'))),
     notes.length
@@ -536,10 +537,10 @@ function noteRow(log, n) {
   text.addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); text.blur(); } });
   text.addEventListener('pointerdown', e => { if (document.activeElement === text) e.stopPropagation(); }); // while typing, a long press selects words, not the row's hold
   const tc = h('button', { class: 'tc-mono tc-badge', type: 'button', title: 'Edit timecode', onclick: () => editStamp(log, n) }, n.frames == null ? 'unsynced' : fmt(n.frames, log));
-  const quote = n.quote && h('button', { class: 'tc-quote', type: 'button', onclick: () => jumpTo(log, n), 'aria-label': 'Show this line in the script' }, n.start != null ? `“${n.quote}”` : `¶ ${n.quote}`, n.para && ' ↗');
+  const quote = n.quote && h('button', { class: 'tc-quote', type: 'button', onclick: () => jumpTo(log, n), 'aria-label': 'Show this line in the script' }, n.start != null ? `“${n.quote}”` : `¶ ${n.quote}`, n.para && [' ', icon('out')]);
   // A take's rating: tap to go from none to ★ Good, to ✕ No good, and back to none.
-  const rateBtn = n.kind === 'roll' && h('button', { class: 'tc-rate' + (n.rate ? ' ' + n.rate : ''), type: 'button', 'aria-label': `Take rating: ${n.rate === 'good' ? 'good' : n.rate === 'ng' ? 'no good' : 'none'}. Tap to change it`, onclick: () => rateTake(log.id, n.id, n.rate === 'good' ? 'ng' : n.rate === 'ng' ? null : 'good') }, n.rate === 'good' ? '★ Good' : n.rate === 'ng' ? '✕ No good' : '☆ Rate');
-  return holdDel(h('li', { class: 'tc-note' + (n.kind === 'roll' ? ' take' : '') + (n.id === S.lastAdded ? ' pop-in' : ''), 'data-id': n.id }, tc, h('div', { class: 'tc-body' }, quote, text, n.kind === 'roll' && h('div', { class: 'tc-take-row' }, n.dur && h('span', { class: 'tc-dur muted small' }, `take length ${n.dur}`), rateBtn)), h('button', { class: 'icon-btn', 'aria-label': 'Delete note', onclick: () => deleteNote(log, n) }, '✕')),
+  const rateBtn = n.kind === 'roll' && h('button', { class: 'tc-rate' + (n.rate ? ' ' + n.rate : ''), type: 'button', 'aria-label': `Take rating: ${n.rate === 'good' ? 'good' : n.rate === 'ng' ? 'no good' : 'none'}. Tap to change it`, onclick: () => rateTake(log.id, n.id, n.rate === 'good' ? 'ng' : n.rate === 'ng' ? null : 'good') }, h('span', null, n.rate === 'good' ? [icon('star'), ' Good'] : n.rate === 'ng' ? [icon('close'), ' No good'] : [icon('star-off'), ' Rate']));
+  return holdDel(h('li', { class: 'tc-note' + (n.kind === 'roll' ? ' take' : '') + (n.id === S.lastAdded ? ' pop-in' : ''), 'data-id': n.id }, tc, h('div', { class: 'tc-body' }, quote, text, n.kind === 'roll' && h('div', { class: 'tc-take-row' }, n.dur && h('span', { class: 'tc-dur muted small' }, `take length ${n.dur}`), rateBtn)), h('button', { class: 'icon-btn', 'aria-label': 'Delete note', onclick: () => deleteNote(log, n) }, icon('close'))),
   n.kind === 'roll' ? 'take' : 'note', n.text || n.quote || (n.frames == null ? 'Unsynced note' : fmt(n.frames, log)), () => deleteNote(log, n));
 }
 
@@ -663,7 +664,7 @@ function quickStart() {
     h('p', { class: 'small muted' }, 'Pick the script to read. It opens on its log, where every take you roll is logged.'),
     h('div', { class: 'list' }, logs.slice(0, 8).map(l => h('button', { class: 'card tap', type: 'button', onclick: () => { close(); openLog(l.id, 'prompter'); } },
       h('strong', null, l.script.name || 'Script'), h('div', { class: 'muted small' }, [l.title, `${l.script.paras.length} lines`, l.created && fmtShort(l.created)].filter(Boolean).join(' · '))))),
-    h('button', { class: 'btn primary', type: 'button', onclick: () => { close(); openImport(null); } }, '📄 A new script…')));
+    h('button', { class: 'btn primary', type: 'button', onclick: () => { close(); openImport(null); } }, icon('file'), ' A new script…')));
 }
 function newLogFor(script) {
   const last = [...db.logs].sort((a, b) => (b.created || '').localeCompare(a.created || ''))[0];
@@ -720,13 +721,13 @@ export function openImport(log, preset, { view = 'script', clean = null } = {}) 
       h('div', { class: 'imp-recent-list' }, recent.map(l => h('button', { class: 'btn ghost small', type: 'button', onclick: () => showScript(l.script) }, `${l.script.name} · ${l.title}`)))),
     h('div', { class: 'card imp-word' }, h('strong', null, 'A script file'),
       h('p', { class: 'small muted' }, 'Word (.docx, from Word, Pages or a Google Doc downloaded as Word), PDF, Final Draft (.fdx), Fountain or plain text. A script set out in VIDEO and AUDIO columns is read that way: the audio column is what is read. On a computer you can also drop the file here.'),
-      h('label', { class: 'btn ghost file-btn' }, '📄 Choose file…', fileIn)),
+      h('label', { class: 'btn ghost file-btn' }, icon('file'), ' Choose file…', fileIn)),
     h('div', { class: 'card imp-gdocs' }, h('strong', null, 'Google Docs'),
-      gdocs && h('button', { class: 'btn primary imp-gdrive', type: 'button', onclick: async () => { try { preview.textContent = 'Opening Google Drive…'; const m = await import('../gdocs-pick.js'); const f = await m.pickGoogleDoc(); if (f) readFile(f); else preview.textContent = ''; } catch (e) { if (e && e.name === 'AbortError') { preview.textContent = ''; return; } fail(e); } } }, '📄 Choose from Google Docs'),
+      gdocs && h('button', { class: 'btn primary imp-gdrive', type: 'button', onclick: async () => { try { preview.textContent = 'Opening Google Drive…'; const m = await import('../gdocs-pick.js'); const f = await m.pickGoogleDoc(); if (f) readFile(f); else preview.textContent = ''; } catch (e) { if (e && e.name === 'AbortError') { preview.textContent = ''; return; } fail(e); } } }, icon('file'), ' Choose from Google Docs'),
       h('p', { class: 'small muted' }, gdocs ? 'Choose the Doc in Google’s picker (you sign in to Google the first time), or select all, copy, and paste it here:' : 'Google doesn’t let an app read a Doc directly, so either download it as Word (above), share it to Vdex from the Docs app on your phone (⋮ → Share & export → Send a copy → Word), or select all, copy, and paste it here:'),
       paste, h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small', onclick: () => { const lines = textToLines(paste.value); lines.length ? show('Pasted script', lines) : fail(new Error('Nothing pasted yet')); } }, 'Use pasted text'),
-        navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost small imp-clip', type: 'button', onclick: fromClipboard }, '📋 Paste from the clipboard'))),
+        navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost small imp-clip', type: 'button', onclick: fromClipboard }, icon('clipboard'), ' Paste from the clipboard'))),
     h('button', { class: 'btn ghost small tc-sample', onclick: () => show('Sample script', textToLines(SAMPLE_SCRIPT)) }, 'Try a sample script'),
     preview,
     log && log.script && h('p', { class: 'small muted' }, 'Replacing the script keeps your notes and their quoted lines, but they are no longer pinned to a line.'),
@@ -742,7 +743,7 @@ export function openImport(log, preset, { view = 'script', clean = null } = {}) 
 
 function scriptView(log) {
   const sc = log.script;
-  if (!sc) return h('div', { class: 'empty' }, h('p', null, 'Add the script, then tap any line (or press and hold to select words) to pin a timecode note to it.'), h('button', { class: 'btn primary', onclick: () => openImport(log) }, '📄 Add script'));
+  if (!sc) return h('div', { class: 'empty' }, h('p', null, 'Add the script, then tap any line (or press and hold to select words) to pin a timecode note to it.'), h('button', { class: 'btn primary', onclick: () => openImport(log) }, icon('file'), ' Add script'));
   const byPara = new Map();
   for (const n of log.notes) if (n.para) { if (!byPara.has(n.para)) byPara.set(n.para, []); byPara.get(n.para).push(n); }
   const bar = actionBar(log);
@@ -827,11 +828,11 @@ function actionBar(log) {
   const { sync } = settings(log);
   const info = h('div', { class: 'sc-target small grow' });
   const live = h('span', { class: 'tc-mono tc-stamp' });
-  const markBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => doMark('') }, '⏱ Mark');
-  const noteBtn = h('button', { class: 'btn ghost', disabled: true, onclick: () => markWithNote() }, '✎ Mark + note');
+  const markBtn = h('button', { class: 'btn primary', disabled: true, onclick: () => doMark('') }, icon('stamp'), ' Mark');
+  const noteBtn = h('button', { class: 'btn ghost', disabled: true, onclick: () => markWithNote() }, icon('notes'), ' Mark + note');
   // The prompter from this line (a pickup), and a change to the line's words.
-  const fromBtn = h('button', { class: 'btn ghost sc-prompt', disabled: true, onclick: () => { const t = S.target; if (t) prompter().then(m => m.openPrompter(log.id, { from: t.para })); } }, '📜 Prompt from here');
-  const editBtn = h('button', { class: 'btn ghost sc-edit', disabled: true, onclick: () => { const t = S.target; if (t) editLine(log.id, t.para); } }, '✏ Edit line');
+  const fromBtn = h('button', { class: 'btn ghost sc-prompt', disabled: true, onclick: () => { const t = S.target; if (t) prompter().then(m => m.openPrompter(log.id, { from: t.para })); } }, icon('prompter'), ' Prompt from here');
+  const editBtn = h('button', { class: 'btn ghost sc-edit', disabled: true, onclick: () => { const t = S.target; if (t) editLine(log.id, t.para); } }, icon('edit'), ' Edit line');
   const tick = () => { live.textContent = sync ? nowTc(log) : 'not synced'; };
   const set = t => {
     if (!t) info.replaceChildren(h('span', { class: 'muted' }, 'Tap a line, or press and hold to select words, then Mark.'));

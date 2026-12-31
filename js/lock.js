@@ -1,7 +1,7 @@
 // App lock: a PIN, plus fingerprint / face / Windows Hello where the device offers it, and a vault that keeps the
 // database and sign-in secrets encrypted (AES-256-GCM) whenever the app is locked, in the background or closed.
 // A random data key encrypts the vault; the PIN (through PBKDF2) and the biometric each hold a wrapped copy of it.
-import { h, toast, announce, nodes, sheet, settleApp } from './util.js';
+import { h, toast, announce, nodes, sheet, settleApp, icon } from './util.js';
 import * as store from './store.js';
 import * as C from './crypto.js';
 import { haptic } from './a11y.js';
@@ -405,7 +405,7 @@ function showLock(notice = '') {
     try { if (await unlockBio()) { recordSuccess(); unlocked(false); } } catch (e) { msg.textContent = e.name === 'NotAllowedError' ? 'Biometric check cancelled. Use the PIN.' : (e.message || 'Biometric unlock failed'); }
   }
   // A digit key or ⌫: one of the keys that change what is entered (data-entry, which the Enter key looks for below).
-  const key = (label, fn, cls = '') => h('button', { type: 'button', class: 'key ' + cls, 'data-entry': '', onclick: fn, 'aria-label': label === '⌫' ? 'Delete' : label }, label);
+  const key = (label, fn, cls = '', sign = label) => h('button', { type: 'button', class: 'key ' + cls, 'data-entry': '', onclick: fn, 'aria-label': label }, sign);
   const bio = !!S.cfg.bio;
   S.screen = h('div', { class: 'lock', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Vdex is locked' },
     h('div', { class: 'lock-card' },
@@ -413,9 +413,9 @@ function showLock(notice = '') {
       h('h1', null, 'Enter your PIN'),
       dots, msg, live,
       h('div', { class: 'keypad' }, ...'123456789'.split('').map(d => key(d, () => press(d))),
-        bio ? h('button', { type: 'button', class: 'key soft', onclick: tryBio, 'aria-label': 'Unlock with fingerprint or face' }, '👤') : h('span', { 'aria-hidden': 'true' }),
-        key('0', () => press('0')), key('⌫', back, 'soft')),
-      bio && h('button', { type: 'button', class: 'btn ghost lock-bio', onclick: tryBio }, '👤 Use fingerprint or face'),
+        bio ? h('button', { type: 'button', class: 'key soft', onclick: tryBio, 'aria-label': 'Unlock with fingerprint or face' }, icon('face')) : h('span', { 'aria-hidden': 'true' }),
+        key('0', () => press('0')), key('Delete', back, 'soft', icon('erase'))),
+      bio && h('button', { type: 'button', class: 'btn ghost lock-bio', onclick: tryBio }, icon('face'), ' Use fingerprint or face'),
       forgotBtn,
       forgot));
   // Enter never sends a PIN short of its length: the screen sends the PIN by itself at the last digit, so an earlier
@@ -723,12 +723,12 @@ export function securityPanel() {
     const had = el.contains(document.activeElement) ? document.activeElement : null, hadKey = had && [had.tagName, had.getAttribute('aria-label') || (had.closest('label') || had).textContent.trim().slice(0, 60)].join('|');
     el.replaceChildren(...nodes(
       c ? (S.plain ? h('p', { class: 'warn small', role: 'status' }, `PIN set · locks ${lockWhen}. ${FULL}`)
-        : h('p', { class: 'status-line', 'data-state': 'synced' }, `🔒 PIN set${c.bio ? ' · fingerprint / face on' : ''} · locks ${lockWhen}`))
-        : h('p', { class: 'warn small' }, '🔓 No PIN. Anyone who picks up this device with Vdex open can read your bookings, contacts, kit serials and insurance details. Vdex asks for a PIN the next time it starts.'),
+        : h('p', { class: 'status-line', 'data-state': 'synced' }, icon('lock'), ` PIN set${c.bio ? ' · fingerprint / face on' : ''} · locks ${lockWhen}`))
+        : h('p', { class: 'warn small' }, icon('unlock'), ' No PIN. Anyone who picks up this device with Vdex open can read your bookings, contacts, kit serials and insurance details. Vdex asks for a PIN the next time it starts.'),
       h('p', { class: 'small muted' }, `Vdex locks its screen with your PIN and keeps your work and your sign-ins encrypted (AES-256) whenever it is locked, in the background or closed. Only your PIN, or your fingerprint or face, opens it. Every device that runs Vdex has a PIN; Change PIN… sets a new one, ${PIN_MIN} to ${PIN_MAX} digits long.`),
       h('div', { class: 'actions' },
-        c ? [h('button', { class: 'btn primary', onclick: () => lockNow() }, '🔒 Lock now'), h('button', { class: 'btn ghost', onclick: changePin }, 'Change PIN…')]
-          : h('button', { class: 'btn primary', onclick: createPin }, '🔒 Set a PIN…')),
+        c ? [h('button', { class: 'btn primary', onclick: () => lockNow() }, icon('lock'), ' Lock now'), h('button', { class: 'btn ghost', onclick: changePin }, 'Change PIN…')]
+          : h('button', { class: 'btn primary', onclick: createPin }, icon('lock'), ' Set a PIN…')),
       c && bioOk && h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!c.bio, onchange: e => toggleBio(e.target) }), h('span', null, 'Unlock with fingerprint, face or Windows Hello', h('em', null, c.bio ? (c.bio.mode === 'prf' ? ' — the key is bound to your biometric' : ' — your biometric unlocks a key kept on this device') : ' — whatever your device already uses'))),
       c && bioOk === false && h('p', { class: 'small muted' }, 'This device or browser does not offer fingerprint or face unlock to web apps, so the PIN is the way in.'),
       c && h('div', { class: 'field' }, h('label', null, 'Lock when you leave the app'), h('select', { 'aria-label': 'Lock when you leave the app', onchange: e => (team({ autoLock: +e.target.value }) ? draw() : setOption({ autoLock: +e.target.value })) }, AUTO_LOCK.map(([v, l]) => h('option', { value: String(v), selected: v === (c.autoLock == null ? 1 : c.autoLock) }, l)))),

@@ -3,7 +3,7 @@
 // start, when the app comes back to the front, when the network returns, and every hour. The desktop app has no
 // service worker; its own updater (desktop/updater.js) is reached through window.vdexDesktop. Settings → General →
 // About & Licence draws the Updates block (js/pages/settings.js updatePanel).
-import { h, announce, underCover } from './util.js';
+import { h, announce, underCover, icon } from './util.js';
 import { VERSION, BUILD, BUILT } from './version.js';
 
 const S = { reg: null, ready: false, last: 0, asked: 0, failed: false, bar: null, desktop: null, listeners: new Set() };
@@ -27,7 +27,7 @@ function showBar() {
   S.bar = underCover(h('div', { class: 'update-bar', role: 'status' },
     h('span', null, 'Vdex has been updated.'),
     h('button', { class: 'btn primary small', onclick: reloadNow }, 'Reload for the new version'),
-    h('button', { class: 'icon-btn', 'aria-label': 'Not now', onclick: () => { S.bar.remove(); S.bar = null; document.body.classList.remove('has-update-bar'); } }, '✕'))); // under the lock screen it is out of reach like the rest
+    h('button', { class: 'icon-btn', 'aria-label': 'Not now', onclick: () => { S.bar.remove(); S.bar = null; document.body.classList.remove('has-update-bar'); } }, icon('close')))); // under the lock screen it is out of reach like the rest
   document.body.append(S.bar); document.body.classList.add('has-update-bar'); // room to scroll the page above the bar
   announce('A new version of Vdex is ready. Reload to use it.');
 }

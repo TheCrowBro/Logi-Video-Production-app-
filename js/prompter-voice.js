@@ -110,7 +110,7 @@ export function listen({ lines, from = null, onAim, onStatus = () => {}, lang = 
 // What to tell the person when it cannot listen.
 export const voiceTrouble = error => ({
   unsupported: 'This browser cannot turn speech into words. Voice-follow works in Chrome, Edge and Safari.',
-  'not-allowed': 'Voice-follow needs the microphone. Allow it for Vdex in the browser or the phone’s settings, then turn 🎙 on again.',
+  'not-allowed': 'Voice-follow needs the microphone. Allow it for Vdex in the browser or the phone’s settings, then turn voice on again.',
   'service-not-allowed': 'The speech service is not available here. In Chrome, Edge or Safari voice-follow can use it.',
   'audio-capture': 'No microphone was found.',
   network: 'Voice-follow needs a connection to the speech service, which it could not reach. The prompter carries on at its speed.',

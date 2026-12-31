@@ -2,6 +2,7 @@
 // with a one-line description. Steps whose box is not on screen (an empty list, a hidden tool) are skipped, so the
 // same tutorial fits a fresh install and a full one. "Other pages…" opens any page's tutorial from anywhere.
 import { h, sheet, toast, ymd, todayISO, uid } from './util.js';
+import { icon } from './icons.js';
 import { runTour, startTour, resumeTourAt, tourSeen } from './tour.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
@@ -39,6 +40,17 @@ const prPanel = open => async () => { const p = document.querySelector('.prompte
 const prShow = (tab, twirl) => async () => { await prPanel(true)(); document.querySelector('.prompter .pr-panel .pr-prefs')?.show?.(tab, twirl); await wait(150); };
 // The open log's notes, script or prompter, on a phone or a wide screen alike.
 const view = v => async () => { const m = await import('./pages/tcnotes.js'); m.showView(v); await wait(250); };
+
+// The words of a step or a guide with the marks they name drawn as the buttons themselves are. A mark before the name
+// of its button is only a picture; one that stands alone is said by its name to a screen reader.
+const SIGNS = { '＋': ['plus', 'Add'], '✎': ['edit', 'the pencil'], '☰': ['menu', 'the menu button'], '⚑': ['flag', 'the flag'], '⋯': ['more', 'More'], '▲': ['up', 'Up'], '▼': ['down', 'Down'], '⚙': ['settings', 'the settings button'], '▶': ['play', 'Play'], '■': ['stop', 'Cut'], '✅': ['done', 'Done'], '🔗': ['link', 'the link button'], '⏺': ['stamp', 'Mark'], '✕': ['close', 'the cross'], '📖': ['book', 'the book'], '☆': ['star-off', 'the star'], '★': ['star', 'the star'], '›': ['next', 'Next'], '‹': ['back', 'Back'], '⚖': ['spread', 'Spread'], '↕': ['sort', 'Group'], '🖨': ['print', 'the printer'], '📍': ['venues', 'the map pin'], '●': ['roll', 'Roll'], '📜': ['prompter', 'Prompter'], '⛶': ['full', 'Full screen'], '🔒': ['lock', 'the padlock'], '👥': ['people', 'People'], '🔧': ['service', 'the spanner'], '📋': ['clipboard', 'the clipboard'], '⇋': ['mirror', 'Mirror'], '🎙': ['mic', 'the microphone'], '⊞': ['open-all', 'Expand all'], '⊟': ['close-all', 'Collapse all'], '≡': ['list', 'Outline'], '🖥': ['screen', 'the screen'], '💰': ['money', 'Money'] };
+const SIGN = new RegExp(`(${Object.keys(SIGNS).join('|')})(?! › )`, 'u');
+const drawn = text => (typeof text !== 'string' ? text : text.split(SIGN).map((part, i, all) => {
+  if (!(i % 2)) return part;
+  const [name, say] = SIGNS[part], svg = icon(name);
+  return /^ \p{Lu}/u.test(all[i + 1]) ? svg : h('span', { role: 'img', 'aria-label': say }, svg);
+}));
+const run = (steps, opts) => runTour(steps.map(s => ({ ...s, text: drawn(s.text) })), opts);
 
 /* ------------------------------- setting up ------------------------------- */
 // The first-run walkthrough does things as well as pointing: cards with a form save on Next, the calendar card
@@ -97,7 +109,7 @@ const setupSteps = () => [
   T('Removing someone', 'Tap ✎ on a card to edit the person; Delete at the bottom of the form removes them, and Vdex asks once to be sure.', '.crew-card[data-id="sample-talent"] .icon-btn', '.crew-card .icon-btn'),
   { title: 'Keep the samples?', text: 'Sample talent and Sample crew member stay on the Contacts page until you remove them: ✎ then Delete, or the button here. That is the set-up done. Open the menu ☰ at the top right of any page and tap Tutorial for this page for its walkthrough, and Other pages… on its first card for any other.', target: null,
     body: ctx => h('div', { class: 'actions tour-done' }, samplesPresent()
-      ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { removeSamples(); toast('Samples removed'); ctx.refresh(); } }, '🗑 Remove the samples')
+      ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { removeSamples(); toast('Samples removed'); ctx.refresh(); } }, icon('bin'), ' Remove the samples')
       : h('span', { class: 'small muted' }, store.canChangeQuietly() ? 'The samples have been removed.' : 'Vdex is read-only, so no samples were added.')) },
 ];
 
@@ -134,7 +146,7 @@ async function recordHalf() {
 }
 const moneyView = kind => async () => { await closeSheets(); await window.logiGo?.('bookings'); await wait(150); const m = await import('./pages/bookings.js'); m.openBooking(PRACTICE, { view: 'money', kind }); await wait(400); };
 const practiceRemover = ctx => h('div', { class: 'actions tour-done' }, practiceJob()
-  ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => { store.remove('bookings', PRACTICE); toast('Practice job removed'); (await import('./pages/bookings.js')).showMonth(); ctx.refresh(); } }, '🗑 Remove the practice job')
+  ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => { store.remove('bookings', PRACTICE); toast('Practice job removed'); (await import('./pages/bookings.js')).showMonth(); ctx.refresh(); } }, icon('bin'), ' Remove the practice job')
   : h('span', { class: 'small muted' }, store.canChangeQuietly() ? 'The practice job has been removed.' : 'Vdex is read-only, so no practice job was made.'));
 
 export const TUTORIALS = {
@@ -403,7 +415,7 @@ export const TUTORIALS = {
   favs: { name: 'Favourites', page: null, sheet: true, steps: [
     T('Your favourites', 'What is in your bar, in its order. ▲ and ▼ move one, ✕ takes it out. The bar is under the top bar on a wide screen and along the bottom on a phone; swipe it, or turn the mouse wheel on it, when it holds more than fits.', '.fav-rows', '.fav-none'),
     T('Add to it', 'Tap a page, something new or a single section to add it, and again to take it out. From then on the ☆ in the bar does the same for the page you are on.', '.fav-set'),
-    C('Whose list it is', 'Yours, on this device only: it is in no backup and goes to no other device. In a team it has a list of its own, which your teammates do not see.'),
+    C('Whose list it is', 'Yours alone. With cloud storage linked it is the same on all your devices; otherwise it stays on this one. In a team you have another list, which your teammates cannot see. The line at the top says where the one shown goes.'),
   ] },
   tcexport: { name: 'Timecode: exporting notes', page: null, sheet: true, steps: [
     T('Text or spreadsheet', 'Share as text for anyone, or as a spreadsheet (CSV) with the timecode, the note, the script line and the time it was captured, for the edit suite.', '.sheet-body'),
@@ -452,7 +464,7 @@ export function personalFirst(what) {
 export async function openSetup(from = 0) {
   if (!(await personalFirst('The set-up walkthrough'))) return undefined;
   const steps = stepsFor('setup');
-  return runTour(steps, { remember: true, from, footer: (n, stop) => (steps[n] && steps[n].footer ? steps[n].footer(stop) : null) });
+  return run(steps, { remember: true, from, footer: (n, stop) => (steps[n] && steps[n].footer ? steps[n].footer(stop) : null) });
 }
 
 // A page's walkthrough points at the page, so it never runs over a sheet that has no tutorial of its own (the ? in the
@@ -463,7 +475,7 @@ export function openTutorial(key = currentContext()) {
   if (!t.sheet && document.querySelector('.sheet-back')) return openChooser();
   const steps = stepsFor(key);
   if (!steps.length) return toast('Nothing to show here yet');
-  runTour(steps, { root: t.root || (t.sheet ? topSheet : null), footer: (n, stop) => n === 0 && !t.sheet && [h('button', { class: 'btn ghost small', onclick: () => { stop(); openChooser(); } }, 'Other pages…'), key.startsWith('tc') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openTcGuide(); } }, '📖 Guide'), (key === 'money' || key === 'moneycourse') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openMoneyGuide(); } }, '📖 Guide')] });
+  run(steps, { root: t.root || (t.sheet ? topSheet : null), footer: (n, stop) => n === 0 && !t.sheet && [h('button', { class: 'btn ghost small', onclick: () => { stop(); openChooser(); } }, 'Other pages…'), key.startsWith('tc') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openTcGuide(); } }, icon('book'), ' Guide'), (key === 'money' || key === 'moneycourse') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openMoneyGuide(); } }, icon('book'), ' Guide')] });
 }
 
 // Reaches a page (and, for a booking, a call sheet or money, the first booking) before running its tutorial.
@@ -521,7 +533,7 @@ export function openChooser() {
   const body = h('div', { class: 'stack' },
     h('p', { class: 'small muted' }, 'A short walkthrough of any page. Each one highlights the boxes on that page with a line about what they do.'),
     h('div', { class: 'list' }, ...Object.entries(TUTORIALS).filter(([, t]) => !t.sheet && !t.hidden).map(([key, t]) => h('button', { class: 'card tap', type: 'button', onclick: start(key) }, h('strong', null, t.name)))),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openTcGuide(); } }, '📖 Timecode guide'), h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openMoneyGuide(); } }, '📖 Quotes & invoices guide'), h('button', { class: 'btn ghost small', onclick: () => overForm(sh, 'The set-up walkthrough', () => startTour()) }, '🧭 The set-up walkthrough again')));
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openTcGuide(); } }, icon('book'), ' Timecode guide'), h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openMoneyGuide(); } }, icon('book'), ' Quotes & invoices guide'), h('button', { class: 'btn ghost small', onclick: () => overForm(sh, 'The set-up walkthrough', () => startTour()) }, icon('tour'), ' The set-up walkthrough again')));
   const sh = sheet('Tutorials', body);
 }
 
@@ -543,10 +555,10 @@ const GUIDE = [
 export function openTcGuide() {
   const body = h('div', { class: 'stack tc-guide-body' },
     h('p', { class: 'small muted' }, 'Everything about timecode notes in one read, in the order of a shoot day. Five minutes.'),
-    ...GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, t)))),
+    ...GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, drawn(t))))),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('tccourse')) openTutorial('tccourse'); }) }, '🎓 Walk me through it'),
-      h('button', { class: 'btn ghost', onclick: async () => { sh.close(); const m = await import('./pages/tcnotes.js'); m.openPracticeLog(); } }, '🧪 Open the practice log')));
+      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('tccourse')) openTutorial('tccourse'); }) }, icon('learn'), ' Walk me through it'),
+      h('button', { class: 'btn ghost', onclick: async () => { sh.close(); const m = await import('./pages/tcnotes.js'); m.openPracticeLog(); } }, icon('whatif'), ' Open the practice log')));
   const sh = sheet('Timecode guide', body);
 }
 
@@ -565,9 +577,9 @@ const MONEY_GUIDE = [
 export function openMoneyGuide() {
   const body = h('div', { class: 'stack tc-guide-body money-guide-body' },
     h('p', { class: 'small muted' }, 'Quotes and invoices in one read, in the order of a job: from setting your rates to the accountant’s spreadsheet. Five minutes.'),
-    ...MONEY_GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, t)))),
+    ...MONEY_GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, drawn(t))))),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('moneycourse')) openTutorial('moneycourse'); }) }, '🎓 Walk me through it'),
-      h('button', { class: 'btn ghost', onclick: () => overForm(sh, 'Opening the practice job', () => toPracticeJob()) }, '📐 Open the practice job')));
+      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('moneycourse')) openTutorial('moneycourse'); }) }, icon('learn'), ' Walk me through it'),
+      h('button', { class: 'btn ghost', onclick: () => overForm(sh, 'Opening the practice job', () => toPracticeJob()) }, icon('template'), ' Open the practice job')));
   const sh = sheet('Quotes & invoices guide', body);
 }

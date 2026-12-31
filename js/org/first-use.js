@@ -6,6 +6,7 @@
 // The question itself is light: this file, js/org/where.js and a stylesheet. The team's engine (api.js, space.js and
 // what they need) is fetched only when someone goes on to start or join.
 import { h, sheet, toast } from '../util.js';
+import * as store from '../store.js';
 import { app, mayStart, maySell, keep, css, STOPPED } from './where.js';
 
 const ASKED = 'vdex-org-asked';
@@ -85,7 +86,7 @@ const act = (F, label, fn, cls = 'btn primary') => {
   return b;
 };
 const said = text => Object.assign(new Error(text), { said: true });   // a refusal that is already in words
-const field = (id, label, input, hint) => h('div', { class: 'field wide' }, h('label', { for: id }, label), input, hint ? h('span', { class: 'muted small' }, hint) : null);
+const field = (id, label, input, hint) => { if (hint) input.setAttribute('aria-describedby', id + '-hint'); return h('div', { class: 'field wide' }, h('label', { for: id }, label), input, hint ? h('span', { class: 'muted small', id: id + '-hint' }, hint) : null); };
 const onEnter = (input, btn) => input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); btn.click(); } });
 const closeBtn = (F, label = 'Close') => h('button', { class: 'btn ghost', type: 'button', onclick: () => F.close() }, label);
 // A safety code: five groups of five digits, read out digit by digit.
@@ -197,6 +198,8 @@ const TRIAL = {
 // In the Google Play and iPhone apps nothing is said about buying but the one sentence of §12.9.
 const NOT_HERE = 'This team’s subscription is managed by its admin. It can’t be bought or changed in this app.';
 const STORE = { used: 'This address has had its free trial. ' + NOT_HERE, full: 'All free trials are taken just now. ' + NOT_HERE };
+// The person's own name, from their profile in their own Vdex; the sample data's stand-in is not one.
+const ownName = () => { const n = String(((store.personalDb ? store.personalDb() : {}).profile || {}).name || '').trim(); return n === 'Your Name' ? '' : n; };
 async function afterStart(F) {
   const S = F.S, m = await load();
   if (S.session.tid) return already(F);
@@ -204,15 +207,19 @@ async function afterStart(F) {
   const c = await m.api.request('teamsCheck', { body: {} });
   if (!mayStart(c.apps)) throw said(WORDS.apps);
   const name = h('input', { id: 'org-name', type: 'text', maxlength: 80, autocomplete: 'organization' });
+  const person = h('input', { id: 'org-person', type: 'text', maxlength: 80, autocomplete: 'name', value: ownName() });
   const go = act(F, 'Continue', async () => {
     const n = name.value.trim(); if (!n) { name.focus(); throw said('Give your team a name first.'); }
-    const d = await m.space.start.draft({ name: n, email: S.email });
+    const d = await m.space.start.draft({ name: n, email: S.email, person: person.value });
     key(F, d.secret, { confirm: typed => m.space.start.confirm(typed), next: () => send(F), fresh: true });
   });
-  onEnter(name, go);
+  // Enter in the first box goes to the second while that is empty: it is seen before the start goes on.
+  name.addEventListener('keydown', e => { if (e.key !== 'Enter') return; e.preventDefault(); if (name.value.trim() && !person.value.trim()) person.focus(); else go.click(); });
+  onEnter(person, go);
   F.step('Name your team',
     h('p', { class: 'org-trial' }, c.trial === 'free' || maySell() ? TRIAL[c.trial] || TRIAL.used : STORE[c.trial] || STORE.used),
     field('org-name', 'Your team’s name', name, 'Your business or crew’s name. Only your team can read it.'),
+    field('org-person', 'Your name', person, 'Your team sees it. Leave it empty and they see your email address.'),
     h('div', { class: 'actions' }, go, closeBtn(F, 'Not now')));
 }
 // This address is in a team already: it can only add this device to that team (§11.2).

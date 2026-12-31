@@ -788,7 +788,7 @@ made for clients stay open until they are removed; and a domain that stops being
   anyway). Equipment in repair or retired on a booking is said too. Cancelled bookings and those at the Archived stage
   do not count. It is worked out on each device from what it holds: nothing new is sent or stored, and a booking or
   person the device cannot see is not named.
-- **Maintenance and damage log.** In a team, each item's 🔧 log keeps services, repairs and damage with who wrote each
+- **Maintenance and damage log.** In a team, each item's service log keeps services, repairs and damage with who wrote each
   (signed by their device: an entry that names someone else, or was changed afterwards, says "writer not confirmed"),
   the booking it happened on and a photo; its condition (in use, in repair, retired); and service reminders (a date,
   every so many months or days, or every so many uses). **Report damage** (on the item, or on a booking's gear list)
@@ -926,5 +926,16 @@ made for clients stay open until they are removed; and a domain that stops being
   you refund it by hand. Set the seats link's maximum quantity to 200 too (stage B step 5.1), so fewer get that far.
 - **Favourites** (the menu ☰ → **Favourites**): each person's own bar of shortcuts, on every page (`js/favs.js`). In a
   team it can hold the team's pages, new things and single sections of the Team page and of Settings, only those the
-  person may see. The list stays on their device (`logi-team-favs`, apart from their own Vdex's `logi-favs`): the
-  server and teammates never have it, a second device starts without one, and leaving the team takes it away.
+  person may see. The list is the same on all of an admin's or a member's devices (`js/org/favs-sync.js`), and only that
+  person can read it: not teammates, not admins, not the server. So nobody can bring it back for someone who loses their
+  only device, and a new device has it once one of the person's others has opened the team again. A freelancer's or
+  guest's stays on their device. A teammate's device can tell that somebody keeps a list, when it was last changed and
+  for how many devices, but not what is in it. In their own Vdex the list goes with their own data. Leaving the team
+  takes the team's list off the device.
+- **Names.** Starting a team asks for **Your name** (it may be left empty: the team then sees the address). An admin
+  changes anyone's name, their own too, under Team → People → Members → the person → **Change name**; a member asks an
+  admin. Every screen shows the new name once each device has synced. Files already saved, and an @mention already typed
+  in a chat, keep the old one. Whoever started a team before this is offered **Add your name** at the top of the Team
+  page, until they add it or press **Not now**.
+  A freelancer's calendar feed finds their bookings by their name (a member's too, where their crew card has neither
+  their address nor a link to them), so keep the name the same as on the crew card: the sheet says so there.

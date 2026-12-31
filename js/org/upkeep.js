@@ -12,6 +12,7 @@
 import { h, sheet, toast, announce, fmtShort, todayISO, uid, money, parseISO, ymd } from '../util.js';
 import * as U from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { openForm } from '../form.js';
 import { LOG_KINDS, lastService, serviceState } from '../pages/gear.js';
 import { mayWriteKind, ROOM_GENERAL, roomOfBooking, LIMITS } from './proto.js';
@@ -19,7 +20,9 @@ import { verify } from './keys.js';
 import { memberOf } from './log.js';
 
 export const CONDITIONS = [['ok', 'In use'], ['repair', 'In repair'], ['retired', 'Retired']];
-export const KINDS = [...LOG_KINDS.filter(k => k[0] !== 'other'), ['damage', '⚠️ Damage'], ['other', '📝 Other']];
+// What an entry of the log is: words alone, as a form's choices are (gear.js's may start with an emoji); its drawing beside it in the log.
+export const KINDS = [...LOG_KINDS.filter(k => k[0] !== 'other').map(([k, words]) => [k, words.replace(/^[^\p{L}]+/u, '')]), ['damage', 'Damage'], ['other', 'Other']];
+const KIND_ICO = { service: 'service', clean: 'clean', calibration: 'target', check: 'done', repair: 'repair', firmware: 'firmware', damage: 'warn' };
 const kindLabel = k => (KINDS.find(x => x[0] === k) || KINDS[KINDS.length - 1])[1];
 export const conditionOf = g => (g && (g.condition === 'repair' || g.condition === 'retired') ? g.condition : 'ok');
 const holdDelete = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el); // (a page on an older build: tools/compat-any.mjs)
@@ -147,11 +150,11 @@ export function reportDamage(T, g, booking = null) {
 }
 
 /* ------------------------------------------------- screens ------------------------------------------------- */
-const lineOf = st => h('div', { class: (st.level === 'due' || st.level === 'repair' ? 'warn' : 'note') + ' small org-upkeep-line' }, (st.level === 'due' ? '⚠ ' : st.level === 'soon' ? '⏰ ' : st.level === 'repair' ? '🛠 ' : '⛔ ') + st.text);
+const lineOf = st => h('div', { class: (st.level === 'due' || st.level === 'repair' ? 'warn' : 'note') + ' small org-upkeep-line' }, icon(st.level === 'due' ? 'warn' : st.level === 'soon' ? 'soon' : st.level === 'repair' ? 'repair' : 'blocked'), ' ' + st.text);
 // What an item's card adds in a team: its condition and the team's reminders, and Report damage.
 export function cardBits(T, g, el) {
   const db = store.db, rs = reminders(g, db.bookings || []);
-  el.replaceChildren(...rs.map(lineOf), mayWrite(T) && conditionOf(g) !== 'retired' ? h('button', { class: 'btn ghost small org-damage-btn', type: 'button', onclick: () => reportDamage(T, cur(g.id) || g) }, '⚠️ Report damage') : '');
+  el.replaceChildren(...rs.map(lineOf), mayWrite(T) && conditionOf(g) !== 'retired' ? h('button', { class: 'btn ghost small org-damage-btn', type: 'button', onclick: () => reportDamage(T, cur(g.id) || g) }, icon('warn'), ' Report damage') : '');
 }
 // On a booking's gear list: Report damage, on that booking.
 export function lineBits(T, g, b, el) {
@@ -162,8 +165,8 @@ export function notice(T, el) {
   const db = store.db, rows = (db.gear || []).map(g => ({ g, rs: reminders(g, db.bookings || []).filter(r => r.level === 'due' || r.level === 'repair') })).filter(x => x.rs.length);
   const rep = rows.filter(x => conditionOf(x.g) === 'repair'), due = rows.filter(x => x.rs.some(r => r.level === 'due'));
   el.replaceChildren(rows.length ? h('div', { class: 'warn small org-upkeep-notice', role: 'note' },
-    rep.length ? h('div', null, h('strong', null, '🛠 In repair: '), rep.map(x => x.g.name).join(' · ')) : null,
-    due.length ? h('div', null, h('strong', null, '🔧 Service due: '), due.map(x => x.g.name).join(' · ')) : null) : '');
+    rep.length ? h('div', null, h('strong', null, icon('repair'), ' In repair: '), rep.map(x => x.g.name).join(' · ')) : null,
+    due.length ? h('div', null, h('strong', null, icon('service'), ' Service due: '), due.map(x => x.g.name).join(' · ')) : null) : '');
 }
 // The item's log, as the team keeps it (in place of the personal Vdex's service log).
 export function logSheet(T, g0) {
@@ -174,24 +177,24 @@ export function logSheet(T, g0) {
     const g = cur(g0.id); if (!g) return close();
     const w = mayWrite(T), entries = [...(g.log || [])].sort((a, b) => (b.date || '').localeCompare(a.date || '')), c = conditionOf(g);
     const all = [...serviceState(g), ...reminders(g, store.db.bookings || [])];
-    body.replaceChildren(
+    body.replaceChildren(...[
       h('p', { class: 'small' }, h('strong', null, 'Condition: '), CONDITIONS.find(x => x[0] === c)[1], c !== 'ok' && g.conditionBy ? ` (set by ${signedBy(T, g.id, g, COND, g.conditionBy, g.conditionSigned, draw) || '…'}${g.conditionAt ? ', ' + new Date(g.conditionAt).toLocaleDateString() : ''})` : ''),
       ...all.map(lineOf),
       w ? h('div', { class: 'actions' },
         h('button', { class: 'btn primary', type: 'button', onclick: () => entryForm(T, g, draw) }, '+ Log an entry'),
-        c !== 'retired' && h('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); reportDamage(T, g); } }, '⚠️ Report damage'),
+        c !== 'retired' && h('button', { class: 'btn ghost', type: 'button', onclick: () => { close(); reportDamage(T, g); } }, icon('warn'), ' Report damage'),
         h('button', { class: 'btn ghost small', type: 'button', onclick: () => conditionForm(T, g, draw) }, 'Condition…'),
         h('button', { class: 'btn ghost small', type: 'button', onclick: () => remindForm(g, draw) }, 'Service reminders…')) : null,
       T.can('money') && !mayCost(T) ? h('p', { class: 'small muted' }, 'Costs can be kept here once every device in the team runs the latest Vdex.') : null,
       entries.length ? h('div', { class: 'list' }, entries.map(e => { const el = h('div', { class: 'card org-upkeep-entry' },
-        h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, kindLabel(e.kind)),
+        h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, icon(KIND_ICO[e.kind] || 'notes'), ' ' + kindLabel(e.kind)),
           h('div', { class: 'muted small' }, [e.date && fmtShort(e.date), e.by && signedBy(T, g.id, e, ENTRY, e.by, e.signed, draw), e.cost !== '' && e.cost != null && money(e.cost, sym), e.bookingId && (store.byId('bookings', e.bookingId) || {}).title].filter(Boolean).join(' · ')),
           e.note ? h('div', { class: 'small prewrap' }, e.note) : null),
         e.photo && e.photo.thumb ? h('img', { class: 'org-upkeep-thumb', src: /^data:image\/(jpeg|png|webp);base64,/.test(e.photo.thumb) ? e.photo.thumb : '', alt: 'Photo of the damage', style: 'max-width:96px;max-height:96px;border-radius:6px' }) : null,
-          w ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove entry', onclick: () => { if (confirm('Remove this entry?')) { drop(e); draw(); } } }, '✕') : null),
+          w ? h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Remove entry', onclick: () => { if (confirm('Remove this entry?')) { drop(e); draw(); } } }, icon('close')) : null),
         e.photo && e.photo.room && window.vdexTeam ? h('button', { class: 'linklike small', type: 'button', onclick: () => { close(); window.vdexTeam.openChat({ room: e.photo.room, title: g.name }); } }, 'The photo in the chat') : null);
       return w ? holdDelete(el, 'log entry', kindLabel(e.kind), () => { const r = drop(e); draw(); return r; }) : el; }))
-        : h('p', { class: 'muted' }, 'Nothing logged yet. Services, repairs, damage, firmware updates and calibrations go here, with who did them.'));
+        : h('p', { class: 'muted' }, 'Nothing logged yet. Services, repairs, damage, firmware updates and calibrations go here, with who did them.')].filter(Boolean));
   };
   ({ close } = sheet('Log: ' + g0.name, body));
   draw();

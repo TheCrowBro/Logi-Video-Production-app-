@@ -9,6 +9,7 @@
 // it is. Reached only by import(), from the Members card (the admin's) and the Bookings page's More, in a team.
 import { h, uid } from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { STATUSES } from '../workflow.js';
 import { LIMITS, DEFAULT_PAGES, padTo, seatsOf } from './proto.js';
 import { flow, act, said, plural, refusedOut, out } from './members.js';
@@ -209,7 +210,7 @@ export function sheet(team, kind = 'people', redraw = () => {}) {
       const good = rows.filter(r => !r.problem && !r.limit).length, bad = rows.length - good;
       box.replaceChildren(
         h('p', { role: 'status', class: 'org-imp-count' }, `${plural(good, kind === 'people' ? 'invitation' : 'booking')} to make${bad ? `; ${plural(bad, 'row')} left out (marked)` : ''}.`),
-        h('ul', { class: 'org-imp-rows' }, rows.slice(0, SHOWN).map(r => h('li', { class: r.problem || r.limit ? 'org-imp-bad' : 'org-imp-ok', 'data-row': String(r.n) }, h('strong', null, rowLabel(kind, r)), r.problem || r.limit ? h('span', { class: 'warn' }, ' ✗ ' + (r.problem || r.limit)) : r.note ? h('span', { class: 'muted' }, ' ' + r.note) : null)), rows.length > SHOWN ? h('li', null, `and ${rows.length - SHOWN} more rows`) : null));
+        h('ul', { class: 'org-imp-rows' }, rows.slice(0, SHOWN).map(r => h('li', { class: r.problem || r.limit ? 'org-imp-bad' : 'org-imp-ok', 'data-row': String(r.n) }, h('strong', null, rowLabel(kind, r)), r.problem || r.limit ? h('span', { class: 'warn' }, ' ', icon('close'), ' ' + (r.problem || r.limit)) : r.note ? h('span', { class: 'muted' }, ' ' + r.note) : null)), rows.length > SHOWN ? h('li', null, `and ${rows.length - SHOWN} more rows`) : null));
       return rows;
     };
     F.step('Which column is which',

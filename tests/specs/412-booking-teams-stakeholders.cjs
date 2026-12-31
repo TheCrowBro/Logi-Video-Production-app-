@@ -78,7 +78,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---------------------------------- 4. stakeholders from Contacts ----------------------------------
   await editForm(harbourId);
-  await page.locator('.sheet form').getByRole('button', { name: '📇 From Contacts' }).last().click();
+  await page.locator('.sheet form').getByRole('button', { name: 'From Contacts' }).last().click();
   const ps = page.locator('.sheet[aria-label="Add a client contact"]'); await ps.waitFor();
   const heads = await ps.locator('h4').allInnerTexts();
   ok('4. the people at the booking\'s company come first', heads.join() === 'At Harbour Brewing Co.,Other clients' && (await ps.locator('.ct-choose-group').first().innerText()).includes('Ana Ruiz'), heads.join());
@@ -102,7 +102,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const st = page.locator('#bk-stakeholders');
   ok('6. a linked row shows 📇 and no button', (await st.locator('.card').nth(0).locator('.ct-linked').count()) === 1 && (await st.locator('.card').nth(0).locator('.ct-save-row').count()) === 0);
   const tomBtn = st.getByRole('button', { name: 'Save Tom Hale as a client contact' });
-  ok('6. a typed row has ＋ Save as contact', (await tomBtn.innerText()) === '＋ Save as contact');
+  ok('6. a typed row has ＋ Save as contact', (await tomBtn.innerText()) === 'Save as contact');
   await tomBtn.click(); await sleep(300);
   d = await db(); const tom = who('Tom Hale'); b = d.bookings.find(x => x.id === harbourId);
   ok('6. a client contact at the booking\'s company, the role as job title', tom && tom.kind === 'client' && tom.jobTitle === 'Head brewer' && tom.companies.join() === d.companies[0].id, JSON.stringify(tom));

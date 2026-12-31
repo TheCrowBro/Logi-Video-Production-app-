@@ -167,7 +167,7 @@ async function pageSet(admin, m, pages, round) {
   const tools = await m.page.evaluate(async () => { document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 150)); const t = [...document.querySelectorAll('.more-menu .more-name')].map(x => x.textContent).join('|'); document.querySelector('#page .more-btn').click(); await new Promise(r => setTimeout(r, 100)); return t; });
   ok(`[${label}] Bookings offers Money only with Money, and neither Hours nor Calendar & email in a team`, /Pipeline/.test(tools) && /Call sheets/.test(tools) && /Money/.test(tools) === has('money') && !/Hours & statistics/.test(tools + month) && !/Calendar & email/.test(tools + month), [tools, month.slice(0, 400)]);
   const hires = await m.page.evaluate(() => window.vdexTeam.team.db.bookings.find(b => b.id === 'b1').hires.length);
-  ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, month.includes(`🎥 1 items · 👥 ${1 + hires} crew`), [hires, month.slice(0, 600)]);
+  ok(`[${label}] the booking's card counts its equipment and crew, with or without their pages`, / 1 items · +(\d+) crew/.exec(month)?.[1] === String(1 + hires), [hires, month.slice(0, 600)]);
   const detail = await openBooking(m);
   ok(`[${label}] the booking's page: crew by name only with Crew, else a count`, has('crew') ? /TEAM-ONLY Cam/.test(detail) : !/TEAM-ONLY Cam|No crew assigned/.test(detail) && /Crew \(1\)/.test(detail), detail.slice(0, 2000));
   ok(`[${label}] …equipment by name only with Equipment, else "1 items"`, has('gear') ? /TEAM-ONLY Arri/.test(detail) && /Equipment\s+2 units/i.test(detail) : !/TEAM-ONLY Arri/.test(detail) && /Equipment\s+1 items/i.test(detail) && !/Save as kit|Open equipment list/.test(detail), detail.slice(0, 2000));
@@ -575,9 +575,9 @@ async function stateGroup(browser, org, admin, m) {
   r = await m.page.evaluate(async () => {
     const tc = await import('./js/pages/tcnotes.js'), st = await import('./js/store.js'), wait = ms => new Promise(x => setTimeout(x, ms)), btn = t => [...document.querySelectorAll('#page button')].find(b => b.textContent.includes(t));
     await tc.openLog('t1'); await wait(200);
-    btn('‹ Logs')?.click(); await wait(250);
+    btn(' Logs')?.click(); await wait(250);
     btn('TEAM-ONLY log')?.click(); await wait(250);
-    btn('‹ Logs')?.click(); await wait(250);
+    btn(' Logs')?.click(); await wait(250);
     btn('+ New log')?.click(); await wait(300);
     const f = [...document.querySelectorAll('.sheet')].pop(); f.querySelector('input').value = 'TEAM-ONLY new log'; f.querySelector('input').dispatchEvent(new Event('input', { bubbles: true })); f.querySelector('button[type=submit]').click(); await wait(400);
     const made = st.db.logs.find(l => l.title === 'TEAM-ONLY new log'), ids = st.db.logs.map(l => l.id);
@@ -798,7 +798,10 @@ async function barGroup(browser, org, admin) {
 // + 333 bookings.js for B6 (the booking's form saved on top of what changed elsewhere while it was open: one call,
 // window.logiHook('booking-form'), which only a team's shell answers).
 // + 828 gear.js for Vdex 1.8.2 (a long Equipment list stays where it is when something changes).
-const BASE = { 'js/pages/bookings.js': 39726, 'js/pages/gear.js': 21717, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41160, 'js/workflow.js': 48059 };
+// + 518 bookings.js, + 252 gear.js and + 14 venues.js for Vdex's own icons (js/icons.js) in place of emoji; + 52 gear.js for the
+// favourites (its addNew, for js/favs.js).
+// + 157 callsheet.js and + 471 workflow.js for Vdex's own icons in place of symbols (as in spec 50).
+const BASE = { 'js/pages/bookings.js': 40244, 'js/pages/gear.js': 22021, 'js/pages/venues.js': 9765, 'js/callsheet.js': 41317, 'js/workflow.js': 48530 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

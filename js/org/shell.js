@@ -25,6 +25,8 @@ import * as lock from '../lock.js';
 import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
 export { css };
 
+// (a page open since before util.js had icon() shows the signs of then; no await while loading, as in js/favs.js)
+const icon = U.icon || (n => ({ team: '🤝', person: '◉', radio: '●', 'radio-off': '○' }[n] || (MINE[n] || {}).icon || ''));
 const drumOf = window.logiShell;
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());
@@ -59,6 +61,20 @@ function lockLook(ask) {
   const w = lockWait = { t, ask: ask === true }, done = () => { if (lockWait === w) lockWait = null; };
   import('./devlock.js').then(m => { lockMod = m; return clear().then(() => { done(); if (team === t) m.look(t, show, w.ask); }); }, e => { done(); console.warn('org:', e); });
 }
+// A device's record changed, and nothing in it that a page shows (someone's sealed favourites): no page is drawn again.
+let devsWere = '';
+function unseen(t, e) {
+  const was = devsWere; devsWere = JSON.stringify([...t._.devs || []].map(([did, d]) => [did, d.label, d.kind, d.reads, d.lock]));
+  return !!e && !e.log && (e.rids || []).every(r => String(r).startsWith('dev:')) && was === devsWere;
+}
+// The person's favourites here follow them between their devices (js/favs.js, js/org/favs-sync.js): looked at where this
+// device keeps a list, or another of theirs has sealed one for it. Otherwise nothing is fetched.
+function favLook() {
+  const t = team; if (!t) return;
+  let on = false; try { on = !!(localStorage.getItem('logi-team-favs') || localStorage.getItem('logi-team-favs-at')); } catch { /* blocked storage */ }
+  if (!on) { const x = t._, m = x.state && x.state.members[t.me.mid]; on = !!m && !!x.devs && Object.keys(m.devices || {}).some(d => { const f = (x.devs.get(d) || {}).favs; return !!(f && f.box && f.box[x.me.did]); }); }
+  if (on) import('../favs.js').then(m => { if (team === t && m.team) m.team(t); }, () => {});
+}
 // Why this device is out of its team, if it is: 'removed' | 'ended' | 'alert' | ''. (The engine's own word: the Team
 // of §25.9 has no public member for it.)
 export const goneWhy = () => (team && team._ && team._.gone) || '';
@@ -71,7 +87,7 @@ const LABEL = id => (id === 'team' ? 'Team' : (MINE[id] || {}).label || id);
 let teamPage = null, tries = 0;
 // The Team page is track U2's (js/pages/team.js). Where it cannot be fetched, this stands in its place and says so.
 const standIn = {
-  id: 'team', label: 'Team', icon: '🤝',
+  id: 'team', label: 'Team', icon: 'team',
   render(root) {
     const notes = team ? team.notices().filter(n => !n.seen) : [];
     root.append(h('div', { class: 'org-missing stack' }, h('h2', null, name()),
@@ -103,7 +119,7 @@ const LOAD = {
   settings: () => import('../pages/settings.js').then(m => m.settings),
   budget: () => import('./tbudget-ui.js').then(m => m.page),   // (Team Budget, §15.17)
 };
-const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: id === 'team' ? '🤝' : (MINE[id] || {}).icon || '', load: LOAD[id] }));
+const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: icon(id, 'key'), load: LOAD[id] }));
 // The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
 // section id (js/app.js reads an older number as the id it stood for).
 drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });
@@ -198,7 +214,7 @@ async function openPopup() {
   if (popup || !sw || !team) return;
   const on = drumFor === 'team';
   const item = (which, label) => h('button', { class: 'org-menu-item', type: 'button', role: 'menuitemradio', 'aria-checked': String((which === 'team') === on), onclick: () => { closePopup(true); show(which); } },
-    h('span', { class: 'org-menu-mark', 'aria-hidden': 'true' }, (which === 'team') === on ? '●' : '○'), h('span', { class: 'org-menu-name' }, label));
+    h('span', { class: 'org-menu-mark', 'aria-hidden': 'true' }, (which === 'team') === on ? icon('radio') : icon('radio-off')), h('span', { class: 'org-menu-name' }, label));
   const el = h('div', { class: 'org-menu', role: 'menu', 'aria-label': 'Which Vdex to show' }, item('personal', 'My Vdex'), item('team', name()));
   const items = () => [...el.querySelectorAll('button')];
   // The keys are the menu's own: the arrows move between its two items (the drum behind does not turn), Escape and Tab close it.
@@ -227,7 +243,7 @@ function drawSwitch() {
   // The same two in the menu behind the hamburger (js/menu.js closes the menu before a row does its work).
   const list = document.querySelector('#menu .menu-list');
   const row = (which, ico) => h('button', { id: 'org-row-' + which, class: 'menu-row org-row', type: 'button', onclick: () => show(which) }, h('span', { class: 'menu-ico', 'aria-hidden': 'true' }, ico), h('span', null, h('span', { class: 'menu-name' }), h('span', { class: 'menu-sub' })));
-  rows = [[row('personal', '◉'), 'personal'], [row('team', '🤝'), 'team']];
+  rows = [[row('personal', icon('person', 'key')), 'personal'], [row('team', icon('team', 'key')), 'team']];
   if (list) list.prepend(...rows.map(r => r[0]));
 }
 
@@ -717,7 +733,7 @@ export async function open(t, { front = false } = {}) {
     css('shell');
     drawSwitch(); wrapGo();
     let soon = 0;                                // (a change is said before it is in the queue: what waits is counted a moment later)
-    const redraw = e => { if (shown() && e && ((e.rids && e.rids.length) || e.log)) store.touch(); cleared(e); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
+    const redraw = e => { const same = unseen(t, e); if (shown() && e && ((e.rids && e.rids.length) || e.log) && !same) store.touch(); cleared(e); follow(); clearTimeout(soon); soon = setTimeout(paint, 400); };   // the store has no redraw for a team's change: this is it
     offs.push(t.on('change', redraw), t.on('unread', () => paint()), t.on('sync', () => follow()),          // (a page's key can come with a sync that brings nothing else: the drum follows)
       t.on('billing', () => paint()), t.on('notice', () => paint()),
       t.on('gone', ({ why }) => { if (why === 'left') letGo(); else { follow(); sayOut(); } }), t.on('alert', () => { follow(); sayOut(); }));
@@ -753,6 +769,7 @@ export async function open(t, { front = false } = {}) {
     };
     let endsOff = t.on('sync', () => { if (endsOff) { endsOff(); endsOff = null; } ends(); if (team === t && t.can('admin')) upkeep(m => m.nudge(t)); }); offs.push(() => { if (endsOff) endsOff(); });   // (and equipment due for service: B3, idea 15)
     offs.push(t.on('sync', lockLook), t.on('change', lockLook), lock.onChange(() => { follow(); lockLook(); }), () => clearTimeout(lockTimer)); lockLook();   // (the device lock rule: B5d)
+    offs.push(t.on('sync', favLook), t.on('change', favLook)); favLook(); unseen(t);
     lookOut(t);
     if (goneWhy()) sayOut();
     dispatchEvent(new Event('org-change'));

@@ -97,7 +97,7 @@ const closed = d => until(() => d.page.evaluate(() => !document.querySelector('.
     await b.page.click(item('Time off'));
     const asked = await until(() => b.page.evaluate(async ([mid, d]) => { await O.settle(); const A = await import('./js/org/avail.js'), s = A.recordOf(O.team, mid).days.find(x => x.from === d); await O.P.refresh(O.team); return s && s.ask && !s.busy && O.P.stateNow(s.ask) === 'waiting' && s.ask; }, [bm, wk(3)]));
     ok('time off that needs approval says so in the menu, and is asked for, not yet busy', /Asks for approval/.test(says) && !!asked, { says, asked });
-    ok('…its square says it waits', !!(await until(() => b.page.evaluate(s => { const c = document.querySelector(s); return /waiting for approval/.test(c.getAttribute('aria-label')) && c.textContent.includes('?'); }, cell(bm, wk(3))))));
+    ok('…its square says it waits', !!(await until(() => b.page.evaluate(s => { const c = document.querySelector(s); return /waiting for approval/.test(c.getAttribute('aria-label')) && !!c.querySelector('svg[data-i="help"]'); }, cell(bm, wk(3))))));
     await sleep(500); await b.page.click(cell(bm, wk(3))); await b.page.click(item('Clear this day'));
     ok('…and clearing the day withdraws the request', !!(await until(() => b.page.evaluate(async id => { await O.P.refresh(O.team); return O.P.stateNow(id) === 'withdrawn'; }, asked))));
     // a longer request with a day taken out of the middle: the approver is told every day that is left

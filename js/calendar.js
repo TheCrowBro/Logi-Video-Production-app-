@@ -2,7 +2,7 @@
 //  1. Add-to-calendar links and .ics files (any service, one booking or all, one-way, on demand).
 //  2. A live .ics feed written into the linked cloud storage, which any calendar app can subscribe to.
 //  3. Two-way sync with Google Calendar or Microsoft 365 / Outlook through their APIs.
-import { h, sheet, toast, parseISO, ymd, fmtLong, fmtShort, icsText, icsFold } from './util.js';
+import { h, sheet, toast, parseISO, ymd, fmtLong, fmtShort, icsText, icsFold, icon } from './util.js';
 import { db, personalDb as own, updatePersonal, subscribe, activeBookings, endOf, cloud, editDaysOf } from './store.js';
 import * as store from './store.js';
 import * as providers from './providers.js';
@@ -101,13 +101,13 @@ export const shareAll = () => shareIcs(FEED_NAME, feedIcs(), CAL_NAME, `${active
 export function openAddToCalendar(b) {
   const e = eventOf(b);
   const link = (label, href) => h('a', { class: 'btn ghost', href, target: '_blank', rel: 'noopener noreferrer' }, label);
-  const phone = native.calendar.available() && h('button', { class: 'btn primary', onclick: async () => { try { if (await native.calendar.prompt({ title: e.title, location: e.location, description: e.description, isAllDay: e.allDay, startDate: ms(e, 'start'), endDate: e.allDay ? ms(e, 'end') - 1000 : ms(e, 'end') })) toast('Added to the calendar'); } catch (err) { toast('Could not add it: ' + (err.message || err)); } } }, '📱 This phone’s calendar');
+  const phone = native.calendar.available() && h('button', { class: 'btn primary', onclick: async () => { try { if (await native.calendar.prompt({ title: e.title, location: e.location, description: e.description, isAllDay: e.allDay, startDate: ms(e, 'start'), endDate: e.allDay ? ms(e, 'end') - 1000 : ms(e, 'end') })) toast('Added to the calendar'); } catch (err) { toast('Could not add it: ' + (err.message || err)); } } }, icon('mobile'), ' This phone’s calendar');
   sheet('Add to calendar', h('div', { class: 'stack' },
     h('p', { class: 'small muted' }, `${e.title} · ${fmtLong(b.date)}${b.start ? ' · ' + b.start : ''}`),
     phone,
     link('Google Calendar', googleLink(e)), link('Outlook.com', outlookLink(e, 'live')), link('Microsoft 365 / Office', outlookLink(e, 'office')), link('Yahoo Calendar', yahooLink(e)),
     h('button', { class: 'btn ghost', onclick: () => shareBooking(b) }, 'Apple Calendar / other (.ics file)'),
-    h('a', { class: 'btn ghost', href: mailtoLink(b) }, '✉ Email the details'),
+    h('a', { class: 'btn ghost', href: mailtoLink(b) }, icon('mail'), ' Email the details'),
     h('p', { class: 'small muted' }, 'These add a copy of the booking once. For a calendar that updates itself, use Calendar on the Bookings page.')));
 }
 
@@ -397,7 +397,7 @@ export function calendarPanel() {
   const help = text => h('details', { class: 'help' }, h('summary', null, 'Setup'), h('div', { class: 'small muted' }, text));
   // One tap: sign in and allow. Greyed out with a pointer to the switch-on guide until this copy of Vdex has its apps registered.
   const calChoice = (svc, name, sub) => { const on = providers.signIn.available(svc === 'google' ? 'google-calendar' : svc);
-    return h('div', { class: 'card cloud-choice' + (on ? '' : ' off'), 'data-svc': svc }, h('span', { class: 'cloud-ico', 'aria-hidden': 'true' }, svc === 'google' ? '📅' : '📆'),
+    return h('div', { class: 'card cloud-choice' + (on ? '' : ' off'), 'data-svc': svc }, h('span', { class: 'cloud-ico', 'aria-hidden': 'true' }, icon(svc === 'google' ? 'cal-in' : 'cal-sync', 'key')),
       h('div', { class: 'grow' }, h('strong', null, name), h('div', { class: 'small muted' }, on ? sub : `Not ready yet: sign-in for ${name} is still being set up for Vdex.`, !on && [' ', h('a', { href: SWITCH_ON, target: '_blank', rel: 'noopener', class: 'publisher-link' }, 'For the Vdex publisher: how to switch it on')])),
       h('button', { class: 'btn primary', disabled: !on, 'aria-label': `Connect ${name}`, onclick: () => connectCalendar(svc).then(draw).catch(e => toast(e.message)) }, 'Connect')); };
   const copy = url => async () => { try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { toast('Select the link and copy it'); } };
@@ -406,10 +406,10 @@ export function calendarPanel() {
     body.replaceChildren(
       h('div', { class: 'card' }, h('strong', null, 'Export once'),
         h('p', { class: 'small muted' }, `Save or share all ${n} active booking${n === 1 ? '' : 's'} as a calendar file. Any calendar app imports it.`),
-        h('button', { class: 'btn ghost', onclick: () => store.requirePaid('export') && shareAll() }, '📤 Share bookings (.ics)')),
+        h('button', { class: 'btn ghost', onclick: () => store.requirePaid('export') && shareAll() }, icon('share'), ' Share bookings (.ics)')),
       h('div', { class: 'card' }, h('strong', null, 'Live feed (any calendar app)'),
         h('p', { class: 'small muted' }, 'Vdex keeps a vdex-bookings.ics file in your linked cloud storage up to date. Subscribe to its link once and your calendar follows every change by itself. One-way, from Vdex to the calendar.'),
-        !a ? h('p', { class: 'note' }, 'Link a cloud storage first (the menu ☰ at the top, then Storage, sync & backups).')
+        !a ? h('p', { class: 'note' }, 'Link a cloud storage first (the menu at the top, then Storage, sync & backups).')
           : cloud.paused ? h('p', { class: 'note' }, `${a.label} is paused: cloud storage comes with a licence, so the feed is not updated until then.`)
           : !a.writeAux ? h('p', { class: 'note' }, `${a.label} keeps Vdex’s copy private, so it can’t give your calendar a link to follow. Use Two-way sync below, or Export once.`)
           : [h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!cs.feed, onchange: async e => { try { await store.setFeed(e.target.checked); } catch (err) { if (err.name !== 'AbortError') toast(`The feed was not switched ${e.target.checked ? 'on' : 'off'}: ${err.message}.`); } draw(); } }), h('span', null, `Publish the feed to ${a.label}`)),
@@ -437,7 +437,7 @@ export function calendarPanel() {
               outlookSyncShown() && calChoice('microsoft', 'Outlook / Microsoft 365', 'Personal accounts work straight away; work accounts may need IT approval. About once a day, tap Sync now here.'))]),
       h('div', { class: 'card xc-link' }, h('strong', null, 'Outside calendars'),
         h('p', { class: 'small muted' }, 'Show your Google, Outlook or iCloud calendars on Vdex’s calendar as busy times, to see what clashes. Vdex only reads them.'),
-        h('button', { class: 'btn ghost', onclick: () => import('./outside-cal.js').then(m => m.openOutsideCalendars()).catch(e => toast(e.message)) }, '📅 Outside calendars')),
+        h('button', { class: 'btn ghost', onclick: () => import('./outside-cal.js').then(m => m.openOutsideCalendars()).catch(e => toast(e.message)) }, icon('cal-in'), ' Outside calendars')),
       native.calendar.available() ? h('div', { class: 'card', 'data-svc': 'apple' }, h('strong', null, 'This phone’s calendar'),
         h('p', { class: 'small muted' }, 'A “Vdex bookings” calendar in the Calendar app, kept in step both ways on this phone, with no sign-in. It can run beside an account above.'),
         pl && cs.provider && cs.provider !== 'apple' && h('p', { class: 'small warn' }, `If your ${NAMES[cs.provider]} account is also in this phone’s Calendar app, you will see each booking twice there: once from each link. Keep the one you prefer.`),

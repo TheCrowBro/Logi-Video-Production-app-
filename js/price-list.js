@@ -4,6 +4,7 @@
 // price is theirs to change. It is a record of its own in the database (db.priceList), so it syncs and merges by
 // itself: a change to the other billing settings on another device never undoes it. Loaded on first use.
 import { h, sheet, toast, uid, parseISO } from './util.js';
+import { icon } from './icons.js';
 import { db, endOf, update } from './store.js';
 import * as store from './store.js';
 import * as U from './util.js';
@@ -116,7 +117,7 @@ function currencyNote(onDone) {
   if (!region && !own) return h('p', { class: 'warn' }, `There are no typical rates for ${curLabel()} yet, so the prices are blank: type in yours, or start from one of the regions in Settings → Work & billing → Quotes & invoices → Price list and change the prices into ${curLabel()}.`);
   if (!region || rc === cur || (cur && checked === cur) || !list.some(i => priceOk(i.price))) return null;
   return h('div', { class: 'warn' }, h('p', { style: 'margin:0 0 6px' }, `This list started from typical rates for ${regionText(region)}, which are in ${rc}, but your currency is ${curLabel()}. Check every price is in ${curLabel()} before you use it.`),
-    own && cur && !ro() && h('button', { class: 'btn ghost small', type: 'button', onclick: () => { update(d => { d.priceList = { ...d.priceList, checked: cur, updatedAt: Date.now() }; }); toast('Noted'); onDone && onDone(); } }, `✓ My prices are in ${cur}`));
+    own && cur && !ro() && h('button', { class: 'btn ghost small', type: 'button', onclick: () => { update(d => { d.priceList = { ...d.priceList, checked: cur, updatedAt: Date.now() }; }); toast('Noted'); onDone && onDone(); } }, icon('check'), ` My prices are in ${cur}`));
 }
 
 // The editor: Settings → Work & billing → Quotes & invoices → Price list.
@@ -153,7 +154,7 @@ export function openPriceList() {
       saveList([...startList(r), ...mine], r, { checked: '' }); toast(`Price list set to typical rates for ${regionText(r)}`); draw({ focus: 'restart' });
     };
     body.replaceChildren(...[
-      h('p', { class: 'small' }, 'The lines you charge for again and again. Pick them into a quote or an invoice with ＋ From the price list, then change the quantities.'),
+      h('p', { class: 'small' }, 'The lines you charge for again and again. Pick them into a quote or an invoice with From the price list, then change the quantities.'),
       ro() && h('p', { class: 'small muted price-ro' }, ADMIN),
       currencyNote(() => draw({ focus: 'add' })),
       ...grouped(list).map(([cat, items]) => h('details', { class: 'twirl budget-cat', open: shown.has(cat), 'data-cat': cat },
@@ -162,7 +163,7 @@ export function openPriceList() {
           h('strong', null, i.desc || '—'), h('div', { class: 'muted small' }, priceText(i))), 'price list line', i.desc || priceText(i), () => { if (change(list => list.filter(x => x.id !== i.id)) === false) return false; draw({ focus: 'add' }); })))))),
       ...(ro() ? [] : [h('div', { class: 'actions' }, h('button', { class: 'btn primary', 'data-id': 'add', onclick: () => edit(null) }, '+ Add a line')),
         h('div', { class: 'field' }, h('label', { for: 'pl-region' }, 'Typical rates from'), pick),
-        h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', 'data-id': 'restart', onclick: restart }, own ? '↺ Start again from these rates' : 'Use these rates'))]),
+        h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', 'data-id': 'restart', onclick: restart }, own ? [icon('undo'), ' Start again from these rates'] : 'Use these rates'))]),
       h('p', { class: 'small muted' }, disclaimer(region))].filter(Boolean));
     // Keyboard and screen-reader focus stays on the line just changed (or the next sensible button), not lost.
     if (focus) setTimeout(() => { const el = body.querySelector(`[data-id="${CSS.escape(focus)}"]`) || body.querySelector('[data-id="add"]'); if (el && el.isConnected) el.focus(); }, 0);
