@@ -5,6 +5,7 @@
 // scene has is kept there and not on its strip: js/board.js drops every strip field it does not know, so a device
 // still on an older version would erase it with its next change to the board. Loaded on first use.
 import { h, sheet, toast, uid, announce, nodes, redrawKeeping, fmtShort } from './util.js';
+import { icon } from './icons.js';
 import * as U from './util.js';
 import { byId, update, canChange, db } from './store.js';
 import { boardOf, ieOf, dnOf } from './board.js';
@@ -229,15 +230,15 @@ export function palettesBlock(b) {
         h('span', { class: 'pal-bar', 'aria-hidden': 'true', style: fill(gradient(p)) }), h('strong', null, p.name),
         h('div', { class: 'muted small' }, `${summary(p)} · ${scenesText(e, 'Scene') || 'No scenes yet'}`), p.note && h('div', { class: 'small pal-note' }, p.note)), 'palette', p.name, () => dropPal(b, p.id)),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'pal-sc-' + p.id, onclick: () => openScenes(b, p) }, '🎬 Scenes…'),
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => copyCodes(p, e) }, '⧉ Copy colours'),
-        h('button', { class: 'btn ghost small', type: 'button', onclick: () => savePicture(b, p).catch(() => toast('Could not make the picture')) }, '🖼 Save picture')));
+        h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'pal-sc-' + p.id, onclick: () => openScenes(b, p) }, icon('strips'), ' Scenes…'),
+        h('button', { class: 'btn ghost small', type: 'button', onclick: () => copyCodes(p, e) }, icon('copy'), ' Copy colours'),
+        h('button', { class: 'btn ghost small', type: 'button', onclick: () => savePicture(b, p).catch(() => toast('Could not make the picture')) }, icon('picture'), ' Save picture')));
   };
   return h('div', { class: 'card pal-card' },
     h('div', { class: 'card-row wraps' }, h('strong', null, pals.length ? `Colour palettes · ${pals.length}` : 'Colour palettes'),
       h('span', { class: 'pal-adds' },
-        h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'pal-new', onclick: () => openEditor(b, null) }, '＋ New palette…'),
-        elsewhere && h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'pal-copy', onclick: () => copyFrom(b) }, '⧉ Copy from another booking…'))),
+        h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'pal-new', onclick: () => openEditor(b, null) }, icon('plus'), ' New palette…'),
+        elsewhere && h('button', { class: 'btn ghost small', type: 'button', 'data-fk': 'pal-copy', onclick: () => copyFrom(b) }, icon('copy'), ' Copy from another booking…'))),
     !pals.length && h('p', { class: 'muted small' }, 'Settle the look before the shoot: build a palette on the colour wheel, name it for the mood it carries, and give it to the scenes it belongs to. The stripboard then shows each scene’s colours, and so does the shot list where its shots are sorted by scene.'),
     linked > 0 && script(),
     pals.length > 0 && h('div', { class: 'pal-list' }, [...by.values()].map(item)));
@@ -350,12 +351,12 @@ export function openEditor(b, pal, start) {
   };
   // A tool that was pressed stays under the finger: the rows above the tools come and go with its own press, so the
   // sheet is scrolled by however far the tool moved. A second tap in the same place then presses the same tool again.
-  const tool = (text, ok, fn, pressed) => h('button', { class: 'btn ghost small', type: 'button', 'aria-disabled': ok ? null : 'true', 'aria-pressed': pressed == null ? null : String(pressed), onclick: e => {
+  const tool = (mark, text, ok, fn, pressed) => h('button', { class: 'btn ghost small', type: 'button', 'aria-disabled': ok ? null : 'true', 'aria-pressed': pressed == null ? null : String(pressed), onclick: e => {
     if (!ok) return;
     const top = e.currentTarget.getBoundingClientRect().top; fn();
-    const now = [...body.querySelectorAll('.pal-tools .btn')].find(x => x.textContent === text);
+    const now = [...body.querySelectorAll('.pal-tools .btn')].find(x => x.textContent.trim() === text);
     if (now && body.parentNode) body.parentNode.scrollTop += now.getBoundingClientRect().top - top;
-  } }, text);
+  } }, icon(mark), ' ' + text);
   const build = () => {
     const d = draft, cols = coloursOf(d), can = canDo(d, sel), [wheel, show] = wheelOf(d, sel, tap);
     showRing = show;
@@ -378,13 +379,13 @@ export function openEditor(b, pal, start) {
         // A tool that cannot act stays in reach of the keyboard and says so (aria-disabled): a disabled button would
         // drop the focus out of the sheet the moment its own press made it unavailable.
         h('div', { class: 'pal-tools', role: 'group', 'aria-label': `Colour ${sel + 1}` },
-          tool('☀ Lighter', can.lighter, () => move(lighter, () => `${partOf(sel)}: ${nameNow()}`)),
-          tool('☾ Darker', can.darker, () => move(darker, () => `${partOf(sel)}: ${nameNow()}`)),
-          tool('↑ More of the frame', can.up, () => move(moveUp, () => `${nameNow()}: now ${lower(partOf(sel))}`)),
-          tool('↓ Less of the frame', can.down, () => move(moveDown, () => `${nameNow()}: now ${lower(partOf(sel))}`)),
-          tool('＋ Tint or shade', can.add, () => move(addTint, () => `Colour ${sel + 1} added: ${nameNow()}`)),
-          tool('★ Keep vivid', can.vivid, () => move(toggleVivid, () => `${nameNow()}: ${draft.cols[sel].v ? 'kept vivid' : 'follows the colour strength again'}`), !!d.cols[sel].v),
-          tool('✕ Remove', can.remove, () => move(removeCol, () => `Removed. Colour ${sel + 1} selected: ${nameNow()}`))),
+          tool('sun', 'Lighter', can.lighter, () => move(lighter, () => `${partOf(sel)}: ${nameNow()}`)),
+          tool('moon', 'Darker', can.darker, () => move(darker, () => `${partOf(sel)}: ${nameNow()}`)),
+          tool('up', 'More of the frame', can.up, () => move(moveUp, () => `${nameNow()}: now ${lower(partOf(sel))}`)),
+          tool('down', 'Less of the frame', can.down, () => move(moveDown, () => `${nameNow()}: now ${lower(partOf(sel))}`)),
+          tool('plus', 'Tint or shade', can.add, () => move(addTint, () => `Colour ${sel + 1} added: ${nameNow()}`)),
+          tool('star', 'Keep vivid', can.vivid, () => move(toggleVivid, () => `${nameNow()}: ${draft.cols[sel].v ? 'kept vivid' : 'follows the colour strength again'}`), !!d.cols[sel].v),
+          tool('close', 'Remove', can.remove, () => move(removeCol, () => `Removed. Colour ${sel + 1} selected: ${nameNow()}`))),
         h('p', { class: 'muted small' }, 'The bar is a balance to aim for: the main colour leads and each one after it takes less. Move a colour up or down to change its share.')),
       h('div', { class: 'field' }, h('label', { for: 'pal-name' }, 'Name'),
         h('input', { id: 'pal-name', type: 'text', maxlength: 80, autocomplete: 'off', placeholder: 'e.g. Harbour at night', value: d.name, oninput: e => { draft = { ...draft, name: e.target.value }; dirty = true; } })),
@@ -392,7 +393,7 @@ export function openEditor(b, pal, start) {
         h('textarea', { id: 'pal-note', rows: 2, maxlength: 600, placeholder: 'The mood, and where it belongs: wardrobe, the set, the light, the grade', value: d.note, oninput: e => { draft = { ...draft, note: e.target.value }; dirty = true; } }),
         h('small', { class: 'muted' }, 'A crew link never carries this note. Copy colours and Save picture include it.')),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => save(false) }, 'Save'),
-        stored && h('button', { class: 'btn ghost', type: 'button', onclick: () => save(true) }, '⧉ Save as a copy'),
+        stored && h('button', { class: 'btn ghost', type: 'button', onclick: () => save(true) }, icon('copy'), ' Save as a copy'),
         stored && h('button', { class: 'btn danger', type: 'button', onclick: remove }, 'Delete')));
   };
   // The body is built whole and put in with one call, so the sheet keeps its scroll place, and the control that had

@@ -3,6 +3,7 @@
 // { out: { <gear id>: time }, in: { <gear id>: time } }) so every device that shows the booking shows the same ticks.
 // In a team, Scan ticks the item whose label it reads, as a tap does: Out first, then In. Loaded with the gear list.
 import { h, toast } from './util.js';
+import { icon } from './icons.js';
 import * as util from './util.js';
 import { byId, update, subscribe, usedQty } from './store.js';
 import * as store from './store.js';
@@ -55,11 +56,11 @@ export function ticksCard(bid) {
     const items = (b.gear || []).map(id => byId('gear', id)).filter(Boolean);
     const n = which => items.filter(g => ticked(b, g.id, which)).length;
     const btn = (g, which) => { const on = ticked(b, g.id, which), label = which === 'out' ? 'Out' : 'In';
-      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on, 'aria-label': `${label}: ${g.name}`, 'data-tick': which + ':' + g.id, disabled: !w, onclick: () => setTick(bid, g.id, which, !on) }, (on ? '✓ ' : '') + label); };
+      return h('button', { class: 'chip' + (on ? ' on' : ''), type: 'button', 'aria-pressed': on, 'aria-label': `${label}: ${g.name}`, 'data-tick': which + ':' + g.id, disabled: !w, onclick: () => setTick(bid, g.id, which, !on) }, on ? [icon('check'), ' '] : '', label); };
     el.replaceChildren(...[ // (replaceChildren, unlike h, would show a `false` as the word "false": left out)
       h('h3', { id: 'gl-ticks-h' }, 'Packed and returned'),
       h('p', { class: 'small muted' }, items.length ? `${n('out')} of ${items.length} out · ${n('in')} of ${items.length} back. ` + (w ? 'Tap Out as each item is packed and In as it comes back.' : may && may.shut ? 'The team is not taking changes right now.' : 'The team’s admins and members with Bookings tick them.') : 'No equipment on this booking.'),
-      spaceShown() && w && items.length > 0 && h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'data-tick-scan': '', onclick: () => scan(bid) }, '📷 Scan to tick')),
+      spaceShown() && w && items.length > 0 && h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'data-tick-scan': '', onclick: () => scan(bid) }, icon('scan'), ' Scan to tick')),
       items.length > 0 && h('ul', { class: 'gl-tick-list' }, items.map(g => h('li', null, h('span', null, g.name, usedQty(b, g.id) > 1 ? ` ×${usedQty(b, g.id)}` : ''), h('span', { class: 'gl-tick-btns' }, btn(g, 'out'), btn(g, 'in')))))].filter(Boolean));
   };
   const off = subscribe(r => { if (!el.isConnected) { off(); return; } if (r !== 'status') unpressed(draw); }); // (put on the page at once: gone with it)

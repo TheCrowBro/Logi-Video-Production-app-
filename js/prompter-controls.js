@@ -7,6 +7,7 @@
 // (Play, Top, Full screen, Roll, a look, Learn a key, the phone remote, Edit, Paste, Save…) and goto(id) takes the
 // prompter to a line. local is false in a remote's ⚙: what only works on the screen itself is left out there.
 import { h } from './util.js';
+import { icon } from './icons.js';
 import { byId, update } from './store.js';
 import { haptic } from './a11y.js';
 import { voiceSupported } from './prompter-voice.js';
@@ -16,7 +17,7 @@ const UI_KEY = 'logi-prompter-ui';
 const readUi = () => { const def = { tab: 'essentials', open: {}, fav: [] }; try { const u = JSON.parse(localStorage.getItem(UI_KEY)) || {}; return { ...def, ...u, tab: TABS.some(t => t[0] === u.tab) ? u.tab : def.tab, open: { ...(u.open || {}) }, fav: Array.isArray(u.fav) ? u.fav : [] }; } catch { return def; } };
 const saveUi = u => { try { localStorage.setItem(UI_KEY, JSON.stringify(u)); } catch { /* kept for this visit */ } };
 const SVG = 'http://www.w3.org/2000/svg';
-const icon = paths => { const g = document.createElementNS(SVG, 'svg'); g.setAttribute('viewBox', '0 0 24 24'); g.setAttribute('aria-hidden', 'true'); g.setAttribute('class', 'pr-tab-ico'); for (const d of paths) { const x = document.createElementNS(SVG, 'path'); x.setAttribute('d', d); g.append(x); } return g; };
+const tabIcon = paths => { const g = document.createElementNS(SVG, 'svg'); g.setAttribute('viewBox', '0 0 24 24'); g.setAttribute('aria-hidden', 'true'); g.setAttribute('class', 'pr-tab-ico'); for (const d of paths) { const x = document.createElementNS(SVG, 'path'); x.setAttribute('d', d); g.append(x); } return g; };
 export const TABS = [
   ['essentials', 'Essentials', ['M6 4v16', 'M12 4v16', 'M18 4v16', 'M4 9h4', 'M10 15h4', 'M16 7h4']],
   ['look', 'Look', ['M12 3a9 9 0 1 0 0 18c1.2 0 1.6-1 1.2-2-.5-1.3.4-2.4 1.8-2.4H18a3 3 0 0 0 3-3A9 9 0 0 0 12 3z', 'M7.5 11.5h.01', 'M10.5 7.5h.01', 'M15.5 8.5h.01']],
@@ -57,12 +58,12 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   const colours = (label, key, list) => row(label, h('span', { class: 'pr-swatches' },
     list.map(c => h('button', { type: 'button', class: 'pr-swatch-btn' + (colourOf(get()[key]).toLowerCase() === c ? ' on' : ''), style: `--c:${c}`, 'aria-label': `${label}: ${COLOUR_NAMES[c] || c}`, title: COLOUR_NAMES[c] || c, 'aria-pressed': colourOf(get()[key]).toLowerCase() === c, 'data-fk': fk(key, c), onclick: () => change(key, c) })),
     h('input', { type: 'color', value: /^#[0-9a-f]{6}$/i.test(colourOf(get()[key])) ? colourOf(get()[key]) : '#ffd166', 'aria-label': `${label}: any colour`, 'data-fk': fk(key, 'pick'), onchange: e => change(key, e.target.value) })));
-  const button = (label, onclick, cls = 'btn ghost') => h('button', { type: 'button', class: cls, onclick, 'data-fk': fk('btn', label) }, label); // data-fk: the focus stays on it when the panel is drawn again
+  const button = (label, onclick, cls = 'btn ghost', mark = '') => h('button', { type: 'button', class: cls, onclick, 'data-fk': fk('btn', label) }, mark && [icon(mark), ' '], label); // data-fk: the focus stays on it when the panel is drawn again
 
   /* the sections, tab by tab; keywords help the search find what is inside one */
   const SECTIONS = [
-    { id: 'takes', tab: 'essentials', icon: '🎬', title: 'Takes & timecode', local: true, keys: 'roll cut take rating good timecode sync camera', body: () => act('takesView') || [] },
-    { id: 'guide', tab: 'essentials', icon: '◐', title: 'Mirror & guide', keys: 'flip vertically upside down line position reading thickness pointer colour shape size show line band lock reset', body: p => [
+    { id: 'takes', tab: 'essentials', icon: 'tcnotes', title: 'Takes & timecode', local: true, keys: 'roll cut take rating good timecode sync camera', body: () => act('takesView') || [] },
+    { id: 'guide', tab: 'essentials', icon: 'mirror', title: 'Mirror & guide', keys: 'flip vertically upside down line position reading thickness pointer colour shape size show line band lock reset', body: p => [
       toggle('Flip vertically (upside down)', 'flip'),
       slider('Line position', 'mark', 0.1, 0.75, 0.005, v => `${(v * 100).toFixed(1)}%`),
       h('div', { class: 'seg wide' }, MARKS.map(([v, l]) => h('button', { type: 'button', class: p.mark === v ? 'on' : '', 'aria-pressed': p.mark === v, 'data-fk': fk('mark', v), onclick: () => change('mark', v) }, l))),
@@ -77,7 +78,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       h('p', { class: 'small muted' }, 'On the prompter, drag a pointer up or down to move the line; the script stays where it is. Tap a pointer, or right-click the line, for these too.'),
       button('Reset the reading line', () => { for (const [k, v] of Object.entries(LINE_DEF)) set(k, v); draw(); onChange('mark'); }, 'btn ghost pr-line-reset'),
     ] },
-    { id: 'speed', tab: 'essentials', icon: '⏱', title: 'Speed options', keys: 'countdown seconds exact speed wpm glide key step get ready timer elapsed remaining', body: p => [
+    { id: 'speed', tab: 'essentials', icon: 'speed', title: 'Speed options', keys: 'countdown seconds exact speed wpm glide key step get ready timer elapsed remaining', body: p => [
       slider('Countdown', 'countLen', 1, 10, 1, v => `${v} s`),
       row('Exact speed', h('input', { type: 'number', min: 60, max: 300, step: 1, value: p.wpm, 'aria-label': 'Exact speed in words a minute', 'data-fk': fk('wpm', 'exact'), class: 'pr-num', onchange: e => change('wpm', Number(e.target.value)) }), h('span', { class: 'pr-val' }, 'wpm')),
       slider('Glide', 'glide', 0, 2, 0.1, v => (v ? `${v.toFixed(1)} s` : 'off')),
@@ -86,7 +87,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       toggle('Show the elapsed / remaining timer', 'timer'),
       h('p', { class: 'small muted' }, 'Speed: ↑ ↓ ← → change it by the key step, and changes glide in smoothly. Text size: − +.'),
     ] },
-    { id: 'text', tab: 'essentials', icon: '🔤', title: 'Text', keys: 'align bold uppercase font highlight band letter line spacing paragraph gap effect outline shadow width column', body: () => [
+    { id: 'text', tab: 'essentials', icon: 'display', title: 'Text', keys: 'align bold uppercase font highlight band letter line spacing paragraph gap effect outline shadow width column', body: () => [
       select('Align', 'align', ALIGNS),
       h('div', { class: 'pr-row pr-row-pair' }, toggle('Bold', 'bold'), toggle('UPPERCASE', 'upper')),
       select('Font', 'font', FONTS),
@@ -97,26 +98,26 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       select('Text effect', 'effect', EFFECTS),
       slider('Text width', 'width', 40, 100, 1, v => `${v}%`),
     ] },
-    { id: 'appearance', tab: 'look', icon: '◑', title: 'Appearance', keys: 'accent colour theme dark light system panel', body: () => [
+    { id: 'appearance', tab: 'look', icon: 'contrast', title: 'Appearance', keys: 'accent colour theme dark light system panel', body: () => [
       colours('Accent', 'accent', ACCENTS),
       select('Theme', 'theme', THEMES),
       h('p', { class: 'small muted' }, 'The accent and theme are for these controls and the remote; the script’s own colours are under Colours.'),
     ] },
-    { id: 'colors', tab: 'look', icon: '🎨', title: 'Colours', keys: 'background dim off-line text colour', body: () => [
+    { id: 'colors', tab: 'look', icon: 'palette', title: 'Colours', keys: 'background dim off-line text colour', body: () => [
       row('Background', h('input', { type: 'color', value: get().bg, 'aria-label': 'Background colour', 'data-fk': fk('bg'), onchange: e => change('bg', e.target.value) })),
       slider('Dim off-line', 'dim', 0, 90, 1, v => `${v}%`),
       row('Text', h('input', { type: 'color', value: get().fg, 'aria-label': 'Text colour', 'data-fk': fk('fg'), onchange: e => change('fg', e.target.value) })),
       h('div', { class: 'pr-looks' }, looks()),
     ] },
     { id: 'chapters', tab: 'script', icon: '§', title: 'Chapters', keys: 'chapter split label add cursor next previous', body: () => chaptersBody() },
-    { id: 'import', tab: 'script', icon: '📥', title: 'Import options', keys: 'join hard-wrapped lines pdf strip markdown', body: () => [
+    { id: 'import', tab: 'script', icon: 'import', title: 'Import options', keys: 'join hard-wrapped lines pdf strip markdown', body: () => [
       toggle('Join hard-wrapped lines (good for PDFs)', 'joinWrap'),
       toggle('Strip Markdown symbols on import', 'stripMd'),
     ] },
-    { id: 'script', tab: 'script', icon: '📄', title: 'Script', keys: 'import file paste clear save txt replace word pdf final draft google docs edit', body: () => scriptBody() },
-    { id: 'show', tab: 'script', icon: '👁', title: 'How it shows', keys: 'directions speaker names lines to read', body: p => showBody(p) },
-    { id: 'find', tab: 'script', icon: '🔎', title: 'Find a line', keys: 'find search words line pickup', body: () => findBody() },
-    { id: 'methods', tab: 'controls', icon: '🎮', title: 'Control methods', keys: 'keyboard shortcuts mouse wheel trackpad on-screen controls pedal gamepad custom keys phone remote voice', body: () => [
+    { id: 'script', tab: 'script', icon: 'file', title: 'Script', keys: 'import file paste clear save txt replace word pdf final draft google docs edit', body: () => scriptBody() },
+    { id: 'show', tab: 'script', icon: 'eye', title: 'How it shows', keys: 'directions speaker names lines to read', body: p => showBody(p) },
+    { id: 'find', tab: 'script', icon: 'search', title: 'Find a line', keys: 'find search words line pickup', body: () => findBody() },
+    { id: 'methods', tab: 'controls', icon: 'controls', title: 'Control methods', keys: 'keyboard shortcuts mouse wheel trackpad on-screen controls pedal gamepad custom keys phone remote voice', body: () => [
       h('p', { class: 'small muted' }, 'Choose how the prompter is driven. Turn off what you don’t use, so it can’t trigger by accident.'),
       toggle('Keyboard shortcuts', 'useKeys'),
       toggle('Mouse wheel and trackpad scroll the script', 'wheel'),
@@ -126,9 +127,9 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       voiceSupported() && toggle('Voice', 'useVoice'),
       h('p', { class: 'small muted' }, 'A finger always drags the script and a tap starts and stops it. Esc always puts the controls away.'),
     ] },
-    { id: 'keys', tab: 'controls', icon: '🦶', title: 'Pedal / remote keys', local: true, keys: 'learn pedal clicker gamepad button bind binding reset', body: () => keysBody() },
-    { id: 'remote', tab: 'controls', icon: '📱', title: 'Phone remote & second screen', local: true, keys: 'phone remote linked device second screen monitor window', body: () => act('remoteView') || [] },
-    { id: 'scrolling', tab: 'controls', icon: '⚙', title: 'Scrolling features', keys: 'jump paragraph skip outline pause breaks speed presets target duration finish in', body: p => [
+    { id: 'keys', tab: 'controls', icon: 'pedal', title: 'Pedal / remote keys', local: true, keys: 'learn pedal clicker gamepad button bind binding reset', body: () => keysBody() },
+    { id: 'remote', tab: 'controls', icon: 'mobile', title: 'Phone remote & second screen', local: true, keys: 'phone remote linked device second screen monitor window', body: () => act('remoteView') || [] },
+    { id: 'scrolling', tab: 'controls', icon: 'settings', title: 'Scrolling features', keys: 'jump paragraph skip outline pause breaks speed presets target duration finish in', body: p => [
       toggle('Jump to paragraph', 'paraKeys'),
       h('p', { class: 'small muted pr-indent' }, '[ ] skip paragraphs · 0 outline'),
       toggle('Pause at paragraph breaks', 'pauseParas'),
@@ -136,12 +137,12 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       p.presets && h('div', { class: 'pr-presets' }, PRESETS.map((w, i) => h('button', { type: 'button', class: 'btn ghost' + (p.wpm === w ? ' on' : ''), 'data-fk': fk('preset', i + 1), onclick: () => { change('wpm', w); } }, `${i + 1} · ${w}`)), h('span', { class: 'small muted' }, 'Keys 1 – 5')),
       targetRow(),
     ] },
-    { id: 'shortcuts', tab: 'controls', icon: '⌨', title: 'Shortcuts', keys: 'shortcuts help tour keys', body: () => [
+    { id: 'shortcuts', tab: 'controls', icon: 'keyboard', title: 'Shortcuts', keys: 'shortcuts help tour keys', body: () => [
       local && h('div', { class: 'actions' }, button('Shortcuts & help (?)', () => act('help')), button('Take the tour', () => act('tour'))),
       h('dl', { class: 'pr-keylist' }, SHORTCUTS.flatMap(([k, d]) => [h('dt', null, k.split(' ').map(x => h('kbd', null, x))), h('dd', null, d)])),
     ] },
-    { id: 'voice', tab: 'controls', icon: '🎤', title: 'Voice', keys: 'voice listening follow speech language commands wake word microphone', body: p => [
-      local && button(p.voice ? '🎤 Stop listening (V)' : '🎤 Start listening (V)', () => act('voice'), 'btn ghost pr-listen' + (p.voice ? ' on' : '')),
+    { id: 'voice', tab: 'controls', icon: 'mic', title: 'Voice', keys: 'voice listening follow speech language commands wake word microphone', body: p => [
+      local && button(p.voice ? 'Stop listening (V)' : 'Start listening (V)', () => act('voice'), 'btn ghost pr-listen' + (p.voice ? ' on' : ''), 'mic'),
       toggle('Follow my speech (scrolls to where you are while playing)', 'follow'),
       select('Language', 'lang', LANGS),
       toggle('Voice commands while it plays', 'voiceCmds'),
@@ -180,7 +181,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   const scriptBody = () => {
     const log = byId('logs', logId), sc = log && log.script;
     return [h('p', { class: 'small muted' }, sc ? `${sc.name || 'Script'} · ${sc.paras.length} lines` : 'No script yet.'),
-      h('div', { class: 'actions pr-script-tools' }, button('Import file…', () => act('import'), 'btn ghost pr-replace'), local && button('Paste', () => act('paste')), local && button('Clear', () => act('clear')), button('Save .txt', () => act('save')), local && button('✎ Edit', () => act('edit'))),
+      h('div', { class: 'actions pr-script-tools' }, button('Import file…', () => act('import'), 'btn ghost pr-replace'), local && button('Paste', () => act('paste')), local && button('Clear', () => act('clear')), button('Save .txt', () => act('save')), local && button('Edit', () => act('edit'), 'btn ghost', 'edit')),
       h('p', { class: 'small muted' }, 'Word, PDF, Final Draft, Fountain or plain text, a Google Doc, pasted text, or a script from another log. Replacing keeps your notes and their quotes.')];
   };
   const findBody = () => {
@@ -209,7 +210,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
         act('learning') === a
           ? h('button', { type: 'button', class: 'btn primary small pr-learning', 'aria-label': `Listening for ${l}: press the key or button, or tap to cancel`, 'data-fk': fk('learn', a), onclick: () => act('learn', null) }, 'Press…')
           : h('button', { type: 'button', class: 'btn ghost small', 'aria-label': `Learn a key for ${l}`, 'data-fk': fk('learn', a), onclick: () => act('learn', a) }, 'Learn'),
-        h('button', { type: 'button', class: 'btn ghost small', 'aria-label': `Clear ${l}`, 'data-fk': fk('unbind', a), disabled: !k[a], onclick: () => { const n = { ...k }; delete n[a]; change('keys', n); } }, '✕')))),
+        h('button', { type: 'button', class: 'btn ghost small', 'aria-label': `Clear ${l}`, 'data-fk': fk('unbind', a), disabled: !k[a], onclick: () => { const n = { ...k }; delete n[a]; change('keys', n); } }, icon('close'))))),
       button('Reset bindings', () => change('keys', {}), 'btn ghost pr-binds-reset'),
       h('p', { class: 'small muted pr-pad-status' }, act('padStatus') || 'Gamepad: none detected (press a button on it).')];
   };
@@ -219,8 +220,8 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   const searchIn = h('input', { type: 'search', class: 'pr-search', placeholder: 'Search settings…', 'aria-label': 'Search settings', 'data-fk': 'search', oninput: e => { query = e.target.value; draw(); } }); // the tabs too: none is lit while searching
   const allBtn = (open, label, glyph) => h('button', { type: 'button', class: 'icon-btn pr-all', 'aria-label': label, title: label, onclick: () => { for (const s of shown()) u.open[s.id] = open; saveUi(u); drawBody(); } }, glyph);
   const head = h('div', { class: 'pr-ctl-head' },
-    local && h('div', { class: 'pr-ctl-acts' }, h('button', { type: 'button', class: 'btn primary pr-ctl-play', onclick: () => act('toggle') }, '▶ Play'), button('⏮ Top', () => act('home'), 'btn ghost pr-ctl-top'), button('⛶ Full screen', () => act('full'), 'btn ghost pr-ctl-full')),
-    h('div', { class: 'pr-ctl-search' }, searchIn, allBtn(true, 'Expand all', '⊞'), allBtn(false, 'Collapse all', '⊟')));
+    local && h('div', { class: 'pr-ctl-acts' }, h('button', { type: 'button', class: 'btn primary pr-ctl-play', onclick: () => act('toggle') }, icon('play'), ' Play'), button('Top', () => act('home'), 'btn ghost pr-ctl-top', 'to-start'), button('Full screen', () => act('full'), 'btn ghost pr-ctl-full', 'full')),
+    h('div', { class: 'pr-ctl-search' }, searchIn, allBtn(true, 'Expand all', icon('open-all')), allBtn(false, 'Collapse all', icon('close-all'))));
   const body = h('div', { class: 'pr-tabbody' });
   const box = h('div', { class: 'pr-prefs pr-ctl' }, rail, h('div', { class: 'pr-ctl-main' }, head, hint && h('p', { class: 'small pr-panel-hint' }, hint), body));
 
@@ -228,8 +229,8 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   const section = (s, p, forceOpen) => {
     const pinned = u.fav.includes(s.id);
     const d = h('details', { class: 'twirl pr-twirl', 'data-twirl': s.id, open: forceOpen || !!u.open[s.id] },
-      h('summary', { 'data-fk': `twirl:${s.id}` }, h('span', { class: 'pr-twirl-ico', 'aria-hidden': 'true' }, s.icon), h('span', { class: 'twirl-name' }, s.title),
-        h('button', { type: 'button', class: 'pr-star' + (pinned ? ' on' : ''), 'aria-pressed': pinned, 'aria-label': pinned ? `Unpin ${s.title}` : `Pin ${s.title} to Essentials`, title: pinned ? 'Unpin' : 'Pin to the top of Essentials', 'data-fk': fk('star', s.id), onclick: e => { e.preventDefault(); e.stopPropagation(); u.fav = pinned ? u.fav.filter(x => x !== s.id) : [...u.fav, s.id]; saveUi(u); drawBody(); } }, pinned ? '★' : '☆')),
+      h('summary', { 'data-fk': `twirl:${s.id}` }, h('span', { class: 'pr-twirl-ico', 'aria-hidden': 'true' }, icon(s.icon, 'key')), h('span', { class: 'twirl-name' }, s.title),
+        h('button', { type: 'button', class: 'pr-star' + (pinned ? ' on' : ''), 'aria-pressed': pinned, 'aria-label': pinned ? `Unpin ${s.title}` : `Pin ${s.title} to Essentials`, title: pinned ? 'Unpin' : 'Pin to the top of Essentials', 'data-fk': fk('star', s.id), onclick: e => { e.preventDefault(); e.stopPropagation(); u.fav = pinned ? u.fav.filter(x => x !== s.id) : [...u.fav, s.id]; saveUi(u); drawBody(); } }, icon(pinned ? 'star' : 'star-off'))),
       h('div', { class: 'twirl-body' }, ...[].concat(s.body(p)).filter(Boolean)));
     d.addEventListener('toggle', () => { if (!forceOpen && u.open[s.id] !== d.open) { u.open[s.id] = d.open; saveUi(u); } });
     return d;
@@ -247,7 +248,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
       if (u.tab === 'essentials') {
         kids.push(essentials(p));
         const pins = SECTIONS.filter(s => u.fav.includes(s.id) && s.tab !== 'essentials');
-        if (pins.length) kids.push(h('div', { class: 'pr-favs-title small muted' }, '★ Favourites'), ...pins.map(s => section(s, p)));
+        if (pins.length) kids.push(h('div', { class: 'pr-favs-title small muted' }, icon('star'), ' Favourites'), ...pins.map(s => section(s, p)));
       }
       kids.push(...SECTIONS.filter(s => s.tab === u.tab).map(s => section(s, p)));
     }
@@ -257,7 +258,7 @@ export function controlsPanel(logId, onChange = () => {}, { get = () => P, set =
   };
   const draw = () => {
     const had = box.contains(document.activeElement) ? document.activeElement.dataset.fk : null;
-    rail.replaceChildren(...TABS.map(([id, label, paths]) => h('button', { type: 'button', class: 'pr-tab' + (u.tab === id && !query ? ' on' : ''), 'data-tab': id, 'aria-pressed': u.tab === id, 'data-fk': `tab:${id}`, onclick: () => { u.tab = id; saveUi(u); query = ''; searchIn.value = ''; body.scrollTop = 0; draw(); } }, icon(paths), h('span', null, label))));
+    rail.replaceChildren(...TABS.map(([id, label, paths]) => h('button', { type: 'button', class: 'pr-tab' + (u.tab === id && !query ? ' on' : ''), 'data-tab': id, 'aria-pressed': u.tab === id, 'data-fk': `tab:${id}`, onclick: () => { u.tab = id; saveUi(u); query = ''; searchIn.value = ''; body.scrollTop = 0; draw(); } }, tabIcon(paths), h('span', null, label))));
     drawBody();
     if (had && had.startsWith('tab:')) box.querySelector(`[data-fk="${had}"]`)?.focus({ preventScroll: true });
   };

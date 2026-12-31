@@ -11,6 +11,7 @@
 //   build after this one) and CSV, not .tsv or .xlsx.
 // Everywhere else, and for everything not listed, Equipment → Import… is the way in.
 import { h, sheet, toast, todayISO } from './util.js';
+import { icon } from './icons.js';
 import { activeBookings, endOf, isSealed } from './store.js';
 import { isLocked } from './lock.js';
 
@@ -65,7 +66,7 @@ export async function arrived(file) {
   const bookings = forShots(), table = isTable(file), workbook = isWorkbook(file), dated = workbook ? '' : await dateIn(file);
   // A PDF or a Final Draft file is a script (js/script-files.js reads it); a shot list is read from text or Word only.
   const script = /\.(pdf|fdx)$/i.test(name) || file.type === 'application/pdf';
-  const kitList = primary => h('button', { class: 'btn ' + (primary ? 'primary' : 'ghost'), onclick: () => { sh.close(); import('./gear-import-ui.js').then(m => m.openGearImport({ file })).catch(e => toast('Could not open the import: ' + (e.message || e))); } }, '🎥 Kit list for Equipment');
+  const kitList = primary => h('button', { class: 'btn ' + (primary ? 'primary' : 'ghost'), onclick: () => { sh.close(); import('./gear-import-ui.js').then(m => m.openGearImport({ file })).catch(e => toast('Could not open the import: ' + (e.message || e))); } }, icon('gear'), ' Kit list for Equipment');
   const title = b => `${b.title}${b.date ? ' · ' + b.date : ''}`;
   const more = bookings.length > SHOWN && h('select', { 'aria-label': 'More bookings', onchange: e => { const b = bookings.find(x => x.id === e.target.value); if (b) shotList(b, file, sh); e.target.value = ''; } },
     h('option', { value: '' }, `More bookings (${bookings.length - SHOWN})…`), ...bookings.slice(SHOWN).map(b => h('option', { value: b.id }, title(b))));
@@ -79,9 +80,9 @@ export async function arrived(file) {
       h('p', { style: WRAP }, h('b', null, name)),
       h('p', { class: 'small muted' }, script ? 'Use it as a script in TC Notes, or read it on the teleprompter (it gets a log of its own, where each take is logged).' : 'Use it as a script in TC Notes, read it on the teleprompter (it gets a log of its own, where each take is logged), or use it as a shot list for a booking: one shot per line, with each scene’s heading above its shots.' + (table ? ' Or, if it is the kit list you already keep, bring it into Equipment: you check it there before anything is added.' : '')),
       // a message with a date in it: a booking on that date first (Paste a date, js/paste-date.js, with the text in it)
-      dated && h('button', { class: 'btn primary share-date', onclick: () => fromDate(dated, sh) }, '📅 New booking from this date'),
-      h('button', { class: 'btn ' + (dated ? 'ghost' : 'primary'), onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file)); } }, '🎬 Script for TC Notes'),
-      h('button', { class: 'btn ghost share-prompter', onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file, { prompter: true })); } }, '📜 Teleprompter'),
+      dated && h('button', { class: 'btn primary share-date', onclick: () => fromDate(dated, sh) }, icon('cal-add'), ' New booking from this date'),
+      h('button', { class: 'btn ' + (dated ? 'ghost' : 'primary'), onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file)); } }, icon('tcnotes'), ' Script for TC Notes'),
+      h('button', { class: 'btn ghost share-prompter', onclick: () => { sh.close(); import('./pages/tcnotes.js').then(m => m.receiveSharedFile(file, { prompter: true })); } }, icon('prompter'), ' Teleprompter'),
       table && kitList(false),
       script ? '' : bookings.length
         ? h('div', { class: 'stack' }, h('div', { class: 'pref-label' }, 'Shot list for a booking'), ...bookings.slice(0, SHOWN).map(b => h('button', { class: 'btn ghost', style: WRAP, onclick: () => shotList(b, file, sh) }, title(b))), more)

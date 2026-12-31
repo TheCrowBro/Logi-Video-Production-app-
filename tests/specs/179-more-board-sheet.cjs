@@ -57,8 +57,8 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   let items = await menu('.sb-page');
   ok('1. on an empty board More holds Add a banner and Add a day, each with a line on what it does', items.map(i => i.name).join('|') === 'Add a banner|Add a day' && items.every(i => i.sub), JSON.stringify(items));
   const tools = await page.locator('.sb-page .sb-tools button').evaluateAll(l => l.map(b => ({ t: b.textContent.trim(), primary: b.classList.contains('primary') })));
-  ok('1. Scenes from a script (the main button while the board is empty) and ＋ Scene stay on the page', tools.map(t => t.t).join('|') === '📄 Scenes from a script|＋ Scene' && tools[0].primary, JSON.stringify(tools));
-  const loose = async () => page.evaluate(() => [...document.querySelectorAll('.sb-page button')].filter(b => !b.closest('#sb-shots') && /Banner|Spread over|Group unscheduled|Cast \(|🖨 Print|＋ Day/.test(b.textContent)).map(b => b.textContent.trim()));
+  ok('1. Scenes from a script (the main button while the board is empty) and ＋ Scene stay on the page', tools.map(t => t.t).join('|') === 'Scenes from a script|Scene' && tools[0].primary, JSON.stringify(tools));
+  const loose = async () => page.evaluate(() => [...document.querySelectorAll('.sb-page button')].filter(b => !b.closest('#sb-shots') && /Banner|Spread over|Group unscheduled|Cast \(|🖨 Print|＋ Day|^Print$|^Day$/.test(b.textContent)).map(b => b.textContent.trim()));
   ok('1. the row of tools is gone: no .sb-tools2, no Banner or Day button on the page', (await page.locator('.sb-tools2').count()) === 0 && (await loose()).length === 0, (await loose()).join('|'));
   ok('1. the legend, the first-time help and the shot list stay', (await page.locator('.sb-page .sb-legend').count()) === 1 && /Start from the script/.test(await page.locator('.sb-page').innerText()) && (await page.locator('#sb-shots').count()) === 1);
   await shot('board-more-empty-360');
@@ -110,7 +110,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   // ---------------------------------- 2. the call sheet ----------------------------------
   await page.evaluate(x => import('./js/pages/bookings.js').then(m => m.openBooking(x, { view: 'callsheet' })), id); await page.waitForSelector('.cs-page .cs-doc'); await sleep(300);
   const csHead = await page.evaluate(() => { const ph = document.querySelector('.cs-page .page-head'); return [ph.children[0].classList.contains('back-btn') ? 'Back' : '?', ...[...ph.querySelectorAll('.actions > *')].map(b => (b.classList.contains('more-btn') ? 'More' : b.textContent.trim()))]; });
-  ok('2. the call sheet\'s head is ‹ Booking, then ⋯ More and ✏️ Edit sheet', csHead.join('|') === 'Back|More|✏️ Edit sheet', csHead.join('|'));
+  ok('2. the call sheet\'s head is ‹ Booking, then ⋯ More and ✏️ Edit sheet', csHead.join('|') === 'Back|More|Edit sheet', csHead.join('|'));
   line = await oneLine('.cs-page');
   ok('2. …on one line at 360 px, inside the page', line.one && line.inside && line.wide && line.n === 3, JSON.stringify(line));
   const csMore = page.locator('.cs-page .page-head .more-btn');
@@ -119,8 +119,8 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   ok('2. on an empty sheet More holds Save PDF, Share, Web page and Copy text, each with a line (no Mark as sent: nothing to send)', items.map(i => i.name).join('|') === 'Save PDF|Share|Web page|Copy text' && items.every(i => i.sub), JSON.stringify(items));
   const kept = async () => page.evaluate(() => [...document.querySelectorAll('.cs-page button, .cs-page a.btn')].filter(b => !b.closest('.page-head') && !b.closest('.cs-paper')).map(b => b.textContent.trim()));
   let k = await kept();
-  ok('2. Print (the main button) and Email stay on the page, and nothing else of the old row', k.includes('🖨 Print') && k.some(t => /^✉ Email/.test(t)) && !k.some(t => /Save PDF|Share|Web page|Copy text|Mark as sent/.test(t)) && (await page.locator('.cs-page .cs-send .btn.primary').innerText()) === '🖨 Print', k.join('|'));
-  ok('2. the footnote says Save PDF and Web page are in ⋯ More', /In ⋯ More, Save PDF makes a file for the share sheet and Web page makes a file/.test(await page.locator('.cs-page > p.small.muted').last().innerText()));
+  ok('2. Print (the main button) and Email stay on the page, and nothing else of the old row', k.includes('Print') && k.some(t => /^Email/.test(t)) && !k.some(t => /Save PDF|Share|Web page|Copy text|Mark as sent/.test(t)) && (await page.locator('.cs-page .cs-send .btn.primary').innerText()) === 'Print', k.join('|'));
+  ok('2. the footnote says Save PDF and Web page are in ⋯ More', /In More, Save PDF makes a file for the share sheet and Web page makes a file/.test(await page.locator('.cs-page > p.small.muted').last().innerText()));
   await page.evaluate(x => import('./js/store.js').then(s => s.update(D => { const b = D.bookings.find(z => z.id === x); b.callSheet = { generalCall: '08:00' }; b.updatedAt = Date.now(); })), id);
   await sleep(400);
   items = await menu('.cs-page');
@@ -147,7 +147,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   // Editing: Cancel and ✓ Done, no More
   await page.getByRole('button', { name: 'Edit sheet' }).click(); await page.waitForSelector('.cs-paper.editing');
   const editHead = await page.evaluate(() => [...document.querySelectorAll('.cs-page .page-head .actions > *')].map(b => b.textContent.trim()));
-  ok('2. while editing the head is Cancel and ✓ Done, with no More', editHead.join('|') === 'Cancel|✓ Done' && (await page.locator('.cs-page .more-btn').count()) === 0, editHead.join('|'));
+  ok('2. while editing the head is Cancel and ✓ Done, with no More', editHead.join('|') === 'Cancel|Done' && (await page.locator('.cs-page .more-btn').count()) === 0, editHead.join('|'));
   line = await oneLine('.cs-page');
   ok('2. …on one line too', line.one && line.inside && line.wide, JSON.stringify(line));
   await page.getByRole('button', { name: 'Cancel' }).click(); await page.waitForFunction(() => !document.querySelector('.cs-paper.editing'));

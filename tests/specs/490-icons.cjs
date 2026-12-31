@@ -13,11 +13,12 @@ const EMOJI = '\\p{Extended_Pictographic}|[\\u2190-\\u21ff\\u2300-\\u23ff\\u25a0
 
 (async () => {
   const browser = await chromium.launch(), errors = [];
-  const open = async ({ w = 420, h = 860, scheme = 'dark', forced = 'none', favs = null, touch = false, block = false, old = false, init = null } = {}) => {
+  const open = async ({ w = 420, h = 860, scheme = 'dark', forced = 'none', favs = null, touch = false, block = false, slow = false, old = false, init = null } = {}) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: scheme, forcedColors: forced, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', serviceWorkers: 'block' });
     await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
     if (old) await ctx.route('**/js/favs.js', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(path.join(ROOT, 'js/favs.js'), 'utf8').replace('U.icon ||', 'U.noIcon ||') }));
     if (block) await ctx.route('**/js/icons.js', r => r.abort());
+    if (slow) await ctx.route('**/js/icons.js', async r => { await sleep(2500); await r.continue(); }); // (the calendar's chips ask for it as the page opens)
     await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(f => { localStorage.setItem('logi-tour', 'done'); if (f) localStorage.setItem('logi-favs', JSON.stringify(f)); }, favs);
     if (init) await ctx.addInitScript(init);
     const page = await ctx.newPage(); page.on('pageerror', e => errors.push(e.message)); page.on('console', m => { if ((m.type() === 'error' && !block) || /Content Security Policy|Refused to/.test(m.text())) errors.push(m.text()); });
@@ -73,7 +74,7 @@ const EMOJI = '\\p{Extended_Pictographic}|[\\u2190-\\u21ff\\u2300-\\u23ff\\u25a0
   await page.keyboard.press('Escape'); await ctx.close();
 
   /* ------------------------------ a start-up module's icon() ------------------------------ */
-  ({ ctx, page } = await open());
+  ({ ctx, page } = await open({ slow: true }));
   const late = await page.evaluate(async () => {
     const u = await import('./js/util.js'), here = u.icon('gear'), later = u.icon('trophy', 'key'), word = u.icon('nosuchmark'), box = document.createElement('p'); box.append(later, word);
     const was = { here: here.childNodes.length > 0 && here.getAttribute('viewBox') === '2 2 20 20' && here.getAttribute('class') === 'vi', empty: later.childNodes.length === 0 && later.getAttribute('class') === 'vi vi-key', emoji: u.icon('📅'), none: u.icon(undefined) === '' && u.icon(null) === '' && u.icon('') === '' };
@@ -92,7 +93,7 @@ const EMOJI = '\\p{Extended_Pictographic}|[\\u2190-\\u21ff\\u2300-\\u23ff\\u25a0
   const favs = ['p:gear', 'n:booking', 's:Security'];
   for (const [w, touch, key] of [[1200, false, false], [375, true, true]]) {
     ({ ctx, page } = await open({ w, touch, favs })); await page.waitForSelector('#favs .fav');
-    if (key) { const big = await page.evaluate(() => performance.getEntriesByType('resource').some(r => /js\/icons\.js/.test(r.name))); ok('…with a favourites bar too, the start asks for no file of drawings', !big); }
+    if (key) { const one = await open({ w, touch, favs, block: true }); await one.page.waitForSelector('.bk-filters .chip'); ok('…with a favourites bar too, the start waits for no file of drawings: the calendar is there without it', (await one.page.locator('#favs .fav').count()) === 3 && !(await one.page.evaluate(() => /icons\.js/.test([...document.querySelectorAll('link[rel=modulepreload]')].map(l => l.href).join())))); await one.ctx.close(); }
     const bar = await shown(page, '#favs .fav'), back = await page.evaluate(() => getComputedStyle(document.querySelector('#favs .vi')).backgroundColor);
     ok(`at ${w}px the favourites bar shows them ${key ? 'on their keys' : 'plain, as each is in a button'}`, bar.map(x => x.i).join() === 'gear,plus,settings' && !bar.some(x => x.emoji) && (back !== 'rgba(0, 0, 0, 0)') === key, [bar, back]);
     ok('…with the star and the pencil drawn too, and no sideways scroll', (await shown(page, '#favs .fav-btn')).map(x => x.i).join() === 'star-off,edit' && await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

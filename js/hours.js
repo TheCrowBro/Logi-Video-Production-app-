@@ -1,5 +1,5 @@
 // Time records: shifts clocked against bookings, their statistics, and the hours sheet with its chart.
-import { h, sheet, toast, uid, todayISO, ymd, parseISO, fmtShort, nodes } from './util.js';
+import { h, sheet, toast, uid, todayISO, ymd, parseISO, fmtShort, nodes, icon } from './util.js';
 import * as U from './util.js';
 import { personalDb as own, updatePersonal as update, subscribe, requirePaid } from './store.js';
 import { openForm } from './form.js';
@@ -181,10 +181,10 @@ export function hoursPanel({ bookingId = null } = {}) {
       live && h('div', { class: 'warn small' }, `Clock running on “${byId('bookings', live.bookingId)?.title || 'a booking'}” since ${new Date(live.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}${onBreak(live) ? ' (on break)' : ''}.`),
       h('h3', null, 'Hours per week'), weeklyChart(all.filter(s => kind === 'all' || kindOf(s) === kind)),
       !bookingId && shifts.length > 0 && [h('h3', null, 'By project'), projectBars(shifts)],
-      h('div', { class: 'card-row' }, h('h3', null, `Days (${shifts.length})`), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editShift(null, bookingId) }, '+ Add hours'), shifts.length > 0 && h('button', { class: 'btn ghost small', onclick: () => exportCsv(shifts) }, '⬇ CSV'))),
+      h('div', { class: 'card-row' }, h('h3', null, `Days (${shifts.length})`), h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editShift(null, bookingId) }, '+ Add hours'), shifts.length > 0 && h('button', { class: 'btn ghost small', onclick: () => exportCsv(shifts) }, icon('download'), ' CSV'))),
       shifts.length
         ? h('div', { class: 'list' }, shifts.map(s => holdDel(h('button', { class: 'card tap hrs-shift', type: 'button', onclick: () => editShift(s) },
-          h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtShort(s.date), kindOf(s) === 'edit' && h('span', { class: 'tag' }, ' ✂ edit')), !bookingId && h('div', { class: 'muted small' }, projectName(s.bookingId))), h('span', { class: 'pill ' + (s.end ? '' : 'st-cancelled rec') }, s.end ? fmtHm(workedMs(s)) : 'running')),
+          h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtShort(s.date), kindOf(s) === 'edit' && h('span', { class: 'tag' }, ' ', icon('cut'), ' edit')), !bookingId && h('div', { class: 'muted small' }, projectName(s.bookingId))), h('span', { class: 'pill ' + (s.end ? '' : 'st-cancelled rec') }, s.end ? fmtHm(workedMs(s)) : 'running')),
           h('div', { class: 'muted small' }, `${new Date(s.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} – ${s.end ? new Date(s.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '…'} · breaks ${fmtHm(breakMs(s))}${s.note ? ' · ' + s.note : ''}`)),
           'shift', [fmtShort(s.date), s.end ? fmtHm(workedMs(s)) : 'running', !bookingId && projectName(s.bookingId)].filter(Boolean).join(' · '), () => deleteShift(s.id))))
         : h('p', { class: 'muted small' }, 'No hours in this period. Start work from the booking on the day, or add hours by hand.'),

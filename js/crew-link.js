@@ -2,6 +2,7 @@
 // is involved and nothing is stored online. What goes in is listed field by field below: prices, rates, budgets,
 // quotes, invoices, kit values and booking notes are never copied in, whatever is ticked. Loaded on first use.
 import { h, sheet, toast, fmtShort } from './util.js';
+import { icon } from './icons.js';
 import { byId, endOf, usedQty } from './store.js';
 import { callSheetData } from './callsheet.js';
 import { TYPES, baseType } from './workflow.js';
@@ -77,7 +78,7 @@ export async function crewLink(b, inc) { return siteBase() + 'crew.html#' + awai
 export function openCrewShare(b) {
   const inc = choices();
   const area = h('textarea', { class: 'share-link', readonly: true, rows: 4, 'aria-label': 'Link for the crew' });
-  const mail = h('a', { class: 'btn ghost' }, '✉ Email the crew');
+  const mail = h('a', { class: 'btn ghost' }, icon('mail'), ' Email the crew');
   const preview = h('a', { class: 'btn ghost small', target: '_blank', rel: 'noopener' }, 'Open preview');
   const qrBox = h('div', { class: 'share-qr' });
   const qrNote = h('p', { class: 'small muted share-qr-note', style: 'text-align:center' });
@@ -109,7 +110,7 @@ export function openCrewShare(b) {
   const copy = async () => { if (!url) return; try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { area.select(); toast('Select the link and copy it'); } };
   mail.addEventListener('click', e => { if (!url || !mail.getAttribute('href')) { e.preventDefault(); return; } if (mail.dataset.long) { navigator.clipboard?.writeText(url).then(() => toast('The link is long, so it was copied: paste it into the email'), () => toast('Copy the link above and paste it into the email')); } });
   const share = async () => { if (!url) return; if (navigator.share) { try { await navigator.share({ title: `Shoot info: ${b.title}`, url }); return; } catch (e) { if (e.name === 'AbortError') return; } } copy(); };
-  const acts = [h('button', { class: 'btn primary', onclick: copy }, '📋 Copy link'), h('button', { class: 'btn ghost', onclick: share }, '📤 Share…')];
+  const acts = [h('button', { class: 'btn primary', onclick: copy }, icon('clipboard'), ' Copy link'), h('button', { class: 'btn ghost', onclick: share }, icon('share'), ' Share…')];
   // The palettes' tick is there only when a scheduled scene has a palette, and only beside a ticked Scenes: without the
   // scenes there is nothing for the palettes to go with, and none is sent.
   const cur = byId('bookings', b.id) || b, scheduled = hasScheduled(cur), coloured = scheduled && scenePalettes(cur).list.length > 0;

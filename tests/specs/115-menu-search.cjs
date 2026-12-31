@@ -126,7 +126,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await menuClick(page, '#installBtn'); await page.waitForSelector('.sheet');
   ok('Install closes the menu and, with no install prompt from the browser, shows how to install', !(await menuState(page)).open && (await page.locator('.sheet[aria-label="Install Vdex"]').count()) === 1);
   const installText = await page.locator('.sheet').innerText(), storageRow = await page.evaluate(() => document.querySelector('#cloudBtn .menu-name').textContent);
-  ok('…its steps name the storage row as the menu does, and say that in this browser both ways use the same data', storageRow === 'Storage, sync & backups' && installText.includes(`Link a cloud storage under ${storageRow}, in the menu ☰`) && /Both ways use the same address and the same data\./.test(installText), installText.replace(/\s+/g, ' ').slice(0, 400));
+  ok('…its steps name the storage row as the menu does, and say that in this browser both ways use the same data', storageRow === 'Storage, sync & backups' && installText.includes(`Link a cloud storage under ${storageRow}, in the menu`) && /Both ways use the same address and the same data\./.test(installText), installText.replace(/\s+/g, ' ').slice(0, 400));
   ok('…and Firefox is given its own way to install on Android, not told it cannot', /Firefox/.test(installText) && /Add app to Home screen/.test(installText) && !/doesn’t install web apps/.test(installText));
   await page.keyboard.press('Escape'); await sleep(200);
   // The browser's own install prompt opens no sheet of ours: the row itself must have closed the menu before asking.
@@ -1060,7 +1060,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     await page.evaluate(() => window.logiGo('bookings')); await sleep(500);
     await page.evaluate(id => import('./js/pages/bookings.js').then(m => m.openBooking(id)), id); await page.waitForSelector('.bk-detail'); await sleep(400);
     await page.evaluate(() => { document.querySelectorAll('#page details').forEach(d => { d.open = true; }); }); await sleep(300);
-    const arrows = await page.evaluate(() => [...document.querySelectorAll('.check-item button')].filter(b => b.textContent.trim() === '→').map(b => b.getAttribute('aria-label') || ''));
+    const arrows = await page.evaluate(() => [...document.querySelectorAll('.check-item button')].filter(b => b.querySelector("svg[data-i=next]")).map(b => b.getAttribute('aria-label') || ''));
     ok('the → at the end of a checklist line is named for the line it opens', arrows.length > 3 && arrows.every(n => /^Open: \S/.test(n)), arrows.slice(0, 3).join(' | ') + ` (${arrows.length})`);
     await menuClick(page, '#displayBtn'); await page.waitForSelector('.sheet');
     await page.locator('.sheet .pref[aria-label="Text size"] button', { hasText: 'Large' }).first().focus(); await page.keyboard.press('Enter'); await sleep(200);

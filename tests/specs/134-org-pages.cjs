@@ -800,7 +800,8 @@ async function barGroup(browser, org, admin) {
 // + 828 gear.js for Vdex 1.8.2 (a long Equipment list stays where it is when something changes).
 // + 518 bookings.js, + 252 gear.js and + 14 venues.js for Vdex's own icons (js/icons.js) in place of emoji; + 52 gear.js for the
 // favourites (its addNew, for js/favs.js).
-const BASE = { 'js/pages/bookings.js': 40244, 'js/pages/gear.js': 22021, 'js/pages/venues.js': 9765, 'js/callsheet.js': 41160, 'js/workflow.js': 48059 };
+// + 157 callsheet.js and + 471 workflow.js for Vdex's own icons in place of symbols (as in spec 50).
+const BASE = { 'js/pages/bookings.js': 40244, 'js/pages/gear.js': 22021, 'js/pages/venues.js': 9765, 'js/callsheet.js': 41317, 'js/workflow.js': 48530 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

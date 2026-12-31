@@ -12,6 +12,7 @@
 // link counts only while the text is still that text: an older build that retypes the client leaves the link behind,
 // and the text it typed wins.
 import { h, sheet, toast, uid } from './util.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import { openForm } from './form.js';
 // Names are compared as fold() in js/roles.js compares them (case, accents, & for "and", punctuation), written out here:
@@ -255,8 +256,8 @@ export function unsavedRow(r, after) {
   return h('div', { class: 'card ct-unsaved', 'data-name': r.name },
     h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, r.name), h('span', { class: 'muted' }, ' · ' + n)),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a company`, onclick: save('company') }, '＋ Company'),
-        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a client`, onclick: save('client') }, '＋ Person'))));
+        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a company`, onclick: save('company') }, icon('plus'), ' Company'),
+        h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `Save ${r.name} as a client`, onclick: save('client') }, icon('plus'), ' Person'))));
 }
 
 /* ------------------------------ on a booking (Part 2) ------------------------------ */
@@ -297,7 +298,7 @@ export function clientTool(st) {
       offer.hidden = !show; if (!show) { st.as = null; mark(); } else said.textContent = `“${t}” is not in your Contacts.`;
     };
     input.addEventListener('input', check); check();
-    const pick = h('button', { type: 'button', class: 'btn ghost small ct-pick-client', onclick: () => pickClient(rec => { input.value = rec.name; st.id = rec.id; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); }) }, '📇 From Contacts');
+    const pick = h('button', { type: 'button', class: 'btn ghost small ct-pick-client', onclick: () => pickClient(rec => { input.value = rec.name; st.id = rec.id; input.dispatchEvent(new Event('input', { bubbles: true })); input.dispatchEvent(new Event('change', { bubbles: true })); }) }, icon('crew'), ' From Contacts');
     return h('div', { class: 'ct-client-tools' }, pick, offer);
   };
 }
@@ -391,7 +392,7 @@ export function addTeamSheet(b) {
   const rows = teams().slice().sort((a, b2) => String(a.name).localeCompare(String(b2.name))).map(t => {
     const ids = teamCrew(t), missing = ids.filter(id => !on.has(id)), none = !missing.length;
     return h('button', { type: 'button', class: 'card ct-choice ct-team-choice', 'data-id': t.id, disabled: none || null, onclick: () => { close(); addTeam(b.id, t); } },
-      h('strong', null, '👥 ' + t.name), h('span', { class: 'muted small' }, ' · ' + (!ids.length ? 'nobody in it yet' : none ? 'all on this booking' : `${missing.length} to add`)));
+      h('strong', null, icon('people'), ' ' + t.name), h('span', { class: 'muted small' }, ' · ' + (!ids.length ? 'nobody in it yet' : none ? 'all on this booking' : `${missing.length} to add`)));
   });
   const { close } = sheet('Add a crew team', h('div', { class: 'stack' }, h('p', { class: 'small muted' }, 'Its people join this booking’s crew. You can still take anyone off.'), h('div', { class: 'list' }, rows)));
   return close;
@@ -451,7 +452,7 @@ export function bookingForm(b, o) {
   const st = clientsShown() ? clientState(b) : null, teamsOn = groupsShown() && teams().length > 0, fields = [];
   for (let f of o.fields) {
     if (st && f.key === 'client') { fields.push({ ...f, list: clientNames(), hint: 'Pick a company or client from your Contacts, or type a name.', tool: clientTool(st) }); continue; }
-    if (st && f.key === 'stakeholders') { fields.push({ ...f, pick: { label: '📇 From Contacts', open: add => pickStakeholder(st, add) } }); continue; }
+    if (st && f.key === 'stakeholders') { fields.push({ ...f, pick: { label: [icon('crew'), ' From Contacts'], open: add => pickStakeholder(st, add) } }); continue; }
     // Crew lists crew, and crew and client, and anyone on the booking already (an id not among the boxes is dropped at the save).
     if (f.key === 'crew') f = { ...f, options: f.options.filter(x => isCrew(list(D().crew).find(p => p.id === x.value)) || (b.crew || []).includes(x.value)) };
     // A crew team ticks its people under Crew, as a kit ticks its equipment; the booking keeps the people, not the team.
@@ -476,14 +477,14 @@ export function bookingForm(b, o) {
 export function clientLine(b, stay) {
   if (!clientsShown()) return null;
   const r = resolveClient(b);
-  if (r.company || r.person) return h('div', { class: 'ct-client-line' }, '🏢 ', h('button', { type: 'button', class: 'linklike ct-open-client', title: 'Open on Contacts', onclick: () => openClient(r) }, b.client));
+  if (r.company || r.person) return h('div', { class: 'ct-client-line' }, icon('company'), ' ', h('button', { type: 'button', class: 'linklike ct-open-client', title: 'Open on Contacts', onclick: () => openClient(r) }, b.client));
   // Two of that name on Contacts: which one is not guessed, and a third is not offered.
-  if (anyNamed(b.client)) return h('div', { class: 'ct-client-line' }, '🏢 ', b.client);
-  if (!mayChange('crew', 'clients')) return h('div', { class: 'ct-client-line' }, '🏢 ', b.client);
-  return h('div', { class: 'ct-client-line' }, '🏢 ', b.client, ' ', h('button', { type: 'button', class: 'linklike small ct-save-client', onclick: () => saveClientSheet(String(b.client).trim(), stay) }, '＋ Save to Contacts'));
+  if (anyNamed(b.client)) return h('div', { class: 'ct-client-line' }, icon('company'), ' ', b.client);
+  if (!mayChange('crew', 'clients')) return h('div', { class: 'ct-client-line' }, icon('company'), ' ', b.client);
+  return h('div', { class: 'ct-client-line' }, icon('company'), ' ', b.client, ' ', h('button', { type: 'button', class: 'linklike small ct-save-client', onclick: () => saveClientSheet(String(b.client).trim(), stay) }, icon('plus'), ' Save to Contacts'));
 }
 // A stakeholder row on the booking page: 📇 when it is linked to a client contact, "＋ Save as contact" when it can be.
-export const rowMark = s => (clientsShown() && rowContact(s) ? h('span', { class: 'ct-linked', role: 'img', title: 'In your Contacts', 'aria-label': 'In your Contacts' }, '📇 ') : null);
+export const rowMark = s => (clientsShown() && rowContact(s) ? h('span', { class: 'ct-linked', role: 'img', title: 'In your Contacts', 'aria-label': 'In your Contacts' }, icon('crew'), ' ') : null);
 // The button goes as the page is drawn again: the focus goes to the same row's name (now marked 📇), not the page's top.
 export const rowSave = (b, s, i) => (clientsShown() && rowSavable(s) ? h('button', { class: 'btn ghost small ct-save-row', type: 'button', 'aria-label': `Save ${s.name} as a client contact`, onclick: e => {
   const was = e.currentTarget.closest('.card-row');
@@ -495,9 +496,9 @@ export const rowSave = (b, s, i) => (clientsShown() && rowSavable(s) ? h('button
     name.tabIndex = -1; name.focus();
   };
   setTimeout(back, 0);
-} }, '＋ Save as contact') : null);
+} }, icon('plus'), ' Save as contact') : null);
 // "＋ Crew team" beside the booking's Crew heading, where crew teams are kept and there is one.
-export const teamButton = b => (groupsShown() && (!store.can || store.can('crew')) && mayChange('bookings', 'crew') && teams().length ? h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => addTeamSheet(b) }, '＋ Crew team') : null);
+export const teamButton = b => (groupsShown() && (!store.can || store.can('crew')) && mayChange('bookings', 'crew') && teams().length ? h('button', { class: 'btn ghost small ct-add-team', type: 'button', onclick: () => addTeamSheet(b) }, icon('plus'), ' Crew team') : null);
 // The client's billing address and tax number, printed under the name a quote or invoice is headed to (js/money.js
 // snapshot()): the client contact's own, else their company's; a company's own. Only when the document is headed to
 // the booking's client (a booking from someone's link is headed to the producer), only with Money, and in a team only

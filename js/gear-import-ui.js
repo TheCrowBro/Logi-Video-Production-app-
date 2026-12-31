@@ -5,6 +5,7 @@
 // js/gear-columns.js understands it, js/gear-import.js compares it with what is owned and adds it. Adding respects
 // read-only mode and needs no licence. Whatever a file holds is only ever shown as text. Loaded on first use.
 import { h, sheet, toast, announce, money, nodes, parseISO } from './util.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import * as native from './native.js';
 import * as T from './table-read.js';
@@ -66,7 +67,7 @@ export function offerUndo(done, name) {
   last = done.added.length + done.updated.length + (done.kitsAdded || []).length + (done.kitsBefore || []).length ? { done, name: String(name || 'a list') } : null;
   if (!last) return null;
   const undo = h('button', { class: 'btn small', type: 'button', onclick: undoLast }, 'Undo');
-  bar = h('div', { class: 'undo-bar', role: 'group', 'aria-label': 'Import finished' }, h('span', null, said(done)), undo, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: closeBar }, '✕'));
+  bar = h('div', { class: 'undo-bar', role: 'group', 'aria-label': 'Import finished' }, h('span', null, said(done)), undo, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: closeBar }, icon('close')));
   document.body.append(bar);
   barTimer = setTimeout(timeUp, BAR_STAYS);
   announce(`${said(done)}. Undo is offered for a short while, and under Import… until Vdex is closed.`);
@@ -113,7 +114,7 @@ export async function openGearImport({ file = null } = {}) {
     const area = h('textarea', { id: 'gi-paste', rows: 5, spellcheck: false, autocapitalize: 'off', placeholder: 'Sony FX6\n2x Aputure 600d\nSennheiser MKH 416 (S/N 4512345)', value: pasted, oninput: e => { pasted = e.target.value; } });
     show(
       h('p', { class: 'small' }, 'Bring in the kit list you already keep, so you do not have to type it again. Vdex shows you what it makes of the list, and you can correct it, before anything is added.'),
-      h('button', { class: 'btn primary gi-choose', type: 'button', onclick: pick }, '📄 Choose a file'), fileIn, warn, busy,
+      h('button', { class: 'btn primary gi-choose', type: 'button', onclick: pick }, icon('file'), ' Choose a file'), fileIn, warn, busy,
       h('p', { class: 'small muted' }, 'A CSV or Excel (.xlsx) file: your own spreadsheet, an export from another kit app, a rental house’s list, an insurer’s equipment schedule, or Vdex’s own asset register. From Numbers or Google Sheets, export or download it as CSV or Excel first.'),
       h('label', { class: 'gi-or', for: 'gi-paste' }, 'Or paste the list here'),
       area,
@@ -139,7 +140,7 @@ export async function openGearImport({ file = null } = {}) {
   const examples = i => { const seen = []; for (const r of L.body) { const v = r.cells[i]; if (v && !seen.includes(v)) { seen.push(v); if (seen.length === 3) break; } } return seen.map(v => short(v.replace(/\s+/g, ' '), 28)).join(' · '); };
   const line = x => [
     h('div', null, h('strong', null, x.name), x.qty > 1 && ` × ${x.qty}`),
-    h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value != null && x.value !== '' && money(x.value, sym) + (x.qty > 1 ? ' each' : ''), x.location && '📍 ' + x.location, x.purchased && 'bought ' + day(x.purchased), x.warranty && 'warranty until ' + day(x.warranty), x.serviceEvery && `service every ${x.serviceEvery} months`, x.lastService && 'last service ' + day(x.lastService), x.firmware && 'firmware ' + x.firmware].filter(Boolean).join(' · ') || 'No other details'),
+    h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value != null && x.value !== '' && money(x.value, sym) + (x.qty > 1 ? ' each' : ''), x.location && 'in ' + x.location, x.purchased && 'bought ' + day(x.purchased), x.warranty && 'warranty until ' + day(x.warranty), x.serviceEvery && `service every ${x.serviceEvery} months`, x.lastService && 'last service ' + day(x.lastService), x.firmware && 'firmware ' + x.firmware].filter(Boolean).join(' · ') || 'No other details'),
     x.notes && h('div', { class: 'muted small prewrap' }, short(x.notes, 160))];
 
   function preview(focus) {
