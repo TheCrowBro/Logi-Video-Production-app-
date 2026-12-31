@@ -81,9 +81,14 @@ const B = require(path.join(REPO, 'tests/org-browser.cjs'));
     ok('what an older device does keep from being written is said; an ordinary edit says nothing', said1.nothing === false && said1.project && said1.pay && said1.cost, said1);
 
     /* ---- the member without Money ---- */
+    // (an amount as a whole number: the same digits also turn up inside a time or an id. What is found is said.)
     const seen = await b.page.evaluate(async () => { await O.wait(async () => { await O.sync.pull(O.team); return O.store.db.gear.some(g => g.name === 'No money part'); }, 15000);
-      const x = O.team._, all = JSON.stringify([...x.rows.values()].map(r => r.body)) + JSON.stringify(O.store.db.gear); return { n: O.store.db.gear.length, value: /"value"|1700|1750|1800|1900|2100|2300/.test(all), parts: [...x.ridKey.keys()].filter(k => k.startsWith('gmoney:')).length }; });
+      const x = O.team._, all = JSON.stringify([...x.rows.values()].map(r => r.body)) + JSON.stringify(O.store.db.gear); return { hits: [...all.matchAll(/"value"|(?<![\w-])(?:1700|1750|1800|1900|2100|2300)(?![\w-])/g)].map(m => all.slice(Math.max(0, m.index - 40), m.index + 30)), n: O.store.db.gear.length, value: /"value"|(?<![\w-])(?:1700|1750|1800|1900|2100|2300)(?![\w-])/.test(all), parts: [...x.ridKey.keys()].filter(k => k.startsWith('gmoney:')).length }; });
     ok('a member without Money has the items and never a value', seen.n >= 5 && !seen.value && seen.parts === 0, seen);
+    // A team open since Vdex 1.8.3 fetches js/org/shares.js only when its first freelancer or guest joins, perhaps after an
+    // update: a name that its own js/org/log.js lacks, asked for in braces, would stop the file, and with it all sharing.
+    const src = require('fs').readFileSync(path.join(ROOT, 'js/org/shares.js'), 'utf8'), asks = (src.match(/import \{([^}]*)\} from '\.\/log\.js'/) || [])[1] || '';
+    ok('the sharing of bookings also loads in a team open since the version before', !/allRead/.test(asks) && /L\.allRead \?/.test(src), asks);
     ok('no page errors', !a.errors.length && !b.errors.length, [a.errors, b.errors]);
   } catch (e) { ok('ran without crashing: ' + (e && e.stack || e), false); }
   finally { await browser.close().catch(() => {}); if (org) await org.stop(); }

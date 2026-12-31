@@ -20,7 +20,8 @@
 // so an interrupted run is simply run again. Loaded only by a team that has such a member.
 import { LIMITS, ROOM_READS, BUDGET_READS, roomOfBooking } from './proto.js';
 import { b64u, utf8, canon, sha256, sealFor, openFor, verify, blindOf } from './keys.js';
-import { roleOf, memberOf, allRead } from './log.js';
+import { roleOf, memberOf } from './log.js';
+import * as L from './log.js'; // (a page opened before Vdex 1.9.0 may fetch this file after an update: its log.js has no allRead)
 import { roomKeyOf, resealMessage, EnvelopeError } from './envelope.js';
 import * as unit from './unit.js';   // (a booking's shoot days, each with a room of its own: B5b)
 
@@ -116,7 +117,7 @@ export function chatOf(content) {
 }
 // Is the team's every admin's and member's device on a Vdex that reads booking rooms' own keys? (Freelancers and guests
 // write no record, so they cannot say: theirs is a Vdex that opens their shares, and a share's chat is new to it.)
-export const roomsReady = x => allRead(x, ROOM_READS);
+export const roomsReady = x => (L.allRead ? L.allRead(x, ROOM_READS) : Object.values(x.state.members).every(m => m.state === 'gone' || m.role === 'freelancer' || m.role === 'guest' || Object.keys(m.devices).every(did => ((x.devs && x.devs.get(did)) || {}).reads >= ROOM_READS)));
 
 /* ------------------------------------------------ on a device ------------------------------------------------ */
 // `x`: the team's engine (space.js). bodyOf(rid): a record as this device holds it, or null.
