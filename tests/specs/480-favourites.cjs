@@ -13,8 +13,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
 (async () => {
   const browser = await chromium.launch(), errors = [];
-  const open = async ({ w, h, favs = null, scheme = 'dark', touch = false }) => {
-    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: scheme, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce' });
+  const open = async ({ w, h, favs = null, scheme = 'dark', touch = false, still = true }) => {
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: scheme, hasTouch: touch, isMobile: touch, reducedMotion: still ? 'reduce' : 'no-preference' });
     await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
     await ctx.addInitScript(acceptTerms());
     await ctx.addInitScript(f => { localStorage.setItem('logi-tour', 'done'); if (f && !localStorage.getItem('spec-seeded')) { localStorage.setItem('spec-seeded', '1'); localStorage.setItem('logi-favs', JSON.stringify(f)); } }, favs);
@@ -210,5 +210,24 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.keyboard.type('246813'); await page.waitForSelector('#favs');
   await ctx.close();
   ok('no script errors', errors.length === 0, errors.slice(0, 5));
+  /* ------------------------------ the Rolodex is drawn whole beside the bar ------------------------------ */
+  // (The places are right either way: it is the browser that leaves out part of a card next to a wholly solid bar, so
+  // the drum is photographed with the bar and without, and the two pictures compared.)
+  for (const [w, scheme] of [[1280, 'dark'], [1280, 'light'], [760, 'dark'], [390, 'dark']]) {
+    const shot = []; let withBar = null;
+    for (const favs of [null, ['p:gear', 'n:booking']]) {
+      const o = await open({ w, h: 800, favs, scheme, still: false }); /* (with motion on: the drum is drawn in layers only then) */ await o.page.waitForSelector('#rolodex .drum-btn'); if (favs) await o.page.waitForSelector('#favs .fav');
+      await o.page.waitForFunction(() => document.fonts.status === 'loaded'); await sleep(700);
+      const b = await o.page.evaluate(() => { const r = document.querySelector('.drum').getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) }; });
+      shot.push({ b, png: (await o.page.screenshot()).toString('base64') }); // (the whole window: with the bar outside the picture the fault does not show)
+      if (favs) withBar = o; else await o.ctx.close();
+    }
+    const off = await withBar.page.evaluate(async two => {
+      const px = []; for (const { b, png } of two) { const im = new Image(); im.src = 'data:image/png;base64,' + png; await im.decode(); const c = document.createElement('canvas'); c.width = b.width * 2; c.height = b.height * 2; const g = c.getContext('2d'); g.drawImage(im, -b.x * 2, -b.y * 2); px.push(g.getImageData(0, 0, c.width, c.height).data); }
+      let n = px[0].length === px[1].length ? 0 : 1e9; for (let i = 0; i < px[0].length; i += 4) if (Math.max(Math.abs(px[0][i] - px[1][i]), Math.abs(px[0][i + 1] - px[1][i + 1]), Math.abs(px[0][i + 2] - px[1][i + 2])) > 12) n++; return n;
+    }, shot);
+    ok(`the Rolodex looks the same with the bar as without it (${w} px, ${scheme})`, off < 200, off); await withBar.ctx.close();
+  }
+
   await browser.close();
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

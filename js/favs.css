@@ -1,5 +1,5 @@
 /* The favourites bar and its sheet (js/favs.js), fetched with them. */
-.favs { z-index: 21; background: var(--bg); }
+.favs { z-index: 21; background: color-mix(in srgb, var(--bg) 99.6%, transparent); } /* (a hair short of solid: next to a wholly solid bar Chrome leaves out the top of the Rolodex card under it) */
 .fav-in { display: flex; align-items: center; justify-content: center; gap: 2px; }
 .fav-list { position: relative; /* (it holds the words for a screen reader too: past the end of the row, those would widen the page) */ flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; margin: 0; padding: 4px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--muted) transparent; scroll-padding: 0 28px; }
 .fav-list.more-end { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } .fav-list.more-start { mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
