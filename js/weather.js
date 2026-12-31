@@ -2,10 +2,13 @@
 // shoot day at the venue or the saved location, up to 16 days ahead. Cached for three hours. Nothing is sent but the
 // coordinates, rounded to two decimals first (about a kilometre: the saved location may be the person's own), the
 // date and the units. The privacy policy says exactly this; change both together.
-import { h, nodes, parseISO, ymd, fmtShort } from './util.js';
+import { h, nodes, parseISO, ymd, fmtShort, icon } from './util.js';
 import { byId } from './store.js';
 
 const CODES = { 0: ['☀️', 'Clear'], 1: ['🌤', 'Mostly clear'], 2: ['⛅', 'Partly cloudy'], 3: ['☁️', 'Overcast'], 45: ['🌫', 'Fog'], 48: ['🌫', 'Freezing fog'], 51: ['🌦', 'Light drizzle'], 53: ['🌦', 'Drizzle'], 55: ['🌧', 'Heavy drizzle'], 56: ['🌧', 'Freezing drizzle'], 57: ['🌧', 'Freezing drizzle'], 61: ['🌧', 'Light rain'], 63: ['🌧', 'Rain'], 65: ['🌧', 'Heavy rain'], 66: ['🌧', 'Freezing rain'], 67: ['🌧', 'Freezing rain'], 71: ['🌨', 'Light snow'], 73: ['🌨', 'Snow'], 75: ['❄️', 'Heavy snow'], 77: ['🌨', 'Snow grains'], 80: ['🌦', 'Showers'], 81: ['🌧', 'Showers'], 82: ['⛈', 'Heavy showers'], 85: ['🌨', 'Snow showers'], 86: ['🌨', 'Heavy snow showers'], 95: ['⛈', 'Thunderstorm'], 96: ['⛈', 'Thunderstorm with hail'], 99: ['⛈', 'Thunderstorm with hail'] };
+// The drawing for each sky: a forecast keeps its emoji, which also goes into the text of a call sheet.
+const SKY = { '☀️': 'sun', '⛅': 'sun-cloud', '☁️': 'cloud', '🌫': 'fog', '🌦': 'drizzle', '🌧': 'rain', '🌨': 'snow', '❄️': 'snowflake', '⛈': 'storm', '🌡': 'temp' };
+const sky = w => (w && SKY[w.emoji]) || 'sun-cloud';
 const KEY = 'logi-wx';
 // °C and km/h, or °F and mph: as chosen under Settings → Field tool defaults (logi-wx-units, 'c' or 'f'); until someone
 // has chosen, the forecast follows the distance units, as it always did.
@@ -45,16 +48,16 @@ export const summary = w => (w ? `${w.emoji} ${w.text}, ${w.tmin}–${w.tmax}${w
 export function forecastCard(loc, iso, { sun = '', when = '', got } = {}) {
   if (!loc) return null;
   const sunEl = sun ? h('div', { class: 'sunline muted small' }, sun) : null;
-  const ico = h('div', { class: 'wx-ico', 'aria-hidden': 'true' }, canForecast(iso) ? '🌤' : '☀');
+  const ico = h('div', { class: 'wx-ico', 'aria-hidden': 'true' }, icon(canForecast(iso) ? 'sun-cloud' : 'sun'));
   const main = h('div', { class: 'wx-main' }, canForecast(iso) ? h('div', { class: 'wxline muted small' }, 'Checking the forecast…') : h('div', { class: 'muted small' }, `${when ? when + ': ' : ''}the forecast comes within 16 days of the day.`), sunEl);
   const el = h('div', { class: 'card wx-card box-dark', role: 'group', 'aria-label': 'Weather and sun' }, ico, main);
   const fill = w => {
     if (got) got(w);
     if (!w) { main.replaceChildren(...nodes(h('div', { class: 'muted small' }, 'No forecast for this day yet.'), sunEl)); return; }
-    ico.textContent = w.emoji;
+    ico.replaceChildren(icon(sky(w)));
     main.replaceChildren(...nodes(
       h('div', { class: 'wx-head' }, h('b', { class: 'wx-text' }, w.text), h('span', { class: 'wx-temp' }, `${w.tmin}–${w.tmax}${w.tUnit}`)),
-      h('div', { class: 'wxline small' }, [w.rain != null && `🌧 ${w.rain}% chance of rain`, `💨 wind to ${w.wind} ${w.wUnit}${w.gust > w.wind + 15 ? ` (gusts ${w.gust})` : ''}`].filter(Boolean).join(' · ')),
+      h('div', { class: 'wxline small' }, w.rain != null && h('span', null, icon('rain'), ` ${w.rain}% chance of rain`), h('span', null, icon('wind'), ` wind to ${w.wind} ${w.wUnit}${w.gust > w.wind + 15 ? ` (gusts ${w.gust})` : ''}`)),
       sunEl));
   };
   if (canForecast(iso)) {
@@ -69,9 +72,9 @@ export function forecastCard(loc, iso, { sun = '', when = '', got } = {}) {
 export function forecastBar(loc, iso, { rise = '', open = false, onToggle, ...o } = {}) {
   if (!loc) return null;
   const tail = rise ? ' · ' + rise : '', d = parseISO(iso), txt = h('span', { class: 'wx-bar-text' }), sum = h('summary', { 'data-fk': 'wx-bar' }, txt);
-  const say = t => { txt.textContent = t; sum.setAttribute('aria-label', 'Weather: ' + t); sum.title = t; };
-  say(canForecast(iso) ? '🌤 Checking the forecast…' + tail : d < new Date() ? `☀ ${rise || 'No forecast for a past day'}` : `☀ ${rise ? rise + ' · ' : ''}forecast from ${fmtShort(ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 16)))}`); // a past day: only its sun times
-  const card = forecastCard(loc, iso, { ...o, got: w => say(w ? `${w.emoji} ${w.text} · ${w.tmin}–${w.tmax}${w.tUnit}${w.rain != null ? ` · ${w.rain}% rain` : ''}${tail}` : `🌤 ${w === null ? 'No forecast yet' : 'Forecast unavailable'}${tail}`) });
+  const say = (mark, t) => { txt.replaceChildren(icon(mark), ' ' + t); sum.setAttribute('aria-label', 'Weather: ' + t); sum.title = t; };
+  say(canForecast(iso) ? 'sun-cloud' : 'sun', canForecast(iso) ? 'Checking the forecast…' + tail : d < new Date() ? rise || 'No forecast for a past day' : `${rise ? rise + ' · ' : ''}forecast from ${fmtShort(ymd(new Date(d.getFullYear(), d.getMonth(), d.getDate() - 16)))}`); // a past day: only its sun times
+  const card = forecastCard(loc, iso, { ...o, got: w => say(sky(w), w ? `${w.text} · ${w.tmin}–${w.tmax}${w.tUnit}${w.rain != null ? ` · ${w.rain}% rain` : ''}${tail}` : `${w === null ? 'No forecast yet' : 'Forecast unavailable'}${tail}`) });
   const el = h('details', { class: 'wx-bar', open }, sum, card);
   if (onToggle) el.addEventListener('toggle', () => onToggle(el.open));
   return el;
@@ -79,10 +82,10 @@ export function forecastBar(loc, iso, { rise = '', open = false, onToggle, ...o 
 // A line that fills itself in once the forecast arrives; optionally with a button that hands the text on.
 export function forecastLine(loc, iso, { onUse, label = 'Add to call sheet' } = {}) {
   if (!loc || !canForecast(iso)) return null;
-  const el = h('div', { class: 'wxline muted small' }, '🌤 Checking the forecast…');
+  const el = h('div', { class: 'wxline muted small' }, icon('sun-cloud'), ' Checking the forecast…');
   forecast(loc.lat, loc.lon, iso).then(w => {
     if (!w) { el.remove(); return; }
-    el.replaceChildren(...nodes(summary(w), onUse && h('button', { class: 'btn ghost small', onclick: () => onUse(summary(w)) }, label)));
+    el.replaceChildren(...nodes(h('span', null, icon(sky(w)), summary(w).slice(w.emoji.length)), onUse && h('button', { class: 'btn ghost small', onclick: () => onUse(summary(w)) }, label)));
   }).catch(() => el.remove());
   return el;
 }

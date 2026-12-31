@@ -3,13 +3,14 @@
 // Only the fields js/share-data.js allows are ever shown. "Add to my Vdex" hands the same packed link to the app
 // (index.html#add=…), which shows what would be added and asks before adding anything (js/share-add.js).
 import { h, telUrl } from './util.js';
+import { icon } from './icons.js';
 import { readShared, addHref, elsewhere, vcard, fromLine, GEAR_MAX } from './share-data.js';
 
 const bar = document.getElementById('bar'), box = document.getElementById('doc');
 addEventListener('hashchange', () => location.reload()); // another shared link opened in this same tab
 const fail = msg => { box.replaceChildren(h('div', { class: 'msg' }, h('h1', null, 'This link does not open'), h('p', null, msg))); };
 const save = (text, name, type) => { const a = h('a', { href: URL.createObjectURL(new File([text], name, { type })), download: name }); document.body.append(a); a.click(); a.remove(); };
-const addBtn = what => h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: `Opens Vdex and shows what would be added to your ${what}, before anything is` }, '＋ Add to my Vdex');
+const addBtn = what => h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: `Opens Vdex and shows what would be added to your ${what}, before anything is` }, icon('plus'), ' Add to my Vdex');
 const sent = made => (made ? new Date(made).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 

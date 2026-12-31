@@ -25,6 +25,7 @@
 //                 to keep in the vault, and read again in a moment); a window that still has them writes them back
 //                 once it is unlocked, and a start reads again each calendar it has no events for
 import { h, sheet, toast, parseISO, ymd, fmtLong, fmtShort, pad } from './util.js';
+import { icon } from './icons.js';
 import * as native from './native.js';
 import { endOf, isSealed } from './store.js';
 import { phoneLink } from './calendar.js';
@@ -183,7 +184,7 @@ export function clashNote(b, { make } = {}) {
   if (!b || b.status === 'Cancelled') return null;
   const found = clashesWithOutside(rangeOf(b)); if (!found.length) return null;
   const items = found.slice(0, 3).map(({ ev, name }, i) => [i ? ', ' : '', h('button', { type: 'button', class: 'linklike xc-clash-ev', onclick: () => openOutsideEvent(ev, { make }) }, `${ev.title || 'Busy'} (${name})`)]);
-  return h('div', { class: 'warn small xc-clash' }, '⚠ Clashes with: ', items, found.length > 3 ? ` and ${found.length - 3} more` : '');
+  return h('div', { class: 'warn small xc-clash' }, icon('warn'), ' Clashes with: ', items, found.length > 3 ? ` and ${found.length - 3} more` : '');
 }
 // The booking form (new or edit): once its dates (and times) are chosen, a line under them says what they clash with.
 export function watchForm() {
@@ -197,7 +198,7 @@ export function watchForm() {
   const look = () => {
     const found = clashesWithOutside({ title: val('title'), date: val('date'), endDate: val('endDate'), start: val('start'), end: val('end') });
     note.hidden = !found.length;
-    note.textContent = found.length ? `⚠ Clashes with: ${found.slice(0, 3).map(x => `${x.ev.title || 'Busy'} (${x.name}, ${whenText(x.ev)})`).join('; ')}${found.length > 3 ? ` and ${found.length - 3} more` : ''}` : '';
+    note.replaceChildren(...(found.length ? [icon('warn'), ` Clashes with: ${found.slice(0, 3).map(x => `${x.ev.title || 'Busy'} (${x.name}, ${whenText(x.ev)})`).join('; ')}${found.length > 3 ? ` and ${found.length - 3} more` : ''}`] : []));
   };
   form.addEventListener('input', look); form.addEventListener('change', look);
   look();
@@ -221,12 +222,12 @@ export function openOutsideEvent(ev, { make } = {}) {
   const { close } = sheet(ev.title || 'Busy', h('div', { class: 'stack xc-event' },
     h('p', { class: 'muted' }, whenText(ev, true)),
     ev.free && h('p', { class: 'small muted' }, 'Shown as free in its calendar.'),
-    ev.loc && h('p', null, '📍 ', ev.loc),
+    ev.loc && h('p', null, icon('venues'), ' ', ev.loc),
     h('p', { class: 'small' }, h('i', { class: 'xc-swatch', style: `--xc:${colourOf(ev)}`, 'aria-hidden': 'true' }), ' ', cal.name || 'Outside calendar', h('span', { class: 'muted' }, ' · outside calendar')),
     ev.desc && h('p', { class: 'prewrap small xc-desc' }, ev.desc),
     h('p', { class: 'small muted' }, 'Vdex only shows this event. To change it, change it in its own calendar.'),
     h('div', { class: 'actions' },
-      make && h('button', { type: 'button', class: 'btn primary', onclick: () => { close(); make(bookingFrom(ev)); } }, '＋ Make a booking from this'),
+      make && h('button', { type: 'button', class: 'btn primary', onclick: () => { close(); make(bookingFrom(ev)); } }, icon('plus'), ' Make a booking from this'),
       h('button', { type: 'button', class: 'btn ghost', onclick: () => close() }, 'Close'))));
 }
 
@@ -376,17 +377,17 @@ export function removeCalendar(id) {
 
 /* ------------------------------- the sheet: Bookings → More → Outside calendars ------------------------------- */
 const ago = t => { const m = Math.round((Date.now() - t) / 60e3); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString(); };
-export const statusOf = c => (c.err ? `⚠ Couldn’t reach it: ${words(c.err)}${c.at ? ` Showing what Vdex read ${ago(c.at)}.` : ''}` : c.at ? `Updated ${ago(c.at)} · ${c.n} event${c.n === 1 ? '' : 's'}` : 'Not read yet');
+export const statusOf = c => (c.err ? `Couldn’t reach it: ${words(c.err)}${c.at ? ` Showing what Vdex read ${ago(c.at)}.` : ''}` : c.at ? `Updated ${ago(c.at)} · ${c.n} event${c.n === 1 ? '' : 's'}` : 'Not read yet');
 const onWeb = () => !(typeof window !== 'undefined' && window.vdexDesktop && window.vdexDesktop.fetchCalendar) && !(native.isApp && native.http && native.http.available());
 const HOW = [
-  ['Google Calendar', 'On a computer, open calendar.google.com → ⚙ Settings → under “Settings for my calendars” pick the calendar → Integrate calendar → copy the “Secret address in iCal format”. (The Google Calendar phone app doesn’t show it.)'],
-  ['Outlook / Microsoft 365', 'outlook.com or Outlook on the web → ⚙ Settings → Calendar → Shared calendars → Publish a calendar → pick the calendar and “Can view all details” → Publish → copy the ICS link.'],
+  ['Google Calendar', 'On a computer, open calendar.google.com → Settings → under “Settings for my calendars” pick the calendar → Integrate calendar → copy the “Secret address in iCal format”. (The Google Calendar phone app doesn’t show it.)'],
+  ['Outlook / Microsoft 365', 'outlook.com or Outlook on the web → Settings → Calendar → Shared calendars → Publish a calendar → pick the calendar and “Can view all details” → Publish → copy the ICS link.'],
   ['iCloud (Apple Calendar)', 'On a Mac: Calendar → right-click the calendar → Share Calendar → tick Public Calendar → copy the webcal:// link. On an iPhone: Calendar → Calendars → ⓘ next to the calendar → Public Calendar → Share Link.'],
   ['Anything else', 'Any calendar that gives a link ending in .ics, or starting with webcal://, works the same way.'],
 ];
 export function openOutsideCalendars() {
   const body = h('div', { class: 'stack xc-manage' });
-  let adding = false, phoneList = null, msg = '', working = false;
+  let adding = false, phoneList = null, msg = '', bad = false, working = false;
   const opened = new Set(); // the cards whose “Name, colour, remove” is open: it stays open as the sheet is drawn again
   const draw = () => {
     const keep = document.activeElement && document.activeElement.dataset && document.activeElement.dataset.xk;
@@ -394,9 +395,9 @@ export function openOutsideCalendars() {
       h('p', { class: 'small muted' }, 'Your other calendars, shown on Vdex’s calendar as grey “busy” times, each in its own colour, so you see what a booking would clash with. Vdex only reads them: it never changes them.'),
       L().length ? h('div', { class: 'stack xc-list' }, L().map(calCard)) : h('p', { class: 'muted' }, 'No outside calendars yet.'),
       adding ? addForm() : h('div', { class: 'actions' },
-        h('button', { type: 'button', class: 'btn primary', 'data-xk': 'add', onclick: () => { adding = true; msg = ''; draw(); body.querySelector('#xc-url')?.focus(); } }, '＋ Add a calendar'),
-        L().some(c => c.kind === 'link' || c.kind === 'phone') && h('button', { type: 'button', class: 'btn ghost', 'data-xk': 'refresh', disabled: working, onclick: async () => { working = true; draw(); await refreshOutside({ force: true }); working = false; draw(); } }, working ? 'Reading…' : '↻ Refresh now')),
-      native.calendar.available() && phoneSection(),
+        h('button', { type: 'button', class: 'btn primary', 'data-xk': 'add', onclick: () => { adding = true; msg = ''; draw(); body.querySelector('#xc-url')?.focus(); } }, icon('plus'), ' Add a calendar'),
+        L().some(c => c.kind === 'link' || c.kind === 'phone') && h('button', { type: 'button', class: 'btn ghost', 'data-xk': 'refresh', disabled: working, onclick: async () => { working = true; draw(); await refreshOutside({ force: true }); working = false; draw(); } }, working ? 'Reading…' : [icon('refresh'), ' Refresh now'])),
+      native.calendar.available() ? phoneSection() : '',
       h('p', { class: 'small muted' }, onWeb()
         ? 'On the website and the Android app, Vdex’s server fetches each calendar for you and passes it straight to this device, keeping nothing. A calendar’s secret link is like a password to it: Vdex keeps it on this device only, never in a team’s data or in a backup.'
         : 'This app fetches each calendar itself: nothing goes through Vdex’s server. A calendar’s secret link is like a password to it: Vdex keeps it on this device only, never in a team’s data or in a backup.'));
@@ -406,29 +407,29 @@ export function openOutsideCalendars() {
     h('div', { class: 'card-row' },
       h('div', { class: 'grow' },
         h('strong', null, h('i', { class: 'xc-swatch', style: `--xc:${c.colour}`, 'aria-hidden': 'true' }), ' ', c.name, c.kind === 'phone' && h('span', { class: 'muted small' }, ' · on this phone')),
-        h('div', { class: 'small ' + (c.err ? 'warn' : 'muted') + ' xc-status' }, statusOf(c))),
+        h('div', { class: 'small ' + (c.err ? 'warn' : 'muted') + ' xc-status' }, c.err ? [icon('warn'), ' '] : '', statusOf(c))),
       h('label', { class: 'check xc-on' }, h('input', { type: 'checkbox', checked: c.on !== false, 'data-xk': 'on-' + c.id, onchange: e => { setCalendar(c.id, { on: e.target.checked }); draw(); } }), h('span', null, 'Show'))),
     h('details', { class: 'xc-edit', open: opened.has(c.id), ontoggle: e => { if (e.target.open) opened.add(c.id); else opened.delete(c.id); } }, h('summary', { 'data-xk': 'edit-' + c.id }, 'Name, colour, remove'),
       h('div', { class: 'stack' },
         h('label', { class: 'field' }, h('span', null, 'Name'), h('input', { type: 'text', value: c.name, maxLength: 80, 'data-xk': 'name-' + c.id, onchange: e => { setCalendar(c.id, { name: e.target.value }); draw(); } })),
         h('div', { class: 'xc-colours', role: 'group', 'aria-label': 'Colour' }, COLOURS.map(([col, name]) => h('button', { type: 'button', class: 'xc-colour' + (c.colour === col ? ' on' : ''), style: `--xc:${col}`, 'aria-pressed': String(c.colour === col), 'aria-label': name, title: name, 'data-xk': `col-${c.id}-${name}`, onclick: () => { setCalendar(c.id, { colour: col }); draw(); } }))),
         h('div', { class: 'actions' },
-          h('button', { type: 'button', class: 'btn ghost small', onclick: async () => { await refreshOutside({ only: c.id, force: true }); draw(); } }, '↻ Read it now'),
+          h('button', { type: 'button', class: 'btn ghost small', onclick: async () => { await refreshOutside({ only: c.id, force: true }); draw(); } }, icon('refresh'), ' Read it now'),
           h('button', { type: 'button', class: 'btn danger small', onclick: () => { removeCalendar(c.id); toast(`${c.name} removed`); draw(); } }, 'Remove')))));
   const addForm = () => {
     const input = h('input', { id: 'xc-url', type: 'text', inputMode: 'url', autocomplete: 'off', spellcheck: false, placeholder: 'https://… or webcal://…', 'aria-describedby': 'xc-url-hint' });
     const go = async () => {
       if (working) return;
-      working = true; msg = 'Reading the calendar…'; const was = input.value; draw();
+      working = true; bad = false; msg = 'Reading the calendar…'; const was = input.value; draw();
       try { const cal = await addLink(was); adding = false; msg = ''; toast(`${cal.name} added: ${cal.n} event${cal.n === 1 ? '' : 's'}`); }
-      catch (e) { msg = '⚠ ' + (e.message || words('unreachable')); }
+      catch (e) { msg = e.message || words('unreachable'); bad = true; }
       working = false; draw();
       const box = body.querySelector('#xc-url'); if (box) { box.value = was; box.focus(); }
     };
     return h('div', { class: 'card stack xc-add' },
       h('label', { for: 'xc-url' }, h('strong', null, 'The calendar’s link')), input,
       h('small', { class: 'muted', id: 'xc-url-hint' }, 'Paste the private (secret) link of a Google, Outlook or iCloud calendar, or any .ics or webcal:// link.'),
-      msg && h('p', { class: 'small ' + (msg.startsWith('⚠') ? 'warn' : 'muted'), role: 'status' }, msg),
+      msg && h('p', { class: 'small ' + (bad ? 'warn' : 'muted'), role: 'status' }, bad ? [icon('warn'), ' '] : '', msg),
       h('details', { class: 'help xc-how' }, h('summary', null, 'How do I find this link?'), h('div', { class: 'small' }, HOW.map(([k, v]) => h('p', null, h('strong', null, k + ': '), v)))),
       h('div', { class: 'actions' },
         h('button', { type: 'button', class: 'btn primary', disabled: working, onclick: go }, working ? 'Reading…' : 'Add'),

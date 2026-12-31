@@ -1,5 +1,5 @@
 // Map helpers: external map links, a small OpenStreetMap preview, address lookup, and map-link parsing.
-import { h, safeUrl } from './util.js';
+import { h, safeUrl, icon } from './util.js';
 
 const ZOOM = 16;
 
@@ -47,12 +47,12 @@ export function miniMap(v) {
     }));
   }
   return h('a', { class: 'minimap', href: googleUrl(v), target: '_blank', rel: 'noopener noreferrer', 'aria-label': `Map of ${v.name || 'venue'}. Opens in your maps app.` },
-    inner, h('span', { class: 'pin', 'aria-hidden': 'true' }, '📍'), h('span', { class: 'attrib' }, '© OpenStreetMap contributors'));
+    inner, h('span', { class: 'pin', 'aria-hidden': 'true' }, icon('venues')), h('span', { class: 'attrib' }, '© OpenStreetMap contributors'));
 }
 
 export function mapButtons(v) {
   if (!hasGeo(v.geo) && !(v.address || '').trim()) return null;
-  const a = (href, label) => h('a', { class: 'btn ghost small', href, target: '_blank', rel: 'noopener noreferrer' }, label);
+  const a = (href, ...label) => h('a', { class: 'btn ghost small', href, target: '_blank', rel: 'noopener noreferrer' }, label);
   const custom = safeUrl(v.mapLink);
-  return h('div', { class: 'actions' }, a(directionsUrl(v), '🧭 Directions'), a(googleUrl(v), 'Google Maps'), a(appleUrl(v), 'Apple Maps'), custom && a(custom, 'Saved link'));
+  return h('div', { class: 'actions' }, a(directionsUrl(v), icon('route'), ' Directions'), a(googleUrl(v), 'Google Maps'), a(appleUrl(v), 'Apple Maps'), custom && a(custom, 'Saved link'));
 }

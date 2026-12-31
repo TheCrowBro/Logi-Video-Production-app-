@@ -12,6 +12,7 @@
 // Only the view buttons save the view on this device (logi-cal-view, a display preference like the last tab: not in
 // backups, kept by Erase all data).
 import { h, pad, ymd, todayISO, parseISO, fmtLong, fmtShort, empty, toast, backBtn, announce, wasHeld } from './util.js';
+import { icon } from './icons.js';
 import * as U from './util.js';
 import { db, covers, editDaysOf, endOf, bookingsOn } from './store.js';
 import { slugStatus, openPipeline } from './workflow.js';
@@ -110,7 +111,7 @@ const overnight = b => { const s = mins(b.start), f = mins(b.end); return s != n
 const span = e => { if (e.tail) return { s: 0, f: mins(e.end) }; const s = mins(e.start); if (s == null) return null; let f = mins(e.end); if (f == null) f = s + 60; else if (f <= s) f += 1440; return { s, f }; };
 const clock = m => `${pad(Math.floor(m / 60) % 24)}:${pad(m % 60)}`;
 const tone = e => 'st-' + slugStatus(e.b.status) + (e.edit ? ' edit' : '');
-const nameOf = e => (e.edit ? '✂ ' : '') + (e.b.title || 'Untitled booking');
+const nameOf = e => [e.edit && [icon('cut'), ' '], e.b.title || 'Untitled booking'];
 // What a screen reader hears for an entry: its times (a finish after midnight says so), its name, an edit day says so,
 // and its stage.
 function spoken(e) {
@@ -155,12 +156,12 @@ export function calendarView(ctx) {
     btns[(k + d + btns.length) % btns.length].focus();
   });
   const navEl = h('div', { class: 'cal-nav' },
-    h('button', { type: 'button', class: 'icon-btn', 'aria-label': nav.prev, onclick: () => step(-1) }, '‹'),
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': nav.prev, onclick: () => step(-1) }, icon('back')),
     // The title and Today between the arrows: Today goes under the title where the two do not fit side by side.
     h('div', { class: 'cal-mid' },
       isDay ? h('h2', { class: 'cal-title', tabindex: '-1', 'data-view-head': '' }, title, S.day === today && h('span', { class: 'muted small' }, ' · today')) : h('div', { class: 'cal-title' }, title),
       h('button', { type: 'button', class: 'btn ghost small', 'aria-label': nav.today, onclick: () => step(0) }, 'Today')),
-    h('button', { type: 'button', class: 'icon-btn', 'aria-label': nav.next, onclick: () => step(1) }, '›'));
+    h('button', { type: 'button', class: 'icon-btn', 'aria-label': nav.next, onclick: () => step(1) }, icon('next')));
   const gridBody = !squared && body.querySelector('.bk-grid-body'), legend = gridBody ? sunLegend(R, Number(gridBody.dataset.to) > 1440) : null;
   const panel = h('section', { class: 'cal-panel box-dark bk-cal-panel', 'aria-label': 'Calendar' }, views, navEl, isDay && sunRow(S.day), body, legend, filters());
   swipe(panel, step); // the whole frame, so an empty view (a free day, three free days) can be swiped past as well
@@ -183,20 +184,20 @@ function pageTop(date) {
       h('h1', null, 'Bookings'),
       h('div', { class: 'actions' },
         moreOr([
-          { ico: '📐', label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
-          X.pasteDate && { ico: '📋', label: 'Paste a date', sub: 'Turn a date someone sent into a booking', onclick: () => X.pasteDate() },
-          { ico: '🗂', label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
-          { ico: '📋', label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },
-          can('money') && { ico: '💰', label: 'Money', sub: 'Quotes and invoices', onclick: () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date })) },
-          !spaceShown() && { ico: '📊', label: 'Hours & statistics', sub: 'Hours worked, breaks and totals', onclick: () => openHoursSheet() },
-          !spaceShown() && { ico: '📆', label: 'Calendar & email', sub: 'Sync with Google, Outlook or this device’s calendar', onclick: openCalendarSheet },
+          { ico: icon('template', 'key'), label: 'From template', sub: 'A new booking filled in from a project template', onclick: () => X.fromTemplate(date) },
+          X.pasteDate && { ico: icon('clipboard', 'key'), label: 'Paste a date', sub: 'Turn a date someone sent into a booking', onclick: () => X.pasteDate() },
+          { ico: icon('pipeline', 'key'), label: 'Pipeline', sub: 'Every project by stage', onclick: () => openPipeline(b => go({ view: 'booking', id: b.id, day: b.date })) },
+          { ico: icon('callsheet', 'key'), label: 'Call sheets', sub: 'Each shoot’s call sheet', onclick: () => openCallSheets(b => go({ view: 'callsheet', id: b.id, day: b.date })) },
+          can('money') && { ico: icon('money', 'key'), label: 'Money', sub: 'Quotes and invoices', onclick: () => openMoney(b => go({ view: 'money', id: b.id, kind: b.invoice && !b.quote ? 'invoice' : 'quote', day: b.date })) },
+          !spaceShown() && { ico: icon('chart', 'key'), label: 'Hours & statistics', sub: 'Hours worked, breaks and totals', onclick: () => openHoursSheet() },
+          !spaceShown() && { ico: icon('cal-sync', 'key'), label: 'Calendar & email', sub: 'Sync with Google, Outlook or this device’s calendar', onclick: openCalendarSheet },
           // In a team: several bookings at once (js/org/bulk.js, B2), and bookings from a spreadsheet (js/org/import.js)
-          spaceShown() && window.vdexTeam && { ico: '☑', label: 'Select several', sub: 'Archive, change status or add crew to many at once', fk: 'bk-bulk', onclick: () => import('./org/bulk.js').then(m => m.bookingsSheet(window.vdexTeam.team)).catch(e => toast('Could not open that: ' + (e.message || e))) },
-          spaceShown() && window.vdexTeam && { ico: '📄', label: 'Import from a spreadsheet', sub: 'Bookings from a CSV or Excel file', fk: 'bk-import', onclick: () => import('./org/import.js').then(m => m.sheet(window.vdexTeam.team, 'bookings')).catch(e => toast('Could not open that: ' + (e.message || e))) },
-          spaceShown() && window.vdexTeam && { ico: '📐', label: 'From a team template', sub: 'A new booking from one of the team’s templates', fk: 'bk-ttpl', onclick: () => import('./org/templates.js').then(m => m.pickNew(window.vdexTeam.team, date)).catch(e => toast('Could not open that: ' + (e.message || e))) }, // (B4a, idea 13)
-          { ico: '📅', label: 'Outside calendars', sub: 'Show your Google, Outlook or iCloud calendars here', fk: 'bk-xc', onclick: () => XC.openOutsideCalendars() },
+          spaceShown() && window.vdexTeam && { ico: icon('select', 'key'), label: 'Select several', sub: 'Archive, change status or add crew to many at once', fk: 'bk-bulk', onclick: () => import('./org/bulk.js').then(m => m.bookingsSheet(window.vdexTeam.team)).catch(e => toast('Could not open that: ' + (e.message || e))) },
+          spaceShown() && window.vdexTeam && { ico: icon('table', 'key'), label: 'Import from a spreadsheet', sub: 'Bookings from a CSV or Excel file', fk: 'bk-import', onclick: () => import('./org/import.js').then(m => m.sheet(window.vdexTeam.team, 'bookings')).catch(e => toast('Could not open that: ' + (e.message || e))) },
+          spaceShown() && window.vdexTeam && { ico: icon('template', 'key'), label: 'From a team template', sub: 'A new booking from one of the team’s templates', fk: 'bk-ttpl', onclick: () => import('./org/templates.js').then(m => m.pickNew(window.vdexTeam.team, date)).catch(e => toast('Could not open that: ' + (e.message || e))) }, // (B4a, idea 13)
+          { ico: icon('cal-in', 'key'), label: 'Outside calendars', sub: 'Show your Google, Outlook or iCloud calendars here', fk: 'bk-xc', onclick: () => XC.openOutsideCalendars() },
           // A booking someone shared (their "Share with crew" link), pasted or scanned: for the desktop and iPhone apps, which a link cannot open.
-          { ico: '🔗', label: 'Add from a link', sub: 'A booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) },
+          { ico: icon('link', 'key'), label: 'Add from a link', sub: 'A booking someone shared with you from Vdex', onclick: () => import('./share-add.js').then(m => m.openAddFromLink()).catch(e => toast('Could not open that: ' + (e.message || e))) },
         ], { name: 'More booking tools', fk: 'bk-more' }),
         h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(date) }, '+ New'))),
   ];
@@ -212,7 +213,7 @@ function dayFrame(panel, today) {
   return h('div', { class: 'bk-dayview bk-calview bk-mode-day' + (chosen ? ' bk-home bk-day-chosen' : '') },
     chosen ? pageTop(S.day) : h('div', { class: 'page-head' },
       backBtn('Calendar', () => go({ view: 'month' })),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => X.fromTemplate(S.day) }, '📐 From template'), h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(S.day) }, '+ New'))),
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => X.fromTemplate(S.day) }, icon('template'), ' From template'), h('button', { class: 'btn primary', type: 'button', onclick: () => X.newBooking(S.day) }, '+ New'))),
     panel,
     h('h3', { class: 'bk-day-head' }, only ? `On this day (${only === 'edit' ? 'edit days' : 'shoot days'})` : 'On this day'),
     list.length
@@ -250,8 +251,8 @@ function nextUp(today) {
 // and the chip stays where it was on screen while the calendar above it grows or shrinks.
 function filters() {
   const { S } = X;
-  const chip = (v, label) => h('button', { type: 'button', class: 'chip' + ((S.only || '') === v ? ' on' : ''), id: 'bk-only-' + (v || 'all'), 'aria-pressed': String((S.only || '') === v), onclick: () => keepPlace('bk-only-' + (v || 'all'), () => X.go({ only: v }, { top: false })) }, label);
-  return h('div', { class: 'chips bk-filters', role: 'group', 'aria-label': 'Show' }, chip('', 'All'), chip('shoot', '🎬 Shoot days'), chip('edit', '✂ Edit days'));
+  const chip = (v, ...label) => h('button', { type: 'button', class: 'chip' + ((S.only || '') === v ? ' on' : ''), id: 'bk-only-' + (v || 'all'), 'aria-pressed': String((S.only || '') === v), onclick: () => keepPlace('bk-only-' + (v || 'all'), () => X.go({ only: v }, { top: false })) }, label);
+  return h('div', { class: 'chips bk-filters', role: 'group', 'aria-label': 'Show' }, chip('', 'All'), chip('shoot', icon('shoot'), ' Shoot days'), chip('edit', icon('cut'), ' Edit days'));
 }
 function keepPlace(id, fn) {
   const was = document.getElementById(id), y = was && was.getBoundingClientRect().top;

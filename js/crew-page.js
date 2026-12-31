@@ -3,6 +3,7 @@
 // ever shown, and the link never carries money: no prices, rates, budgets, quotes or invoices. Someone who uses Vdex
 // can add the shoot to their own Bookings: "Add to my Vdex" hands the same packed link to the app (js/share-add.js).
 import { h, fmtLong, fmtShort, mapsUrl, telUrl, icsText, icsFold as fold } from './util.js';
+import { icon } from './icons.js';
 import { readShared, addHref, elsewhere, isDate } from './share-data.js';
 import { fromLink, coloursOf, gradient, summary, defaultName } from './palette-core.js';
 import { appWindow, askFirst, choseBrowser, inApp, installScreen, wayBack } from './crew-install.js';
@@ -59,10 +60,10 @@ const save = (text, name, type) => { const a = h('a', { href: URL.createObjectUR
   document.title = `${snap.title || 'Shoot'} — ${fmtShort(snap.date)}`;
   bar.replaceChildren(
     h('div', { class: 'who' }, snap.title || 'Shoot info', snap.producer && h('small', null, 'from ' + snap.producer)),
-    h('div', { class: 'acts' }, h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: 'Opens Vdex and shows what would be added to your Bookings, before anything is' }, '＋ Add to my Vdex'),
-      h('button', { class: 'btn', type: 'button', onclick: () => save(ics(snap), `${slug(snap.title)}.ics`, 'text/calendar') }, '📆 Add to calendar'), h('button', { class: 'btn', type: 'button', onclick: () => window.print() }, 'Print'),
+    h('div', { class: 'acts' }, h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: 'Opens Vdex and shows what would be added to your Bookings, before anything is' }, icon('plus'), ' Add to my Vdex'),
+      h('button', { class: 'btn', type: 'button', onclick: () => save(ics(snap), `${slug(snap.title)}.ics`, 'text/calendar') }, icon('cal-add'), ' Add to calendar'), h('button', { class: 'btn', type: 'button', onclick: () => window.print() }, 'Print'),
       appWindow() && h('a', { class: 'btn', href: './' + location.search }, 'Open Vdex')), // in an installed app's own window, the way into the rest of it
-    elsewhere('Bookings'), !inApp() && choseBrowser() && wayBack(first));
+    elsewhere('Bookings'), !inApp() && choseBrowser() ? wayBack(first) : '');
 
   const L = snap.location, C = snap.call;
   const days = [...new Set((snap.schedule || []).map(r => r.date || snap.date))].sort();
@@ -98,7 +99,7 @@ const save = (text, name, type) => { const a = h('a', { href: URL.createObjectUR
       snap.cut > 0 && h('p', { class: 'note' }, `This link holds more scenes than one shoot may bring: ${snap.cut.toLocaleString()} more ${snap.cut === 1 ? 'is' : 'are'} not shown.`)),
     ...section('Colour palettes', pals.filter(Boolean).map(p => h('div', { class: 'pal' }, h('div', { class: 'pal-head' }, strip(p), h('b', null, p.name), h('span', { class: 'pal-about' }, p.about)),
       h('ul', { class: 'pal-cols' }, p.cols.map(c => h('li', null, h('span', { class: 'pal-chip', style: `background:${c.hex}`, 'aria-hidden': 'true' }), h('span', null, c.name, h('span', { class: 'pal-code' }, c.hex.toUpperCase())))))))),
-    ...section('Shot list', (snap.shots || []).length ? h('ul', { class: 'plain' }, snap.shots.map(s => h('li', { class: s.done ? 'done' : '' }, (s.done ? '✓ ' : '○ ') + s.text))) : null),
+    ...section('Shot list', (snap.shots || []).length ? h('ul', { class: 'plain' }, snap.shots.map(s => h('li', { class: s.done ? 'done' : '' }, icon(s.done ? 'check' : 'radio-off'), ' ' + s.text))) : null),
     ...section('Equipment', kitGroups.size ? [...kitGroups].map(([cat, items]) => [h('div', { class: 'day' }, cat), h('ul', { class: 'plain' }, items.map(k => h('li', null, k.name + (k.qty > 1 ? ` × ${k.qty}` : ''))))]) : null),
     ...section('Deliverables', (snap.deliverables || []).length ? h('table', null, h('tbody', null, snap.deliverables.map(x => h('tr', null, h('td', { class: 'free' }, x.name), h('td', { class: 'nw' }, x.duration || ''), h('td', null, isDate(x.due) ? 'due ' + fmtShort(x.due) : ''), h('td', null, x.status || ''))))) : null),
     ...section('Instructions', snap.notes && h('p', { class: 'pre' }, snap.notes)),

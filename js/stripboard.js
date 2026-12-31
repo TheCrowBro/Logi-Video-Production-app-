@@ -5,6 +5,7 @@
 // ends each day and shows its total pages, as on a paper board. A scene that has a colour palette (js/palette.js)
 // carries its colours along the lower edge of its strip. Loaded on first use.
 import { h, sheet, toast, uid, fmtLong, fmtShort, announce, backBtn } from './util.js';
+import { icon } from './icons.js';
 import * as U from './util.js';
 import { byId, update } from './store.js';
 import { openForm } from './form.js';
@@ -227,14 +228,14 @@ function editCast(b) {
       onSave: v => { const to = String(v.name || '').trim().toUpperCase(); if (!to || to === n) return; saveBoard(b, bd => { bd.cast = bd.cast.includes(to) ? bd.cast.filter(x => x !== n) : bd.cast.map(x => (x === n ? to : x)); bd.list.forEach(x => { if (x.type === 'scene') x.cast = [...new Set(x.cast.map(c => (c === n ? to : c)))]; }); }); setTimeout(() => draw(to, 'name')); } });
     const drop = n => { if (!confirm(`Take ${n} off the cast list and out of every scene?`)) return; const l = plan.cast, i = l.indexOf(n), next = l[i + 1] || l[i - 1]; saveBoard(b, bd => { bd.cast = bd.cast.filter(x => x !== n); bd.list.forEach(x => { if (x.type === 'scene') x.cast = x.cast.filter(c => c !== n); }); }); setTimeout(() => draw(next, 'x')); };
     body.replaceChildren(
-      h('p', { class: 'small muted' }, 'Each person\'s number is the one printed on the strips. Move someone up or down to renumber them; renaming changes every scene they are in; ✕ takes a name that is not a person (a camera direction, a sound) off the list.'),
+      h('p', { class: 'small muted' }, 'Each person\'s number is the one printed on the strips. Move someone up or down to renumber them; renaming changes every scene they are in; the cross takes a name that is not a person (a camera direction, a sound) off the list.'),
       plan.cast.length ? h('ol', { class: 'sb-cast-list' }, plan.cast.map((n, i) => h('li', { class: 'card-row', 'data-name': n },
         h('span', null, h('b', null, `${i + 1}  ${n}`), h('span', { class: 'muted small' }, ` · ${count(n)} scene${count(n) === 1 ? '' : 's'}`)),
         h('span', { class: 'actions' },
-          h('button', { class: 'icon-btn', 'data-k': 'up', 'aria-label': `Move ${n} up`, disabled: i === 0, onclick: () => move(n, -1) }, '↑'),
-          h('button', { class: 'icon-btn', 'data-k': 'down', 'aria-label': `Move ${n} down`, disabled: i === plan.cast.length - 1, onclick: () => move(n, 1) }, '↓'),
+          h('button', { class: 'icon-btn', 'data-k': 'up', 'aria-label': `Move ${n} up`, disabled: i === 0, onclick: () => move(n, -1) }, icon('up')),
+          h('button', { class: 'icon-btn', 'data-k': 'down', 'aria-label': `Move ${n} down`, disabled: i === plan.cast.length - 1, onclick: () => move(n, 1) }, icon('down')),
           h('button', { class: 'btn ghost small', 'data-k': 'name', onclick: () => rename(n) }, 'Rename'),
-          h('button', { class: 'icon-btn', 'data-k': 'x', 'aria-label': `Take ${n} off the cast list`, onclick: () => drop(n) }, '✕')))))
+          h('button', { class: 'icon-btn', 'data-k': 'x', 'aria-label': `Take ${n} off the cast list`, onclick: () => drop(n) }, icon('close'))))))
         : h('p', { class: 'muted' }, 'No cast yet: they come from the script\'s character names, or from the scenes you add.'));
     if (focusName) { const row = [...body.querySelectorAll('li[data-name]')].find(r => r.dataset.name === focusName); const btn = row && (row.querySelector(`[data-k="${which}"]:not([disabled])`) || row.querySelector('[data-k]:not([disabled])')); if (btn) btn.focus(); }
   };
@@ -278,7 +279,7 @@ function openImport(b) {
   const paste = h('textarea', { rows: 5, placeholder: 'Or paste the script text here', 'aria-label': 'Pasted script text' });
   ({ close } = sheet('Scenes from a script', h('div', { class: 'stack' },
     h('p', { class: 'small' }, 'Pick the script: a Word file (.docx), Fountain, or plain text. Each scene heading (INT. / EXT. … - DAY or NIGHT) becomes a strip, with the characters who speak or are named in the action as its cast, and an estimated page count. Notes and cut scenes in a Fountain file are left out. Check the cast and the page counts: a script laid out differently from the standard counts differently.'),
-    h('label', { class: 'btn primary file-btn' }, '📄 Choose a script file', file),
+    h('label', { class: 'btn primary file-btn' }, icon('file'), ' Choose a script file', file),
     paste, h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { paste.value.trim() ? use('the pasted text', paste.value) : (status.textContent = 'Nothing pasted yet.'); } }, 'Use the pasted text'),
       h('button', { class: 'btn ghost small', onclick: () => use('the sample script', SAMPLE_SCRIPT) }, 'Try a sample script')),
     status)));
@@ -369,8 +370,8 @@ export function openShotImport(b) {
   const paste = h('textarea', { rows: 7, placeholder: 'INT. KITCHEN - DAY\nWide: Ana at the stove\nClose-up: hands on the kettle\n\nScene 12\nTracking shot along the quay', 'aria-label': 'Pasted shot list' });
   ({ close } = sheet('Import a shot list', h('div', { class: 'stack' },
     h('p', { class: 'small' }, 'One shot per line, from a file (text, CSV, Word) or pasted. Put each scene’s heading above its shots (INT. KITCHEN - DAY, or Scene 12) and Vdex groups the shots by scene and adds any scene the stripboard does not have yet. Shots with no heading above them go under Unsorted.'),
-    h('p', { class: 'warn small' }, '⚠ Scenes made this way need a check afterwards: a shot list has no page counts (they are set to 1/8), and the time of day, interior or exterior are guessed where the heading leaves them out.'),
-    h('label', { class: 'btn primary file-btn' }, '📄 Choose a file', file),
+    h('p', { class: 'warn small' }, icon('warn'), ' Scenes made this way need a check afterwards: a shot list has no page counts (they are set to 1/8), and the time of day, interior or exterior are guessed where the heading leaves them out.'),
+    h('label', { class: 'btn primary file-btn' }, icon('file'), ' Choose a file', file),
     paste, h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => { paste.value.trim() ? use('the pasted text', paste.value) : (status.textContent = 'Nothing pasted yet.'); } }, 'Add these shots')),
     status)));
 }
@@ -454,7 +455,7 @@ export function stripboardPage(b, go) {
     const choose = fn => { close(); fn(); };
     const days = plan.days.map(d => h('button', { class: 'btn ghost small', onclick: () => choose(() => { UI.focus = 'h' + x.id; saveBoard(b, bd => { bd.list = moveToDay(bd.list, x.id, d.n); }); announce(`${label(x)} moved to the end of day ${d.n}`); }) }, `End of day ${d.n}${d.date ? ' · ' + fmtShort(d.date) : ''}`));
     ({ close } = sheet(`Move ${label(x)}`, h('div', { class: 'stack' },
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => choose(() => moveBy(x, -1)) }, '↑ Up one'), h('button', { class: 'btn ghost', onclick: () => choose(() => moveBy(x, 1)) }, '↓ Down one')),
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => choose(() => moveBy(x, -1)) }, icon('up'), ' Up one'), h('button', { class: 'btn ghost', onclick: () => choose(() => moveBy(x, 1)) }, icon('down'), ' Down one')),
       x.type !== 'break' && h('p', { class: 'small muted' }, 'Or move it to the end of a day:'),
       x.type !== 'break' && h('div', { class: 'actions' }, ...days, h('button', { class: 'btn ghost small', onclick: () => choose(() => { UI.focus = 'h' + x.id; saveBoard(b, bd => { bd.list = moveToDay(bd.list, x.id, 0); }); announce(`${label(x)} moved to Not scheduled yet`); }) }, 'Not scheduled yet')))));
   };
@@ -514,7 +515,7 @@ export function stripboardPage(b, go) {
         out.push(h('li', { class: 'sb-break', 'data-id': x.id },
           handle(x),
           h('div', { class: 'sb-break-text' }, h('b', null, `End of day ${day.n} of ${day.of}`), h('span', null, [day.date && fmtShort(day.date), `${fmtEighths(day.eighths)} page${day.eighths === 8 ? '' : 's'}`, `${day.scenes} scene${day.scenes === 1 ? '' : 's'}`].filter(Boolean).join(' · '))),
-          h('button', { class: 'icon-btn sb-break-x', type: 'button', 'data-fk': 'x' + x.id, 'aria-label': `Remove day ${day.n}`, title: 'Remove this day', onclick: () => removeBreak(b, x.id, day.n, last) }, '✕'),
+          h('button', { class: 'icon-btn sb-break-x', type: 'button', 'data-fk': 'x' + x.id, 'aria-label': `Remove day ${day.n}`, title: 'Remove this day', onclick: () => removeBreak(b, x.id, day.n, last) }, icon('close')),
           last && h('div', { class: 'sb-pool-head', role: 'heading', 'aria-level': '2' }, `Not scheduled yet${plan.unscheduled ? ` · ${plan.unscheduled} scene${plan.unscheduled === 1 ? '' : 's'}` : ': drag scenes up into a day'}`)));
       } else if (x.type === 'banner') {
         out.push(h('li', { class: 'sb-banner', 'data-id': x.id }, handle(x), holdDel(h('button', { class: 'sb-body', type: 'button', 'data-fk': 'b' + x.id, onclick: () => editBanner(b, x) }, x.text || 'Banner'), 'banner', x.text || 'Banner', () => dropItem(b, x.id))));
@@ -538,26 +539,26 @@ export function stripboardPage(b, go) {
   const empty = !plan.scenes.length, missing = shootDayCount(b) - plan.days.length;
   // The board's less-used tools in ⋯ More (1.7.6), so the top of the page is ‹ Booking, More and the two ways to add scenes.
   const more = moreOr([
-    { ico: '＋', label: 'Add a banner', sub: 'A line across the board, such as a company move', onclick: () => editBanner(b, null) },
-    { ico: '＋', label: 'Add a day', sub: 'Another shooting day at the end of the board', onclick: () => addDay(b) },
-    !empty && { ico: '⚖', label: 'Spread over the days', sub: 'Share the scenes out evenly by pages, in their order', onclick: () => spread(b) },
-    !empty && { ico: '↕', label: 'Group unscheduled by location', sub: 'Put the scenes not scheduled yet at the same set together', onclick: () => sortPool(b) },
-    !empty && { ico: '👥', label: `Cast (${cast.length})`, sub: 'Number, rename or remove the people in the scenes', onclick: () => editCast(b) },
-    !empty && { ico: '🖨', label: 'Print the board', sub: 'One line per scene, with the cast list', onclick: () => printElement(boardDoc(current(b))) },
+    { ico: icon('plus', 'key'), label: 'Add a banner', sub: 'A line across the board, such as a company move', onclick: () => editBanner(b, null) },
+    { ico: icon('plus', 'key'), label: 'Add a day', sub: 'Another shooting day at the end of the board', onclick: () => addDay(b) },
+    !empty && { ico: icon('spread', 'key'), label: 'Spread over the days', sub: 'Share the scenes out evenly by pages, in their order', onclick: () => spread(b) },
+    !empty && { ico: icon('sort', 'key'), label: 'Group unscheduled by location', sub: 'Put the scenes not scheduled yet at the same set together', onclick: () => sortPool(b) },
+    !empty && { ico: icon('people', 'key'), label: `Cast (${cast.length})`, sub: 'Number, rename or remove the people in the scenes', onclick: () => editCast(b) },
+    !empty && { ico: icon('print', 'key'), label: 'Print the board', sub: 'One line per scene, with the cast list', onclick: () => printElement(boardDoc(current(b))) },
   ], { name: 'More stripboard tools', fk: 'sb-more' });
   const root = h('div', { class: 'sb-page' },
     h('div', { class: 'page-head one-line' }, backBtn('Booking', () => { UI.focus = null; go({ view: 'booking', id: b.id }); }), more),
     h('h1', null, 'Stripboard & shot list'), h('div', { class: 'muted' }, [b.title, b.client].filter(Boolean).join(' · ')),
-    b.shotImportReview && h('div', { class: 'warn small review-note' }, `⚠ ${b.shotImportReview.scenes} scene${b.shotImportReview.scenes === 1 ? '' : 's'} came from a shot list: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8, as a shot list has no pages). `, h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked')),
+    b.shotImportReview && h('div', { class: 'warn small review-note' }, icon('warn'), ` ${b.shotImportReview.scenes} scene${b.shotImportReview.scenes === 1 ? '' : 's'} came from a shot list: check the scene numbers, interior or exterior and time of day (guessed where the heading left them out) and the page counts (set to 1/8, as a shot list has no pages). `, h('button', { class: 'btn ghost small', onclick: () => update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x.shotImportReview; x.updatedAt = Date.now(); } }) }, 'Checked')),
     h('p', { class: 'status-line' }, empty ? 'No scenes yet' : `${plan.scenes.length} scene${plan.scenes.length === 1 ? '' : 's'} · ${fmtEighths(plan.eighths)} pages · ${plan.days.length} shooting day${plan.days.length === 1 ? '' : 's'}${plan.unscheduled ? ` · ${plan.unscheduled} not scheduled yet` : ''}`),
     h('div', { class: 'actions sb-tools' },
-      h('button', { class: 'btn ' + (empty ? 'primary' : 'ghost'), 'data-fk': 'import', onclick: () => openImport(b) }, '📄 Scenes from a script'),
-      h('button', { class: 'btn ghost', 'data-fk': 'add', onclick: () => editScene(b, null) }, '＋ Scene')),
+      h('button', { class: 'btn ' + (empty ? 'primary' : 'ghost'), 'data-fk': 'import', onclick: () => openImport(b) }, icon('file'), ' Scenes from a script'),
+      h('button', { class: 'btn ghost', 'data-fk': 'add', onclick: () => editScene(b, null) }, icon('plus'), ' Scene')),
     h('div', { class: 'sb-legend', role: 'group', 'aria-label': 'Strip colours' }, LEGEND.map(([c, t]) => h('span', { class: 'sb-chip ' + c }, t))),
-    empty && h('p', { class: 'small muted' }, 'Start from the script, and each scene becomes a strip under "Not scheduled yet". Drag strips by their ⠿ handle into a day (or tap the handle for options), or use ⋯ More → ⚖ Spread over the days. Each "End of day" strip adds up its pages.'),
+    empty && h('p', { class: 'small muted' }, 'Start from the script, and each scene becomes a strip under "Not scheduled yet". Drag strips by their dotted handle into a day (or tap the handle for options), or use More → Spread over the days. Each "End of day" strip adds up its pages.'),
     plan.days.length > shootDayCount(b) && h('p', { class: 'small muted' }, `The board has more shooting days than the booking's ${shootDayCount(b)}; days without a date follow on. Change the booking's end date to give them dates.`),
     missing > 0 && plan.days.length > 0 && h('p', { class: 'small muted' }, `The booking has ${shootDayCount(b)} days but the board has ${plan.days.length}. `, h('button', { class: 'btn ghost small', onclick: () => addMissingDays(b, missing) }, `Add the missing day${missing === 1 ? '' : 's'}`)),
-    !plan.days.length && h('p', { class: 'warn sb-no-days' }, 'There are no shooting days yet. ', h('button', { class: 'btn ghost small', 'data-fk': 'day-warn', onclick: () => { UI.focus = 'add'; addDay(b); } }, '＋ Add a day')),
+    !plan.days.length && h('p', { class: 'warn sb-no-days' }, 'There are no shooting days yet. ', h('button', { class: 'btn ghost small', 'data-fk': 'day-warn', onclick: () => { UI.focus = 'add'; addDay(b); } }, icon('plus'), ' Add a day')),
     list,
     h('section', { class: 'block', id: 'sb-shots' }, h('h3', null, 'Shot list'), shotsBlock(b, L.dots)), // a start-up shell older than the palettes takes no second argument, and shows the list without them
     h('section', { class: 'block', id: 'sb-palettes' }, h('h3', null, 'Colour palettes'), palettesBlock(b)));

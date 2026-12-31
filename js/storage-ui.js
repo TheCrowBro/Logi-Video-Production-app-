@@ -1,5 +1,5 @@
 // The storage panel (the cloud link and its state) and the backup actions, shared by the menu's Storage, sync & backups sheet and Settings → Storage, sync & backups.
-import { h, toast } from './util.js';
+import { h, toast, icon } from './util.js';
 import * as store from './store.js';
 import * as providers from './providers.js';
 import * as backup from './backup.js';
@@ -40,7 +40,7 @@ export function storagePanel() {
     const c = store.cloud, a = c.adapter, who = providers.who();
     return h('div', { class: 'stack cloud-linked' },
       h('div', { class: 'card stack' },
-        h('div', { class: 'cloud-head' }, h('span', { class: 'cloud-ico', 'aria-hidden': 'true' }, ICON[a.id] || '☁'), h('div', null, h('strong', null, `Connected to ${a.label}`), who && h('div', { class: 'small muted' }, 'Signed in as ' + who))),
+        h('div', { class: 'cloud-head' }, h('span', { class: 'cloud-ico', 'aria-hidden': 'true' }, icon(ICON[a.id] || 'cloud', 'key')), h('div', null, h('strong', null, `Connected to ${a.label}`), who && h('div', { class: 'small muted' }, 'Signed in as ' + who))),
         h('p', { class: 'status-line', 'data-state': c.status }, [c.status === 'needs-permission' && isFile(a) ? 'Needs your permission again' : STATUS[c.status] || c.status, c.error && c.status !== 'synced' ? c.error : ''].filter(Boolean).join(' · ')),
         // A copy that could not be read (cut short while saving): this device holds a whole one, and can put it in its place.
         !c.paused && c.status === 'error' && c.damaged != null && h('p', { class: 'small damaged-note' }, `This device still holds everything. Replace the copy in ${a.label} with this device’s, and syncing carries on${a.writeExtra ? '; the damaged copy is kept beside it as vdex-damaged-copy.json' : ''}.`),
@@ -59,11 +59,11 @@ export function storagePanel() {
 
   const ownApp = a => (a.id === 'dropbox' ? providers.signIn.dropboxOwn() : a.id === 'gdrive' ? providers.signIn.usingOwn('google') : a.id === 'onedrive' ? providers.signIn.usingOwn('microsoft') : false);
   // Not connected: Google Drive and iCloud first; everything else folded away under More ways.
-  const ICON = { dropbox: '📦', gdrive: '🟢', icloud: '☁️', onedrive: '🔷', webdav: '🌐', file: '🗂️' };
+  const ICON = { webdav: 'web', file: 'folder' };
   const service = (id, svc, name, sub, connect, folded = false) => {
     const on = providers.signIn.available(svc);
     return h('div', { class: 'card cloud-choice' + (on ? '' : ' off'), 'data-svc': id },
-      h('span', { class: 'cloud-ico', 'aria-hidden': 'true' }, ICON[id]),
+      h('span', { class: 'cloud-ico', 'aria-hidden': 'true' }, icon(ICON[id] || 'cloud', 'key')),
       h('div', { class: 'grow' }, h('strong', null, name), h('div', { class: 'small muted' }, on ? sub : `Not ready yet: sign-in for ${name} is still being set up for Vdex.${folded ? '' : ' Until then, see More ways below.'}`, !on && [' ', h('a', { href: SWITCH_ON, target: '_blank', rel: 'noopener', class: 'publisher-link' }, 'For the Vdex publisher: how to switch it on')])),
       h('button', { class: 'btn primary', disabled: !on, onclick: paidRun(connect), 'aria-label': `Connect ${name}` }, 'Connect'));
   };
@@ -91,7 +91,7 @@ export function storagePanel() {
         h('div', { class: 'stack cloud-choices' },
           service('dropbox', 'dropbox', 'Dropbox', 'Sign in and tap Allow. Stays connected.', () => store.connectDropbox(), true),
           service('onedrive', 'microsoft', 'OneDrive', 'Sign in and tap Accept. About once a day Microsoft asks again: one tap.', store.connectOneDrive, true)),
-        h('div', { class: 'card stack' }, h('strong', null, '🌐 Nextcloud, ownCloud or another WebDAV server'),
+        h('div', { class: 'card stack' }, h('strong', null, icon('web'), ' Nextcloud, ownCloud or another WebDAV server'),
           h('div', { class: 'seg', role: 'tablist' },
             h('button', { role: 'tab', class: nc ? 'on' : '', 'aria-selected': nc, onclick: () => { setWd({ kind: 'nextcloud' }); draw(); } }, 'Nextcloud / ownCloud'),
             h('button', { role: 'tab', class: nc ? '' : 'on', 'aria-selected': !nc, onclick: () => { setWd({ kind: 'webdav' }); draw(); } }, 'Other WebDAV')),
@@ -102,12 +102,12 @@ export function storagePanel() {
           h('p', { class: 'small muted' }, nc ? 'Make an app password in Nextcloud under Settings → Security → Devices & sessions, so your main password never leaves Nextcloud. Vdex makes a folder called Vdex in your files.' : 'Use an app password, not your main one. Vdex makes the folder if it is not there yet.'),
           h('button', { class: 'btn primary', onclick: paidRun(store.connectWebdav) }, 'Connect'),
           h('p', { class: 'small muted' }, `The server has to allow Vdex to reach it from ${location.origin}. If it does not, Vdex says so; the person who runs the server can allow it.`)),
-        h('div', { class: 'card stack' }, h('strong', null, '🗂️ A file in a synced folder (computers)'),
+        h('div', { class: 'card stack' }, h('strong', null, icon('folder'), ' A file in a synced folder (computers)'),
           c.supported
             ? [h('p', { class: 'small muted' }, 'Save the database file inside a folder that iCloud Drive, OneDrive, Google Drive, Dropbox, Box or another sync app already copies, and that app carries it between your computers.'),
               h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: paidRun(store.createCloudFile) }, 'Create database file…'), h('button', { class: 'btn ghost', onclick: paidRun(store.openCloudFile) }, 'Open existing file…'))]
             : h('p', { class: 'small muted' }, ios ? 'Not on iPhone or iPad: they cannot give an app a file to keep writing to. Use Google Drive or iCloud above.' : 'Needs Chrome, Edge or the Vdex desktop app on a computer.')),
-        h('div', { class: 'card stack' }, h('strong', null, '💾 No cloud at all'),
+        h('div', { class: 'card stack' }, h('strong', null, icon('cloud-off'), ' No cloud at all'),
           h('p', { class: 'small muted' }, store.isPaid() ? 'Keep everything on this device and save a backup file now and then under Backups, just below.' : 'Everything stays on this device. Backup files come with a licence.')),
         more('For developers: use your own app', 'Only if you run your own copy of Vdex', [
           h('p', { class: 'small muted' }, 'Only needed if you host Vdex yourself or want sign-ins to go through an app you registered. A key here replaces the built-in one on this device; leave it empty to use the built-in one.'),
@@ -134,7 +134,7 @@ export function backupPanel() {
   // The Restore button is there while a storage that keeps dated backups is linked, also one linked or unlinked while
   // this panel is on screen (the listener goes once the panel has left the page, as the health line's does).
   const restore = h('div', { class: 'stack restore-slot' }); let shown;
-  const drawRestore = () => { const a = store.cloud.adapter; if (a === shown) return; shown = a; restore.hidden = !(a && a.readExtra); restore.replaceChildren(...(a && a.readExtra ? [h('button', { class: 'btn ghost', onclick: () => backup.restoreFromCloud() }, '☁ Restore an automatic cloud backup…')] : [])); };
+  const drawRestore = () => { const a = store.cloud.adapter; if (a === shown) return; shown = a; restore.hidden = !(a && a.readExtra); restore.replaceChildren(...(a && a.readExtra ? [h('button', { class: 'btn ghost', onclick: () => backup.restoreFromCloud() }, icon('cloud'), ' Restore an automatic cloud backup…')] : [])); };
   drawRestore();
   const un = store.subscribe(() => { if (!restore.isConnected && restore.dataset.drawn) return un(); restore.dataset.drawn = '1'; drawRestore(); });
   const line = backup.healthLine();
@@ -142,7 +142,7 @@ export function backupPanel() {
     line,
     h('div', { class: 'actions' },
       h('button', { class: 'btn primary', onclick: () => backup.exportFile() }, 'Export backup'),
-      h('button', { class: 'btn ghost', onclick: () => backup.exportFile({ encrypted: true }) }, '🔐 Encrypted backup…'),
+      h('button', { class: 'btn ghost', onclick: () => backup.exportFile({ encrypted: true }) }, icon('lock'), ' Encrypted backup…'),
       phoneApp ? h('button', { class: 'btn ghost', onclick: () => backup.importFromPicker() }, 'Import backup…')
         : h('label', { class: 'btn ghost file-btn' }, 'Import backup…', h('input', { type: 'file', accept: 'application/json,.json', onchange: backup.importFile }))),
     restore,

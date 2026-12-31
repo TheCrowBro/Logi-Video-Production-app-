@@ -310,7 +310,7 @@ export const empty = (msg, action) => h('div', { class: 'empty' }, h('p', null, 
 
 // The button that goes back up a level (day → calendar, booking → day, call sheet → booking): a clear return mark in
 // a ring, with a shine when it appears and a pulse under the pointer. The text keeps the ‹ so its name reads as before.
-export const backBtn = (label, onclick) => h('button', { class: 'btn ghost small back-btn', type: 'button', onclick }, h('span', { class: 'back-arrow' }, '‹'), ' ' + label);
+export const backBtn = (label, onclick) => h('button', { class: 'btn ghost small back-btn', type: 'button', onclick }, h('span', { class: 'back-arrow' }, icon('back')), ' ' + label);
 
 /* ----------------------------------- rates ----------------------------------- */
 // A rate typed freely: "450", "$450/day", "£55 an hour", "$500/day, OT $60/hr", "1.200,50 €". The amount that counts

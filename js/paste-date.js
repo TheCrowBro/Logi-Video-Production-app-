@@ -11,6 +11,7 @@
 // Loaded on first use, never at start-up. Dates are written the same way for everyone (Wed 9 Dec 2026): a month in
 // words cannot be read the wrong way round, whatever the reader's country.
 import { h, sheet, toast, parseISO, uid, announce } from './util.js';
+import { icon } from './icons.js';
 import { activeBookings, endOf, editDaysOf, update, remove, byId } from './store.js';
 import { templateById, applyTemplateExtras } from './workflow.js';
 import { parseWhen, parseWhenList, titleLine, deviceDayFirst } from './when-parse.js';
@@ -127,7 +128,7 @@ const closeBar = () => { clearTimeout(barTimer); if (bar) bar.remove(); bar = nu
 function offerUndo(said, ids) {
   closeBar();
   const undo = h('button', { class: 'btn small pd-undo', type: 'button', onclick: () => { closeBar(); let n = 0; for (const id of ids) if (byId('bookings', id)) { remove('bookings', id); n++; } toast(`Undone: ${n} booking${n === 1 ? '' : 's'} removed`); } }, 'Undo');
-  bar = h('div', { class: 'undo-bar pd-undo-bar', role: 'group', 'aria-label': said }, h('span', null, said), undo, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: closeBar }, '✕'));
+  bar = h('div', { class: 'undo-bar pd-undo-bar', role: 'group', 'aria-label': said }, h('span', null, said), undo, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: closeBar }, icon('close')));
   document.body.append(bar);
   const timeUp = () => { if (bar && bar.contains(document.activeElement)) { barTimer = setTimeout(timeUp, 4000); return; } closeBar(); };
   barTimer = setTimeout(timeUp, 10000);
@@ -194,7 +195,7 @@ export function openPasteDate({ text = '', fill = null, exclude = null, onBookin
   const reads = h('p', { class: 'pd-reads', role: 'status', 'aria-live': 'polite', id: `pd-reads-${n}` });
   const notes = h('div', { class: 'pd-notes stack' });
   const go = h('button', { class: 'btn primary pd-go', type: 'button', onclick: () => done() }, forForm ? 'Fill in the form' : 'Make a booking');
-  const pasteBtn = navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost small pd-paste', type: 'button', onclick: () => readClip(true) }, h('span', { 'aria-hidden': 'true' }, '📋 '), 'Paste');
+  const pasteBtn = navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost small pd-paste', type: 'button', onclick: () => readClip(true) }, h('span', { 'aria-hidden': 'true' }, icon('clipboard'), ' '), 'Paste');
   const count = () => {
     const k = list.count();
     reads.replaceChildren(h('span', { class: 'muted' }, 'Vdex reads this as a schedule: '), h('strong', null, `${list.total()} booking${list.total() === 1 ? '' : 's'}, ${k} ticked`));
@@ -209,7 +210,7 @@ export function openPasteDate({ text = '', fill = null, exclude = null, onBookin
       if (listText !== key) { listText = key; list = scheduleList(L, { onCount: () => count() }); listBox.replaceChildren(list.el); }
       r = null;
       const amb = L.items.find(i => i.ambiguous);
-      notes.replaceChildren(...(amb ? [h('div', { class: 'warn small pd-ambiguous' }, `⚠ Some dates could be read either way round (${amb.ambiguous.question}) `, h('button', { class: 'btn ghost small pd-swap', type: 'button', onclick: swap }, 'Swap day and month'))] : []));
+      notes.replaceChildren(...(amb ? [h('div', { class: 'warn small pd-ambiguous' }, icon('warn'), ` Some dates could be read either way round (${amb.ambiguous.question}) `, h('button', { class: 'btn ghost small pd-swap', type: 'button', onclick: swap }, 'Swap day and month'))] : []));
       count();
       return;
     }
@@ -219,9 +220,9 @@ export function openPasteDate({ text = '', fill = null, exclude = null, onBookin
     reads.replaceChildren(h('span', { class: 'muted' }, 'Vdex reads this as: '), h('strong', null, readsAs(r)));
     const hits = clashes(r, exclude);
     notes.replaceChildren(
-      ...(r && r.ambiguous ? [h('div', { class: 'warn small pd-ambiguous' }, `⚠ ${r.ambiguous.question} `, h('button', { class: 'btn ghost small pd-swap', type: 'button', onclick: swap }, 'Swap day and month'))] : []),
-      ...(r ? r.flags.map(f => h('div', { class: 'warn small pd-flag' }, '⚠ ' + f)) : []),
-      ...(hits.length ? [h('div', { class: 'warn small pd-clash' }, `⚠ Already booked then: ${hits.slice(0, 3).map(b => `${b.title} (${rangeText(b.date, endOf(b))})`).join('; ')}${hits.length > 3 ? ` and ${hits.length - 3} more` : ''}`)] : []));
+      ...(r && r.ambiguous ? [h('div', { class: 'warn small pd-ambiguous' }, icon('warn'), ` ${r.ambiguous.question} `, h('button', { class: 'btn ghost small pd-swap', type: 'button', onclick: swap }, 'Swap day and month'))] : []),
+      ...(r ? r.flags.map(f => h('div', { class: 'warn small pd-flag' }, icon('warn'), ' ' + f)) : []),
+      ...(hits.length ? [h('div', { class: 'warn small pd-clash' }, icon('warn'), ` Already booked then: ${hits.slice(0, 3).map(b => `${b.title} (${rangeText(b.date, endOf(b))})`).join('; ')}${hits.length > 3 ? ` and ${hits.length - 3} more` : ''}`)] : []));
     go.disabled = forForm ? !(r && (r.date || r.start)) : !(r && r.date);
   };
   area.addEventListener('input', () => { swapped = false; update(); });

@@ -1,6 +1,6 @@
 // Redundancy: how recent the last off-device copy is, backup files (plain or passphrase-encrypted), restoring one of
 // the automatic cloud backups, and an asset register of the kit for insurers and police.
-import { h, sheet, toast, nodes, todayISO } from './util.js';
+import { h, sheet, toast, nodes, todayISO, icon } from './util.js';
 import * as store from './store.js';
 import * as C from './crypto.js';
 import { askSecret } from './lock.js';
@@ -48,7 +48,7 @@ function healthText() {
   if (!store.isPaid()) return h('p', { class: 'small muted' }, 'Backup files and cloud storage come with a Vdex licence. Your data is kept on this device.');
   const hl = health();
   return h('p', { class: hl.level === 'ok' ? 'status-line' : hl.level === 'empty' ? 'small muted' : 'warn small', 'data-state': hl.level === 'ok' ? 'synced' : undefined },
-    (hl.level === 'ok' ? '✅ ' : hl.level === 'empty' ? '' : '⚠ ') + hl.text + (store.cloud.adapter ? '' : ' Link a cloud storage for a daily automatic backup.'));
+    hl.level === 'empty' ? '' : [icon(hl.level === 'ok' ? 'done' : 'warn'), ' '], hl.text + (store.cloud.adapter ? '' : ' Link a cloud storage for a daily automatic backup.'));
 }
 // A quiet reminder at most every three days when the only copy is on this device or the last copy is old.
 export function nudgeIfStale() {
