@@ -290,7 +290,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const about2 = await page.locator('details.settings-section:has(> summary:has-text("About"))').innerText();
   ok('About shows the running version is up to date', /Up to date/.test(about2) && /9\.9\.9/.test(about2));
   const ub2 = await updBlock();
-  ok('…and “🔄 Check for updates” is the Updates block’s main button, prominent', !!ub2 && ub2.head === 'Updates' && ub2.afterVersion && ub2.aboveLicence && ub2.buttons.length === 1 && ub2.buttons[0].primary && ub2.buttons[0].text === '🔄 Check for updates', JSON.stringify(ub2));
+  ok('…and “Check for updates” is the Updates block’s main button, prominent', !!ub2 && ub2.head === 'Updates' && ub2.afterVersion && ub2.aboveLicence && ub2.buttons.length === 1 && ub2.buttons[0].primary && ub2.buttons[0].text .trim() === 'Check for updates', JSON.stringify(ub2));
   for (const w of [360, 1280]) { await page.setViewportSize({ width: w, height: 900 }); await sleep(200); await page.locator('.updates-box').scrollIntoViewIfNeeded(); const bx = await page.locator('.updates-box').boundingBox(), bt = await page.locator('.updates-box button').boundingBox(); ok(`…which fits the screen ${w} px wide`, !!bx && !!bt && bx.x >= 0 && bx.x + bx.width <= w && bt.x + bt.width <= bx.x + bx.width && (await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)), JSON.stringify([bx, bt])); if (process.env.S) await page.screenshot({ path: `${process.env.S}/updates-${w}.png` }); }
   await page.setViewportSize({ width: 420, height: 860 });
   // A build that takes over while the lock screen is up at a start. Every device has a PIN, and the app (with its

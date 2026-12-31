@@ -168,7 +168,7 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   ok('Escape closes the prompter and gives the page back', (await page.locator('.prompter').count()) === 0 && !(await page.evaluate(() => document.getElementById('app').inert)));
   ok('…and a free-run take still rolling ends with it, timed', !L.open && /^\d+:\d\d$/.test(L.notes.find(n => n.kind === 'roll' && n.take === 3)?.dur || ''));
   await page.locator('.tc-views button', { hasText: 'Notes' }).click(); await sleep(300);
-  ok('the notes list shows each take’s rating, and a tap changes it', JSON.stringify(await page.locator('.tc-rate').allInnerTexts()).includes('★ Good') && JSON.stringify(await page.locator('.tc-rate').allInnerTexts()).includes('✕ No good'));
+  ok('the notes list shows each take’s rating, and a tap changes it', JSON.stringify(await page.locator('.tc-rate').allInnerTexts()).includes('Good') && JSON.stringify(await page.locator('.tc-rate').allInnerTexts()).includes('No good'));
   const exported = await page.evaluate(() => import('./js/store.js').then(s => s.db.logs.find(l => l.practice)).then(l => l.notes.filter(n => n.rate).map(n => n.text + ' [' + n.dur + ']' + (n.rate === 'good' ? ' ★ Good' : ' ✕ No good'))));
   await page.locator('.tc-log-head .actions button', { hasText: 'Export' }).click(); await page.waitForSelector('.sheet .export-preview');
   const preview = await page.locator('.sheet .export-preview').innerText();

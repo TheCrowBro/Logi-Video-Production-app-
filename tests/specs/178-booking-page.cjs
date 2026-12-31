@@ -127,7 +127,7 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   ok('2. Hours: not started', lines.hours === 'Not started', lines.hours);
   ok('2. People: crew, confirmed, hires and stakeholders', /^\d+ crew · 1 confirmed · 0 hires · \d+ stakeholders?$/.test(lines.people), lines.people);
   ok('2. Equipment: units and the kit value', /^3 units · \D*[\d,]+$/.test(lines.kit), lines.kit);
-  ok('2. Media: cards and the one not on two drives yet', lines.media === '2 cards · ⚠ 1 not on two drives yet', lines.media);
+  ok('2. Media: cards and the one not on two drives yet', lines.media === '2 cards ·  1 not on two drives yet', lines.media);
   ok('2. Deliverables: the count and the next due date', /^1 deliverable · next due /.test(lines.dl), lines.dl);
   ok('2. Licences: the count and the one without a number', lines.lic === '1 licence · 1 without a number', lines.lic);
   ok('2. Notes: the first line', lines.notes === 'Park on Quay Street', lines.notes);

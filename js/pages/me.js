@@ -1,3 +1,4 @@
+import { icon } from '../icons.js';
 import { h, safeUrl, telUrl, toast } from '../util.js';
 import { db, subscribe, linksAllowed, licenceKnown, licenceMissing } from '../store.js';
 
@@ -32,7 +33,7 @@ subscribe(reason => {
 const edit = () => import('./settings.js').then(m => m.openSettingsSection('Profile'));
 
 export const me = {
-  id: 'me', label: 'Me', icon: '🪪',
+  id: 'me', label: 'Me',
   render(root) {
     const p = db.profile;
     const site = safeUrl(p.website);
@@ -79,18 +80,18 @@ export const me = {
 
     Object.assign(R, { paint: paintQR, box: qrBox, could: could() });
     root.append(h('div', null,
-      h('div', { class: 'page-head' }, h('h1', null, 'Me'), h('button', { class: 'btn ghost', onclick: edit, title: 'Your details are changed under Settings → General → Profile' }, 'Edit in Settings →')),
+      h('div', { class: 'page-head' }, h('h1', null, 'Me'), h('button', { class: 'btn ghost', onclick: edit, title: 'Your details are changed under Settings → General → Profile' }, 'Edit in Settings ', icon('next'))),
       h('div', { class: 'card id-card' },
         h('div', { class: 'id-top' },
           h('div', { class: 'avatar big', 'aria-hidden': 'true' }, (p.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase()),
-          h('div', null, h('h2', null, p.name || 'Add your name'), h('div', { class: 'muted' }, [p.title, p.business].filter(Boolean).join(' · ') || (p.name ? '' : 'Settings → General → Profile')), p.location && h('div', { class: 'muted small' }, '📍 ' + p.location))),
+          h('div', null, h('h2', null, p.name || 'Add your name'), h('div', { class: 'muted' }, [p.title, p.business].filter(Boolean).join(' · ') || (p.name ? '' : 'Settings → General → Profile')), p.location && h('div', { class: 'muted small' }, icon('venues'), ' ' + p.location))),
         h('div', { class: 'seg me-modes', role: 'tablist', 'aria-label': 'What the QR code hands over' },
           MODES.map(([k, label]) => h('button', { class: S.mode === k ? 'on' : '', role: 'tab', 'aria-selected': S.mode === k, onclick: () => { choose(k); me.render(clear(root)); root.querySelector('.me-modes button.on')?.focus(); } }, label))),
         qrBox, caption,
         h('div', { class: 'actions center' },
           h('button', { class: 'btn primary', onclick: share, disabled: !hasData }, 'Share contact (.vcf)'),
-          h('button', { class: 'btn ghost', onclick: sendLink, disabled: !hasData }, '🔗 My card’s link…'),
-          site && h('a', { class: 'btn ghost', href: site, target: '_blank', rel: 'noopener noreferrer' }, '🌐 Open website'))),
+          h('button', { class: 'btn ghost', onclick: sendLink, disabled: !hasData }, icon('link'), ' My card’s link…'),
+          site && h('a', { class: 'btn ghost', href: site, target: '_blank', rel: 'noopener noreferrer' }, icon('web'), ' Open website'))),
       (p.phone || p.email) && h('div', { class: 'card kv' },
         p.phone && h('div', null, h('span', { class: 'muted' }, 'Phone'), h('a', { href: telUrl(p.phone) }, p.phone)),
         p.email && h('div', null, h('span', { class: 'muted' }, 'Email'), h('a', { href: 'mailto:' + p.email }, p.email)),

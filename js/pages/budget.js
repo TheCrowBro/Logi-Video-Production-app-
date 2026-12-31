@@ -8,6 +8,7 @@
 // Fetched and parsed only when the section is first opened (js/app.js), with its own stylesheet. Nothing here goes
 // online. Receipt photos are shrunk and kept on this device only (IndexedDB, with the rest of Vdex's own storage,
 // erased with it): never synced, backed up or sent; the cost itself says that it has one.
+import { icon } from '../icons.js';
 import { h, sheet, toast, fmtShort, announce } from '../util.js';
 import * as U from '../util.js';
 import * as store from '../store.js';
@@ -34,9 +35,9 @@ const f = () => C.settingsOf(db);
 const m = n => fmtMoney(n);
 const monthName = ym => { const d = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)) - 1, 1); return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' }); };
 const stat = (v, l, cls = '') => h('div', { class: 'stat ' + cls }, h('b', null, v), h('span', null, l));
-const ICO = { left: '🧮', months: '📈', costs: '🧾', cats: '🗂️', regular: '🔁', gear: '🎯', miles: '🚗', jobs: '🏆', review: '📅' };
+const ICO = { left: 'sum', months: 'trend', costs: 'receipt', cats: 'folder', regular: 'repeat', gear: 'target', miles: 'car', jobs: 'trophy', review: 'bookings' };
 const twirl = (key, name, sub, body) => h('details', { class: 'twirl bu-twirl', id: 'bu-' + key, open: S.open.has(key), ontoggle: e => { if (!e.target.isConnected) return; if (e.target.open) S.open.add(key); else S.open.delete(key); } },
-  h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, ICO[key] || ''), h('span', null, h('span', { class: 'twirl-name' }, name), sub && h('span', { class: 'twirl-sub' }, sub))), h('div', { class: 'twirl-body stack' }, body));
+  h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon(ICO[key], 'key')), h('span', null, h('span', { class: 'twirl-name' }, name), sub && h('span', { class: 'twirl-sub' }, sub))), h('div', { class: 'twirl-body stack' }, body));
 
 /* ------------------------------------------------ receipts ------------------------------------------------ */
 // A photo of a receipt, shrunk to at most 1600 pixels on its long side as a JPEG, kept under the cost's id in Vdex's
@@ -84,7 +85,7 @@ function editCost(c = null) {
       const file = input.files && input.files[0]; if (!file) return;
       try { pick.blob = await shrink(file); pick.drop = false; note.textContent = `Photo ready (${Math.max(1, Math.round(pick.blob.size / 1024))} KB). It is kept on this device only.`; } catch (e) { note.textContent = e.message; }
     } });
-    return h('div', { class: 'bu-photo' }, h('label', { class: 'btn ghost small' }, '📷 Receipt photo', input),
+    return h('div', { class: 'bu-photo' }, h('label', { class: 'btn ghost small' }, icon('camera'), ' Receipt photo', input),
       c && c.receipt && h('button', { type: 'button', class: 'btn ghost small', onclick: () => { pick.drop = true; pick.blob = null; note.textContent = 'The photo goes when you save.'; } }, 'Remove photo'), note);
   };
   // (the category box comes after this one, so the form is listened to as a whole)
@@ -266,7 +267,7 @@ export const showFold = (key, all = false) => { S.open.add(key); if (all) S.peri
 const redraw = () => { const r = S.root; if (!r || !r.isConnected) return; r.replaceChildren(); budget.render(r); };
 
 export const budget = {
-  id: 'budget', label: 'Budget', icon: '📊',
+  id: 'budget', label: 'Budget',
   render(root) {
     S.root = root; S.allowed = allowedNow();
     if (S.allowed !== 'yes') { locked(root); store.licenceKnown().then(() => { if (allowedNow() !== S.allowed) redraw(); }); return; }
@@ -282,18 +283,18 @@ export const budget = {
       h('div', { class: 'page-head' }, h('h1', null, 'Budget'),
         h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => editCost() }, '+ Cost'),
           moreButton([
-            { ico: '🚗', label: 'Log a journey', sub: 'Mileage at your rate', onclick: () => editMile() },
-            { ico: '🔁', label: 'Add a regular cost', sub: 'Subscriptions, servicing', onclick: () => editRegular() },
-            { ico: '🎯', label: 'Gear to save for', sub: 'A wish list with a plan', onclick: () => editPlan() },
-            { ico: '💰', label: 'Money overview', sub: 'Quotes and invoices', onclick: () => openMoney(openBookingMoney) },
-            { ico: '⚙️', label: 'Budget settings', sub: 'Tax rate, tax year, limits', onclick: openSettings },
+            { ico: icon('car', 'key'), label: 'Log a journey', sub: 'Mileage at your rate', onclick: () => editMile() },
+            { ico: icon('repeat', 'key'), label: 'Add a regular cost', sub: 'Subscriptions, servicing', onclick: () => editRegular() },
+            { ico: icon('target', 'key'), label: 'Gear to save for', sub: 'A wish list with a plan', onclick: () => editPlan() },
+            { ico: icon('money', 'key'), label: 'Money overview', sub: 'Quotes and invoices', onclick: () => openMoney(openBookingMoney) },
+            { ico: icon('settings', 'key'), label: 'Budget settings', sub: 'Tax rate, tax year, limits', onclick: openSettings },
           ], { name: 'More for the budget' }))),
       h('div', { class: 'bu-when' }, seg, yearPick),
       h('div', { class: 'stats bu-stats' }, stat(m(t.earned), `earned ${periodName}`), stat(m(t.costs), 'costs'), stat(m(t.profit), 'profit', t.profit < 0 ? 'bad' : ''), stat(m(t.tax), `set aside for tax${pct ? ` (${C.taxWords(F)})` : ''}`), stat(m(t.takeHome), 'take-home')),
       h('p', { class: 'small muted bu-note' }, `Earned is what clients paid, before the tax you charged them${t.clientTax > 0 ? ` (${m(t.clientTax)} of VAT or sales tax, which is not yours, is left out)` : ''}. ${pct ? `Tax is ${C.taxWords(F)} of the profit.` : 'Set your tax rate in Budget settings to see what to put aside.'} ${C.NOT_ADVICE}`),
       h('div', { class: 'stats bu-owed' }, stat(m(o.unpaid), 'invoiced, unpaid'), stat(m(o.overdue), 'overdue', o.overdue ? 'bad' : ''), stat(m(o.quoted), 'quoted, awaiting')),
       ...warns.map(w => h('div', { class: 'warn bu-warn', role: 'note' },
-        w.kind === 'limit' ? `⚠ ${w.cat}: ${m(w.spent)} of your ${m(w.limit)} limit this month (${w.pct}%)${w.over ? ', over the limit' : ''}.` : `⚠ ${w.name} went up from ${m(w.was)} to ${m(w.now)}.`,
+        icon('warn'), w.kind === 'limit' ? ` ${w.cat}: ${m(w.spent)} of your ${m(w.limit)} limit this month (${w.pct}%)${w.over ? ', over the limit' : ''}.` : ` ${w.name} went up from ${m(w.was)} to ${m(w.now)}.`,
         w.kind === 'rise' && h('button', { class: 'btn ghost small', type: 'button', onclick: () => update(d => { const r = d.regulars.find(x => x.id === w.regular.id); if (r) { r.seenRise = Number(r.amount); r.updatedAt = Date.now(); } }) }, 'OK'),
       // a limit warning is put away for the rest of the month, and comes back if the category goes over its limit
       w.kind === 'limit' && h('button', { class: 'btn ghost small', type: 'button', 'aria-label': `OK: ${w.cat}, put away for this month`, onclick: () => update(d => { const fin = C.settingsOf(d); d.finance = { ...(d.finance || {}), seenLimits: { ...(fin.seenLimits || {}), [w.cat]: C.limitMark(now, w.over) }, updatedAt: Date.now() }; }) }, 'OK'))),
@@ -336,7 +337,7 @@ function costsBlock(t) {
     return holdDel(h('div', { class: 'card bu-cost', 'data-id': c.id }, h('div', { class: 'card-row' },
       h('button', { class: 'bu-tap grow', type: 'button', onclick: () => editCost(c), 'aria-label': `Edit cost: ${[c.supplier || c.note || x.cat, m(x.amount), fmtShort(c.date)].join(', ')}` },
         h('strong', null, c.supplier || c.note || x.cat), h('span', { class: 'muted small' }, [fmtShort(c.date), x.cat, c.supplier && c.note].filter(Boolean).join(' · '))),
-      c.receipt && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Show the receipt photo', onclick: () => showReceipt(c) }, '🧾'),
+      c.receipt && h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Show the receipt photo', onclick: () => showReceipt(c) }, icon('receipt')),
       h('b', { class: 'bu-amt' }, m(x.amount)))), 'cost', [c.supplier || c.note, m(x.amount)].filter(Boolean).join(' · '), () => { dropReceipt(c.id); remove('costs', c.id); }); };
   return [
     own.length ? h('div', { class: 'list' }, own.slice().reverse().map(card)) : h('p', { class: 'muted small' }, 'Business costs not tied to a job go here: insurance, software, gear, travel. Tap + Cost to add one.'),
@@ -355,7 +356,7 @@ function regularBlock() {
   const card = r => h('div', { class: 'card bu-regular', 'data-id': r.id },
     h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, r.name), h('div', { class: 'muted small' }, [`${m(r.amount)} ${C.everyOf(r.every)[1].toLowerCase()}`, r.next && `next ${fmtShort(r.next)}`, `${m(r.monthly)} a month`].filter(Boolean).join(' · ')))),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => paidIt(r) }, 'Paid it'),
-        r.policy ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => window.logiGo('insurance') }, 'Policy') : h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Edit ${r.name}`, onclick: () => editRegular(r.record) }, '✎')));
+        r.policy ? h('button', { class: 'btn ghost small', type: 'button', onclick: () => window.logiGo('insurance') }, 'Policy') : h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Edit ${r.name}`, onclick: () => editRegular(r.record) }, icon('edit'))));
   return [rows.length ? h('div', { class: 'list' }, rows.map(card)) : h('p', { class: 'muted small' }, 'Subscriptions, servicing and other costs that come round again. Insurance policies with a premium are listed here by themselves.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => editRegular() }, '+ Add a regular cost'))];
 }
@@ -364,7 +365,7 @@ function gearBlock(F, now) {
   const card = x => { const p = x.plan, left = C.planLeft(p);
     return holdDel(h('div', { class: 'card bu-plan', 'data-id': p.id },
       h('div', { class: 'card-row' }, h('div', { class: 'grow' }, h('strong', null, p.name), h('div', { class: 'muted small' }, [`${m(p.saved || 0)} saved of ${m(p.price)}`, `${p.priority || 'Medium'} priority`, p.by && `by ${fmtShort(p.by)}`].filter(Boolean).join(' · '))),
-        h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => editPlan(p) }, '✎')),
+        h('button', { class: 'icon-btn', type: 'button', 'aria-label': `Edit ${p.name}`, onclick: () => editPlan(p) }, icon('edit'))),
       h('p', { class: 'small ' + (x.fits ? 'bu-good' : 'bu-bad') }, x.ready ? 'Saved in full: you can buy it.' : x.monthly > 0 ? `${m(x.monthly)} a month${x.fits ? ': fits what you usually have left over.' : ': more than you usually have left over.'}` : `${m(left)} still to save. Set a buy-by date or a monthly amount to plan it.`),
       h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => addSavings(p) }, 'Add savings'), h('button', { class: 'btn ghost small', type: 'button', onclick: () => boughtIt(p) }, 'Bought it'))), 'gear plan', p.name, () => remove('gearPlans', p.id)); };
   return [h('p', { class: 'small' }, `Usually left over (the average of the last three months, after costs and tax): ${m(a.avg)} a month.`),
@@ -394,5 +395,5 @@ function reviewBlock(y, F) {
   r.clients.length > 0 && h('p', { class: 'small' }, 'Top clients: ' + r.clients.map(c => `${c.name} ${m(c.amount)}`).join(', ') + '.'),
   r.cats.length > 0 && h('p', { class: 'small' }, 'Top costs: ' + r.cats.map(c => `${c.name} ${m(c.amount)}`).join(', ') + '.'),
   h('p', { class: 'small muted' }, C.NOT_ADVICE),
-  h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => exportYear(y) }, '⬇ Spreadsheet for the accountant (CSV)'))];
+  h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', onclick: () => exportYear(y) }, icon('download'), ' Spreadsheet for the accountant (CSV)'))];
 }

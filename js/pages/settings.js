@@ -89,8 +89,8 @@ export function updatePanel() {
         : s === 'error' ? `Could not check for updates (${ds.error || 'no connection'}).`
         : s === 'store' ? 'Updates come from the store this copy was installed from.'
         : 'Vdex checks for new versions when it starts and every few hours.';
-      if (s === 'ready') actions.push(h('button', { class: 'btn primary', onclick: () => d.installUpdate() }, '↻ Restart to update'));
-      if (s === 'available') actions.push(h('button', { class: 'btn primary', onclick: () => d.openDownload() }, '⤓ Download the new version'));
+      if (s === 'ready') actions.push(h('button', { class: 'btn primary', onclick: () => d.installUpdate() }, icon('refresh'), ' Restart to update'));
+      if (s === 'available') actions.push(h('button', { class: 'btn primary', onclick: () => d.openDownload() }, icon('download'), ' Download the new version'));
       if (s === 'error') actions.push(h('button', { class: 'btn ghost', onclick: () => d.openDownload() }, 'Open the download page')); // no new version is known: the page lists what there is
     } else {
       line = st.ready ? 'A new version has been downloaded. Reload to use it.'
@@ -98,11 +98,11 @@ export function updatePanel() {
         : st.coming ? 'A new version is downloading…'
         : st.failed ? `Could not check for updates (no connection).${when ? ' Last checked ' + when + '.' : ''}`
         : `Up to date${when ? ' · checked ' + when : ''}. New versions are fetched in the background whenever you open Vdex.`;
-      if (st.ready) actions.push(h('button', { class: 'btn primary', onclick: reloadNow }, '↻ Reload now'));
+      if (st.ready) actions.push(h('button', { class: 'btn primary', onclick: reloadNow }, icon('refresh'), ' Reload now'));
     }
     const showCheck = d ? (ds ? !['dev', 'store'].includes(ds.status) : true) : st.supported && !st.ready;
     const main = !actions.some(b => b.classList.contains('primary'));
-    if (showCheck) actions.unshift(h('button', { class: 'btn ' + (main ? 'primary' : 'ghost') + ' update-check', type: 'button', disabled: busy, onclick: async () => { busy = true; draw(); try { await checkForUpdates(); } finally { busy = false; draw(); } } }, busy ? '🔄 Checking…' : '🔄 Check for updates'));
+    if (showCheck) actions.unshift(h('button', { class: 'btn ' + (main ? 'primary' : 'ghost') + ' update-check', type: 'button', disabled: busy, onclick: async () => { busy = true; draw(); try { await checkForUpdates(); } finally { busy = false; draw(); } } }, icon('refresh'), busy ? ' Checking…' : ' Check for updates'));
     if (!main) actions.sort((a, b) => b.classList.contains('primary') - a.classList.contains('primary')); // the thing to do first
     el.replaceChildren(h('h3', { class: 'licence-title', id: 'updates-title' }, 'Updates'), h('p', { class: 'small muted update-line' }, line), actions.length ? h('div', { class: 'actions' }, ...actions) : '');
   };
@@ -112,7 +112,7 @@ export function updatePanel() {
 }
 
 export const settings = {
-  id: 'settings', label: 'Settings', icon: '⚙️',
+  id: 'settings', label: 'Settings',
   render(root) {
     const panels = [storagePanel(), calendarPanel(), securityPanel(), updatePanel()];
     // The licence (js/licence.js): it shows itself only once licences are switched on.
@@ -154,7 +154,7 @@ export const settings = {
     const group = (title, status, sections, open = false) => fold('settings-group', title, status, sections, open);
     const c = store.cloud, cs = db.calSync || {}, l = loc();
     const calStatus = [cs.provider && cs.provider !== 'apple' && `${cs.provider === 'google' ? 'Google' : 'Microsoft'} · ${calState.status}`, phoneLink() && `this phone · ${phoneState.status}`].filter(Boolean).join(', ') || (cs.feed ? 'live feed on' : 'not linked');
-    const storageStatus = () => [`${db.bookings.length} bookings · ${db.gear.length} items`, c.adapter ? `${c.adapter.label} · ${c.paused ? 'paused' : c.status}` : 'this device only', !store.isPaid() ? 'backups with a licence' : backupHealth().level === 'ok' ? `copy ${backupHealth().when}` : backupHealth().level === 'empty' ? '' : '⚠ no recent copy'].filter(Boolean).join(' · ');
+    const storageStatus = () => [`${db.bookings.length} bookings · ${db.gear.length} items`, c.adapter ? `${c.adapter.label} · ${c.paused ? 'paused' : c.status}` : 'this device only', !store.isPaid() ? 'backups with a licence' : backupHealth().level === 'ok' ? `copy ${backupHealth().when}` : backupHealth().level === 'empty' ? '' : [icon('warn'), ' no recent copy']].filter(Boolean).map((x, i) => (i ? [' · ', x] : x));
     const rate = billing().dayRate, nTemplates = projectTemplates().length;
     // (every box for the setting on screen follows a change, the notes' own included: js/whats-new.js setAutoOpen)
     const whatsNewAuto = h('label', { class: 'check' }, h('input', { type: 'checkbox', 'data-wn-auto': '', checked: LS.get('vdex-whats-new') !== 'off', onchange: e => { LS.set('vdex-whats-new', e.target.checked ? null : 'off'); document.querySelectorAll('input[data-wn-auto]').forEach(i => { i.checked = e.target.checked; }); } }), 'Show what’s new by itself after a big update');
@@ -179,8 +179,8 @@ export const settings = {
           // What's new (js/whats-new.js): every version's notes, and whether they open by themselves after a big update.
           whatsNewAuto,
           h('div', { class: 'actions' },
-            h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'whats-new', onclick: () => import('../whats-new.js').then(m => m.openWhatsNew(), e => { console.error(e); toast('Could not open the notes. Check the connection and try again.'); }) }, '📝 What’s new'),
-            h('button', { class: 'btn ghost', onclick: () => startTour() }, '🧭 Take the tour'),
+            h('button', { class: 'btn ghost', type: 'button', 'data-fk': 'whats-new', onclick: () => import('../whats-new.js').then(m => m.openWhatsNew(), e => { console.error(e); toast('Could not open the notes. Check the connection and try again.'); }) }, icon('sparkle'), ' What’s new'),
+            h('button', { class: 'btn ghost', onclick: () => startTour() }, icon('tour'), ' Take the tour'),
             h('a', { class: 'btn ghost', href: 'terms.html', target: '_blank', rel: 'noopener' }, 'Terms of service'),
             h('a', { class: 'btn ghost', href: 'privacy.html', target: '_blank', rel: 'noopener' }, 'Privacy policy'),
             h('a', { class: 'btn ghost', href: 'vendor/LICENSES.md', target: '_blank', rel: 'noopener' }, 'Open-source licences')))),
@@ -198,15 +198,15 @@ export const settings = {
       section('Field tool defaults', [l ? `${l.lat.toFixed(2)}°, ${l.lon.toFixed(2)}°` : 'no location', LS.get('logi-units') === 'ft' ? 'feet' : 'metres'].join(' · '), fieldDefaults()),
       team ? section(STORAGE, 'on the team’s server', h('div', { class: 'stack org-storage' }, h('p', null, 'Your team’s copy is kept on the team’s server. Your own Vdex’s storage and backups are under My Vdex.'), window.vdexTeam && window.vdexTeam.everythingButton()))
         : section(STORAGE, storageStatus(), h('div', { class: 'stack' }, panels[0].el, h('h3', { class: 'ss-sub' }, 'Backups'), backups)),
-      section('Security', lockEnabled() ? `PIN set${(lockConfig() || {}).bio ? ' · fingerprint / face' : ''}` : '⚠ no PIN', panels[2].el),
+      section('Security', lockEnabled() ? `PIN set${(lockConfig() || {}).bio ? ' · fingerprint / face' : ''}` : [icon('warn'), ' no PIN'], panels[2].el),
       installState().standalone ? '' : section('Install', installState().canPrompt ? 'ready to install' : 'see how', h('div', { class: 'stack' },
         h('p', { class: 'small muted' }, 'Vdex runs in the browser as it is. Installing adds an icon to your home screen or desktop, opens it full-screen and keeps it available offline.'),
-        h('button', { class: 'btn primary', onclick: () => { const b = document.getElementById('installBtn'); if (b && !b.hidden) b.click(); else openInstallHelp(); } }, '⤓ Install Vdex'))));
+        h('button', { class: 'btn primary', onclick: () => { const b = document.getElementById('installBtn'); if (b && !b.hidden) b.click(); else openInstallHelp(); } }, icon('install'), ' Install Vdex'))));
     // A sign-in changes what the backups can do: update that summary in place (the page is not redrawn).
     const unPaid = store.subscribe(reason => {
       if (reason !== 'licence' || team) return;
       const s = [...root.querySelectorAll('details.settings-section')].find(x => x.querySelector('.ss-title')?.textContent === STORAGE);
-      const st = s && s.querySelector('.ss-status'); if (st) st.textContent = storageStatus();
+      const st = s && s.querySelector('.ss-status'); if (st) st.replaceChildren(...nodes(storageStatus()));
     });
     return () => { gone = true; unPaid(); removeEventListener('org-change', told); panels.forEach(p => p.destroy && p.destroy()); if (backups && backups.destroy) backups.destroy(); if (licence) licence.destroy(); };
   },
@@ -255,7 +255,7 @@ function notifyPanel() {
       h('div', { class: 'pref-label' }, 'Break notifications'),
       perm === 'unsupported' ? h('p', { class: 'small muted' }, 'This browser has no notifications.')
         : perm === 'denied' ? h('p', { class: 'warn small' }, 'Notifications are blocked for this site. Allow them in the browser’s site settings, then come back here.')
-          : perm !== 'granted' ? h('button', { class: 'btn primary', onclick: async () => { await notify.requestPermission(); draw(); } }, '🔔 Turn on break notifications')
+          : perm !== 'granted' ? h('button', { class: 'btn primary', onclick: async () => { await notify.requestPermission(); draw(); } }, icon('bell'), ' Turn on break notifications')
             : [row('Notify me when a timed break is up', 'enabled', 'a system notification with a Back to work button', false),
               row('Also warn two minutes before', 'early', 'for breaks of 10 minutes or more', !p.enabled),
               !notify.closedToo() && 'wakeLock' in navigator && row('Keep the screen on during breaks', 'wake', 'phones suspend the app in the background after a few minutes; a lit screen keeps the countdown alive', !p.enabled)],
@@ -296,7 +296,7 @@ function profilePanel() {
       : h('p', { class: 'muted' }, 'No details yet.'),
     p.bio && h('p', { class: 'small prewrap' }, p.bio),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: editProfile }, p.name ? '✎ Edit your details' : '+ Add your details'),
-      h('button', { class: 'btn ghost', onclick: () => window.logiGo('me') }, 'Contact card and QR code →')),
+      h('button', { class: 'btn primary', onclick: editProfile }, p.name ? [icon('edit'), ' Edit your details'] : '+ Add your details'),
+      h('button', { class: 'btn ghost', onclick: () => window.logiGo('me') }, 'Contact card and QR code ', icon('next'))),
     h('div', { class: 'field' }, h('label', null, 'Currency symbol'), cur, h('small', { class: 'muted' }, 'Used for gear values, kit totals, insurance figures, quotes and invoices.')));
 }

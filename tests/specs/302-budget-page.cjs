@@ -71,7 +71,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => { document.getElementById('bu-costs').open = true; });
   await page.locator('#bu-costs [aria-label="Show the receipt photo"]').click();
   r = await page.locator('.sheet img.bu-receipt').getAttribute('alt').catch(() => '');
-  ok('🧾 shows the photo, described in words', /^Receipt: editco, \$20\.00/.test(r || ''), r);
+  ok('the receipt button shows the photo, described in words', /^Receipt: editco, \$20\.00/.test(r || ''), r);
   await page.keyboard.press('Escape'); await sleep(200);
 
   r = await page.evaluate(async () => {

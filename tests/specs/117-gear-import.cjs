@@ -109,7 +109,7 @@ const ODD_XLSX = zip({
   /* ============================== the way in ============================== */
   const A = await open();
   await A.page.evaluate(() => window.logiGo('gear')); await A.page.waitForSelector('#page .empty');
-  ok('an empty Equipment page offers to import a list, beside adding the first item', (await A.page.locator('#page .empty button').allInnerTexts()).join('|') === 'Add first item|📥 Import a list you already have');
+  ok('an empty Equipment page offers to import a list, beside adding the first item', (await A.page.locator('#page .empty button').allInnerTexts()).map(t => t.trim()).join('|') === 'Add first item|Import a list you already have');
   const loadedBefore = await A.page.evaluate(() => performance.getEntriesByType('resource').map(r => r.name).filter(n => /gear-import-ui|table-read|gear-columns/.test(n)).length);
   await A.page.evaluate(() => import('./js/store.js').then(s => s.loadSample())); await sleep(200);
   await A.page.locator('#page .more-btn').click(); await A.page.locator('.more-menu').waitFor({ state: 'visible' });

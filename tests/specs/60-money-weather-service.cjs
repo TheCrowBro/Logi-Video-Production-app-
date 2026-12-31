@@ -242,10 +242,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.sheet form input[data-key="location"]').fill('Van'); await page.locator('.sheet form button[type=submit]').click();
   await page.waitForFunction(() => import('./js/store.js').then(s => s.byId('gear', window.__g).location === 'Van'), null, { timeout: 8000 });
   await sleep(300);
-  ok('the item shows where it is', /📍 Van/.test(await page.locator(`.gear-card:has-text("${gName}")`).innerText()));
+  ok('the item shows where it is', /^\s*Van$/m.test(await page.locator(`.gear-card:has-text("${gName}")`).innerText()));
   await page.locator('.loc-chips .chip:has-text("Van")').click(); await sleep(300);
   const shown = await page.locator('.gear-card').allInnerTexts();
-  ok('the place chip filters the list to items in that place', shown.length >= 1 && shown.every(t => /📍 Van/.test(t)), shown.length + ' cards');
+  ok('the place chip filters the list to items in that place', shown.length >= 1 && shown.every(t => /^\s*Van$/m.test(t)), shown.length + ' cards');
   await page.locator('.loc-chips .chip:has-text("Anywhere")').click(); await sleep(300);
   await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150);
   const [csv3] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Asset register')]);

@@ -90,10 +90,10 @@ const photoInto = sel => new Promise(res => { const c = document.createElement('
 
     /* ---- on the Equipment page, and Report damage ---- */
     await b.page.evaluate(async () => { const sh = await import('./js/org/shell.js'); await sh.open(O.team, { front: true }); await window.logiGo('gear'); });
-    const page = await b.page.evaluate(async () => { await O.wait(() => document.querySelector('.org-upkeep-notice') && document.querySelector('.gear-card[data-id="g1"] .org-damage-btn')); return { due: [...document.querySelectorAll('.warn')].map(x => x.textContent).filter(t => /^🔧 Due:/.test(t)).join(' '), notice: (document.querySelector('.org-upkeep-notice') || {}).textContent, card: (document.querySelector('.gear-card[data-id="g3"]') || {}).textContent, btn3: !!document.querySelector('.gear-card[data-id="g3"] .org-damage-btn') }; });
+    const page = await b.page.evaluate(async () => { await O.wait(() => document.querySelector('.org-upkeep-notice') && document.querySelector('.gear-card[data-id="g1"] .org-damage-btn')); return { due: [...document.querySelectorAll('.warn')].map(x => x.textContent).filter(t => /^ Due:/.test(t)).join(' '), notice: (document.querySelector('.org-upkeep-notice') || {}).textContent, card: (document.querySelector('.gear-card[data-id="g3"]') || {}).textContent, btn3: !!document.querySelector('.gear-card[data-id="g3"] .org-damage-btn') }; });
     ok('the Equipment page says what is due for service by the team\'s reminders', /Service due: Gimbal/.test(page.notice || ''), page);
     ok('a retired item\'s card says so, with no Report damage', /Retired: TEAM-SECRET screen dead/.test(page.card || '') && !page.btn3, page);
-    ok('…and neither its card nor the page\'s 🔧 Due line calls it overdue for service', !/Service overdue/.test(page.card || '') && !/Monitor/.test(page.due), page);
+    ok('…and neither its card nor the page\'s Due line calls it overdue for service', !/Service overdue/.test(page.card || '') && !/Monitor/.test(page.due), page);
     await b.page.evaluate(() => document.querySelector('.gear-card[data-id="g1"] .org-damage-btn').click());
     await b.page.waitForSelector('#org-damage-note');
     await b.page.fill('#org-damage-note', 'TEAM-SECRET front element cracked');
