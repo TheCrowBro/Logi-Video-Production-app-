@@ -203,7 +203,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('…and once a line of it is changed as a Draft it is rounded line by line', /^Draft 2 /.test(refigured), refigured);
   // A document made now is rounded line by line, and its link says so
   await page.evaluate(() => import('./js/store.js').then(s => s.upsert('bookings', { id: 'mn-new', title: 'Made now', date: '2026-12-01', status: 'Shot', crew: [], gear: [], stakeholders: [] })));
-  await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('mn-new', { view: 'money', kind: 'invoice' }))); await page.getByRole('button', { name: '＋ From the booking' }).click(); await pform.waitFor();
+  await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('mn-new', { view: 'money', kind: 'invoice' }))); await page.getByRole('button', { name: 'From the booking' }).click(); await pform.waitFor();
   await pform.locator('button[type=submit]').click(); await sleep(400);
   const fresh = await page.evaluate(() => Promise.all([import('./js/store.js'), import('./js/money.js')]).then(([s, m]) => `${m.snapshot(s.byId('bookings', 'mn-new'), 'invoice').v} ${s.byId('bookings', 'mn-new').invoice.calc}`));
   ok('a document made now is rounded line by line, and its link says so', fresh === '2 2', fresh);
