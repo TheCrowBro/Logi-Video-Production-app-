@@ -112,16 +112,18 @@ const top = page => page.evaluate(() => { window.scrollTo(0, 0); document.queryS
 const scrollTo = (page, sel, room = 12) => page.evaluate(([q, r]) => { const el = document.querySelector(q) || [...document.querySelectorAll('body *')].find(e => e.children.length === 0 && e.textContent.trim() === q); if (el) window.scrollBy(0, el.getBoundingClientRect().top - r); }, [sel, room]);
 const shot = async (page, name) => { await tidy(page); await page.evaluate(() => document.activeElement && document.activeElement.blur()); await sleep(700); await page.screenshot({ path: path.join(out, name), type: 'jpeg', quality: 82 }); console.log('wrote', name); };
 const go = async (page, id) => { await page.evaluate(i => window.logiGo(i), id); await sleep(900); await top(page); };
+// The favourites bar (js/favs.js), with a few of one's pages; it is there from the next start.
+const favourites = async page => { await page.evaluate(() => localStorage.setItem('logi-favs', JSON.stringify(['p:bookings', 'p:gear', 'p:budget', 'p:field']))); await page.reload(); await page.waitForSelector('#favs'); await sleep(900); };
 const harbour = page => page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.find(b => /Harbour Brewing/.test(b.title)).id));
 const openBooking = async page => { const id = await harbour(page); await go(page, 'bookings'); await page.evaluate(i => import('./js/pages/bookings.js').then(m => m.openBooking(i)), id); await sleep(900); };
 
 // [file, alt text, how to show it]
 const SHOTS = [
-  ['01-bookings.jpg', 'Vdex’s Bookings page on a phone: a month calendar with the shoots marked on their days, and the next shoot coming up below it.', async page => {
-    await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8);
+  ['01-bookings.jpg', 'Vdex’s Bookings page on a phone: a month calendar with the shoots marked on their days, the next shoot coming up below it, and a bar of favourite pages along the bottom.', async page => {
+    await favourites(page); await go(page, 'bookings'); await scrollTo(page, '.bk-home .page-head', 8);
   }],
-  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Contacts and Field: the kit’s count and value, search by kit, serial or place, and each item with where it is kept.', async page => {
-    await go(page, 'gear');
+  ['02-crew-equipment-venues-insurance.jpg', 'Vdex’s Equipment page on a phone, under the section dial that also turns to Contacts and Field: the kit’s count and value, search by kit, serial or place, each item with where it is kept, and the bar of favourite pages along the bottom.', async page => {
+    await favourites(page); await go(page, 'gear');
   }],
   ['03-search.jpg', 'Vdex’s search on a phone: “harbour” found in two bookings, a client company and three of its people on Contacts, a venue, a stripboard and a quote, each group with its count.', async page => {
     await page.evaluate(() => import('./js/search.js').then(m => m.openSearch({ show: true, query: 'harbour' }))); await sleep(900);
