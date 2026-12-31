@@ -407,8 +407,8 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
 .card-main { all: unset; box-sizing: border-box; display: grid; gap: 4px; width: 100%; cursor: pointer; min-height: var(--hit); } .card-main:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: 8px; }
 .venue-card { display: grid; gap: 6px; }
 .perm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
-.perm { font-size: .78rem; padding: 3px 9px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg2); white-space: nowrap; }
-.perm b { font-weight: 800; }
+.perm { font-size: .78rem; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--bg2); white-space: nowrap; }
+.perm .vi { width: 1em; height: 1em; vertical-align: -.14em; }
 .perm-allowed { color: var(--ok); border-color: var(--ok); } .perm-ask { color: var(--accent-text); border-color: var(--accent); } .perm-no { color: var(--danger); border-color: var(--danger); }
 .stale { color: var(--danger); }
 .matrix { display: grid; gap: 8px; } .matrix-row { display: grid; grid-template-columns: 1fr minmax(9rem, 11rem); gap: 10px; align-items: center; } .matrix-row label { color: var(--text); font-size: .95rem; }
@@ -469,7 +469,7 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
 .sc-badge:focus-visible { outline: 3px solid var(--focus); }
 .sc-gutter .sc-badge { font-size: .62rem; padding: 2px 3px; margin: 0; }
 .sc-bar { position: sticky; bottom: 0; z-index: 5; margin-top: 10px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; padding-bottom: calc(10px + env(safe-area-inset-bottom)); box-shadow: 0 -6px 18px #0004; }
-.sc-bar .actions { margin-top: 8px; } .sc-bar .actions .btn { flex: 1 1 auto; justify-content: center; }
+.sc-bar .actions { margin-top: 8px; } .sc-bar .actions .btn { flex: 1 1 auto; justify-content: center; padding-inline: 8px; } /* (narrow sides, so that the four are on two rows on a phone 375 px wide) */
 .sc-target { min-width: 0; word-break: break-word; }
 .import-preview { display: grid; gap: 6px; } .import-sample { border-left: 3px solid var(--line); padding-left: 10px; display: grid; gap: 2px; }
 

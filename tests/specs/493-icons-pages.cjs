@@ -4,7 +4,7 @@
 //  2. every drawing a page asks for by name is one js/icons.js has;
 //  3. what stands for a section or a menu row is on its key, what is in a button, a chip or a line of text is plain;
 //  4. controls that are a drawing alone keep their names; the kinds in the service log's list are words alone;
-//  5. every page fits a phone and nothing throws.
+//  5. every page fits a phone, the Mark bar under a script keeps its four buttons on two rows there, and nothing throws.
 const { chromium } = require('playwright'), fs = require('fs'), path = require('path');
 const { acceptTerms, openTwirl } = require('../helpers.cjs');
 const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + name + (extra ? ' — ' + extra : ''));
@@ -46,6 +46,9 @@ const SIGN = /[\u{1F000}-\u{1FAFF}\u2190-\u21FF\u2300-\u23FF\u2460-\u27BF\u29C9\
     const r = await page.evaluate(() => ({ over: document.documentElement.scrollWidth - innerWidth, bare: [...document.querySelectorAll('#page button, #page a')].filter(b => b.querySelector('svg.vi') && !b.textContent.trim() && !b.getAttribute('aria-label')).length }));
     if (r.over > 0) wide.push(p + ' ' + r.over); if (r.bare) bare.push(p);
   }
+  await page.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.openPracticeLog())); await page.locator('.tc-views button', { hasText: 'Script' }).click(); await page.waitForSelector('.sc-bar .sc-edit svg');
+  const rows = await page.evaluate(() => [...new Set([...document.querySelectorAll('.sc-bar .btn')].map(b => Math.round(b.getBoundingClientRect().top)))].length);
+  ok('5. the four buttons of a script’s Mark bar stand on two rows', rows === 2, rows + ' rows');
   ok('4. no control that is a drawing alone is without a name', bare.length === 0, bare.join(', '));
   ok('5. every page fits a phone 375 px wide', wide.length === 0, wide.join(', ')); ok('5. nothing threw', errors.length === 0, errors.join(' / '));
   await browser.close();
