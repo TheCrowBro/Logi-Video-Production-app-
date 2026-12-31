@@ -142,7 +142,7 @@ const current = b => byId('bookings', b.id) || b;
 const UI = { focus: null };
 const holdDel = (el, ...a) => (U.holdDelete ? U.holdDelete(el, ...a) : el);
 // More (util.js 1.7.1); a page still on an older util.js gets the tools as a row of buttons.
-const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, it.ico, ' ' + it.label))));
 const dropItem = (b, id) => { focusNeighbour(b, id); return saveBoard(b, bd => { bd.list = bd.list.filter(x => x.id !== id); }); };
 const focusNeighbour = (b, id) => { const l = boardOf(current(b)).list, i = l.findIndex(x => x.id === id), n = l[i + 1] || l[i - 1]; UI.focus = n ? 'h' + n.id : 'add'; };
 const dayOfItem = (plan, id) => { const d = plan.days.find(x => x.items.some(i => i.id === id)); return d ? d.n : 0; };

@@ -29,7 +29,7 @@ import * as native from './native.js';
 import { endOf, isSealed } from './store.js';
 import { phoneLink } from './calendar.js';
 import * as U from './util.js';
-const icon = U.icon || (await import('./icons.js')).icon; // as in js/bookings-cal.js, which needs this file for the first page
+const icon = U.icon || ((name, key) => { const at = h('span'); import('./icons.js').then(m => at.replaceWith(m.icon(name, key)), () => {}); return at; }); // as in js/bookings-cal.js, which needs this file for the first page
 
 const KEY = 'logi-xcal', CACHE = 'logi-xcal-ev', CAP = 6e5, DESC = 500, DAY = 864e5;
 const BACK = 60 * DAY, AHEAD = 400 * DAY;     // the window of events kept: 60 days back, 400 ahead

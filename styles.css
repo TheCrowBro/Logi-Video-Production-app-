@@ -67,7 +67,7 @@ a { color: var(--accent-text); }
 .cloud { min-height: var(--hit); background: var(--card); border: 1px solid var(--line); color: var(--text); border-radius: 999px; padding: 0 10px; font: inherit; font-size: .85rem; cursor: pointer; display: flex; gap: 4px; align-items: center; }
 /* Vdex's icons (js/icons.js). A mark is drawn in the colour of the words around it. On its key it is the accent's own ink on
    a small brass button with a darker lower edge: for pages, sections, groups and menu rows only. */
-.vi { display: inline-block; flex: none; width: 1.25em; height: 1.25em; vertical-align: -.28em; fill: none; stroke: currentColor; stroke-width: 2; }
+.vi { display: inline-block; flex: none; width: 1.25em; height: 1.25em; vertical-align: -.28em; fill: none; stroke: currentColor; stroke-width: 2; pointer-events: none; } /* a press is the button's, whose mark may be drawn again under the finger */
 .vi-key { width: 1.75rem; height: 1.75rem; vertical-align: middle; border-radius: 21%; background: var(--accent); box-shadow: inset 0 -.13rem 0 #0003; color: var(--accent-ink); }
 .icon-btn > .vi, .drum-btn > .vi { display: block; margin: auto; }
 :is(.tab-ico, .menu-ico, .more-ico, .sr-ico, .twirl-ico, .pr-twirl-ico) > .vi { display: block; margin-inline: auto; } :is(.more-ico, .sr-ico) .vi-key { width: 1.5rem; height: 1.5rem; }

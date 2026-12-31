@@ -23,13 +23,13 @@ import { forecastLine, locationFor } from './weather.js';
 import { getTimes, getPosition, sunClock } from './suncalc.js';
 // Outside calendars (1.7.10): the person's other calendars as grey, read-only blocks in every view (js/outside-cal.js).
 import * as XC from './outside-cal.js';
-const icon = U.icon || (await import('./icons.js')).icon; // the start's own, which keeps a drawing's place and fills it, so that the first page never waits for js/icons.js; that file itself in a page open since before it
+const icon = U.icon || ((name, key) => { const at = h('span'); import('./icons.js').then(m => at.replaceWith(m.icon(name, key)), () => {}); return at; }); // the start's own, which keeps a drawing's place and fills it, so that the first page never waits for js/icons.js; in a page open since before it, a place that file fills. No await here: a file that waits as it starts holds up every other that needs it
 export { clashNote, watchForm, clashesWithOutside } from './outside-cal.js';
 // The page (js/pages/bookings.js) hands over how to draw itself again when an outside calendar has been read anew.
 export const wireOutside = redraw => { XC.onOutside(redraw); XC.startOutside(); };
 // More (moreButton) is newer than the start-up util.js of a page still running an older build, which can fetch this file
 // after a deploy (tools/compat-any.mjs): there the tools come as the row of buttons they were.
-const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, `${it.ico} ${it.label}`))));
+const moreOr = (items, opts) => (U.moreButton ? U.moreButton(items, opts) : h('div', { class: 'subactions' }, items.filter(Boolean).map(it => h('button', { class: 'btn ghost small', type: 'button', onclick: it.onclick }, it.ico, ' ' + it.label))));
 
 let X = null; // the page's side (ctx), handed over on every draw
 let XO = new Map(); // the outside calendars' events on the days in view, by day (XC.outsideIndex)

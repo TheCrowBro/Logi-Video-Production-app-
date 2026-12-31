@@ -58,6 +58,30 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   const gap = await page.evaluate(() => { const o = []; for (const s of document.querySelectorAll('.pr-twirl > summary')) { const k = s.querySelector('.vi-key'), t = s.children[1]; if (k && k.getBoundingClientRect().width) o.push(t.getBoundingClientRect().left - k.getBoundingClientRect().right); } return o; });
   ok('a key in the Controls does not touch its title', gap.every(g => g >= 5), gap);
 
+  // a mark is only a picture: a press lands on the button it stands in, which may be drawn again while it is held down
+  await page.evaluate(() => { const s = document.querySelector('.prompter'); s.querySelector('.pr-panel-close')?.click(); }); await sleep(200);
+  const press = await page.evaluate(() => { const v = document.querySelector('.pr-play svg').getBoundingClientRect(), e = document.elementFromPoint(v.x + v.width / 2, v.y + v.height / 2); return { x: v.x + v.width / 2, y: v.y + v.height / 2, on: e && e.tagName + '.' + (e.getAttribute('class') || '') }; });
+  await page.mouse.click(press.x, press.y); await page.waitForFunction(() => /Pause/.test(document.querySelector('.pr-play').textContent)); await page.waitForFunction(() => document.querySelector('.pr-stage')?.dataset.state !== 'count'); await sleep(3600);
+  const held = await page.evaluate(() => { const v = document.querySelector('.pr-play svg').getBoundingClientRect(); return [v.x + v.width / 2, v.y + v.height / 2]; });
+  await page.mouse.move(held[0] - 60, held[1] - 60); await page.mouse.move(held[0] - 30, held[1] - 20); await page.mouse.move(...held); await sleep(100); await page.mouse.down(); await sleep(700); await page.mouse.up(); await sleep(400);
+  ok('Pause works when its mark is pressed and held while the script runs', /Play/.test(await page.locator('.pr-play').textContent()), [press.on, await page.locator('.pr-play').textContent()]);
+  await page.locator('.pr-close').click(); await sleep(300);
+
+  // the break's offer of a notification gives way to its answer, whichever part of the button was pressed
+  const asked = await ctx.newPage(); asked.on('pageerror', e => errors.push(e.message));
+  await asked.addInitScript(() => { let p = 'default'; window.Notification = class { static get permission() { return p; } static async requestPermission() { return (p = 'granted'); } }; });
+  await asked.goto(URL); await asked.waitForSelector('#rolodex .drum-btn');
+  await asked.evaluate(x => Promise.all([import('./js/store.js'), import('./js/clock.js')]).then(([s, c]) => { for (const what of ['Start', 'Break']) [...c.clockCard(s.byId('bookings', x)).querySelectorAll('button')].find(b => b.textContent.trim().startsWith(what)).click(); }), id);
+  await asked.locator('.sheet button', { hasText: 'Notify me' }).waitFor(); const at = await asked.locator('.sheet button:has-text("Notify me") svg').boundingBox();
+  await asked.mouse.click(at.x + at.width / 2, at.y + at.height / 2); await asked.waitForFunction(() => /get a notification/.test(document.querySelector('.sheet').textContent));
+  ok('the offer of a notification gives way when its mark is the part pressed', (await asked.locator('.sheet button', { hasText: 'Notify me' }).count()) === 0 && (await asked.locator('.sheet button p').count()) === 0); await asked.close();
+
+  // a page still open on a build from before util.js had icon() and the More menu: the calendar's tools are words and marks
+  const old = await ctx.newPage(); old.on('pageerror', e => errors.push(e.message));
+  await old.route('**/js/bookings-cal.js', async r => { const q = await r.fetch(); await r.fulfill({ response: q, body: (await q.text()).replace("import * as U from './util.js';", "import * as NOW from './util.js'; const { icon: _i, moreButton: _m, ...U } = NOW;") }); });
+  await old.goto(URL); await old.waitForSelector('#rolodex .drum-btn'); await old.evaluate(() => window.logiGo('bookings')); await old.waitForSelector('.bk-filters .chip svg.vi path');
+  ok('on an older page the calendar’s tools still read right, each with its mark', !/\[object/.test(await old.locator('#page').textContent()) && (await old.locator('#page .subactions .btn svg.vi-key').count()) > 5, (await old.locator('#page').textContent()).slice(0, 300)); await old.close();
+
   // the pages a link opens: they have no styles.css, so the drawings are sized there
   const links = await page.evaluate(x => Promise.all([import('./js/store.js'), import('./js/crew-link.js'), import('./js/share-out.js')]).then(async ([s, c, o]) => { s.update(d => { d.profile.name = 'Pat Producer'; }); return [await c.crewLink(s.byId('bookings', x)), await o.contactLink()]; }), id);
   for (const [i, what] of ['shoot info', 'contact card'].entries()) {
