@@ -1,4 +1,4 @@
-import { h, empty, fmtShort, safeUrl, telUrl, parseISO, daysUntil, todayISO, holdDelete } from '../util.js';
+import { h, empty, fmtShort, safeUrl, telUrl, parseISO, daysUntil, todayISO, holdDelete, icon } from '../util.js';
 import { db, byId, upsert, update, remove, activeBookings, endOf, subscribe } from '../store.js';
 import { openForm } from '../form.js';
 import { miniMap, mapButtons, hasGeo } from '../map.js';
@@ -9,7 +9,7 @@ export const PERMS = [
 ];
 export const TYPES = ['Studio', 'Office / corporate', 'Residential', 'Outdoor / public space', 'Venue / event hall', 'Hotel', 'Warehouse / industrial', 'Retail / restaurant', 'Other'];
 const PERM_LABEL = { allowed: 'Allowed', ask: 'Needs approval', no: 'Not allowed' };
-const PERM_ICON = { allowed: '✓', ask: '?', no: '✕' };
+const PERM_ICON = { allowed: 'check', ask: 'help', no: 'close' };
 const S = { view: 'list', id: null, q: '' };
 subscribe(r => { if (r === 'space') Object.assign(S, { view: 'list', id: null, q: '' }); });
 
@@ -69,11 +69,11 @@ export function editVenue(v = {}, afterSave) {
 
 export const chips = v => {
   const set = PERMS.filter(([k]) => v.perms && v.perms[k]);
-  return set.length ? h('div', { class: 'perm-chips' }, set.map(([k, l]) => h('span', { class: 'perm perm-' + v.perms[k], title: PERM_LABEL[v.perms[k]] }, h('b', { 'aria-hidden': 'true' }, PERM_ICON[v.perms[k]]), ' ', l, h('span', { class: 'sr-only' }, ': ' + PERM_LABEL[v.perms[k]])))) : null;
+  return set.length ? h('div', { class: 'perm-chips' }, set.map(([k, l]) => h('span', { class: 'perm perm-' + v.perms[k], title: PERM_LABEL[v.perms[k]] }, icon(PERM_ICON[v.perms[k]]), ' ', l, h('span', { class: 'sr-only' }, ': ' + PERM_LABEL[v.perms[k]])))) : null;
 };
 
 export const venues = {
-  id: 'venues', label: 'Venues', icon: '📍',
+  id: 'venues', label: 'Venues',
   render(root) {
     const go = patch => { Object.assign(S, patch); draw(); window.scrollTo({ top: 0 }); };
     const draw = () => {
@@ -115,9 +115,9 @@ function detail(go, draw) {
   const row = (k, val) => val ? h('div', null, h('span', { class: 'muted' }, k), h('span', { class: 'v' }, val)) : null;
   return h('div', null,
     h('div', { class: 'page-head' },
-      h('button', { class: 'btn ghost small', onclick: () => go({ view: 'list' }) }, '‹ Venues'),
+      h('button', { class: 'btn ghost small', onclick: () => go({ view: 'list' }) }, icon('back'), ' Venues'),
       h('button', { class: 'btn ghost', onclick: () => editVenue(v, draw) }, 'Edit')),
-    holdDelete(h('div', { class: 'card hero' }, h('h2', null, v.name), h('div', { class: 'muted' }, v.type || ''), v.address && h('div', { class: 'prewrap' }, '📍 ' + v.address)), 'venue', v.name, dropVenue(v, draw)),
+    holdDelete(h('div', { class: 'card hero' }, h('h2', null, v.name), h('div', { class: 'muted' }, v.type || ''), v.address && h('div', { class: 'prewrap' }, icon('venues'), ' ' + v.address)), 'venue', v.name, dropVenue(v, draw)),
     miniMap(v),
     hasGeo(v.geo) || v.address ? mapButtons(v) : h('p', { class: 'muted small' }, 'Add an address or map location to get directions.'),
     v.perms && Object.keys(v.perms).length > 0 && block('Equipment rules', chips(v)),
@@ -129,7 +129,7 @@ function detail(go, draw) {
       !v.access && !v.parking && !v.power && !v.hospital && h('span', { class: 'muted' }, 'Nothing recorded yet.'))),
     (v.contact || v.phone || v.email) && block('Contact', h('div', { class: 'card' },
       v.contact && h('strong', null, v.contact),
-      h('div', { class: 'actions' }, v.phone && h('a', { class: 'btn ghost small', href: telUrl(v.phone) }, '📞 ' + v.phone), v.email && h('a', { class: 'btn ghost small', href: 'mailto:' + v.email }, '✉ ' + v.email)))),
+      h('div', { class: 'actions' }, v.phone && h('a', { class: 'btn ghost small', href: telUrl(v.phone) }, icon('call'), ' ' + v.phone), v.email && h('a', { class: 'btn ghost small', href: 'mailto:' + v.email }, icon('mail'), ' ' + v.email)))),
     v.notes && block('Notes', h('p', { class: 'prewrap' }, v.notes)),
     staleNote(v),
     block('Upcoming shoots here', mine.length

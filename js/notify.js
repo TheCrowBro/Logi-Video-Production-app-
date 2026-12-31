@@ -63,7 +63,7 @@ export function scheduleBreak(br, label, onEnd) {
   }
   const at = (when, id, fn) => { if (scheduled.fired.has(id)) return; const t = setTimeout(() => { scheduled.fired.add(id); fn(); }, Math.max(0, when - now)); scheduled.timers.push(t); };
   if (prefs.early && br.planned >= 10) at(end - 2 * 6e4, 'early', () => { if (background()) show('2 minutes left', `Your ${label} break ends soon.`, { tag: 'logi-break-early' }); });
-  at(end, 'end', () => { show(endWords[0], endWords[1], { urgent: true, actions: [{ action: 'back', title: '▶ Back to work' }, { action: 'later', title: '5 more min' }] }); onEnd && onEnd(); });
+  at(end, 'end', () => { show(endWords[0], endWords[1], { urgent: true, actions: [{ action: 'back', title: 'Back to work' }, { action: 'later', title: '5 more min' }] }); onEnd && onEnd(); });
 }
 export function cancelBreak() {
   scheduled.timers.forEach(clearTimeout); scheduled = { key: null, timers: [], fired: new Set() };

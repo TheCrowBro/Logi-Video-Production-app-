@@ -7,6 +7,7 @@
 // files need a licence from the start (store.setPaid). Making a link or QR code that passes on the contact card or
 // equipment needs the trial or a licence. A device a paid licence stopped covering keeps Export backup for 30 days.
 import { h, sheet, toast, announce, muteToasts } from './util.js';
+import { icon } from './icons.js';
 import { setGate, redraw, setPaid, importChecked } from './store.js';
 import * as store from './store.js';
 
@@ -244,7 +245,7 @@ function paintBar() {
     : [small('Details', () => detailsSheet(), true)];
   const cls = 'update-bar licence-bar' + (urgent ? ' urgent' : '');
   const parts = [h('span', null, text), ...buttons,
-    h('button', { class: 'icon-btn', 'aria-label': 'Hide until Vdex is next opened', onclick: () => { S.hide = key; paintBar(); } }, '✕')];
+    h('button', { class: 'icon-btn', 'aria-label': 'Hide until Vdex is next opened', onclick: () => { S.hide = key; paintBar(); } }, icon('close'))];
   if (!S.bar || S.bar.firstChild.textContent !== text) announce(text);
   // The same element every time, with its contents renewed: what the lock screen set on it when it came up (out of
   // reach while locked) stays, where a new element would sit behind that screen in the Tab order with a Buy button

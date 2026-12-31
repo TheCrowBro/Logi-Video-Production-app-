@@ -24,5 +24,12 @@ export async function encrypt(key, data) {
 }
 export async function decrypt(key, box) { return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: fromB64(box.iv) }, key, fromB64(box.ct))); }
 export const decryptText = async (key, box) => dec.decode(await decrypt(key, box));
+// A long text is squeezed (gzip) before it is encrypted, where the browser can: a database's text to a seventh or so. Short
+// ones are left as they are. squeezes(text): whether it would be.
+export const SQUEEZE_FROM = 300000;
+export const squeezes = text => text.length >= SQUEEZE_FROM && typeof CompressionStream === 'function' && typeof DecompressionStream === 'function';
+const through = (data, by) => new Response(new Blob([data]).stream().pipeThrough(by));
+export const squeeze = async text => new Uint8Array(await through(text, new CompressionStream('gzip')).arrayBuffer());
+export const unsqueeze = data => through(data, new DecompressionStream('gzip')).text();
 export const sha256 = data => crypto.subtle.digest('SHA-256', typeof data === 'string' ? enc.encode(data) : data);
 export const utf8 = buf => dec.decode(buf);

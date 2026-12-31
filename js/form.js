@@ -1,21 +1,27 @@
 // Schema-driven edit form shown in a sheet.
-import { h, sheet, groupBy, toast } from './util.js';
+import { h, sheet, groupBy, toast, icon } from './util.js';
 import { parseMapLink, geocode } from './map.js';
 import { canChange } from './store.js';
 
 /*
- fields: [{ key, label, type, options, required, placeholder, list, rows, columns, empty, hint, missing, tool }]
- tool(form): an element put under the box (a button that fills boxes of the form, as Paste date & time does)
+ fields: [{ key, label, type, options, required, placeholder, list, rows, columns, empty, hint, missing, tool, when, pick }]
+ tool(form, control): an element put under the box (a button that fills boxes of the form, as Paste date & time does);
+   control is the field's own box, for a tool that fills that one
+ when(values): the field is shown only while it answers true, asked again at every change with what the form holds
+   then. A field hidden so still keeps and saves what it holds (Contacts: a crew rate stays on someone made a client).
+ pick (rows): { label, open(add) }, a second button beside "+ Add": add(row) puts a row in (picked from a list)
  types: text tel email url number date time textarea select checks rows matrix place role
+ onOpen(values): told once, as the form opens, what it would save untouched
  validate(values): { key, message } for a box that cannot be saved as it is (the form stays open, the message on that
  box), or nothing. A select whose stored value is no longer among its options keeps it (named by `missing`).
 */
-export function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'Save', validate = null }) {
+export function openForm({ title, fields, values = {}, onSave, onDelete, saveLabel = 'Save', validate = null, onOpen = null }) {
   const readers = [];
   const checks = []; // each answers [box, message] for something the form cannot save as it stands, or nothing
   const saved = []; // run after a save went through
   const boxesByKey = {};
   const qtyByKey = {};
+  const shownWhen = []; // [field div, when(values)]
   const form = h('form', { class: 'form', novalidate: false });
 
   fields.forEach((f, i) => {
@@ -30,7 +36,7 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
       // Per-item permission picker: not set / allowed / needs approval / not allowed.
       const cur = { ...(val || {}) };
       const sels = f.items.map(([k, label]) => {
-        const sel = h('select', { id: `${id}-${k}`, 'aria-label': label }, [['', 'Not set'], ['allowed', '✓ Allowed'], ['ask', '? Needs approval'], ['no', '✕ Not allowed']].map(([v, l]) => h('option', { value: v, selected: (cur[k] || '') === v }, l)));
+        const sel = h('select', { id: `${id}-${k}`, 'aria-label': label }, [['', 'Not set'], ['allowed', 'Allowed'], ['ask', 'Needs approval'], ['no', 'Not allowed']].map(([v, l]) => h('option', { value: v, selected: (cur[k] || '') === v }, l)));
         return [k, sel, h('div', { class: 'matrix-row' }, h('label', { for: sel.id }, label), sel)];
       });
       control = h('div', { class: 'matrix' }, sels.map(s => s[2]));
@@ -53,11 +59,11 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
             e.target.disabled = true;
             try { set(await geocode(a)); toast('Location found'); } catch (err) { toast(err.message || 'Lookup failed. Are you online?'); }
             e.target.disabled = false;
-          } }, '🔎 Find from address'),
+          } }, icon('search'), ' Find from address'),
           h('button', { type: 'button', class: 'btn ghost small', onclick: () => {
             if (!navigator.geolocation) return toast('Location is not available here');
             navigator.geolocation.getCurrentPosition(p => { set({ lat: +p.coords.latitude.toFixed(6), lon: +p.coords.longitude.toFixed(6) }); toast('Using your current location'); }, () => toast('Could not get your location'), { timeout: 10000 });
-          } }, '📡 I’m here now')));
+          } }, icon('live'), ' I’m here now')));
       readers.push(() => [f.key, lat.value !== '' && lon.value !== '' ? { lat: Number(lat.value), lon: Number(lon.value) } : null]);
       // One of the two alone is no place: said, instead of saving the form without what was typed.
       checks.push(() => ((lat.value === '') !== (lon.value === '') ? [lat.value === '' ? lat : lon, 'Enter both the latitude and the longitude, or neither'] : null));
@@ -94,7 +100,7 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
         control = h('div', { class: 'checks' }, [...groups].map(([g, items]) => h('fieldset', null,
           g && h('legend', null, g),
           items.map(o => {
-            const cb = h('input', { type: 'checkbox', checked: checked.has(o.value) });
+            const cb = h('input', { type: 'checkbox', checked: checked.has(o.value), value: o.value }); // (value: a team's crew list marks each person's days, B4b)
             boxes.push([o.value, cb]);
             let stepper = null;
             if (f.qtyKey && o.qtyMax > 1) {
@@ -103,9 +109,9 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
               const clamp = n => { input.value = Math.min(o.qtyMax, Math.max(1, Math.floor(n) || 1)); };
               input.addEventListener('change', () => { clamp(Number(input.value)); if (Number(input.value) > 1) cb.checked = true; });
               stepper = h('div', { class: 'stepper' },
-                h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One fewer ${o.label}`, onclick: () => clamp(Number(input.value) - 1) }, '−'),
+                h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One fewer ${o.label}`, onclick: () => clamp(Number(input.value) - 1) }, icon('minus')),
                 input,
-                h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One more ${o.label}`, onclick: () => { clamp(Number(input.value) + 1); cb.checked = true; } }, '+'));
+                h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One more ${o.label}`, onclick: () => { clamp(Number(input.value) + 1); cb.checked = true; } }, icon('plus')));
               (qtyByKey[f.key] ||= new Map()).set(o.value, { input, clamp });
             }
             if (o.adds) cb.addEventListener('change', () => {
@@ -130,10 +136,11 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
             step: c.type === 'number' ? (c.step ?? 'any') : null, inputMode: c.type === 'number' ? 'decimal' : null, // prices like 0.76 or 12.50
             oninput: e => { r[c.key] = e.target.value; },
           })),
-          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove row', onclick: () => { rows.splice(ri, 1); draw(); } }, '✕'))));
+          h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove row', onclick: () => { rows.splice(ri, 1); draw(); } }, icon('close')))));
       };
       draw();
-      control = h('div', null, list, h('button', { type: 'button', class: 'btn ghost small', onclick: () => { rows.push({}); draw(); } }, '+ Add'));
+      control = h('div', null, list, h('button', { type: 'button', class: 'btn ghost small', onclick: () => { rows.push({}); draw(); } }, '+ Add'),
+        f.pick && h('button', { type: 'button', class: 'btn ghost small', onclick: () => f.pick.open(row => { rows.push({ ...row }); draw(); }) }, f.pick.label));
       // A row counts by the boxes shown: one emptied by hand goes, whatever it carries unseen (a saved line's id).
       readers.push(() => [f.key, rows.filter(r => f.columns.some(c => String(r[c.key] ?? '').trim()))]);
     } else {
@@ -148,9 +155,17 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
       if (listEl) control = h('div', null, control, listEl);
     }
 
-    form.append(h('div', { class: 'field' + (['checks', 'rows', 'matrix', 'place'].includes(f.type) ? ' wide' : '') },
-      h('label', { for: id }, f.label, f.required && h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), control, f.hint && h('small', { class: 'muted' }, f.hint), f.tool && f.tool(form)));
+    const box = control.matches?.('input, select, textarea, button') ? control : control.querySelector?.('input, select, textarea') || control;
+    const div = h('div', { class: 'field' + (['checks', 'rows', 'matrix', 'place'].includes(f.type) ? ' wide' : '') },
+      h('label', { for: id }, f.label, f.required && h('span', { class: 'req', 'aria-hidden': 'true' }, ' *')), control, f.hint && h('small', { class: 'muted' }, f.hint), f.tool && f.tool(form, box));
+    form.append(div);
+    if (f.when) shownWhen.push([div, f.when]);
   });
+  // Fields shown for some answers only (`when`): asked with the values the form holds now, at the start and at each change.
+  const current = () => { const out = { ...values }; readers.forEach(r => { const [k, v] = r(); out[k] = v; }); return out; };
+  const showFields = () => { if (!shownWhen.length) return; const now = current(); for (const [div, when] of shownWhen) div.hidden = !when(now); };
+  if (onOpen) onOpen(current());
+  showFields(); form.addEventListener('change', showFields); form.addEventListener('input', e => { if (e.target.tagName === 'SELECT') showFields(); });
 
   const { close } = sheet(title, form, { dismissOnBackdrop: false });
   const actions = h('div', { class: 'form-actions' },
@@ -172,7 +187,7 @@ export function openForm({ title, fields, values = {}, onSave, onDelete, saveLab
     e.preventDefault();
     clearRefused();
     // Spaces alone are not an answer: the browser lets them through "required", and they would be saved as nothing.
-    const blank = [...form.querySelectorAll('input[required], textarea[required]')].find(el => !el.value.trim());
+    const blank = [...form.querySelectorAll('input[required], textarea[required]')].find(el => !el.value.trim() && !el.closest('.field[hidden]'));
     if (blank) return refuse(blank, 'Fill this in');
     for (const check of checks) { const no = check(); if (no) return refuse(no[0], no[1]); }
     const out = { ...values };

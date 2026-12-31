@@ -17,6 +17,55 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.9.0', date: '2026-12-31', big: true,
+    new: [
+      'Vdex has its own icons, drawn for it in brass to match the Rolodex, in place of your device’s emoji. They follow your colour theme, in dark and light, and look the same on every phone and computer.',
+      'Favourites: your own bar of shortcuts that stays on every page. Tap ☆ to add the page you are on, or open the menu ☰ → Favourites to choose pages, new things and single sections of Settings, and to put them in order. With cloud storage linked, your favourites are the same on all your devices.',
+    ],
+    fixed: [
+      'The Rolodex no longer flickers or shows a dark line across its cards as it turns.',
+    ],
+  },
+  {
+    version: '1.8.3', date: '2026-12-26', big: false,
+    fixed: [
+      'With Vdex open in two windows, closing or hiding one just as the other saves could, very rarely, make it forget your cloud storage sign-in. It no longer does.',
+    ],
+  },
+  {
+    version: '1.8.2', date: '2026-12-26', big: false,
+    fixed: [
+      'With a PIN and years of bookings, Vdex had no room to keep the encrypted copy of your data, so the data stayed on the device unencrypted. The encrypted copy now takes far less room, so about twice as much fits. Vdex still tells you if it ever runs out.',
+      'With more than 200 items, the Equipment page stays where you were when something changes.',
+    ],
+  },
+  {
+    version: '1.8.1', date: '2026-12-24', big: false,
+    changed: [
+      'Vdex is quicker with a lot in it: the search, the Equipment and Money pages and the pipeline open sooner, and Vdex no longer pauses for a moment after a change when your calendar feed is on.',
+      'Updates arrive faster and use less data: after this one, Vdex fetches only the files that changed.',
+      'The copy of your data in your linked storage is about 40% smaller, so it uploads sooner. It holds the same data, and a backup you save yourself is as before.',
+    ],
+    fixed: [
+      'If some of Vdex’s files did not arrive while it was starting, it now tries once more instead of staying on an empty screen.',
+      'With hundreds of contacts, the Contacts page opens faster and stays where you were reading when something changes.',
+    ],
+  },
+  {
+    version: '1.8.0', date: '2026-12-18', big: true,
+    new: [
+      'Crew is now Contacts: your crew and your clients in one place. Each contact is Crew, Client, or both, for the director who also hires you. The chips at the top show All, Crew or Clients, and the department and role chips still work within your crew.',
+      'Clients have a job title, a company, a billing address and a VAT or tax number. The address and number are printed under the client’s name on your quotes and invoices.',
+      'Crew teams and companies: name a group of crew, such as your wedding crew, and add the whole team to a booking in one tap. A company holds the client contacts who work there, and its own billing details.',
+      'On a booking, pick the client from your Contacts or type a name as before. A new name can be saved as a company or a client as you type it.',
+      'Stakeholders can be picked from your client contacts, and one tap saves someone you typed on a booking as a contact at the booking’s company.',
+      'The client names already on your bookings can be turned into companies or clients with one tap: Contacts → Clients → From your bookings, or ＋ Save to Contacts on the booking.',
+    ],
+    changed: [
+      'Your bookings keep their client names exactly as they were typed, on quotes, invoices, call sheets, the calendar and the Budget page. Nothing to redo.',
+    ],
+  },
+  {
     version: '1.7.15', date: '2026-12-14', big: true,
     new: [
       'Crew links: someone who opens your “Share with crew” link without Vdex is now offered to install Vdex first, and the shoot then opens in the app. On Android, in Chrome or Edge it is one tap; on an iPhone or iPad the page shows the Add to Home Screen steps and a Copy link button, to paste under Add from a link; on a computer it also offers the desktop app.',

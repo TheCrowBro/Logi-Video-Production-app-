@@ -5,6 +5,7 @@
 // js/gear-columns.js understands it, js/gear-import.js compares it with what is owned and adds it. Adding respects
 // read-only mode and needs no licence. Whatever a file holds is only ever shown as text. Loaded on first use.
 import { h, sheet, toast, announce, money, nodes, parseISO } from './util.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import * as native from './native.js';
 import * as T from './table-read.js';
@@ -43,6 +44,14 @@ function undoLast() {
   toast(text);
   return true;
 }
+// The bar is about the Vdex the import went into: another shown, it goes (the import can still be undone from Import…
+// back there). spaceShown() and can() are newer than 1.6.0, so each is asked behind a test of its own.
+const shownSp = () => (store.spaceShown ? store.spaceShown() : null) || null;
+store.subscribe(reason => { if (reason === 'space') closeBar(); });
+const here = () => !!last && (last.done.sp || null) === shownSp();
+// A team keeps its records on its server, within its storage there (js/gear-import.js roomFor): when that is full,
+// these words say so, not the words about the space on this device.
+const teamFull = () => (shownSp() && store.can && !store.can('room') ? `Your team’s storage is full, so nothing can be imported until room is made${store.can('admin') ? '' : ': ask your admin'}.` : '');
 function timeUp() {
   if (!bar) return;
   if (bar.contains(document.activeElement)) { barTimer = setTimeout(timeUp, BAR_LOOKS_AGAIN); return; } // someone is on Undo: it is not taken from under them
@@ -58,7 +67,7 @@ export function offerUndo(done, name) {
   last = done.added.length + done.updated.length + (done.kitsAdded || []).length + (done.kitsBefore || []).length ? { done, name: String(name || 'a list') } : null;
   if (!last) return null;
   const undo = h('button', { class: 'btn small', type: 'button', onclick: undoLast }, 'Undo');
-  bar = h('div', { class: 'undo-bar', role: 'group', 'aria-label': 'Import finished' }, h('span', null, said(done)), undo, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: closeBar }, '✕'));
+  bar = h('div', { class: 'undo-bar', role: 'group', 'aria-label': 'Import finished' }, h('span', null, said(done)), undo, h('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Dismiss', onclick: closeBar }, icon('close')));
   document.body.append(bar);
   barTimer = setTimeout(timeUp, BAR_STAYS);
   announce(`${said(done)}. Undo is offered for a short while, and under Import… until Vdex is closed.`);
@@ -69,6 +78,7 @@ export function offerUndo(done, name) {
 // file: a list that is already in hand (one another app handed to Vdex, js/share-in.js); it is read straight away.
 export async function openGearImport({ file = null } = {}) {
   await store.licenceKnown(); // whether changes are allowed is known before Add is offered
+  const full0 = teamFull(); if (full0) { toast(full0); return; } // (a list handed over by another app, js/share-in.js, comes here too)
   const body = h('div', { class: 'stack gi' });
   let open = true, reading = 0; // reading: which read is the one being waited for (a later choice overtakes an earlier one)
   // A tap beside the sheet does not close it, as with every form: the columns set and the list pasted are work to lose.
@@ -104,13 +114,13 @@ export async function openGearImport({ file = null } = {}) {
     const area = h('textarea', { id: 'gi-paste', rows: 5, spellcheck: false, autocapitalize: 'off', placeholder: 'Sony FX6\n2x Aputure 600d\nSennheiser MKH 416 (S/N 4512345)', value: pasted, oninput: e => { pasted = e.target.value; } });
     show(
       h('p', { class: 'small' }, 'Bring in the kit list you already keep, so you do not have to type it again. Vdex shows you what it makes of the list, and you can correct it, before anything is added.'),
-      h('button', { class: 'btn primary gi-choose', type: 'button', onclick: pick }, '📄 Choose a file'), fileIn, warn, busy,
+      h('button', { class: 'btn primary gi-choose', type: 'button', onclick: pick }, icon('file'), ' Choose a file'), fileIn, warn, busy,
       h('p', { class: 'small muted' }, 'A CSV or Excel (.xlsx) file: your own spreadsheet, an export from another kit app, a rental house’s list, an insurer’s equipment schedule, or Vdex’s own asset register. From Numbers or Google Sheets, export or download it as CSV or Excel first.'),
       h('label', { class: 'gi-or', for: 'gi-paste' }, 'Or paste the list here'),
       area,
       h('p', { class: 'small muted' }, 'Rows copied out of a spreadsheet, or one item on each line.'),
       h('button', { class: 'btn ghost gi-use', type: 'button', onclick: () => load(opt => T.readTableText(area.value, opt)) }, 'Use the pasted list'),
-      last && h('div', { class: 'note small gi-last' }, `The last import (${said(last.done)}, from ${last.name}) can still be undone. `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { if (undoLast()) choose(); } }, 'Undo that import')),
+      here() && h('div', { class: 'note small gi-last' }, `The last import (${said(last.done)}, from ${last.name}) can still be undone. `, h('button', { class: 'btn ghost small', type: 'button', onclick: () => { if (undoLast()) choose(); } }, 'Undo that import')),
       h('p', { class: 'small muted' }, 'Nothing is sent anywhere: the list is read on this device.'));
     if (focus) setTimeout(() => { const b = body.querySelector('.gi-choose'); if (b && open) b.focus({ preventScroll: true }); }, 60);
     if (given) load(opt => T.readTableFile(given, opt));
@@ -130,7 +140,7 @@ export async function openGearImport({ file = null } = {}) {
   const examples = i => { const seen = []; for (const r of L.body) { const v = r.cells[i]; if (v && !seen.includes(v)) { seen.push(v); if (seen.length === 3) break; } } return seen.map(v => short(v.replace(/\s+/g, ' '), 28)).join(' · '); };
   const line = x => [
     h('div', null, h('strong', null, x.name), x.qty > 1 && ` × ${x.qty}`),
-    h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value != null && x.value !== '' && money(x.value, sym) + (x.qty > 1 ? ' each' : ''), x.location && '📍 ' + x.location, x.purchased && 'bought ' + day(x.purchased), x.warranty && 'warranty until ' + day(x.warranty), x.serviceEvery && `service every ${x.serviceEvery} months`, x.lastService && 'last service ' + day(x.lastService), x.firmware && 'firmware ' + x.firmware].filter(Boolean).join(' · ') || 'No other details'),
+    h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value != null && x.value !== '' && money(x.value, sym) + (x.qty > 1 ? ' each' : ''), x.location && 'in ' + x.location, x.purchased && 'bought ' + day(x.purchased), x.warranty && 'warranty until ' + day(x.warranty), x.serviceEvery && `service every ${x.serviceEvery} months`, x.lastService && 'last service ' + day(x.lastService), x.firmware && 'firmware ' + x.firmware].filter(Boolean).join(' · ') || 'No other details'),
     x.notes && h('div', { class: 'muted small prewrap' }, short(x.notes, 160))];
 
   function preview(focus) {
@@ -213,7 +223,7 @@ export async function openGearImport({ file = null } = {}) {
       if (!store.canChange()) return;
       // Room for the database as it would be saved (js/gear-import.js roomFor): a list that would not fit is turned
       // down here, before anything is added, rather than added and then not saved.
-      if (!M.roomForGear(plan)) { full.textContent = `This list is bigger than the space Vdex has on this device, so nothing was added. Import it in parts, or leave out a column such as Notes.`; full.hidden = false; full.scrollIntoView({ block: 'nearest' }); return; }
+      if (!M.roomForGear(plan)) { full.textContent = shownSp() ? `Your team’s storage is full, so nothing was added.${store.can && store.can('admin') ? ' Make room in it first, then import the list again.' : ' Ask your admin to make room.'}` : 'This list is bigger than the space Vdex has on this device, so nothing was added. Import it in parts, or leave out a column such as Notes.'; full.hidden = false; full.scrollIntoView({ block: 'nearest' }); return; }
       go.disabled = true;
       const page = await import('./pages/gear.js'); // loaded already: Import is on that page
       const done = M.applyGearImport(plan);

@@ -3,6 +3,7 @@
 // it holds the log, the script and the takes; this one hears them over a BroadcastChannel and answers with where it
 // is. It never opens the vault, so it has no lock of its own: it shows only the script it is given, while it is open.
 import { h } from './util.js';
+import { icon } from './icons.js';
 import { makeStage, P, reload } from './prompter-stage.js';
 
 const bc = new BroadcastChannel('vdex-prompter');
@@ -17,8 +18,8 @@ const stage = makeStage({ onState: s => {
   if (!running(s)) { root.classList.remove('cursor-off', 'was-on'); clearTimeout(hideTimer); }
   bc.postMessage({ t: 'state', s: { ...s, prefs: { ...P } } });
 } });
-const fill = h('button', { class: 'btn pr-fill', type: 'button', onclick: () => document.documentElement.requestFullscreen?.().catch(() => {}) }, '⛶ Fill this screen');
-const wait = h('div', { class: 'pr-wait' }, h('p', null, 'This is the prompter’s window. Open it from Vdex on this computer: TC Notes → a log → Prompter → 🖥 Second screen.'));
+const fill = h('button', { class: 'btn pr-fill', type: 'button', onclick: () => document.documentElement.requestFullscreen?.().catch(() => {}) }, icon('full'), ' Fill this screen');
+const wait = h('div', { class: 'pr-wait' }, h('p', null, 'This is the prompter’s window. Open it from Vdex on this computer: TC Notes → a log → Prompter → Second screen.'));
 const root = h('div', { class: 'prompter pr-window', 'data-state': 'paused', role: 'main', 'aria-label': 'Teleprompter' }, stage.el, fill, wait);
 document.body.append(root);
 stage.attach();

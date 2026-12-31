@@ -17,20 +17,22 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 const read = f => fs.readFileSync(path.join(ROOT, f), 'utf8');
 const PIN = '246813';
 
-// index.html as it was before the organisation build began (step 0). It must not change: its preload list is the
+// index.html as it was before the organisation build began (step 0), but for one change since: the owner's own icons, drawn
+// in the page so that none is waited for (spec 490 holds them to js/icons.js). It must not change: its preload list is the
 // start-up graph, and a page of the build before must keep working with the modules of this one.
-const INDEX_SHA256 = '4bac4b6ab79e0c85a77260e82457bd9a085b498a969ee079510f116aa096e556';
+const INDEX_SHA256 = '6eba2f5d2cb2b37331940ceada91395f5f4e19472c9e996637ba4cbd04cbc285';
 // What the two start-up modules this track changes weighed before it began. When a fix to Vdex itself is merged into
 // the organisation's branch, whoever merges it raises these by what the fix added, as with START_BYTES in spec 50.
-const WAS = { 'js/app.js': 22030, 'js/rolodex.js': 5029 };
-const ORG_FILE = f => /^(js\/org\/|(js\/pages\/team\.js|js\/zip-write\.js|org-terms\.html|org-privacy\.html)$)/.test(f);
+// + 72 app.js: a page opened just after another was drawn again is no longer held in place (a fix to Vdex itself: show()).
+const WAS = { 'js/app.js': 22196, 'js/rolodex.js': 5029 };
+const ORG_FILE = f => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
 // Anything of an organisation in a path, a storage key, a database's or a cache's name.
-const ORG_REQ = q => /\/org(\/|$|\?)|\/js\/org\/|pages\/team\.js|zip-write\.js|org-(terms|privacy)\.html/.test(q);
+const ORG_REQ = q => /\/org(\/|$|\?)|\/js\/org\/|pages\/team\.js|zip-write\.js|org-[a-z-]+\.html/.test(q);
 
 /* ================================= 1, 2, 5, 6: the files ================================= */
 async function files() {
   const index = read('index.html');
-  ok('index.html is byte for byte what it was before the organisation build', crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex') === INDEX_SHA256, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex'));
+  ok('index.html is byte for byte what it was before the organisation build, but for the icons drawn in it', crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex') === INDEX_SHA256, crypto.createHash('sha256').update(fs.readFileSync(path.join(ROOT, 'index.html'))).digest('hex'));
   const { BUDGET, STORAGE } = await import('data:text/javascript,' + encodeURIComponent(read('js/org/proto.js')));
   const startup = ['js/app.js', ...[...index.matchAll(/rel="modulepreload" href="([^"]+)"/g)].map(m => m[1])];
   ok('the start-up modules are the 35 of the build before', startup.length === BUDGET.startupModules && startup.length === 35 && !startup.some(ORG_FILE), startup.length);
@@ -44,6 +46,10 @@ async function files() {
   ok('js/licence-web.js loads it only from an answer that carries the server’s `org` member', JSON.stringify(lazies('js/licence-web.js').filter(s => /org\//.test(s))) === JSON.stringify(["'./org/boot.js'"]) && /if \(o && o\.mode === 'on'\) \{[\s\S]{0,260}?import\('\.\/org\/boot\.js'\)/.test(read('js/licence-web.js')) && (read('js/licence-web.js').match(/orgSwitch\(/g) || []).length === 2);
   const boot = read('js/org/boot.js'), where = read('js/org/where.js');
   ok(`js/org/boot.js is small (${Buffer.byteLength(boot)} of ${BUDGET.bootBytes} bytes) and imports nothing until it has decided to`, Buffer.byteLength(boot) <= BUDGET.bootBytes && !/^\s*import\s/m.test(boot) && !/^\s*import\s/m.test(where), Buffer.byteLength(boot));
+  // What somebody in no team fetches where teams are on (the question, Account) brings no more of a team with it: neither the
+  // words nor the screens of a staff list, a company sign-in or a stopped access come before they are needed (B6).
+  const light = ['js/org/boot.js', 'js/org/where.js', 'js/org/first-use.js', 'js/org/account.js'], more = light.flatMap(f => [...code(f).matchAll(/^\s*(?:import|export)\b[^;'"]*?\bfrom\s*'([^']+)'|^\s*import\s*'([^']+)'/gm)].map(m => m[1] || m[2]).filter(x => !x.startsWith('../') && !light.includes('js/org/' + x.slice(2))).map(x => f + ' → ' + x));
+  ok('…and the four files somebody in no team may fetch import only each other and the app’s own; nothing of a staff list or a stopped access is among what starts Vdex', more.length === 0 && !startup.some(f => /scim|staff list|stopped your access/i.test(read(f))), more);
   const weigh = f => Buffer.byteLength(read(f).replace(/\r\n/g, '\n')), grown = Object.keys(WAS).reduce((n, f) => n + weigh(f) - WAS[f], 0);
   ok(`the shell’s share of the start-up byte budget holds (${grown} of ${BUDGET.growth.U1} bytes in js/app.js and js/rolodex.js)`, grown <= BUDGET.growth.U1 && Object.keys(WAS).every(f => startup.includes(f)), grown);
   const css = read('styles.css'), block = n => { const m = new RegExp('/\\* ---- org: ' + n + ' ---- \\*/([\\s\\S]*?)/\\* ---- end org: ' + n + ' ---- \\*/').exec(css); return m ? Buffer.byteLength(m[1]) : -1; };
@@ -126,7 +132,7 @@ const state = page => page.evaluate(async () => {
 const PERSONAL_KEYS = ('logi-allowance logi-backup-cloud logi-backup-export logi-backup-nudge logi-bk-open logi-break logi-break-early logi-breakdefault logi-cal logi-cal-phone logi-clock logi-cloud-who logi-crew-share logi-db-v1 logi-dbx-client logi-dbx-redirect logi-dbx-state logi-dbx-token logi-dbx-verifier logi-decl logi-dev logi-dropbox-key logi-erasing logi-eyeh logi-feed-drive logi-feed-url logi-gdrive-feed logi-gdrive-file logi-gdrive-id logi-gdrive-on logi-google-email logi-google-scopes logi-google-tokens logi-hours-range logi-icloud-pending logi-icloud-session logi-import-room logi-loc logi-lock logi-lock-setup logi-me-code logi-money-nudge logi-ms-id logi-ms-pkce logi-ms-token logi-notify logi-own-dropbox logi-own-google logi-own-microsoft logi-prefs logi-prompter logi-prompter-ui logi-provider logi-service-nudge logi-share logi-stdday logi-sun-marks logi-sync-at logi-tab logi-tclog logi-terms logi-tour logi-tour-at logi-units logi-vault logi-vault-broken logi-voice-ok logi-webdav logi-wiped logi-wx logi-wx-units logi-xcal logi-xcal-ev '
   + 'vdex-add vdex-bio vdex-calendar-sync vdex-erased vdex-google-state vdex-licence vdex-paid vdex-prompter vdex-secrets vdex-seen-version vdex-whats-new').split(' ');
 const strayKeys = s => [...s.all.ls.split(','), ...s.all.ss.split(',')].filter(k => k && !PERSONAL_KEYS.includes(k));
-const dark = (d, s) => s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && strayKeys(s).length === 0 && s.dbs.length === 0 && s.caches.length === 0 && !d.requests.some(ORG_REQ) && !d.worker.some(ORG_REQ) && s.tabs === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues';
+const dark = (d, s) => s.seen.length === 0 && s.now === 0 && s.globals.length === 0 && s.keys.length === 0 && strayKeys(s).length === 0 && s.dbs.length === 0 && s.caches.length === 0 && !d.requests.some(ORG_REQ) && !d.worker.some(ORG_REQ) && s.tabs === 'Bookings,Budget,Contacts,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues';
 const told = (d, s) => ({ seen: s.seen, now: s.now, globals: s.globals, keys: s.keys, stray: strayKeys(s), dbs: s.dbs, caches: s.caches, requests: d.requests.filter(ORG_REQ), worker: d.worker.filter(ORG_REQ), tabs: s.tabs });
 const unlock = async page => { await page.waitForSelector('.lock'); await page.keyboard.type(PIN); await page.waitForFunction(() => !document.querySelector('.lock')); await page.waitForSelector('#rolodex .drum-btn', { timeout: 60000 }); };
 // Through every section, with Settings' parts opened, a booking's own page and its call sheet, sharing out (the contact
@@ -210,7 +216,7 @@ async function personal(browser) {
   const sw = await d.page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise(x => setTimeout(() => x(false), 15000))]));
   await d.page.waitForFunction(async () => { const names = await caches.keys(); for (const n of names) if ((await (await caches.open(n)).keys()).length > 30) return true; return false; }, null, { timeout: 30000 }).catch(() => {});
   const offlineCopy = await d.page.evaluate(async () => { const out = []; for (const n of await caches.keys()) for (const q of await (await caches.open(n)).keys()) out.push(new URL(q.url).pathname); return out; });
-  ok('the offline copy holds no organisation file', sw && offlineCopy.length > 30 && !offlineCopy.some(p => /\/js\/org\/|pages\/team\.js|zip-write\.js|org-(terms|privacy)\.html/.test(p)), [sw, offlineCopy.length, offlineCopy.filter(p => /org/.test(p))]);
+  ok('the offline copy holds no organisation file', sw && offlineCopy.length > 30 && !offlineCopy.some(p => /\/js\/org\/|pages\/team\.js|zip-write\.js|org-[a-z-]+\.html/.test(p)), [sw, offlineCopy.length, offlineCopy.filter(p => /org/.test(p))]);
   await d.ctx.setOffline(true); let mark = d.requests.length;
   const opened = await d.page.reload().then(async () => { await d.page.waitForSelector('.lock', { timeout: 15000 }); await unlock(d.page); return true; }).catch(e => String(e.message).split('\n')[0]);
   await sleep(1500);
@@ -291,7 +297,7 @@ async function turnedOn(browser, STORAGE) {
     await everywhere(d);
     let s = await state(d.page);
     const mine = [STORAGE.status, STORAGE.asked].sort().join();
-    ok('where teams are on, a person who answers "Personal" has today’s Vdex: the same ten sections, no switch, no team, nothing of one on the page', s.tabs === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && s.now === 1 && await d.page.evaluate(() => !document.querySelector('[id^="org-"], #orgSwitch, [class^="org-"], [class*=" org-"], .tab-badge') && !!document.querySelector('link[data-org="shell"]')) && !s.globals.includes('vdexTeam') && !s.globals.includes('logiHook') && !s.globals.includes('__vdexLink'), told(d, s));
+    ok('where teams are on, a person who answers "Personal" has today’s Vdex: the same ten sections, no switch, no team, nothing of one on the page', s.tabs === 'Bookings,Budget,Contacts,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && s.now === 1 && await d.page.evaluate(() => !document.querySelector('[id^="org-"], #orgSwitch, [class^="org-"], [class*=" org-"], .tab-badge') && !!document.querySelector('link[data-org="shell"]')) && !s.globals.includes('vdexTeam') && !s.globals.includes('logiHook') && !s.globals.includes('__vdexLink'), told(d, s));
     ok('…plus the Account section, which Settings is told it may draw', s.globals.join() === 'vdexOrg' && await d.page.evaluate(() => typeof window.vdexOrg.account) === 'function', s.globals);
     ok('…what the device stores for it is two marks (what the server said, that the question was answered), no database and no cache', s.keys.slice().sort().join() === mine && s.dbs.length === 0 && s.caches.length === 0, [s.keys, s.dbs, s.caches]);
     ok('…the server was asked nothing about teams (the licence’s own status answer said they are on), and four files were fetched for the question, once, and Account’s own once Settings → Account was opened', !d.requests.some(q => /^\w+ \/org(\/|$|\?)/.test(q)) && d.requests.filter(q => /\/js\/org\//.test(q)).sort().join() === 'GET /js/org/account.js,GET /js/org/boot.js,GET /js/org/first-use.js,GET /js/org/shell.css,GET /js/org/where.js', d.requests.filter(ORG_REQ));
@@ -313,7 +319,7 @@ async function turnedOn(browser, STORAGE) {
     await sleep(1500);
     s = await state(d.page);
     const loaded = d.requests.slice(mark).filter(q => /\/js\/org\//.test(q));
-    ok(`a returning start waits for no answer from Vdex’s servers, nor for its own team module (the drum is drawn ${drawn} ms into the page, ${took} ms in all, while they say nothing and boot.js is held back)`, drawn > 0 && drawn < 1400 && early && took < 5000 && s.tabs.startsWith('Bookings,Budget,Crew') && s.seen.length === 0, [drawn, early, took, told(d, s)]);
+    ok(`a returning start waits for no answer from Vdex’s servers, nor for its own team module (the drum is drawn ${drawn} ms into the page, ${took} ms in all, while they say nothing and boot.js is held back)`, drawn > 0 && drawn < 1400 && early && took < 5000 && s.tabs.startsWith('Bookings,Budget,Contacts') && s.seen.length === 0, [drawn, early, took, told(d, s)]);
     ok('…it loads the one small module and nothing else of a team, and asks the question no second time', JSON.stringify(loaded) === JSON.stringify(['GET /js/org/boot.js']) && s.seen.length === 0 && s.globals.join() === 'vdexOrg', [loaded, s.seen, s.globals]);
     await d.ctx.unroute(servers, stall);
     ok('no script error', d.errors.length === 0, d.errors);

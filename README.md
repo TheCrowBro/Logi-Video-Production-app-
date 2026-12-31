@@ -32,7 +32,7 @@ The spinning drum at the top is called the Rolodex. Swipe it, or tap the little 
 |---|---|
 | 📅 **Bookings** | Your calendar of shoots. Tap a day, then a shoot, to see everything about it. |
 | 📊 **Budget** | What you earn, spend and keep: payments received, job and business costs, the tax to set aside at your own rate (a planning estimate, not tax advice), gear to save for, regular costs, mileage, receipt photos kept on your device, and a year in review with a spreadsheet for your accountant. Comes with a licence; works during the free trial. |
-| 👥 **Crew** | The people you work with and how to reach them. |
+| 👥 **Contacts** | Your crew and your clients, crew teams and client companies, and how to reach them. |
 | 🎥 **Equipment** | Everything you own, with serial numbers and where each item is. Bring in the list you already keep (a spreadsheet, another app's export, pasted text), make kits for the shoots you do often, print or export a gear list to pack from (a kit, a booking's equipment or the whole inventory, with an Out box and an In box on every line), and share the list or a kit with a workmate by link or QR code (made during the free trial or with a licence). |
 | ☀️ **Field** | Sunrise and sunset, a white balance reader, a noise meter, a range finder. |
 | 🛡 **Insurance** | Your policies and when they run out. |
@@ -64,7 +64,7 @@ Everything can be changed later, and every screen has a back button. To delete a
 ## Need help?
 
 - **Tutorial for this page**, in the menu ☰ at the top right of any page, or **?** inside any pop-up panel, gives a walkthrough of what you're looking at. Timecode is the trickiest part, so its page also has a **📖 Guide** with a start-to-finish walkthrough on a practice log. Quotes and invoices have the same: **🎓 New to quoting? Start here** on a booking's Money page opens a guide and a walkthrough that makes a practice job, quotes it, invoices it and takes a payment, without touching your real numbering.
-- **Settings → General → About & Licence → Take the tour** runs the set-up walkthrough again: a look around the deck, your name, business, phone, email and website, your calendar, and two sample people on the Crew page with how to remove them.
+- **Settings → General → About & Licence → Take the tour** runs the set-up walkthrough again: a look around the deck, your name, business, phone, email and website, your calendar, and two sample people on the Contacts page with how to remove them.
 - **[The complete guide](docs/full-guide.md)** explains every button, separately for iPhone, Android and computers, with answers to common questions.
 
 ### If something isn't working

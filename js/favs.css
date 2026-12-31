@@ -1,0 +1,47 @@
+/* The favourites bar and its sheet (js/favs.js), fetched with them. */
+.favs { z-index: 21; background: color-mix(in srgb, var(--bg) 99.6%, transparent); } /* (a hair short of solid: next to a wholly solid bar Chrome leaves out the top of the Rolodex card under it) */
+.fav-in { display: flex; align-items: center; justify-content: center; gap: 2px; }
+.fav-list { position: relative; /* (it holds the words for a screen reader too: past the end of the row, those would widen the page) */ flex: 0 1 auto; min-width: 0; display: flex; gap: 6px; margin: 0; padding: 4px; list-style: none; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--muted) transparent; scroll-padding: 0 28px; }
+.fav-list.more-end { mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent); } .fav-list.more-start { mask-image: linear-gradient(to left, #000 calc(100% - 28px), transparent); }
+.fav-list.more-start.more-end { mask-image: linear-gradient(to right, transparent, #000 28px calc(100% - 28px), transparent); }
+.fav-list li { flex: none; }
+.fav { display: inline-flex; align-items: center; gap: 6px; min-height: var(--hit); padding: 4px 12px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); color: var(--text); font: inherit; font-size: .9rem; white-space: nowrap; cursor: pointer; touch-action: manipulation; }
+.fav:hover { border-color: var(--accent); }
+.fav[aria-current] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 700; }
+.fav-ico { flex: none; display: inline-grid; place-items: center; min-width: 1.2em; }
+.fav-rows .vi-key { width: 1.5rem; height: 1.5rem; }
+.fav-btn { flex: none; width: var(--hit); height: var(--hit); display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: transparent; color: var(--muted); cursor: pointer; }
+.fav-btn:hover { color: var(--accent-text); background: var(--bg2); } .fav-btn .vi { width: 22px; height: 22px; } .fav-star.on { color: var(--accent-text); }
+.fav:focus-visible, .fav-btn:focus-visible { outline-offset: -2px; }
+
+/* A wide screen: under the top bar, and it stays there; the Rolodex stands below it and slides away behind it. */
+@media (min-width: 700px) {
+  .fav .vi-key { width: 1.4rem; height: 1.4rem; background: none; box-shadow: none; outline: 0; color: inherit; } /* (inside a button the mark stands without its key; along the bottom of a phone there is no button round it) */
+  .favs { position: sticky; top: 0; margin: 0 calc(-1 * var(--pad)); padding: 2px var(--pad); padding-top: max(2px, env(safe-area-inset-top)); }
+  body.has-favs .rolodex { top: var(--fav-h, 0px); } body.has-favs .rolodex.tucked { transform: translateY(calc(-100% - var(--fav-h, 0px))); }
+  html:has(body.has-favs) { --fav-top: var(--fav-h, 0px); }
+}
+/* A phone: along the bottom edge. The page ends above it, and so does everything else that floats there. */
+@media (max-width: 699.98px) {
+  .favs { position: fixed; left: 0; right: 0; bottom: 0; padding: 2px max(6px, env(safe-area-inset-right)) 2px max(6px, env(safe-area-inset-left)); padding-bottom: calc(2px + env(safe-area-inset-bottom)); border-top: 1px solid var(--line); box-shadow: 0 -4px 14px #0003; }
+  .fav-in { gap: 0; } .fav-list::-webkit-scrollbar { display: none; } .fav-list { scrollbar-width: none; flex: 1 1 auto; gap: 2px; padding: 2px 0; }
+  /* (as the buttons along the bottom of a phone's own apps: the picture, and its name under it) */
+  .fav { flex-direction: column; justify-content: center; gap: 1px; min-width: 60px; max-width: 5.6rem; padding: 3px 6px; border-color: transparent; border-radius: 12px; background: transparent; font-size: .74rem; line-height: 1.2; }
+  .fav-name { max-width: 100%; overflow: hidden; text-overflow: ellipsis; } .fav .vi-key { width: 1.5rem; height: 1.5rem; } .fav[aria-current] { background: var(--card); }
+  body.has-favs #app { padding-bottom: calc(48px + var(--fav-h, 0px)); }
+  html:has(body.has-favs) { scroll-padding-bottom: calc(var(--fav-h, 0px) + 8px); }
+  body.has-favs :is(.toast, .undo-bar) { bottom: calc(16px + var(--fav-h, 0px)); }
+  body.has-favs .sc-bar { bottom: var(--fav-h, 0px); padding-bottom: 10px; }
+  body.has-favs .update-bar { bottom: calc(10px + var(--fav-h, 0px)); }
+  body.has-favs.has-update-bar .licence-bar { bottom: calc(74px + var(--fav-h, 0px)); }
+}
+@media (max-width: 480px) { body.has-favs.has-update-bar .licence-bar { bottom: calc(138px + var(--fav-h, 0px)); } }
+@media print { .favs { display: none; } }
+
+.fav-rows { margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: var(--radius); background: var(--card); }
+.fav-row { display: flex; align-items: center; gap: 4px; padding: 2px 4px 2px 12px; } .fav-row + .fav-row { border-top: 1px solid var(--line); }
+.fav-row .grow { min-width: 0; padding: 4px 6px; overflow-wrap: anywhere; } .fav-row .icon-btn:disabled { opacity: .3; cursor: default; }
+.fav-none { padding: 14px; border: 1px dashed var(--line); border-radius: var(--radius); text-align: center; }
+.fav-set { display: flex; flex-wrap: wrap; gap: 8px; } .fav-add { display: inline-flex; align-items: center; gap: 6px; text-align: start; } .fav-here { opacity: .8; }
+.fav-sheet h3 { margin-top: 10px; } .fav-fold { border: 1px solid var(--line); border-radius: var(--radius); padding: 0 12px; }
+.fav-fold > summary { min-height: var(--hit); display: flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer; } .fav-fold > summary::before { content: '▸'; color: var(--muted); } .fav-fold[open] > summary::before { content: '▾'; } .fav-fold > .fav-set { padding-bottom: 12px; }

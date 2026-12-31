@@ -7,6 +7,7 @@
 // A4), printed from the page, or as a spreadsheet (CSV) with Out and In columns either side.
 // Loaded on first use, from the booking's page and the Equipment page.
 import { h, sheet, toast, fmtLong, todayISO, groupBy } from './util.js';
+import { icon } from './icons.js';
 import * as util from './util.js';
 import { db, byId, endOf, qtyOf, usedQty, subscribe, requirePaid } from './store.js';
 import * as store from './store.js';
@@ -189,9 +190,9 @@ function outputPanel(make, { empty = '', folded = false } = {}) {
   const el = h('div', { class: 'stack gl-out-panel' },
     h('label', { class: 'check' }, serials, h('span', null, 'Show serial numbers')),
     h('div', { class: 'actions gl-acts' },
-      h('button', { class: 'btn primary', type: 'button', onclick: () => { const L = get(); if (L) printList(L, paper); } }, '🖨 Print'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: pdf }, '📄 Save PDF'),
-      h('button', { class: 'btn ghost', type: 'button', onclick: csv }, '📊 Spreadsheet (CSV)')),
+      h('button', { class: 'btn primary', type: 'button', onclick: () => { const L = get(); if (L) printList(L, paper); } }, icon('print'), ' Print'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: pdf }, icon('file'), ' Save PDF'),
+      h('button', { class: 'btn ghost', type: 'button', onclick: csv }, icon('table'), ' Spreadsheet (CSV)')),
     h('p', { class: 'small muted gl-paper-note' }, `Paper: ${paperName(paper)}, for this device’s region${region ? ` (${regionText(region)})` : ''}. Values never appear on the list.`),
     folded ? h('details', { class: 'gl-preview' }, h('summary', null, 'Preview'), paperView) : paperView);
   draw();
@@ -208,6 +209,8 @@ export function openBookingList(id) {
   const { el, draw } = outputPanel(({ serials }) => { const b = byId('bookings', id); if (!b) { toast('That booking has been deleted'); close(); return null; } return bookingList(b, { serials }); });
   const off = live(draw);
   ({ close } = sheet('Gear list: ' + b0.title, el, { onClose: off }));
+  // Out and In to tap (and, in a team, to scan) on screen, kept on the booking (js/gear-ticks.js, B3a)
+  import('./gear-ticks.js').then(m => { if (el.isConnected) el.prepend(m.ticksCard(id)); }).catch(() => {});
 }
 export function openKitList(id) {
   if (!allowed()) return;
@@ -230,9 +233,9 @@ export function openGearListBuilder() {
     const set = n => { input.value = Math.min(max, Math.max(1, Math.floor(n) || 1)); };
     input.addEventListener('change', () => { set(Number(input.value)); cb.checked = true; });
     const el = h('div', { class: 'stepper' },
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One fewer ${g.name}`, onclick: () => { set(Number(input.value) - 1); changed(); } }, '−'),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One fewer ${g.name}`, onclick: () => { set(Number(input.value) - 1); changed(); } }, icon('minus')),
       input,
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One more ${g.name}`, onclick: () => { set(Number(input.value) + 1); cb.checked = true; changed(); } }, '+'));
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': `One more ${g.name}`, onclick: () => { set(Number(input.value) + 1); cb.checked = true; changed(); } }, icon('plus')));
     return { input, set, el };
   };
   const itemChecks = gear.length

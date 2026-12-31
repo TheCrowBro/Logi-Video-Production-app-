@@ -27,7 +27,7 @@ async function newDevice(browser, { width = 420, height = 860, tour = true, init
   const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip }, hasTouch: touch });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   if (tour) await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('../helpers.cjs').teamGroupsOpen());
   await ctx.addInitScript(() => { window.__printed = 0; window.print = () => { window.__printed++; }; });
   if (init) await ctx.addInitScript(init);
   const d = { ctx, ip, errors: [], requests: [] };
@@ -47,7 +47,7 @@ const top = page => page.evaluate(() => { const all = document.querySelectorAll(
 async function signIn(org, d, email) {
   const page = d.page, after = Date.now();
   await page.fill('#org-email', email); await page.check('#org-agree');
-  await tap(page, 'Email me a code'); await sheetIs(page, 'Check your email');
+  await tap(page, /^(Email me a code|Continue)$/); await sheetIs(page, 'Check your email');
   await page.fill('#org-code', (await org.codeFor(email, { after })) || '');
   await tap(page, 'Continue');
 }
@@ -109,7 +109,9 @@ const fits = (page, sel = '') => page.evaluate(q => {
   if (document.documentElement.scrollWidth > W + 1) out.push('the page scrolls sideways (' + document.documentElement.scrollWidth + ')');
   if (!scope) return out.concat('nothing to look at');
   const body = scope.querySelector('.sheet-body'); if (body && body.scrollWidth > body.clientWidth + 1) out.push('the sheet scrolls sideways');
-  for (const el of scope.querySelectorAll('button, input, a, p, label, h1, h2, h3, strong, li, .org-key, .org-key-group, .org-code, meter')) { if (!el.offsetParent) continue; const r = el.getBoundingClientRect(); if (r.width && (r.right > W + 1 || r.left < -1)) out.push((el.id || el.className || el.tagName) + ' runs ' + Math.round(r.left) + ' to ' + Math.round(r.right)); }
+  // (B4b: the availability grid scrolls sideways inside its own box, .org-av-wrap, which itself must fit)
+  for (const w of scope.querySelectorAll('.org-av-wrap')) { const r = w.getBoundingClientRect(); if (w.offsetParent && (r.right > W + 1 || r.left < -1)) out.push('org-av-wrap runs ' + Math.round(r.left) + ' to ' + Math.round(r.right)); }
+  for (const el of scope.querySelectorAll('button, input, a, p, label, h1, h2, h3, strong, li, .org-key, .org-key-group, .org-code, meter')) { if (!el.offsetParent || el.closest('.org-av-wrap')) continue; const r = el.getBoundingClientRect(); if (r.width && (r.right > W + 1 || r.left < -1)) out.push((el.id || el.className || el.tagName) + ' runs ' + Math.round(r.left) + ' to ' + Math.round(r.right)); }
   for (const el of scope.querySelectorAll('button, input:not([type=checkbox]), a.btn')) { if (!el.offsetParent) continue; const r = el.getBoundingClientRect(); if (r.height < 40) out.push('a small target: ' + (el.textContent || el.id).trim().slice(0, 24) + ' (' + Math.round(r.height) + ' px)'); }
   return out;
 }, sel);
@@ -126,11 +128,11 @@ async function pageGroup(browser, org) {
   const ben = await memberDevice(browser, org, ad, 'ben@example.com', { name: 'Ben' });
   await settle(ad.page); await pull(ad.page);
   await openTeam(ad.page);
-  let order = await ad.page.evaluate(() => [...document.querySelectorAll('#page .page-card > *')].map(el => el.dataset.part || el.className.split(' ')[0] + (el.querySelector('h2') ? ':' + el.querySelector('h2').textContent : '')));
-  ok('the admin’s Team page is drawn in the design’s order: the name, (out of team, banner), the General chat, notices, members, devices, the archive, Download everything, Team settings, usage', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'org-chat-slot:General', 'notices', 'members', 'devices', 'org-arch-slot:Archive', 'card:Download everything', 'settings', 'leave', 'usage']), order);
+  let order = await ad.page.evaluate(() => [...document.querySelectorAll('#page .page-card > *')].map(el => el.dataset.part || el.dataset.group + ':' + [...el.querySelectorAll('.org-sec')].filter(s => !s.hidden).map(s => s.dataset.section).join()));
+  ok('the admin’s Team page: the name, (out of team, banner), then the seven groups A to Z, and the sections of each A to Z', JSON.stringify(order) === JSON.stringify(['head', 'out', 'banner', 'chat:digest,general,notices', 'devices:activity,sso,lock,devices,scim', 'files:archive,everything,keeping,storage,usage', 'money:claims,wishes,numbers,rates', 'people:availability,depts,members', 'planning:approvals,clinks,feed,projects,reports,templates', 'team:settings']), order);
   let t = await text(ad.page);
   ok('…its heading is the team’s name, and says who the admin is', /Blue Hour Films/.test(await partText(ad.page, 'head')) && /You are its admin\./.test(t), t.slice(0, 200));
-  ok('…Members lists Ben, a member with his pages and one device; Invite is there for the admin', /Ben/.test(await partText(ad.page, 'members')) && /Member · 1 device · Bookings, Crew, Equipment, Venues/.test(await partText(ad.page, 'members')) && (await pageButtons(ad.page, '[data-part="members"]')).includes('Invite'), await partText(ad.page, 'members'));
+  ok('…Members lists Ben, a member with his pages and one device; Invite is there for the admin', /Ben/.test(await partText(ad.page, 'members')) && /Member · 1 device · Bookings, Contacts, Equipment, Venues/.test(await partText(ad.page, 'members')) && (await pageButtons(ad.page, '[data-part="members"]')).includes('Invite'), await partText(ad.page, 'members'));
   ok('…Team settings has the team’s name, documents, Approve each device myself, the recovery key, the subscription and Delete this team', ['The team’s name', 'Business details', 'Approve each device myself', 'Make a new recovery key', 'Subscription', 'Delete this team'].every(w => (t.includes(w) || t.toUpperCase().includes(w.toUpperCase()))), t);
   ok('…Usage has two meters with numbers', await ad.page.evaluate(() => document.querySelectorAll('[data-part="usage"] meter').length === 2) && /Text: .* of .* used/.test(await partText(ad.page, 'usage')) && /Files: .* of .* used/.test(await partText(ad.page, 'usage')));
   ok('every control on the admin’s Team page has a name', (await unnamed(ad.page, '#page')).length === 0, await unnamed(ad.page, '#page'));
@@ -148,7 +150,7 @@ async function pageGroup(browser, org) {
   await openMember(ben.page, 'Ben');
   s = await top(ben.page);
   const benSafety = await ben.page.evaluate(() => window.vdexTeam.team.me.safety);
-  ok('…his own sheet: his pages and this device (with its code), no Remove for the device he is using, and no Change pages', /Bookings, Crew, Equipment, Venues/.test(s.text) && /\(this device\)/.test(s.text) && s.text.replace(/\s+/g, ' ').includes(benSafety) && JSON.stringify(s.buttons) === '["Close"]', s);
+  ok('…his own sheet: his pages and this device (with its code), no Remove for the device he is using, and no Change pages', /Bookings, Contacts, Equipment, Venues/.test(s.text) && /\(this device\)/.test(s.text) && s.text.replace(/\s+/g, ' ').includes(benSafety) && JSON.stringify(s.buttons) === '["Close"]', s);
   await tap(ben.page, 'Close'); await noSheet(ben.page);
   ok('…his Devices card shows this device’s safety code, Rename, and the team’s history number to compare', (await partText(ben.page, 'devices')).replace(/\s+/g, ' ').includes(benSafety) && (await pageButtons(ben.page, '[data-part="devices"]')).includes('Rename') && /The team’s history on this device: entry \d+, [0-9a-zA-Z_-]{8}\./.test(await partText(ben.page, 'devices')), await partText(ben.page, 'devices'));
   const heads = [await ad.page.evaluate(() => window.vdexTeam.team.head()), await ben.page.evaluate(() => window.vdexTeam.team.head())];
@@ -168,7 +170,7 @@ async function inviteGroup(browser, org, { ad }) {
   await openTeam(page);
   await press(page, '[data-part="members"]', 'Invite'); await sheetIs(page, 'Invite someone');
   let f = await page.evaluate(() => ({ focus: document.activeElement.id, ticks: Object.fromEntries([...document.querySelectorAll('.org-pages input')].map(b => [b.id.replace('org-invite-', ''), b.checked])) }));
-  ok('Invite: the address box has the focus; Bookings, Crew, Equipment and Venues are ticked; Money, Insurance and TC Notes are not', f.focus === 'org-invite-email' && JSON.stringify(f.ticks) === JSON.stringify({ bookings: true, crew: true, gear: true, venues: true, money: false, insurance: false, tcnotes: false }), f);
+  ok('Invite: the address box has the focus; Bookings, Contacts, Equipment and Venues are ticked; Money, Insurance and TC Notes are not', f.focus === 'org-invite-email' && JSON.stringify(f.ticks) === JSON.stringify({ bookings: true, crew: true, gear: true, venues: true, money: false, insurance: false, tcnotes: false }), f);
   let s = await top(page);
   ok('…it shows the two ways in, each with its line, and that an invitation runs 14 days and a link is for one person, once', s.buttons.includes('Email an invitation') && s.buttons.includes('Make a join link') && /They are added the next time someone in the team has Vdex open\./.test(s.text) && /They are added at once\. Send the link yourself, by a way you trust\./.test(s.text) && /runs 14 days/.test(s.text) && /for one person and works once/.test(s.text), s);
   await page.uncheck('#org-invite-bookings'); await page.check('#org-invite-money');
@@ -255,6 +257,40 @@ async function inviteGroup(browser, org, { ad }) {
   await noSheet(page);
   await tryFor(async () => !(await member(page, 'fay@example.com')), 8000);
   ok('Cancel the invitation: it is gone from the team', !(await member(page, 'fay@example.com')) && !/Fay/.test(await partText(page, 'members')), await partText(page, 'members'));
+  // Asked before each thing the sheet sends (`before`: B6, the staff list): it is given what is about to go, and stops it.
+  await page.evaluate(async () => {
+    const m = await import('./js/org/members.js'), x = window.vdexTeam.team._, real = x.req.bind(x), T = window.HOOK = { sent: [], got: [], stop: 1 }; T.back = () => { x.req = real; };
+    x.req = (name, o = {}) => { if (name === 'invitePrepare' || name === 'inviteResend') T.sent.push(name); if (name === 'log' && o.body) T.sent.push(...o.body.entries.map(e => e.op).filter(op => op === 'invite' || op === 'uninvite')); return real(name, o); };
+    T.open = (email, stop) => { T.sent = []; T.got = []; T.stop = stop; m.inviteSheet(window.vdexTeam.team, () => {}, { before: async (p, mid) => { T.got.push({ ...p, mid }); if (T.got.length >= T.stop) throw m.said('LOOK AGAIN ' + T.got.length); } }); document.getElementById('org-invite-email').value = email; };
+  });
+  const hook = () => page.evaluate(() => ({ sent: window.HOOK.sent, got: window.HOOK.got })), stopped = async n => { await tryFor(async () => (await top(page)).said.includes('LOOK AGAIN ' + n), 8000); return (await top(page)).said.includes('LOOK AGAIN ' + n) ? hook() : null; };
+  const hooked = async (email, stop, button) => { await page.evaluate(([e, n]) => window.HOOK.open(e, n), [email, stop]); await sheetIs(page, 'Invite someone'); await tap(page, button); };
+  const shut = async () => { await page.keyboard.press('Escape'); await noSheet(page); };
+  let hk;
+  await hooked('hal@example.com', 1, 'Email an invitation'); hk = await stopped(1); await shut();
+  ok('the sheet asks before it sends: with what is about to go, and nothing goes when the answer is no', !!hk && !hk.sent.length && hk.got[0].email === 'hal@example.com' && hk.got[0].pages.includes('bookings'), hk);
+  await hooked('hal@example.com', 2, 'Email an invitation'); hk = await stopped(2); await shut();
+  ok('…again once the address has been looked at, just before the invitation', !!hk && hk.sent.join() === 'invitePrepare', hk);
+  await hooked('hal@example.com', 1, 'Make a join link'); hk = await stopped(1); await shut();
+  ok('…before a join link', !!hk && !hk.sent.length, hk);
+  await org.set({ limits: { invitePerTeamDay: 1 } });
+  try {
+    for (const b of ['Make the invitation without an email', 'Make a join link instead']) {
+      await hooked('hal@example.com', 2, 'Email an invitation'); await sheetIs(page, 'The email can’t be sent today'); await tap(page, b); hk = await stopped(2); await shut();
+      ok(`…before “${b}”`, !!hk && hk.sent.join() === 'invitePrepare', hk);
+    }
+  } finally { await org.set({ limits: { invitePerTeamDay: null } }); }
+  await hooked('cy@example.com', 2, 'Email an invitation'); await sheetIs(page, 'Already invited'); await tap(page, 'Send again'); hk = await stopped(2); await shut();
+  ok('…before Send again, to someone invited already', !!hk && hk.sent.join() === 'invitePrepare', hk);
+  await page.route('**/org/t/*/log', async r => { const res = await r.fetch(), b = await res.json().catch(() => null); await r.fulfill({ response: res, json: b && b.head ? { ...b, mail: 'full' } : b }); });
+  await hooked('hal@example.com', 3, 'Email an invitation'); await sheetIs(page, 'Invitation made'); await page.unroute('**/org/t/*/log');
+  await tap(page, 'Make a join link instead'); hk = await stopped(3); await shut();
+  ok('…and before an invitation is cancelled for a link instead: it stands', !!hk && hk.sent.join() === 'invitePrepare,invitePrepare,invite' && hk.got[1].mid === '' && hk.got[2].mid === ((await member(page, 'hal@example.com')) || {}).mid && (await member(page, 'hal@example.com')).state === 'invited', hk);
+  await page.route('**/org/t/*/invite/resend', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ mail: 'full', left: 1 }) }));
+  await hooked('hal@example.com', 3, 'Email an invitation'); await sheetIs(page, 'Already invited'); await tap(page, 'Send again'); await sheetIs(page, 'Send them the link instead'); await page.unroute('**/org/t/*/invite/resend');
+  await tap(page, 'Make a join link instead'); hk = await stopped(3); await shut();
+  ok('…also where Send again leads to a link', !!hk && hk.sent.join() === 'invitePrepare,inviteResend' && !hk.got[0].mid && !!hk.got[1].mid && hk.got[2].mid === hk.got[1].mid && ((await member(page, 'hal@example.com')) || {}).link !== true, hk);
+  await page.evaluate(async () => { window.HOOK.back(); const t = window.vdexTeam.team; await t.admin.uninvite(t.members().find(m => m.email === 'hal@example.com').mid); });
   ok('no script error (inviting)', real(ad).length === 0, real(ad));
 }
 
@@ -266,7 +302,7 @@ async function peopleGroup(browser, org, { ad, ben }) {
   // pages: give Money, then take it away (the keys change)
   await openMember(page, 'Ben'); await tap(page, 'Change pages'); await sheetIs(page, 'Pages for Ben');
   await page.check('#org-pages-money'); await tap(page, 'Save');
-  await sheetIs(page, 'Ben'); ok('…Save goes back to Ben’s sheet, which shows the page given', /Bookings, Crew, Equipment, Venues, Money|Money/.test((await top(page)).text), await top(page));
+  await sheetIs(page, 'Ben'); ok('…Save goes back to Ben’s sheet, which shows the page given', /Bookings, Contacts, Equipment, Venues, Money|Money/.test((await top(page)).text), await top(page));
   await tap(page, 'Close'); await noSheet(page);
   await tryFor(() => ben.page.evaluate(() => window.vdexTeam.me.pages.includes('money')), 15000);
   ok('Change pages: Ben is given Money, and his device has it', await ben.page.evaluate(() => window.vdexTeam.me.pages.includes('money')));
@@ -421,10 +457,15 @@ async function wordsGroup(browser, org) {
     [{ kind: 'device', mid: jmid, did: jdid, via: 'auto', safety: jsafe }, `A new device joined as Jo. Its safety code is ${jsafe}. If you did not expect it, compare its safety code with Jo, and remove it if it is not theirs.`],
     [{ kind: 'gave-keys', mid: jmid, did: jdid, safety: jsafe }, `This device let Jo’s new device in and gave it the keys to their pages. Its safety code is ${jsafe}. If you did not expect a new device for Jo, compare its safety code with them, and remove it if it is not theirs: that changes the keys and shuts it out.`],
     [{ kind: 'deleted-over', rid: 'booking:x' }, 'Something you deleted had been changed by someone else. It stays deleted.'],
-    [{ kind: 'lost-key', s: 'crew', e: 2, did: jdid, mid: jmid }, 'A new key for Crew never reached this device. Vdex is making another.'],
+    [{ kind: 'lost-key', s: 'crew', e: 2, did: jdid, mid: jmid }, 'A new key for Contacts never reached this device. Vdex is making another.'],
     [{ kind: 'wrap-refusals', by: amid, to: jmid, n: 3 }, 'Jo’s Vdex refused keys sent by ida@example.com’s 3 times.'],
     [{ kind: 'mail-failed', what: 'invite', mid: jmid, at: 1 }, 'The invitation email to Jo could not be sent.'],
     [{ kind: 'mail-failed', what: 'device', mid: '', at: 2 }, 'The new-device email could not be sent. Vdex tried three times.'],
+    // the weekly licence check (§10.13): a warning and a ban, each with how to contest it
+    [{ kind: 'check', kinds: ['shared'], week: 2, mids: [jmid], banned: [] }, 'Vdex’s weekly licence check found one member’s sign-in used from two countries in the same hours (Jo). This is week 2 in a row for the member it is about: if it keeps happening, Vdex will review it and may suspend their sign-in to every team. If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.'],
+    [{ kind: 'check', kinds: ['paid'], week: 0, mids: [], banned: [] }, 'Vdex’s weekly licence check found more used than is paid for. A finding about what the team pays for never stops anyone’s sign-in. If'],
+    [{ kind: 'check', kinds: ['shared', 'devices'], week: 4, mids: [jmid], banned: [jmid] }, 'Vdex’s weekly licence check found one member’s sign-in used from two countries in the same hours; many new devices on one member’s sign-in (Jo). Jo can no longer sign in to any team. If this is your team’s normal use, or you think it is wrong, reply to support@crowmade.app.'],
+    [{ kind: 'check-closed', text: 'Vdex’s weekly licence check has closed what it found in your team over the last weeks: there is nothing to act on, and the count of weeks starts again.' }, 'Vdex’s weekly licence check has closed what it found in your team over the last weeks: there is nothing to act on, and the count of weeks starts again.'],
     [{ kind: 'something-new', text: 'A notice of a kind this build does not know, with words of its own.' }, 'A notice of a kind this build does not know, with words of its own.'],
     [{ kind: 'something-newer' }, 'Your team has a notice for you (something-newer).'],
   ];
@@ -585,7 +626,7 @@ async function wordsGroup(browser, org) {
 async function readOnlyGroup(browser, org) {
   const ad = await adminDevice(browser, org, 'kim@example.com', 'Northlight');
   const lu = await memberDevice(browser, org, ad, 'lu@example.com', { name: 'Lu' });
-  await settle(ad.page);
+  await settle(ad.page); await settle(lu.page);   // (her device's own record too, or it waits with the change below)
   await org.hooks({ mayWrite: 'read-only' });
   try {
     await lu.page.evaluate(() => window.vdexTeam.show('team'));

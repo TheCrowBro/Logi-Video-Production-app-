@@ -679,7 +679,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   // A new start with every fold closed: until a sheet shows colours, nothing here has asked for the colour maths.
   const restart = async () => { await A.page.evaluate(() => localStorage.removeItem('logi-bk-open')); coreAsked.length = 0; await A.page.reload(); await A.page.waitForSelector('#rolodex .drum-btn'); await toBooking(A.page); };
   const toSheet = async () => { await openCallSheet(A.page); await A.page.waitForSelector('.cs-page .cs-doc'); };
-  const backToBooking = async () => { await A.page.getByRole('button', { name: '‹ Booking' }).click(); await A.page.waitForSelector('.bk-detail'); await sleep(200); };
+  const backToBooking = async () => { await A.page.getByRole('button', { name: /^(‹ )?Booking$/ }).click(); await A.page.waitForSelector('.bk-detail'); await sleep(200); };
   const toggles = () => A.page.evaluate(() => [...document.querySelectorAll('.cs-doc .cs-include .cs-toggle')].map(l => l.textContent + (l.querySelector('input').checked ? ' ✓' : '')).join('|'));
   const status = () => A.page.locator('.cs-page .status-line').innerText();
   const foldSays = () => A.page.locator('#bk-callsheet > summary .twirl-sub').innerText();
@@ -725,7 +725,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   let pr = await printed(); await sleep(300);
   ok('printed with Colours off, the sheet has no strip, and is marked as sent', !!pr && pr.docs === 1 && pr.strips.length === 0 && /Sent/.test(await status()) && !/Changed/.test(await status()) && coreAsked.length === 0, J(pr) + ' ' + await status());
   await backToBooking();
-  ok('the booking’s Call sheet fold says Sent', /^Sent ✅/.test(await foldSays()), await foldSays());
+  ok('the booking’s Call sheet fold says Sent', /^Sent \s*\d/.test(await foldSays()), await foldSays());
   // a palette is changed in the editor, and another scene is given it
   await openTwirl(A.page, 'bk-palettes'); await A.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
   const edit = async (pid, strength) => { await A.page.locator(`#bk-palettes [data-fk="pal-${pid}"]`).click(); await A.page.waitForSelector('.sheet .pal-editor'); await A.page.locator('.pal-chips[aria-label="Colour strength"] [role=radio]', { hasText: new RegExp('^' + strength + '$') }).click(); await A.page.locator('.pal-editor .actions .btn.primary').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250); };
@@ -734,7 +734,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await A.page.locator('.sheet .pal-checks label.check', { hasText: 'OFFICE' }).locator('input').check(); await A.page.locator('.sheet .pal-scenes .actions .btn.primary').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250);
   let L = await lookA();
   ok('(the palette was changed in its editor, and scene 5 given it)', L.palettes.find(p => p.id === HARBOUR.id).sat === 'muted' && L.scenes.sc5 === HARBOUR.id && L.updatedAt > 1e12, J(L.scenes));
-  ok('a sheet sent without colours stays Sent when a palette is changed and when a scene is given one', /^Sent ✅/.test(await foldSays()), await foldSays());
+  ok('a sheet sent without colours stays Sent when a palette is changed and when a scene is given one', /^Sent \s*\d/.test(await foldSays()), await foldSays());
   // …also in the scene's own form on the stripboard, with nothing else of the scene touched: which palette a scene has
   // is kept beside the board, so the board is not written and keeps its time (scene 2 is given another, then its own again)
   const boardAt = () => A.page.evaluate(x => import('./js/store.js').then(s => s.byId('bookings', x).board.updatedAt), seed.id);
@@ -746,7 +746,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await inForm('sc2', GOLDEN.id);
   L = await lookA();
   await toBooking(A.page);
-  ok('…and when a scene is given a palette in its own form on the stripboard: the stripboard is not written, so it keeps its time, and the sheet stays Sent', viaForm.pal === NEON.id && viaForm.board === boardWas && L.scenes.sc2 === GOLDEN.id && (await boardAt()) === boardWas && /^Sent ✅/.test(await foldSays()), J([viaForm, boardWas]) + ' ' + await foldSays());
+  ok('…and when a scene is given a palette in its own form on the stripboard: the stripboard is not written, so it keeps its time, and the sheet stays Sent', viaForm.pal === NEON.id && viaForm.board === boardWas && L.scenes.sc2 === GOLDEN.id && (await boardAt()) === boardWas && /^Sent \s*\d/.test(await foldSays()), J([viaForm, boardWas]) + ' ' + await foldSays());
   await toSheet();
   ok('…on its own page too', /Sent/.test(await status()) && !/Changed/.test(await status()) && (await A.page.locator('.cs-doc .cs-pal').count()) === 0, await status());
   // Colours on
@@ -812,7 +812,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await A.page.locator(`#bk-palettes [data-fk="pal-${HARBOUR.id}"]`).click(); await A.page.waitForSelector('.sheet .pal-editor');
   await A.page.locator('#pal-note').fill('SECRET PALETTE NOTE: written after the sheet went out'); await A.page.locator('.pal-editor .actions .btn.primary').click(); await A.page.waitForSelector('.sheet', { state: 'detached' }); await sleep(250);
   mk = await marks();
-  ok('with Colours on, a note written on a palette after the sheet was sent leaves it Sent: a note is on no sheet', (await lookA()).palettes.find(p => p.id === HARBOUR.id).note === 'SECRET PALETTE NOTE: written after the sheet went out' && mk.state === 'sent' && /^Sent ✅/.test(await foldSays()), J(mk) + ' ' + await foldSays());
+  ok('with Colours on, a note written on a palette after the sheet was sent leaves it Sent: a note is on no sheet', (await lookA()).palettes.find(p => p.id === HARBOUR.id).note === 'SECRET PALETTE NOTE: written after the sheet went out' && mk.state === 'sent' && /^Sent \s*\d/.test(await foldSays()), J(mk) + ' ' + await foldSays());
   await edit(HARBOUR.id, 'Faded');
   ok('with Colours on, a palette changed after the sheet was sent turns it to Changed', /^Changed/.test(await foldSays()), await foldSays());
   mk = await marks();
@@ -824,7 +824,7 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await stubPrint(); await A.page.getByRole('button', { name: 'Print' }).click(); await printed(); await sleep(300);
   await backToBooking(); await openTwirl(A.page, 'bk-palettes'); await A.page.waitForSelector('#bk-palettes .pal-card', { timeout: 8000 });
   await edit(LOFT.id, 'Vivid');
-  ok('a change to a palette that no scene of the sheet has leaves a sent sheet Sent', /^Sent ✅/.test(await foldSays()) && (await lookA()).palettes.find(p => p.id === LOFT.id).sat === 'vivid', await foldSays());
+  ok('a change to a palette that no scene of the sheet has leaves a sent sheet Sent', /^Sent \s*\d/.test(await foldSays()) && (await lookA()).palettes.find(p => p.id === LOFT.id).sat === 'vivid', await foldSays());
   // a damaged look, with Colours on
   const odd = [];
   for (const l of [5, { palettes: [null, 5, { id: 7 }], scenes: null }, { palettes: 'x', scenes: [] }, { palettes: [{ id: 'p', name: { toString: 5 }, cols: 'no', scheme: {} }], scenes: { sc1: 'p', sc2: 'nothing', constructor: 'p' } }]) {
@@ -869,7 +869,10 @@ const WORKED_OUT = /^background:(linear-gradient\(90deg(, #[0-9a-f]{6} \d+%? \d+
   await P.goto(BASE + 'terms.html');
   const termsDate = (/Last updated (\d{1,2} \w+ \d{4})/.exec(await P.locator('body').innerText()) || [])[1], asked = /TERMS_VERSION = '(\d{4})-(\d{2})-(\d{2})/.exec(read('js/terms.js'));
   const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-  ok('the policy keeps the date it had: the terms’ own date, the one everyone agreed to', !!policy.updated && policy.updated === termsDate && !!asked && policy.updated === `${Number(asked[3])} ${MONTHS[asked[2] - 1]} ${asked[1]}`, `${policy.updated} / ${termsDate} / ${asked && asked[0]}`);
+  const isoOf = d => { const m = /(\d{1,2}) (\w+) (\d{4})/.exec(d || ''); return m ? `${m[3]}-${String(MONTHS.indexOf(m[2]) + 1).padStart(2, '0')}-${m[1].padStart(2, '0')}` : ''; };
+  // The palettes did not move the policy's date: it is still the terms' own date, or that of a later change of the
+  // policy alone that is listed under What changed (17 December 2026: the record of licence buyers).
+  ok('the policy keeps the date it had: the terms’ own date, the one everyone agreed to, or a later listed change\'s', !!policy.updated && !!asked && termsDate === `${Number(asked[3])} ${MONTHS[asked[2] - 1]} ${asked[1]}` && (policy.updated === termsDate || (isoOf(policy.updated) > isoOf(termsDate) && !/palette/i.test(policy.changes[0] || ''))), `${policy.updated} / ${termsDate} / ${asked && asked[0]}`);
   ok('…and its list of changes begins with that date still, with no entry for the palettes', policy.changes.length > 0 && policy.changes[0].startsWith(policy.updated) && !policy.changes.some(x => /palette/i.test(x)), policy.changes[0] && policy.changes[0].slice(0, 60));
   await P.close();
 

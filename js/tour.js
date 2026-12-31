@@ -4,10 +4,11 @@ import { h, nodes, settleApp, covered } from './util.js';
 
 // The short tour: the fallback when the set-up walkthrough in tutorials.js cannot be fetched. Its stops follow the drum.
 const STEPS = [
-  { title: 'Welcome to Vdex', text: 'Your whole production in one deck: bookings, crew, kit, venues, insurance, your budget, field tools and timecode notes. This tour takes about a minute. Tap Skip any time.' },
+  { title: 'Welcome to Vdex', text: 'Your whole production in one deck: bookings, crew and clients, kit, venues, insurance, your budget, field tools and timecode notes. This tour takes about a minute. Tap Skip any time.' },
   { go: 'bookings', target: ['.binder'], title: 'The Rolodex', text: 'Spin it to move between sections: drag it, tap ▲ ▼, use the arrow keys, or scroll on it.' },
   { go: 'bookings', target: ['.bk-month .page-head', '.page-head'], title: 'Bookings', text: 'Tap a date to see the day, then a booking for its address, contacts, crew and kit. Multi-day shoots span their days.' },
   { go: 'budget', target: ['.page-head'], title: 'Budget', text: 'What you earn, spend and keep: payments received, costs, tax to set aside at your own rate, gear to save for. Comes with a licence; works in the free trial.' },
+  { go: 'crew', target: ['.page-head'], title: 'Contacts', text: 'Your crew and your clients: crew teams to add to a booking in one tap, companies with the billing details your quotes and invoices need.' },
   { go: 'gear', target: ['.seg[role=tablist]', '.page-head'], title: 'Equipment & kits', text: 'Log everything you own, with quantities. Save kits for the shoots you do most and tick one on a booking to load its gear.' },
   { go: 'field', target: ['.seg.tools'], title: 'Field tools', text: 'Sun and golden hour, Polaris, white balance, a noise meter and a range finder.' },
   { go: 'settings', target: ['.page-head'], title: 'Settings', text: 'General (display, your profile, About & Licence and this tour again), Work & billing (templates, quotes and invoices, hours), calendar links, field-tool defaults, storage, sync and backups (your data stays on this device until you link Google Drive, iCloud or another storage), the PIN, and installing.' },

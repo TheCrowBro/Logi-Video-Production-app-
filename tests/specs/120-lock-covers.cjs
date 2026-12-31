@@ -62,8 +62,8 @@ const PHONE = { width: 360, height: 740 };
     return { ctx, page };
   };
   const bookings = page => page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.length));
-  // Crew → + Add, with a name typed into the form.
-  const addForm = async (page, name = 'Robin Example') => { await page.evaluate(() => window.logiGo('crew')); await page.locator('.page-card[aria-label="Crew"] .page-head .btn.primary').click(); await page.locator('.sheet form [data-key="name"]').fill(name); };
+  // Contacts → + Add, with a name typed into the form.
+  const addForm = async (page, name = 'Robin Example') => { await page.evaluate(() => window.logiGo('crew')); await page.locator('.page-card[aria-label="Contacts"] .page-head .btn.primary').click(); await page.locator('.sheet form [data-key="name"]').fill(name); };
   const card = page => page.evaluate(() => document.querySelector('.tour-card h2')?.textContent ?? '');
   const nextCard = async page => { const was = await page.locator('.tour-step').innerText(); await page.locator('.tour-card .btn.primary').click(); await page.waitForFunction(prev => !document.querySelector('.tour-card') || (document.querySelector('.tour-step') || {}).textContent !== prev, was, { timeout: 10000 }).catch(() => {}); await sleep(350); };
   const toCard = async (page, title) => { for (let i = 0; i < 12 && (await card(page)) !== title; i++) await nextCard(page); return (await card(page)) === title; };
@@ -112,7 +112,7 @@ const PHONE = { width: 360, height: 740 };
 
   the('offer over a form', async () => {
     const { ctx, page } = await existing();
-    await page.evaluate(() => window.logiGo('crew')); await page.waitForSelector('.page-card[aria-label="Crew"] .page-head .btn.primary');
+    await page.evaluate(() => window.logiGo('crew')); await page.waitForSelector('.page-card[aria-label="Contacts"] .page-head .btn.primary');
     await page.evaluate(() => import('./js/lock.js').then(l => l.setOption({ max: undefined }))); // the config as an older version left it
     // The offer's file is a moment late, so the person has a form open by the time the offer comes up.
     let release; const held = new Promise(r => { release = r; });
@@ -170,15 +170,15 @@ const PHONE = { width: 360, height: 740 };
     // A course closes every sheet on its way, the form it was reached from included: that is said before it starts.
     await course(); await sleep(400);
     const asked = { titles: await titles(), text: await page.locator('.sheet').last().locator('.sheet-body p').innerText().catch(() => ''), buttons: await page.locator('.sheet').last().locator('.actions button').allInnerTexts().catch(() => []), tour: (await state(page)).tour };
-    ok('a course chosen over an open form says first that the form would be closed and what was typed lost, in one sentence with two buttons', asked.titles.join('|') === 'Add trusted crew|Tutorials|A form is still open' && asked.text === 'This walkthrough closes “Add trusted crew”, and anything typed in it that is not saved would be lost.' && asked.buttons.join('|') === 'Back to the form|Close it and carry on' && asked.tour === 0, JSON.stringify(asked));
+    ok('a course chosen over an open form says first that the form would be closed and what was typed lost, in one sentence with two buttons', asked.titles.join('|') === 'Add a contact|Tutorials|A form is still open' && asked.text === 'This walkthrough closes “Add a contact”, and anything typed in it that is not saved would be lost.' && asked.buttons.join('|') === 'Back to the form|Close it and carry on' && asked.tour === 0, JSON.stringify(asked));
     await page.locator('.sheet').last().locator('button', { hasText: 'Back to the form' }).click(); await sleep(300);
     const back = { titles: await titles(), ...(await state(page)) };
-    ok('Back to the form goes back to it: the form is the only sheet, what was typed is in it, the cursor is in it, and no course runs', back.titles.join('|') === 'Add trusted crew' && back.typed === 'Robin Example' && back.focus === 'sheet' && back.tour === 0 && await page.locator('.sheet form [data-key="name"]').fill('Robin Example-Hale', { timeout: 2500 }).then(() => true, () => false), JSON.stringify(back));
+    ok('Back to the form goes back to it: the form is the only sheet, what was typed is in it, the cursor is in it, and no course runs', back.titles.join('|') === 'Add a contact' && back.typed === 'Robin Example' && back.focus === 'sheet' && back.tour === 0 && await page.locator('.sheet form [data-key="name"]').fill('Robin Example-Hale', { timeout: 2500 }).then(() => true, () => false), JSON.stringify(back));
     // A page's own tutorial points at the page, so it needs the form gone as well, and asks the same.
     await toChooser();
     await page.locator('.sheet .card.tap', { hasText: /^Equipment$/ }).click(); await sleep(400);
     const plain = { titles: await titles(), ...(await state(page)) };
-    ok('a page’s own tutorial chosen over an open form asks the same, and does not start over the form', plain.titles.join('|') === 'Add trusted crew|Tutorials|A form is still open' && plain.tour === 0 && plain.typed === 'Robin Example-Hale', JSON.stringify(plain));
+    ok('a page’s own tutorial chosen over an open form asks the same, and does not start over the form', plain.titles.join('|') === 'Add a contact|Tutorials|A form is still open' && plain.tour === 0 && plain.typed === 'Robin Example-Hale', JSON.stringify(plain));
     await page.locator('.sheet').last().locator('button', { hasText: 'Back to the form' }).click(); await sleep(300);
     // …and the way to the course is the same, this time carried on with.
     await toChooser();
@@ -208,7 +208,7 @@ const PHONE = { width: 360, height: 740 };
     const job = await page.locator('.sheet').last().locator('.sheet-body p').first().innerText().catch(() => '');
     await page.locator('.sheet').last().locator('button', { hasText: 'Back to the form' }).click(); await sleep(300);
     const end = { titles: await titles(), ...(await state(page)) };
-    ok('the set-up walkthrough and the practice job ask the same before they close a form, and going back keeps it', setUp === 'The set-up walkthrough closes “Add trusted crew”, and anything typed in it that is not saved would be lost.' && job === 'Opening the practice job closes “Add trusted crew”, and anything typed in it that is not saved would be lost.' && end.titles.join('|') === 'Add trusted crew' && end.typed === 'Robin Example' && end.tour === 0 && !(await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.some(b => b.practice)))), JSON.stringify([setUp, job, end]));
+    ok('the set-up walkthrough and the practice job ask the same before they close a form, and going back keeps it', setUp === 'The set-up walkthrough closes “Add a contact”, and anything typed in it that is not saved would be lost.' && job === 'Opening the practice job closes “Add a contact”, and anything typed in it that is not saved would be lost.' && end.titles.join('|') === 'Add a contact' && end.typed === 'Robin Example' && end.tour === 0 && !(await page.evaluate(() => import('./js/store.js').then(s => s.db.bookings.some(b => b.practice)))), JSON.stringify([setUp, job, end]));
     await ctx.close();
   });
 

@@ -1,3 +1,4 @@
+import { icon } from '../icons.js';
 import { h, telUrl, safeUrl, empty, money, daysUntil, parseISO } from '../util.js';
 import { db, upsert, remove, totalValue } from '../store.js';
 import * as store from '../store.js';
@@ -28,8 +29,9 @@ function edit(p = {}) {
   });
 }
 
+export const addNew = () => edit(); // (js/favs.js)
 export const insurance = {
-  id: 'insurance', label: 'Insurance', icon: '🛡️',
+  id: 'insurance', label: 'Insurance',
   render(root) {
     const sym = db.profile.currency || '$';
     const list = [...db.insurance].sort((a, b) => (a.renewal || '9999').localeCompare(b.renewal || '9999'));
@@ -41,7 +43,7 @@ export const insurance = {
     root.append(h('div', null,
       h('div', { class: 'page-head' }, h('h1', null, 'Insurance'), h('button', { class: 'btn primary', onclick: () => edit() }, '+ Add')),
       db.insurance.length > 0 && h('div', { class: 'stats' }, stat(db.insurance.length, 'policies'), stat(money(annual, sym), 'premiums / yr'), kit && stat(money(gearValue, sym), 'kit value logged')),
-      gearValue > 0 && db.insurance.length > 0 && eqCover < gearValue && h('div', { class: 'warn' }, `⚠ Active equipment cover (${money(eqCover, sym)}) is below the value of logged kit (${money(gearValue, sym)}).`),
+      gearValue > 0 && db.insurance.length > 0 && eqCover < gearValue && h('div', { class: 'warn' }, icon('warn'), ` Active equipment cover (${money(eqCover, sym)}) is below the value of logged kit (${money(gearValue, sym)}).`),
       db.insurance.length > 0 && h('p', { class: 'small muted' }, 'Vdex only compares the figures you entered. It cannot tell whether a loss would be paid: your policy and your insurer decide that.'),
       list.length
         ? h('div', { class: 'list' }, list.map(p => card(p, sym)))
@@ -59,15 +61,15 @@ function card(p, sym) {
     h('div', { class: 'card-row' },
       h('div', { class: 'grow' }, h('strong', null, p.type), h('div', { class: 'muted' }, [p.provider, p.policy && '#' + p.policy].filter(Boolean).join(' · '))),
       d != null && h('span', { class: 'pill ' + tone }, d < 0 ? `Expired ${-d}d ago` : d === 0 ? 'Expires today' : `${d} day${d === 1 ? '' : 's'} left`),
-      h('button', { class: 'icon-btn', 'aria-label': 'Edit policy', onclick: () => edit(p) }, '✎')),
+      h('button', { class: 'icon-btn', 'aria-label': 'Edit policy', onclick: () => edit(p) }, icon('edit'))),
     h('div', { class: 'kv' },
       p.cover !== '' && p.cover != null && kv('Cover', money(p.cover, sym)),
       p.premium !== '' && p.premium != null && kv('Premium', money(p.premium, sym) + ' / yr'),
       p.renewal && kv('Renews', parseISO(p.renewal).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' }))),
     h('div', { class: 'actions' },
-      p.phone && h('a', { class: 'btn ghost small', href: telUrl(p.phone) }, '📞 Provider'),
-      p.claims && h('a', { class: 'btn ghost small', href: telUrl(p.claims) }, '🚨 Claims'),
-      link && h('a', { class: 'btn ghost small', href: link, target: '_blank', rel: 'noopener noreferrer' }, '📄 Document')),
+      p.phone && h('a', { class: 'btn ghost small', href: telUrl(p.phone) }, icon('call'), ' Provider'),
+      p.claims && h('a', { class: 'btn ghost small', href: telUrl(p.claims) }, icon('alarm'), ' Claims'),
+      link && h('a', { class: 'btn ghost small', href: link, target: '_blank', rel: 'noopener noreferrer' }, icon('file'), ' Document')),
     p.notes && h('div', { class: 'muted small prewrap' }, p.notes)), 'policy', [p.type, p.provider].filter(Boolean).join(' · '), () => remove('insurance', p.id));
 }
 const kv = (k, v) => h('div', null, h('span', { class: 'muted' }, k), h('b', null, v));

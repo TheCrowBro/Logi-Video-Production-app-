@@ -2,8 +2,9 @@
 // department each. The person's own roles come first, the group holding the current role starts open, a search box
 // finds a role by any of its names (a line under it says so: the other names shown under a role are not buttons, and
 // searching for one is how it is picked), and a box at the end takes a role that is not in the list. Opened by the form's
-// "role" field (js/form.js) on the Crew page and when hiring someone for a booking. Loaded on first use.
+// "role" field (js/form.js) on the Contacts page and when hiring someone for a booking. Loaded on first use.
 import { h, sheet, toast, announce, nodes } from './util.js';
+import { icon } from './icons.js';
 import { ROLE_GROUPS, MY_ROLES, MY_ROLES_ICON, fold, findRole, myRoles, resolveRole, rememberRole, forgetRole, searchRoles } from './roles.js';
 
 export { rememberRole }; // the form keeps a typed role once it is saved
@@ -19,13 +20,13 @@ export function pickRole({ current = '', onPick }) {
 
   const option = (label, sub, on) => h('button', { type: 'button', class: 'role-opt' + (on ? ' on' : ''), 'aria-current': on ? 'true' : null, onclick: () => choose(label) },
     h('span', { class: 'role-text' }, h('span', { class: 'role-name' }, label), sub && h('span', { class: 'role-aka' }, sub)),
-    on && h('span', { class: 'role-tick', 'aria-hidden': 'true' }, '✓'));
+    on && h('span', { class: 'role-tick', 'aria-hidden': 'true' }, icon('check')));
 
   /* ------------------------------- the groups ------------------------------- */
   const groups = h('div', { class: 'role-groups' });
-  const group = (name, icon, names, rows, open) => {
+  const group = (name, mark, names, rows, open) => {
     const d = h('details', { class: 'twirl role-group', open, 'data-group': name },
-      h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon),
+      h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon(mark, 'key')),
         h('span', null, h('span', { class: 'twirl-name' }, name), h('span', { class: 'twirl-sub' }, names.slice(0, 3).join(', ') + (names.length > 3 ? '…' : ''))),
         h('span', { class: 'pill' }, String(names.length), h('span', { class: 'sr-only' }, names.length === 1 ? ' role' : ' roles'))),
       h('div', { class: 'twirl-body role-list' }, rows));
@@ -38,7 +39,7 @@ export function pickRole({ current = '', onPick }) {
     groups.replaceChildren(...nodes(
       mine.length > 0 && group(MY_ROLES, MY_ROLES_ICON, mine.map(m => m.name), mine.map(m => h('div', { class: 'role-row' },
         option(m.name, m.used ? 'In use' : '', !listed && fold(m.name) === fold(now)),
-        m.kept && !m.used && h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Forget ${m.name}`, title: 'Forget this role', onclick: () => forget(m.name) }, '✕'))), openName === MY_ROLES),
+        m.kept && !m.used && h('button', { type: 'button', class: 'icon-btn', 'aria-label': `Forget ${m.name}`, title: 'Forget this role', onclick: () => forget(m.name) }, icon('close')))), openName === MY_ROLES),
       ROLE_GROUPS.map(g => group(g.name, g.icon, g.roles.map(r => r.name), g.roles.map(r => option(r.name, r.aka.join(', '), !!listed && listed.role === r)), openName === g.name))));
   };
   // Forgetting a role of your own that nobody has: it goes from the list on every device (a change like any other,

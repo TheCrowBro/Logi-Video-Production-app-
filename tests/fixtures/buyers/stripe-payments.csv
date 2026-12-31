@@ -1,0 +1,11 @@
+id,Description,Seller Message,Created date (UTC),Amount,Amount Refunded,Currency,Captured,Converted Amount,Fee,Status,Statement Descriptor,Customer ID,Customer Description,Customer Email,Card Name,Card Fingerprint,Invoice ID,PaymentIntent ID,Checkout Session ID,Disputed Amount,Dispute Status,Dispute Reason,Dispute Date (UTC),Refunded date (UTC)
+ch_3Jane0000000001,Vdex licence,Payment complete.,2026-11-02 12:00:05,24.00,0.00,usd,true,24.00,1.00,Paid,VDEX,cus_Jane0001,,jane@example.com,Jane Doe,fpA,,pi_3Jane0000000001,cs_test_janeSession000000001,,,,,
+ch_3Bob00000000001,Vdex licence,Payment complete.,2026-11-03 09:30:00,20.00,20.00,usd,true,20.00,0.88,Refunded,VDEX,,,bob@example.com,Bob Brown,fpB,,pi_3Bob00000000001,,,,,,2026-11-04 10:00:00
+ch_3Cat00000000001,Vdex licence,Payment complete.,2026-11-04 10:00:00,24.00,5.00,usd,true,24.00,1.00,Partially refunded,VDEX,,,cat@example.com,Cat Cole,fpC,,pi_3Cat00000000001,,,,,,2026-11-05 10:00:00
+ch_3Dan00000000001,Vdex licence,Payment complete.,2026-11-05 10:00:00,20.00,0.00,usd,true,20.00,0.88,Disputed,VDEX,,,dan@example.com,Dan Dee,fpD,,pi_3Dan00000000001,,20.00,needs_response,fraudulent,2026-11-20 08:00:00,
+ch_3Eve00000000001,Vdex licence,Your card was declined.,2026-11-06 10:00:00,20.00,0.00,usd,false,,,Failed,VDEX,,,eve@example.com,Eve Fail,fpE,,pi_3Eve00000000001,,,,,,
+ch_3Tea00000000001,Subscription update,Payment complete.,2026-11-07 10:00:00,60.00,0.00,usd,true,60.00,2.00,Paid,VDEX TEAMS,cus_Team0001,,team@example.com,Tea Mlead,fpT,in_1Team000000001,pi_3Tea00000000001,,,,,,
+ch_3Hyp00000000001,Vdex licence,Payment complete.,2026-11-08 10:00:00,20.00,0.00,usd,true,20.00,0.88,Paid,VDEX,,,hyp@example.com,"=HYPERLINK(""http://evil.example"",""click"")",fpH,,pi_3Hyp00000000001,,,,,,
+ch_3Nel00000000001,"Vdex licence
+two lines",Payment complete.,2026-11-09 10:00:00,20.00,0.00,usd,true,20.00,0.88,Paid,VDEX,,,"nell@example.com","Nell Ünïcode",fpN,,pi_3Nel00000000001,,,,,,
+py_3Yen00000000001,Vdex licence,Payment complete.,2026-11-10 10:00:00,"1,500",0,jpy,true,10.00,40,Paid,VDEX,,,yen@example.jp,Yu Yen,fpY,,pi_3Yen00000000001,,,,,,

@@ -31,19 +31,24 @@ export const pad = n => String(n).padStart(2, '0');
 export const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 export const todayISO = () => ymd(new Date());
 export const parseISO = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-export const fmtLong = s => parseISO(s).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
-export const fmtShort = s => parseISO(s).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
+// A written day in words. The formatter is made once, on first use: making one takes far longer than using it. The day
+// is read and written in UTC, so it is the day that was written in every time zone.
+const dayIn = opts => { let f = null; return s => { const [y, m, d] = s.split('-').map(Number), t = Date.UTC(y, m - 1, d); return isNaN(t) ? 'Invalid Date' : (f ||= new Intl.DateTimeFormat(undefined, { ...opts, timeZone: 'UTC' })).format(t); }; };
+export const fmtLong = dayIn({ weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+export const fmtShort = dayIn({ weekday: 'short', day: 'numeric', month: 'short' });
 export const fmtTime = d => d instanceof Date && !isNaN(d) ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '—';
 // Text in a calendar file (RFC 5545): a backslash before a backslash, a semicolon and a comma, and \n for a new line;
-// and a line folded at 75 bytes, counted over whole characters, so no letter or emoji is ever cut in half.
+// and a line folded at 75 bytes, counted over whole characters, so no letter or emoji is ever cut in half
+// (what a character takes in UTF-8 follows from its number; under 25 of them always fit).
 export const icsText = s => String(s || '').replace(/\\/g, '\\\\').replace(/;/g, '\\;').replace(/,/g, '\\,').replace(/\r?\n/g, '\\n');
-export const icsFold = line => { const out = [], te = new TextEncoder(); let cur = '', bytes = 0; for (const ch of line) { const n = te.encode(ch).length; if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; } cur += ch; bytes += n; } out.push(cur); return out.join('\r\n'); };
+export const icsFold = line => { if (line.length < 25) return line; const out = []; let cur = '', bytes = 0; for (const ch of line) { const c = ch.codePointAt(0), n = c < 128 ? 1 : c < 2048 ? 2 : c < 65536 ? 3 : 4; if (bytes + n > 74) { out.push(cur); cur = ' '; bytes = 1; } cur += ch; bytes += n; } out.push(cur); return out.join('\r\n'); };
 export const daysUntil = s => Math.round((parseISO(s) - parseISO(todayISO())) / 864e5);
 
+let WHOLE = null;
 export function money(n, sym = '$') {
   const v = Number(n);
   if (!isFinite(v)) return '—';
-  return sym + v.toLocaleString(undefined, { maximumFractionDigits: 0 });
+  return sym + (WHOLE ||= new Intl.NumberFormat(undefined, { maximumFractionDigits: 0 })).format(v);
 }
 
 export function groupBy(arr, keyFn) {
@@ -65,6 +70,19 @@ export function toast(msg) {
   document.body.append(t);
   setTimeout(() => t.classList.add('out'), 2200);
   setTimeout(() => t.remove(), 2700);
+}
+
+// Vdex's icons for the modules that are there from the start. Their names and how they are used are in js/icons.js, which
+// is fetched for the first one that is not in the page yet: its place is kept, and filled when the file has come.
+let marks = null;
+export function icon(name, key) {
+  if (marks) return marks.icon(name, key);
+  if (!name || !/^[a-z]+(-[a-z]+)*$/.test(name)) return name || '';
+  const at = document.querySelector(`svg.vi[data-i=${name}]:not(:empty)`), svg = at ? at.cloneNode(true) : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const set = (k, v) => svg.setAttribute(k, v);
+  set('class', key ? 'vi vi-key' : 'vi'); set('data-i', name); set('aria-hidden', 'true'); set('viewBox', key ? '0 0 24 24' : '2 2 20 20');
+  if (!at) import('./icons.js').then(m => { marks = m; const d = m.icon(name, key); if (!d.nodeType) return svg.replaceWith(d); for (const a of d.attributes) if (a.name !== 'class') set(a.name, a.value); svg.replaceChildren(...d.childNodes); }, () => {});
+  return svg;
 }
 
 // Screen-reader announcements.
@@ -169,29 +187,30 @@ export function closeMore(focus = false) {
   m.off(); m.el.remove(); m.btn.setAttribute('aria-expanded', 'false');
   if (focus) { const b = m.btn.isConnected ? m.btn : m.fk && document.querySelector(`[data-fk="${CSS.escape(m.fk)}"]`); if (b) b.focus({ preventScroll: true }); }
 }
-function openMore(btn, list, name) {
+// `on` (true or false): the item is one choice of several, and which one holds now is said and has the focus first.
+export function openMore(btn, list, name) {
   if (moreOpen && moreOpen.btn === btn) return closeMore(true);
   closeMore(false);
   const fk = btn.dataset.fk || '';
   const el = h('div', { class: 'more-menu', role: 'menu', 'aria-label': name },
     list.map(it => { const n = ++moreSubs, sid = it.sub ? `more-sub-${n}` : null; // the item's name is its name alone; the line under it describes it
-      return h('button', { class: 'more-item', type: 'button', role: 'menuitem', tabindex: '-1', 'data-fk': it.fk || null, 'aria-labelledby': `more-name-${n}`, 'aria-describedby': sid, onclick: () => { closeMore(true); it.onclick(); } },
+      return h('button', { class: 'more-item', type: 'button', role: it.on == null ? 'menuitem' : 'menuitemradio', 'aria-checked': it.on == null ? null : String(it.on), tabindex: '-1', 'data-fk': it.fk || null, 'aria-labelledby': `more-name-${n}`, 'aria-describedby': sid, onclick: () => { closeMore(true); it.onclick(); } },
         h('span', { class: 'more-ico', 'aria-hidden': 'true' }, it.ico || ''),
         h('span', { class: 'more-text' }, h('span', { class: 'more-name', id: `more-name-${n}` }, it.label), it.sub && h('span', { class: 'more-sub', id: sid }, it.sub))); }));
-  const items = () => [...el.querySelectorAll('[role=menuitem]')];
+  const items = () => [...el.children], to = it => { it.focus({ preventScroll: true }); el.scrollTop = it.offsetTop + it.offsetHeight + 8 - el.clientHeight; }; // (in sight in a menu taller than its place)
   el.addEventListener('keydown', e => {
     const all = items(), at = all.indexOf(document.activeElement);
     e.stopPropagation(); // every key in the menu is the menu's: ← and → must not turn the drum to another page under it
     if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeMore(true); }
     else if (e.key === 'Tab') { e.preventDefault(); closeMore(true); }
-    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length].focus({ preventScroll: true }); }
+    else if (['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) { e.preventDefault(); e.stopPropagation(); to(all[e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : (at + (e.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]); }
   });
   // A scroll closes it only when the page (or a box holding More) really moved since it opened: a scroll event still on
   // its way from a scroll that ended just before the tap (the page brought More into view) is not a move.
-  const x0 = scrollX, y0 = scrollY;
+  const where = () => { let s = 0; for (let p = btn; p; p = p.parentElement) s += p.scrollLeft + p.scrollTop; return s; }, was = where();
   const away = e => { if (!el.contains(e.target) && !btn.contains(e.target)) closeMore(false); };
   const gone = () => closeMore(false);
-  const scrolled = e => { const t = e.target; if (t && t.nodeType === 1) { if (!el.contains(t) && t.contains(btn)) closeMore(false); } else if (Math.abs(scrollX - x0) > 2 || Math.abs(scrollY - y0) > 2) closeMore(false); };
+  const scrolled = () => { if (Math.abs(where() - was) > 2) closeMore(false); };
   // Its button drawn again (a sync, a change in the store) or gone (another page): the menu goes with it.
   let watch = 0; const look = () => { if (!btn.isConnected) closeMore(false); else watch = requestAnimationFrame(look); };
   document.addEventListener('pointerdown', away, true); addEventListener('resize', gone); addEventListener('blur', gone); addEventListener('scroll', scrolled, { passive: true, capture: true });
@@ -205,7 +224,7 @@ function openMore(btn, list, name) {
   el.style.top = up ? `${Math.round(Math.max(8, r.top - 6 - Math.min(hgt, above - 6)))}px` : `${Math.round(r.bottom + 6)}px`;
   el.style.left = `${Math.round(Math.max(8, Math.min(r.right - w, innerWidth - w - 8)))}px`;
   btn.setAttribute('aria-expanded', 'true');
-  items()[0]?.focus({ preventScroll: true });
+  to(el.querySelector('[aria-checked=true]') || el.firstChild);
   watch = requestAnimationFrame(look);
 }
 window.logiMore = { close: closeMore, isOpen: () => !!moreOpen }; // the lock, the menu, the search and a page change close it
@@ -214,7 +233,7 @@ export function moreButton(items, { name = 'More tools', fk = null } = {}) {
   if (!list.length) return null;
   const btn = h('button', { class: 'btn ghost more-btn', type: 'button', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'aria-label': name, 'data-fk': fk, onclick: () => openMore(btn, list, name),
     onkeydown: e => { if (e.key === 'ArrowDown' && !moreOpen) { e.preventDefault(); openMore(btn, list, name); } } },
-    h('span', { class: 'more-dots', 'aria-hidden': 'true' }, '⋯'), 'More');
+    h('span', { class: 'more-dots', 'aria-hidden': 'true' }, icon('more')), 'More');
   return btn;
 }
 
@@ -257,7 +276,7 @@ export function sheet(title, body, { onClose, dismissOnBackdrop = true } = {}) {
     else if (!e.shiftKey && at === last) { e.preventDefault(); first.focus(); }
   };
   const box = h('div', { class: 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': title },
-    h('div', { class: 'sheet-head' }, h('h2', null, title), h('div', { class: 'sheet-tools' }, window.logiHelp && h('button', { class: 'icon-btn sheet-help', 'aria-label': 'Tutorial for this', title: 'Tutorial', onclick: () => window.logiHelp() }, '?'), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, '✕'))),
+    h('div', { class: 'sheet-head' }, h('h2', null, title), h('div', { class: 'sheet-tools' }, window.logiHelp && h('button', { class: 'icon-btn sheet-help', 'aria-label': 'Tutorial for this', title: 'Tutorial', onclick: () => window.logiHelp() }, icon('help')), h('button', { class: 'icon-btn', 'aria-label': 'Close', onclick: close }, icon('close')))),
     h('div', { class: 'sheet-body' }, body));
   back.append(box);
   // A tap beside the sheet closes it, on the whole tap and not on its first touch (as the menu and the search do): the
@@ -291,7 +310,7 @@ export const empty = (msg, action) => h('div', { class: 'empty' }, h('p', null, 
 
 // The button that goes back up a level (day → calendar, booking → day, call sheet → booking): a clear return mark in
 // a ring, with a shine when it appears and a pulse under the pointer. The text keeps the ‹ so its name reads as before.
-export const backBtn = (label, onclick) => h('button', { class: 'btn ghost small back-btn', type: 'button', onclick }, h('span', { class: 'back-arrow' }, '‹'), ' ' + label);
+export const backBtn = (label, onclick) => h('button', { class: 'btn ghost small back-btn', type: 'button', onclick }, h('span', { class: 'back-arrow' }, icon('back')), ' ' + label);
 
 /* ----------------------------------- rates ----------------------------------- */
 // A rate typed freely: "450", "$450/day", "£55 an hour", "$500/day, OT $60/hr", "1.200,50 €". The amount that counts
@@ -358,7 +377,7 @@ export function holdDelete(el, what, name, del) {
   el.classList.add('hold-del');
   hold(el, 3000, () => { navigator.vibrate?.(20);
     const { close } = sheet(`Delete this ${what}?`, h('div', { class: 'stack' }, name && h('p', null, h('strong', null, name)), h('p', { class: 'small muted' }, 'Are you sure? This cannot be undone.'),
-      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, '🗑 Delete'),
+      h('div', { class: 'actions' }, h('button', { class: 'btn danger', type: 'button', onclick: () => { close(); if (del() !== false) toast(`${what[0].toUpperCase() + what.slice(1)} deleted`); } }, icon('bin'), ' Delete'),
         h('button', { class: 'btn ghost', type: 'button', onclick: () => close() }, 'Keep it')))); });
   // The tap the hold ends in goes nowhere: caught on the document, ahead of every listener on the element itself.
   if (!holdDelete.on) { holdDelete.on = 1; document.addEventListener('click', e => { const t = e.target.closest?.('.hold-del'); if (t && wasHeld(t)) { e.stopImmediatePropagation(); e.preventDefault(); } }, true); }

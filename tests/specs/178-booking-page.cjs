@@ -127,7 +127,7 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   ok('2. Hours: not started', lines.hours === 'Not started', lines.hours);
   ok('2. People: crew, confirmed, hires and stakeholders', /^\d+ crew · 1 confirmed · 0 hires · \d+ stakeholders?$/.test(lines.people), lines.people);
   ok('2. Equipment: units and the kit value', /^3 units · \D*[\d,]+$/.test(lines.kit), lines.kit);
-  ok('2. Media: cards and the one not on two drives yet', lines.media === '2 cards · ⚠ 1 not on two drives yet', lines.media);
+  ok('2. Media: cards and the one not on two drives yet', lines.media === '2 cards ·  1 not on two drives yet', lines.media);
   ok('2. Deliverables: the count and the next due date', /^1 deliverable · next due /.test(lines.dl), lines.dl);
   ok('2. Licences: the count and the one without a number', lines.lic === '1 licence · 1 without a number', lines.lic);
   ok('2. Notes: the first line', lines.notes === 'Park on Quay Street', lines.notes);
@@ -161,15 +161,15 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   // the running clock on the closed Hours fold
   await page.evaluate(x => import('./js/hours.js').then(m => m.startShift(x, 'shoot')), id); await sleep(400);
   const run1 = await sub(page, 'bk-hours'); await sleep(2200); const run2 = await sub(page, 'bk-hours');
-  ok('2. a running clock shows on the closed Hours fold, and ticks', /^● Working · 0:00:0\d/.test(run1) && run1 !== run2 && await page.locator('#bk-hours .clock-live').evaluate(e => getComputedStyle(e).fontWeight === '700'), `${run1} → ${run2}`);
+  ok('2. a running clock shows on the closed Hours fold, and ticks', /^ ?Working · 0:00:0\d/.test(run1) && run1 !== run2 && await page.locator('#bk-hours .clock-live').evaluate(e => getComputedStyle(e).fontWeight === '700'), `${run1} → ${run2}`);
   await page.evaluate(() => import('./js/hours.js').then(m => m.stopShift())); await sleep(300);
   ok('…and stopped, the fold says what was logged', /logged/.test(await sub(page, 'bk-hours')), await sub(page, 'bk-hours'));
 
   // 3. the weather line
   await page.waitForFunction(() => /Light rain/.test(document.querySelector('.wx-bar summary')?.textContent || ''), null, { timeout: 6000 }).catch(() => {});
-  const bar = await page.evaluate(() => { const d = document.querySelector('.bk-detail .wx-bar'), s = d.querySelector('summary'), t = s.querySelector('.wx-bar-text'), r = s.getBoundingClientRect(); return { next: d.nextElementSibling.classList.contains('hero'), text: t.textContent, label: s.getAttribute('aria-label'), h: r.height, one: t.getBoundingClientRect().height < parseFloat(getComputedStyle(t).lineHeight || 20) * 1.6 || t.getBoundingClientRect().height < 26, nowrap: getComputedStyle(t).whiteSpace === 'nowrap' && getComputedStyle(t).textOverflow === 'ellipsis', open: d.open, wide: document.documentElement.scrollWidth <= innerWidth }; });
+  const bar = await page.evaluate(() => { const d = document.querySelector('.bk-detail .wx-bar'), s = d.querySelector('summary'), t = s.querySelector('.wx-bar-text'), r = s.getBoundingClientRect(); return { next: d.nextElementSibling.classList.contains('hero'), text: t.textContent.trim(), label: s.getAttribute('aria-label'), h: r.height, one: t.getBoundingClientRect().height < parseFloat(getComputedStyle(t).lineHeight || 20) * 1.6 || t.getBoundingClientRect().height < 26, nowrap: getComputedStyle(t).whiteSpace === 'nowrap' && getComputedStyle(t).textOverflow === 'ellipsis', open: d.open, wide: document.documentElement.scrollWidth <= innerWidth }; });
   ok('3. the weather line sits right above the summary', bar.next, JSON.stringify(bar));
-  ok('3. it reads sky · range · rain · sunrise · sunset', /^🌧 Light rain · 4–9°C · 30% rain · Sunrise \d.* · Sunset \d.*$/.test(bar.text), bar.text);
+  ok('3. it reads sky · range · rain · sunrise · sunset', /^Light rain · 4–9°C · 30% rain · Sunrise \d.* · Sunset \d.*$/.test(bar.text), bar.text);
   ok('3. one thin line at 360 px, cut short rather than wrapped, and the page no wider', bar.one && bar.nowrap && bar.h <= 50 && bar.wide, JSON.stringify(bar));
   ok('3. its summary says the whole line to a screen reader', bar.label === 'Weather: ' + bar.text);
   ok('3. closed to begin with', !bar.open);
@@ -182,9 +182,9 @@ const WX = JSON.stringify({ daily: { time: ['x'], weather_code: [61], temperatur
   await page.locator('.wx-bar > summary').click(); await sleep(100);
   // a day beyond the forecast's reach: the sun times and when the forecast comes
   const far = await page.evaluate(d => import('./js/weather.js').then(w => { const el = w.forecastBar({ lat: 51.5, lon: -0.12 }, d, { rise: 'Sunrise 08:00 · Sunset 16:00' }); return el.querySelector('summary').textContent; }), iso(40));
-  ok('3. beyond the forecast’s reach: the sun times and when the forecast comes', /^☀ Sunrise 08:00 · Sunset 16:00 · forecast from /.test(far), far);
+  ok('3. beyond the forecast’s reach: the sun times and when the forecast comes', /^ ?Sunrise 08:00 · Sunset 16:00 · forecast from /.test(far), far);
   const past = await page.evaluate(d => import('./js/weather.js').then(w => w.forecastBar({ lat: 51.5, lon: -0.12 }, d, { rise: 'Sunrise 08:00 · Sunset 16:00' }).querySelector('summary').textContent), iso(-10));
-  ok('3. a past day: its sun times, and no forecast promised', past === '☀ Sunrise 08:00 · Sunset 16:00', past);
+  ok('3. a past day: its sun times, and no forecast promised', past.trim() === 'Sunrise 08:00 · Sunset 16:00', past);
   ok('3. with no location, no weather line', await page.evaluate(() => import('./js/weather.js').then(w => w.forecastBar(null, '2027-01-01') === null)));
   await ctx.close();
 

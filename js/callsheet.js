@@ -2,7 +2,7 @@
 // weather, emergency contact, instructions, each person's call time), then printed from the app, saved as a PDF or
 // a web page, shared, or emailed to the whole crew. "Call sheets" on the Bookings page lists every shoot and whether
 // its sheet has gone out.
-import { h, toast, nodes, sheet, fmtLong, fmtShort, fmtTime, parseISO, todayISO, mapsUrl, uid, backBtn, shortHash, moreButton, unpressed } from './util.js';
+import { h, toast, nodes, sheet, fmtLong, fmtShort, fmtTime, parseISO, todayISO, mapsUrl, uid, backBtn, shortHash, moreButton, unpressed, icon } from './util.js';
 import { db, byId, endOf, upsert, activeBookings, canChange, canChangeQuietly } from './store.js';
 import { getTimes, sunClock } from './suncalc.js';
 import { setCheck, itemId, hiredPeople, rentalsOf } from './workflow.js';
@@ -160,7 +160,7 @@ export function renderDoc(b, { cs = sheetOf(b), crewCall = b.crewCall || {}, edi
       multi && h('input', { type: 'date', value: r.date || b.date, 'aria-label': 'Date', onchange: e => { r.date = e.target.value; edit.touch(); } }),
       h('input', { type: 'time', value: r.time || '', 'aria-label': 'Time', onchange: e => { r.time = e.target.value; edit.touch(); } }),
       h('input', { type: 'text', value: r.item || '', placeholder: 'What happens', 'aria-label': 'What happens', onchange: e => { r.item = e.target.value; edit.touch(); } }),
-      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove line', onclick: () => { cs.schedule.splice(i, 1); edit.touch(); edit.redraw(); } }, '✕'))),
+      h('button', { type: 'button', class: 'icon-btn', 'aria-label': 'Remove line', onclick: () => { cs.schedule.splice(i, 1); edit.touch(); edit.redraw(); } }, icon('close')))),
     h('button', { type: 'button', class: 'btn ghost small', onclick: () => { cs.schedule.push({ id: uid(), date: multi ? b.date : '', time: '', item: '' }); edit.touch(); edit.redraw(); } }, '+ Add line'),
     h('p', { class: 'cs-hint' }, 'Crew call, set-up, first shot, interviews, lunch, company moves, wrap… one line each.'));
   const crewCell = c => edit ? h('input', { type: 'time', value: crewCall[c.id] || '', 'aria-label': `${c.name} call time`, class: 'cs-in', onchange: e => { crewCall[c.id] = e.target.value; edit.touch(); } }) : c.call;
@@ -325,11 +325,11 @@ export function callSheetPage(b, go) {
   const emailClick = () => { if (longMail) { const w = navigator.clipboard && navigator.clipboard.writeText(text()); if (w) w.then(() => toast('The call sheet is long, so it was copied: paste it into the email'), () => toast('Use Copy text, then paste it into the email')); else toast('Use Copy text, then paste it into the email'); } markSent(b.id); };
   // The ways of sending it that are not the two main ones, in ⋯ More beside Edit sheet (1.7.6).
   const more = !editing && moreButton([
-    { ico: '📄', label: 'Save PDF', sub: 'A PDF file for the share sheet', onclick: pdf },
-    { ico: '📤', label: 'Share', sub: 'The sheet as text, to any app', onclick: share },
-    { ico: '💾', label: 'Web page', sub: 'A file that opens on any phone', onclick: web },
-    { ico: '📋', label: 'Copy text', sub: 'The sheet as text, to paste anywhere', onclick: copy },
-    state !== 'sent' && hasContent(cs) && { ico: '✓', label: 'Mark as sent', sub: 'It has gone out another way', onclick: () => markSent(b.id, false) },
+    { ico: icon('file', 'key'), label: 'Save PDF', sub: 'A PDF file for the share sheet', onclick: pdf },
+    { ico: icon('share', 'key'), label: 'Share', sub: 'The sheet as text, to any app', onclick: share },
+    { ico: icon('window', 'key'), label: 'Web page', sub: 'A file that opens on any phone', onclick: web },
+    { ico: icon('clipboard', 'key'), label: 'Copy text', sub: 'The sheet as text, to paste anywhere', onclick: copy },
+    state !== 'sent' && hasContent(cs) && { ico: icon('check', 'key'), label: 'Mark as sent', sub: 'It has gone out another way', onclick: () => markSent(b.id, false) },
   ], { name: 'More call sheet tools', fk: 'cs-more' });
   // A sheet that shows colours is drawn again once they can be worked out.
   const w = wait((editing ? E.draft : cs).include); if (w) w.then(n => n && document.querySelector('.cs-page') && unpressed(redraw));
@@ -337,20 +337,21 @@ export function callSheetPage(b, go) {
     h('div', { class: 'page-head one-line' },
       backBtn('Booking', () => { commitDraft(); go({ view: 'booking', id: b.id }); }),
       editing
-        ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => { cancelEdit(); redraw(); } }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => { commitDraft(); redraw(); } }, '✓ Done'))
-        : h('div', { class: 'actions' }, more, h('button', { class: 'btn primary', 'data-fk': 'cs-edit', onclick: () => { startEdit(b); redraw(); } }, '✏️ Edit sheet'))),
+        ? h('div', { class: 'actions' }, h('button', { class: 'btn ghost', onclick: () => { cancelEdit(); redraw(); } }, 'Cancel'), h('button', { class: 'btn primary', onclick: () => { commitDraft(); redraw(); } }, icon('check'), ' Done'))
+        : h('div', { class: 'actions' }, more, h('button', { class: 'btn primary', 'data-fk': 'cs-edit', onclick: () => { startEdit(b); redraw(); } }, icon('edit'), ' Edit sheet'))),
     h('h1', null, 'Call sheet'),
     h('div', { class: 'muted' }, `${b.title} · ${dateLabel(b, fmtShort)}`),
     h('div', { class: 'card-row' },
-      h('p', { class: 'status-line', 'data-state': state === 'sent' ? 'synced' : state === 'changed' ? 'error' : '' }, `${state === 'sent' ? '✅' : state === 'changed' ? '⚠' : '📝'} ${STATE_LABEL[state]}${cs.sentAt ? ' · sent ' + new Date(cs.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}${cs.version ? ' · v' + cs.version : ''}`)),
+      h('p', { class: 'status-line', 'data-state': state === 'sent' ? 'synced' : state === 'changed' ? 'error' : '' }, icon(state === 'sent' ? 'done' : state === 'changed' ? 'warn' : 'notes'), ` ${STATE_LABEL[state]}${cs.sentAt ? ' · sent ' + new Date(cs.sentAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''}${cs.version ? ' · v' + cs.version : ''}`)),
+    !editing && window.logiHook?.('callsheet-days', b), // (in a team: each shoot day's chat, B5b)
     !editing && forecastLine(callSheetData(b).loc, b.date, { onUse: txt => { const cur = byId('bookings', b.id); upsert('bookings', { ...cur, callSheet: { ...sheetOf(cur), weather: txt, editedAt: editedNow(sheetOf(cur)) } }); toast('Forecast added to the sheet'); } }),
     editing
       ? h('p', { class: 'small muted' }, 'Change anything directly on the sheet: times, the schedule, who is on set, weather, the emergency contact, instructions, and each person’s call time. Done saves a new version.')
       : h('div', { class: 'actions cs-send' },
-        h('button', { class: 'btn primary', onclick: () => { printCallSheet(byId('bookings', b.id)); markSent(b.id); } }, '🖨 Print'),
-        h('a', { class: 'btn ghost', href: emailHref, onclick: emailClick, title: withEmail.length ? `To: ${withEmail.length} crew member${withEmail.length === 1 ? '' : 's'}` : 'No crew email addresses yet' }, withEmail.length ? `✉ Email crew (${withEmail.length})` : '✉ Email')),
+        h('button', { class: 'btn primary', onclick: () => { printCallSheet(byId('bookings', b.id)); markSent(b.id); } }, icon('print'), ' Print'),
+        h('a', { class: 'btn ghost', href: emailHref, onclick: emailClick, title: withEmail.length ? `To: ${withEmail.length} crew member${withEmail.length === 1 ? '' : 's'}` : 'No crew email addresses yet' }, icon('mail'), withEmail.length ? ` Email crew (${withEmail.length})` : ' Email')),
     h('div', { class: 'cs-paper' + (editing ? ' editing' : '') }, renderDoc(b, editing ? { cs: E.draft, crewCall: E.crewCall, edit: { touch: () => { E.changed = true; }, redraw } } : {})),
-    !editing && h('p', { class: 'small muted' }, 'The sheet is built from the booking, venue, crew and hired people, kit, rentals and the sun for the day, plus what you add with Edit sheet. Print uses this device’s print dialog (save as PDF there too). In ⋯ More, Save PDF makes a file for the share sheet and Web page makes a file that opens on any phone; Share, Copy text and Mark as sent are there too.'));
+    !editing && h('p', { class: 'small muted' }, 'The sheet is built from the booking, venue, crew and hired people, kit, rentals and the sun for the day, plus what you add with Edit sheet. Print uses this device’s print dialog (save as PDF there too). In More, Save PDF makes a file for the share sheet and Web page makes a file that opens on any phone; Share, Copy text and Mark as sent are there too.'));
 }
 
 /* ------------------------------------ list ------------------------------------ */
@@ -364,7 +365,7 @@ export function openCallSheets(onOpen) {
     h('div', { class: 'card-row' }, h('div', null, h('strong', null, b.title), h('div', { class: 'muted small' }, [dateLabel(b, fmtShort), (cs.generalCall || b.start) && 'call ' + (cs.generalCall || b.start), ((b.crew || []).length + hiredPeople(b).length) ? `${(b.crew || []).length + hiredPeople(b).length} crew` : null].filter(Boolean).join(' · '))),
       h('span', { class: 'pill ' + (st === 'sent' ? 'st-confirmed' : st === 'changed' ? 'st-cancelled' : st === 'draft' ? 'st-enquiry' : '') }, STATE_LABEL[st]))); };
   const body = h('div', { class: 'stack' },
-    h('p', { class: 'small muted' }, 'One call sheet per shoot, built in the app. Open one to fill in the schedule and details, then print it or send it to the crew. ✅ means it has gone out; ⚠ means it changed since.'),
+    h('p', { class: 'small muted' }, 'One call sheet per shoot, built in the app. Open one to fill in the schedule and details, then print it or send it to the crew. The line at the top says whether it has gone out, and whether it changed since.'),
     upcoming.length ? h('div', { class: 'list' }, ...upcoming.map(row)) : h('p', { class: 'muted' }, 'No upcoming shoots. Add a booking first.'),
     past.length ? h('details', { class: 'help' }, h('summary', null, `Past shoots (${past.length})`), h('div', { class: 'list' }, ...past.map(row))) : null);
   ({ close } = sheet('Call sheets', body));

@@ -1,6 +1,6 @@
 // Project pipeline: every booking moves through stages, each with a checklist from a template for its job type.
 // Also the smaller post/pre lists that hang off a booking: hires, shot list, media offload log, deliverables, licences.
-import { h, sheet, toast, holdDelete, uid, fmtShort, daysUntil, telUrl, nodes, parseISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, shortHash } from './util.js';
+import { h, sheet, toast, holdDelete, uid, fmtShort, daysUntil, telUrl, nodes, parseISO, personRate, rateText, hasUnit, keepTypedRate, typedRateHint, shortHash, icon } from './util.js';
 import { db, byId, update, upsert, remove, subscribe, endOf, splitHires, can } from './store.js';
 import { openForm } from './form.js';
 import { boardPlan } from './board.js';
@@ -24,7 +24,9 @@ export const TYPES = [['brand', 'Brand / commercial'], ['corporate', 'Corporate 
 export const projectTemplates = () => (db.projectTemplates || []).filter(t => t && t.id);
 export const templateById = id => projectTemplates().find(t => t.id === id) || null;
 export const baseType = type => { const t = templateById(type); return t ? (t.base || 'other') : (type || 'other'); };
-export const typeOptions = () => [...projectTemplates().map(t => [t.id, `${t.icon || '📐'} ${t.name}`]), ...TYPES];
+// A template's own icon is an emoji the person typed; the one it has when nothing was typed is drawn, and left out of a list's words.
+const PLAIN = '📐', own = t => (t.icon && t.icon !== PLAIN ? t.icon : ''), named = t => (own(t) ? `${own(t)} ${t.name}` : t.name);
+export const typeOptions = () => [...projectTemplates().map(t => [t.id, named(t)]), ...TYPES];
 export const typeLabel = type => { const t = templateById(type); if (t) return t.name; const b = TYPES.find(x => x[0] === type); return b ? b[1] : 'Other'; };
 const lines = s => String(s || '').split('\n').map(x => x.trim()).filter(Boolean);
 // What a fresh booking of this type starts with (the form shows it, so everything can still be changed).
@@ -69,7 +71,7 @@ export function applyTemplateExtras(bookingId, t) {
 export function templateFromBooking(b) {
   const dayDiff = iso => { if (!iso) return ''; const [y1, m1, d1] = (b.endDate || b.date).split('-').map(Number), [y2, m2, d2] = iso.split('-').map(Number); return Math.round((new Date(y2, m2 - 1, d2) - new Date(y1, m1 - 1, d1)) / 864e5); };
   const cs = b.callSheet || {};
-  return { name: `${b.title} template`, icon: '📐', base: baseType(b.type), start: b.start || '', end: b.end || '', breakMinutes: b.breakMinutes ?? '', breakNote: b.breakNote || '', kits: [...(b.kits || [])], gear: [...(b.gear || [])], gearQty: { ...(b.gearQty || {}) }, crew: [...(b.crew || [])], notes: b.notes || '',
+  return { name: `${b.title} template`, icon: PLAIN, base: baseType(b.type), start: b.start || '', end: b.end || '', breakMinutes: b.breakMinutes ?? '', breakNote: b.breakNote || '', kits: [...(b.kits || [])], gear: [...(b.gear || [])], gearQty: { ...(b.gearQty || {}) }, crew: [...(b.crew || [])], notes: b.notes || '',
     deliverables: (b.deliverables || []).map(d => ({ name: d.name, duration: d.duration || '', dueDays: dayDiff(d.due) })), shots: (b.shots || []).map(s => s.text).join('\n'),
     schedule: (cs.schedule || []).map(r => ({ time: r.time || '', item: r.item || '' })), cs_generalCall: cs.generalCall || '', cs_lunch: cs.lunch || '', cs_wrap: cs.wrap || '', cs_dress: cs.dress || '', cs_emergency: cs.emergency || '', instructions: cs.notes || '' };
 }
@@ -77,16 +79,17 @@ export function editProjectTemplate(t, onDone) {
   const isNew = !t || !t.id;
   openForm({
     title: isNew ? 'New project template' : 'Edit project template',
-    values: { icon: '📐', base: 'other', ...(t || {}) },
+    values: { icon: PLAIN, base: 'other', ...(t || {}) },
     fields: [
       { key: 'name', label: 'Template name', required: true, placeholder: 'e.g. Car shoot, Podcast episode, Conference day' },
-      { key: 'icon', label: 'Icon (an emoji)', placeholder: '📐' },
+      { key: 'icon', label: 'Icon (an emoji)', placeholder: PLAIN },
       { key: 'base', label: 'Checklists start from', type: 'select', options: TYPES, hint: 'The pre- and post-production checklists of this built-in type; edit them for this template under Workflow templates.' },
       { key: 'start', label: 'Usual start', type: 'time' }, { key: 'end', label: 'Usual finish', type: 'time' },
       { key: 'breakMinutes', label: 'Approved break per day (minutes)', type: 'number', min: 0 }, { key: 'breakNote', label: 'Break terms' },
       ...(can('gear') && db.kits.length ? [{ key: 'kits', label: 'Kits', type: 'checks', options: db.kits.map(k => ({ value: k.id, label: k.name, hint: k.description })) }] : []),
       ...(can('gear') ? [{ key: 'gear', qtyKey: 'gearQty', label: 'Equipment', type: 'checks', options: db.gear.map(g => ({ value: g.id, label: g.name, group: g.category || 'Other', qtyMax: Math.max(1, Number(g.qty) || 1) })), empty: 'Add items on the Equipment page first.' }] : []),
-      ...(can('crew') ? [{ key: 'crew', label: 'Usual crew', type: 'checks', options: db.crew.map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add people on the Crew page first.' }] : []),
+      // (crew and both, as on a booking's form, and anyone already on the template: kindOf() in js/contacts.js)
+      ...(can('crew') ? [{ key: 'crew', label: 'Usual crew', type: 'checks', options: db.crew.filter(c => c.kind !== 'client' || ((t || {}).crew || []).includes(c.id)).map(c => ({ value: c.id, label: c.name, hint: c.role })), empty: 'Add crew on the Contacts page first.' }] : []),
       { key: 'deliverables', label: 'Deliverables', type: 'rows', columns: [{ key: 'name', label: 'Deliverable' }, { key: 'duration', label: 'Duration' }, { key: 'dueDays', label: 'Due (days after shoot)', type: 'number' }] },
       { key: 'shots', label: 'Shot list', type: 'textarea', rows: 4, placeholder: 'One shot per line' },
       { key: 'schedule', label: 'Call sheet schedule', type: 'rows', columns: [{ key: 'time', label: 'Time', type: 'time' }, { key: 'item', label: 'What happens' }] },
@@ -96,7 +99,7 @@ export function editProjectTemplate(t, onDone) {
       { key: 'notes', label: 'Booking notes', type: 'textarea', rows: 2 },
     ],
     onSave: v => {
-      const item = { ...v, id: (t && t.id) || 'tpl-' + uid(), icon: (v.icon || '📐').trim().slice(0, 4) || '📐' };
+      const item = { ...v, id: (t && t.id) || 'tpl-' + uid(), icon: (v.icon || PLAIN).trim().slice(0, 4) || PLAIN };
       item.gearQty = Object.fromEntries(Object.entries(item.gearQty || {}).filter(([id]) => (item.gear || []).includes(id)));
       upsert('projectTemplates', item); toast(isNew ? 'Template created' : 'Template saved'); onDone && onDone(item);
     },
@@ -114,7 +117,7 @@ export function pickTemplate(onPick) {
   let close = () => {};
   const body = h('div', { class: 'stack' },
     list.length ? h('div', { class: 'list' }, ...list.map(t => h('button', { class: 'card tap', type: 'button', onclick: () => { close(); onPick(t); } },
-      h('div', { class: 'card-row' }, h('div', null, h('strong', null, `${t.icon || '📐'} ${t.name}`), h('div', { class: 'muted small' }, [t.start && `${t.start}${t.end ? '–' + t.end : ''}`, (t.kits || []).length && `${t.kits.length} kit${t.kits.length === 1 ? '' : 's'}`, (t.gear || []).length && `${t.gear.length} items`, (t.crew || []).length && `${t.crew.length} crew`, (t.deliverables || []).length && `${t.deliverables.length} deliverables`].filter(Boolean).join(' · ') || typeLabel(t.base))))))) : h('p', { class: 'muted' }, 'No templates yet. Make one here, or open a booking that went well and tap “Save as template”.'),
+      h('div', { class: 'card-row' }, h('div', null, h('strong', null, own(t) || icon('template'), ' ' + t.name), h('div', { class: 'muted small' }, [t.start && `${t.start}${t.end ? '–' + t.end : ''}`, (t.kits || []).length && `${t.kits.length} kit${t.kits.length === 1 ? '' : 's'}`, (t.gear || []).length && `${t.gear.length} items`, (t.crew || []).length && `${t.crew.length} crew`, (t.deliverables || []).length && `${t.deliverables.length} deliverables`].filter(Boolean).join(' · ') || typeLabel(t.base))))))) : h('p', { class: 'muted' }, 'No templates yet. Make one here, or open a booking that went well and tap “Save as template”.'),
     can('admin') && h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { close(); editProjectTemplate(null, t => t && onPick(t)); } }, '+ New template')));
   ({ close } = sheet('New booking from a template', body));
 }
@@ -124,7 +127,7 @@ export function projectTemplatesPanel() {
     const list = projectTemplates();
     wrap.replaceChildren(...nodes(
       h('p', { class: 'small muted' }, 'Your own kinds of job. A template fills a new booking in: usual times and break, kits, equipment, crew, deliverables with their due dates, a shot list and the call sheet’s schedule. Its checklists start from a built-in type and can be edited under Workflow templates. Pick a template with “From template” on the Bookings page, or save any booking as one.'),
-      list.length ? h('div', { class: 'list' }, ...list.map(t => holdIf(!ro(), h('div', { class: 'card card-row' }, h('div', null, h('strong', null, `${t.icon || '📐'} ${t.name}`), h('div', { class: 'muted small' }, `checklists: ${typeLabel(t.base)}${t.start ? ' · ' + t.start + (t.end ? '–' + t.end : '') : ''}${(t.crew || []).length ? ' · ' + t.crew.length + ' crew' : ''}${(t.deliverables || []).length ? ' · ' + t.deliverables.length + ' deliverables' : ''}`)),
+      list.length ? h('div', { class: 'list' }, ...list.map(t => holdIf(!ro(), h('div', { class: 'card card-row' }, h('div', null, h('strong', null, own(t) || icon('template'), ' ' + t.name), h('div', { class: 'muted small' }, `checklists: ${typeLabel(t.base)}${t.start ? ' · ' + t.start + (t.end ? '–' + t.end : '') : ''}${(t.crew || []).length ? ' · ' + t.crew.length + ' crew' : ''}${(t.deliverables || []).length ? ' · ' + t.deliverables.length + ' deliverables' : ''}`)),
         ro() ? null : h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => editProjectTemplate(t, draw) }, 'Edit'), h('button', { class: 'btn ghost small', onclick: () => { upsert('projectTemplates', { ...t, id: 'tpl-' + uid(), name: t.name + ' (copy)' }); draw(); } }, 'Duplicate'))), 'template', t.name, () => { deleteProjectTemplate(t, draw); return false; }))) : null,
       ro() ? h('p', { class: 'small muted' }, ADMIN) : h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: () => editProjectTemplate(null, draw) }, '+ New template'))));
   };
@@ -184,7 +187,12 @@ export const defaultLines = (type, stage) => [...(BASE[stage] || []), ...((EXTRA
 // (a line ticked before the update is ticked after it) until the booking's ticks are next changed. Then each such
 // line gets its tick written under its own id (ownTicks), the booking says so (ticksOwn), and from there on every
 // line answers for itself alone.
+let kept = null; // while the pipeline draws: each job type's lines for each stage, worked out once
 function linesOf(b, stage) {
+  const key = stage + '|' + b.type, had = kept && kept.get(key); if (had) return had;
+  const lines = freshLines(b, stage); if (kept) kept.set(key, lines); return lines;
+}
+function freshLines(b, stage) {
   const tpl = templateFor(b.type)[stage] || [], used = new Set();
   const idOf = t => { const plain = itemId(stage, t); let id = plain; if (id.endsWith(':') || used.has(id)) id += '~' + shortHash(t); used.add(id); return { id, plain }; };
   return tpl.map(x => ({ ...x, ...idOf(x.t) }));
@@ -226,7 +234,7 @@ export function workflowBlock(b, actions = {}) {
   const total = STAGES.reduce((t, [s]) => t + progress(b, s).total, 0), done = STAGES.reduce((t, [s]) => t + progress(b, s).done, 0);
   const strip = h('div', { class: 'stage-strip', role: 'tablist', 'aria-label': 'Stage' }, STAGES.map(([s, k], i) => {
     const pr = progress(b, s);
-    return h('button', { class: 'stage' + (i < ci ? ' past' : i === ci ? ' now' : ''), role: 'tab', 'aria-selected': i === ci, onclick: () => setStage(b, s), title: `${s}: ${pr.done}/${pr.total}` }, h('span', { class: 'stage-no' }, i < ci ? '✓' : String(i + 1)), h('span', null, s));
+    return h('button', { class: 'stage' + (i < ci ? ' past' : i === ci ? ' now' : ''), role: 'tab', 'aria-selected': i === ci, onclick: () => setStage(b, s), title: `${s}: ${pr.done}/${pr.total}` }, h('span', { class: 'stage-no' }, i < ci ? icon('check') : String(i + 1)), h('span', null, s));
   }));
   const list = stage => {
     const items = itemsFor(b, stage);
@@ -240,8 +248,8 @@ export function workflowBlock(b, actions = {}) {
     return h('div', { class: 'checklist' },
       items.map(it => holdIf(it.custom, h('div', { class: 'check-item' + (it.done ? ' done' : '') },
         h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: it.done, onchange: e => { setCheck(b, it.id, e.target.checked); if (e.target.checked) offerArchive(b); } }), h('span', null, it.t)),
-        it.a && actions[it.a] && h('button', { class: 'btn ghost small', 'aria-label': `Open: ${it.t}`, title: 'Open what this line is about', onclick: actions[it.a] }, '→'),
-        it.custom && h('button', { class: 'icon-btn', 'aria-label': 'Remove item', onclick: () => removeCustomItem(b, it.id) }, '✕')), 'checklist item', it.t, () => removeCustomItem(b, it.id))),
+        it.a && actions[it.a] && h('button', { class: 'btn ghost small', 'aria-label': `Open: ${it.t}`, title: 'Open what this line is about', onclick: actions[it.a] }, icon('next')),
+        it.custom && h('button', { class: 'icon-btn', 'aria-label': 'Remove item', onclick: () => removeCustomItem(b, it.id) }, icon('close'))), 'checklist item', it.t, () => removeCustomItem(b, it.id))),
       items.length > 0 && h('div', { class: 'check-item check-all' }, h('label', { class: 'check' }, allBox, h('span', null, allDone ? 'All done · untick all' : 'Check all'))),
       h('div', { class: 'row-edit' }, input, h('button', { class: 'btn ghost small', onclick: add }, 'Add')));
   };
@@ -251,12 +259,12 @@ export function workflowBlock(b, actions = {}) {
     h('div', { class: 'card' },
       strip,
       h('div', { class: 'progress', role: 'progressbar', 'aria-valuenow': done, 'aria-valuemax': total, 'aria-label': 'Whole project' }, h('i', { style: `width:${total ? (done / total) * 100 : 0}%` })),
-      h('div', { class: 'card-row' }, h('strong', null, `${cur} · ${pr.done}/${pr.total}`), complete && next && h('button', { class: 'btn primary small pop-in', onclick: () => { setStage(b, next[0]); offerArchive(b); } }, `Next: ${next[0]} →`)),
+      h('div', { class: 'card-row' }, h('strong', null, `${cur} · ${pr.done}/${pr.total}`), complete && next && h('button', { class: 'btn primary small pop-in', onclick: () => { setStage(b, next[0]); offerArchive(b); } }, `Next: ${next[0]} `, icon('next'))),
       list(cur),
       allStages));
   // "All stages" and the stage inside it that was opened stay open across the redraw every tick causes.
   function foldAll() {
-    const el = h('details', { class: 'help', open: ALL_OPEN.has(b.id) }, h('summary', null, 'All stages'), STAGES.filter(([s]) => s !== cur).map(([s]) => { const p = progress(b, s); const t = h('details', { class: 'twirl', open: ALL_OPEN.has(b.id + ':' + s) }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, p.done === p.total && p.total ? '✓' : '·'), h('span', null, h('span', { class: 'twirl-name' }, s), h('span', { class: 'twirl-sub' }, `${p.done}/${p.total}`))), h('div', { class: 'twirl-body' }, list(s))); t.addEventListener('toggle', () => { if (t.open) ALL_OPEN.add(b.id + ':' + s); else ALL_OPEN.delete(b.id + ':' + s); }); return t; }));
+    const el = h('details', { class: 'help', open: ALL_OPEN.has(b.id) }, h('summary', null, 'All stages'), STAGES.filter(([s]) => s !== cur).map(([s]) => { const p = progress(b, s); const t = h('details', { class: 'twirl', open: ALL_OPEN.has(b.id + ':' + s) }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, p.done === p.total && p.total ? icon('check') : '·'), h('span', null, h('span', { class: 'twirl-name' }, s), h('span', { class: 'twirl-sub' }, `${p.done}/${p.total}`))), h('div', { class: 'twirl-body' }, list(s))); t.addEventListener('toggle', () => { if (t.open) ALL_OPEN.add(b.id + ':' + s); else ALL_OPEN.delete(b.id + ':' + s); }); return t; }));
     el.addEventListener('toggle', () => { if (el.open) ALL_OPEN.add(b.id); else ALL_OPEN.delete(b.id); });
     return el;
   }
@@ -267,7 +275,8 @@ const ALL_OPEN = new Set();
 export function openPipeline(onOpen) {
   const body = h('div', { class: 'pipeline' });
   let closeSheet = () => {};
-  const draw = () => {
+  const draw = () => { kept = new Map(); try { fill(); } finally { kept = null; } };
+  const fill = () => {
     const groups = STAGES.map(([s]) => [s, db.bookings.filter(b => b.status === s).sort((a, b) => a.date.localeCompare(b.date))]).filter(([, l]) => l.length);
     body.replaceChildren(...nodes(groups.length ? groups.map(([s, list]) => h('div', { class: 'pipe-col' }, h('h3', null, `${s} (${list.length})`),
       list.map(b => { const t = STAGES.reduce((acc, [st]) => { const p = progress(b, st); acc.d += p.done; acc.t += p.total; return acc; }, { d: 0, t: 0 }); const due = (b.deliverables || []).filter(x => x.due && x.status !== 'Delivered').sort((x, y) => x.due.localeCompare(y.due))[0];
@@ -296,7 +305,7 @@ export function hiresBlock(b) {
   const m = can('money'), rateValues = hr => { if (!m) return hr; const r = personRate(hr); return { ...hr, rate: r.amount === '' ? '' : r.amount, rateUnit: hasUnit(hr) ? hr.rateUnit : r.hourly ? 'hour' : 'day' }; };
   const edit = hr => openForm({ title: hr ? 'Edit hired person' : 'Hire someone for this job', values: hr ? rateValues(hr) : { name: '', role: '', ...(m ? { rate: '', rateUnit: 'day', days: shootDaysOf(b) } : {}), phone: '', email: '', notes: '' },
     fields: [{ key: 'name', label: 'Name', required: true }, { key: 'role', label: 'Role', type: 'role' }, ...[{ key: 'rate', label: 'Rate', type: 'number', min: 0, step: 'any', placeholder: 'e.g. 450', hint: typedRateHint(hr) + 'Feeds the budget and the suggested quote lines: a day rate per day, or an hourly rate for a standard day’s hours (Settings → Work & billing → Hours & breaks). Never goes to the crew.' }, { key: 'rateUnit', label: 'Per', type: 'select', options: [['day', 'Day'], ['hour', 'Hour']] }, { key: 'days', label: 'Days', type: 'number', min: 0, step: 'any' }].filter(() => m), { key: 'phone', label: 'Phone', type: 'tel' }, { key: 'email', label: 'Email', type: 'email' }, { key: 'notes', label: 'Notes', type: 'textarea', rows: 2 }],
-    onSave: v => patch(b, x => { splitHires(x); x.hires = x.hires || []; const kept = m ? keepTypedRate(hr, v) : v; const i = x.hires.findIndex(y => y.id === (hr && hr.id)); if (i >= 0) x.hires[i] = { ...kept, id: hr.id }; else x.hires.push({ ...kept, id: uid() }); }),
+    onSave: v => patch(b, x => { splitHires(x); x.hires = x.hires || []; let kept = m ? keepTypedRate(hr, v) : v; if (m && !hr) kept = window.logiHook?.('hire-rate', b, kept) || kept; /* (a team's rate card: B4c) */ const i = x.hires.findIndex(y => y.id === (hr && hr.id)); if (i >= 0) x.hires[i] = { ...kept, id: hr.id }; else x.hires.push({ ...kept, id: uid() }); }),
     onDelete: hr ? () => del(hr) : null });
   const del = hr => patch(b, x => { splitHires(x); x.hires = (x.hires || []).filter(y => y.id !== hr.id); if (x.crewStatus) delete x.crewStatus[hr.id]; if (x.crewCall) delete x.crewCall[hr.id]; });
   const hires = hiredPeople(b);
@@ -325,13 +334,13 @@ export function shotsBlock(b, dots) { // dots(n): scene n's colour palette, for 
   input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
   const done = shots.filter(s => s.done).length;
   const drop = s => patch(b, x => { x.shots = (x.shots || []).filter(z => z.id !== s.id); });
-  const row = s => holdDelete(h('div', { class: 'check-item' + (s.done ? ' done' : '') }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.done, onchange: e => patch(b, x => { const y = (x.shots || []).find(z => z.id === s.id); if (y) y.done = e.target.checked; }) }), h('span', null, s.text)), h('button', { class: 'icon-btn', 'aria-label': 'Remove shot', onclick: () => drop(s) }, '✕')), 'shot', s.text, () => drop(s));
+  const row = s => holdDelete(h('div', { class: 'check-item' + (s.done ? ' done' : '') }, h('label', { class: 'check' }, h('input', { type: 'checkbox', checked: !!s.done, onchange: e => patch(b, x => { const y = (x.shots || []).find(z => z.id === s.id); if (y) y.done = e.target.checked; }) }), h('span', null, s.text)), h('button', { class: 'icon-btn', 'aria-label': 'Remove shot', onclick: () => drop(s) }, icon('close'))), 'shot', s.text, () => drop(s));
   const scenes = boardPlan(b).scenes, grouped = shots.some(s => s.scene);
   const label = num => { const sc = scenes.find(x => String(x.scene) === String(num)); return sc ? `Scene ${num}${sc.set ? ' · ' + sc.set : ''}` : `Scene ${num}`; };
   const order = [...new Set([...scenes.map(x => String(x.scene)), ...shots.map(s => s.scene && String(s.scene))].filter(Boolean))];
   const groups = grouped ? [...order.map(n => [n, shots.filter(s => String(s.scene || '') === n)]).filter(([, l]) => l.length), ['', shots.filter(s => !s.scene)]].filter(([, l]) => l.length) : [];
   return h('div', { class: 'card shot-list' },
-    h('div', { class: 'card-row wraps' }, h('strong', null, `Shot list · ${done}/${shots.length}`), h('button', { class: 'btn ghost small', 'data-fk': 'shot-import', onclick: () => import('./stripboard.js').then(m => m.openShotImport(b)).catch(e => toast('Could not open the import: ' + (e.message || e))) }, '⬆ Import shot list…')),
+    h('div', { class: 'card-row wraps' }, h('strong', null, `Shot list · ${done}/${shots.length}`), h('button', { class: 'btn ghost small', 'data-fk': 'shot-import', onclick: () => import('./stripboard.js').then(m => m.openShotImport(b)).catch(e => toast('Could not open the import: ' + (e.message || e))) }, icon('import'), ' Import shot list…')),
     shots.length
       ? (grouped ? groups.map(([n, list]) => h('div', { class: 'shot-group' }, h('h4', null, n ? [label(n), dots && dots(n)] : 'Unsorted'), h('div', { class: 'checklist' }, list.map(row)))) : h('div', { class: 'checklist' }, shots.map(row)))
       : h('p', { class: 'muted small' }, 'List the shots you need and tick them off on the day. Import a shot list to fill the stripboard from it at the same time.'),
@@ -352,7 +361,7 @@ export function mediaBlock(b) {
         rows.map(r => holdDelete(h('div', { class: 'media-row' + (safe(r) ? ' safe' : '') },
           h('span', { class: 'media-label' }, r.label),
           MEDIA_STEPS.map(([k, l]) => h('input', { type: 'checkbox', checked: !!r[k], 'aria-label': `${r.label}: ${l}`, disabled: k === 'clr' && !safe(r), title: k === 'clr' && !safe(r) ? 'Two copies first' : '', onchange: e => patch(b, x => { const y = x.media.find(z => z.id === r.id); if (y) y[k] = e.target.checked; }) })),
-          h('button', { class: 'icon-btn', 'aria-label': 'Remove', onclick: () => drop(r) }, '✕')), 'card', r.label, () => drop(r))))
+          h('button', { class: 'icon-btn', 'aria-label': 'Remove', onclick: () => drop(r) }, icon('close'))), 'card', r.label, () => drop(r))))
         : h('p', { class: 'muted small' }, 'One row per card. Clearing a card is only allowed once it is on two drives.'),
       h('div', { class: 'row-edit' }, input, h('button', { class: 'btn ghost small', onclick: add }, 'Add card')));
 }
@@ -380,7 +389,7 @@ export function licencesBlock(b) {
   const del = lc => patch(b, x => { x.licences = (x.licences || []).filter(y => y.id !== lc.id); });
   const list = b.licences || [];
   return h('div', { class: 'sub' },
-    list.map(lc => holdDelete(h('button', { class: 'card tap', type: 'button', onclick: () => edit(lc) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, lc.title), h('div', { class: 'muted small' }, [lc.kind, lc.licence && '№ ' + lc.licence, m && lc.cost !== '' && lc.cost != null && money() + lc.cost].filter(Boolean).join(' · '))), h('span', { class: 'muted small' }, lc.source ? '🔗' : ''))), 'licence', lc.title, () => del(lc))),
+    list.map(lc => holdDelete(h('button', { class: 'card tap', type: 'button', onclick: () => edit(lc) }, h('div', { class: 'card-row' }, h('div', null, h('strong', null, lc.title), h('div', { class: 'muted small' }, [lc.kind, lc.licence && '№ ' + lc.licence, m && lc.cost !== '' && lc.cost != null && money() + lc.cost].filter(Boolean).join(' · '))), h('span', { class: 'muted small' }, lc.source ? h('span', { role: 'img', 'aria-label': 'Has a link', title: 'Has a link' }, icon('link')) : ''))), 'licence', lc.title, () => del(lc))),
     h('button', { class: 'btn ghost small', onclick: () => edit(null) }, '+ Add licence'));
 }
 
@@ -401,8 +410,8 @@ export function crewRow(b, c, { sub = '', onEdit = null, onDelete = null } = {})
   const card = h('div', { class: 'card crew-line' },
     h('div', { class: 'card-row' }, h('div', null, h('strong', null, c.name), h('div', { class: 'muted' }, [c.role, sub].filter(Boolean).join(' · '))), h('span', { class: 'pill ' + (st === 'confirmed' ? 'st-confirmed' : st === 'declined' ? 'st-cancelled' : st === 'asked' ? 'st-enquiry' : '') }, CREW_STATES.find(x => x[0] === st)[1])),
     h('div', { class: 'row-edit' }, sel, h('label', { class: 'small muted' }, 'Call ', callIn)),
-    h('div', { class: 'actions' }, c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) + '?&body=' + encodeURIComponent(ask), onclick: () => patch(b, x => { if (!(x.crewStatus || {})[c.id]) x.crewStatus = { ...(x.crewStatus || {}), [c.id]: 'asked' }; }) }, '💬 Ask by text'), c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email + '?' + new URLSearchParams({ subject: `Availability: ${b.title} ${fmtShort(b.date)}`, body: ask }).toString().replace(/\+/g, '%20'), onclick: () => patch(b, x => { if (!(x.crewStatus || {})[c.id]) x.crewStatus = { ...(x.crewStatus || {}), [c.id]: 'asked' }; }) }, '✉ Ask by email'), c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, '📞 Call'),
-      c.emergencyPhone && h('a', { class: 'btn ghost small sos', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}`, title: `Emergency contact${c.emergencyName ? ': ' + c.emergencyName : ''}` }, '🆘'), onEdit && h('button', { class: 'btn ghost small', onclick: onEdit }, '✎ Edit')));
+    h('div', { class: 'actions' }, c.phone && h('a', { class: 'btn ghost small', href: 'sms:' + telUrl(c.phone).slice(4) + '?&body=' + encodeURIComponent(ask), onclick: () => patch(b, x => { if (!(x.crewStatus || {})[c.id]) x.crewStatus = { ...(x.crewStatus || {}), [c.id]: 'asked' }; }) }, icon('chat'), ' Ask by text'), c.email && h('a', { class: 'btn ghost small', href: 'mailto:' + c.email + '?' + new URLSearchParams({ subject: `Availability: ${b.title} ${fmtShort(b.date)}`, body: ask }).toString().replace(/\+/g, '%20'), onclick: () => patch(b, x => { if (!(x.crewStatus || {})[c.id]) x.crewStatus = { ...(x.crewStatus || {}), [c.id]: 'asked' }; }) }, icon('mail'), ' Ask by email'), c.phone && h('a', { class: 'btn ghost small', href: telUrl(c.phone) }, icon('call'), ' Call'),
+      c.emergencyPhone && h('a', { class: 'btn ghost small sos', href: telUrl(c.emergencyPhone), 'aria-label': `Call ${c.name}’s emergency contact${c.emergencyName ? ', ' + c.emergencyName : ''}`, title: `Emergency contact${c.emergencyName ? ': ' + c.emergencyName : ''}` }, icon('emergency')), onEdit && h('button', { class: 'btn ghost small', onclick: onEdit }, icon('edit'), ' Edit')));
   return holdIf(onDelete, card, 'hired person', c.name, onDelete);
 }
 
@@ -414,7 +423,7 @@ export function templatesPanel() {
   const wrap = h('div', { class: 'stack' });
   const draw = () => {
     wrap.replaceChildren(...nodes(ro() && h('p', { class: 'small muted' }, ADMIN), h('p', { class: 'small muted' }, 'One checklist item per line. Items with an arrow in the app (call sheet, kit, media…) keep their shortcut if you leave their wording as it is. Changes apply to every booking of that type.'),
-      [...projectTemplates().map(t => [t.id, `${t.icon || '📐'} ${t.name} (yours)`]), ...TYPES].map(([type, label]) => h('details', { class: 'twirl', open: TPL_OPEN.has(type), ontoggle: e => { if (!e.target.isConnected) return; if (e.target.open) TPL_OPEN.add(type); else TPL_OPEN.delete(type); } }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, '📋'), h('span', null, h('span', { class: 'twirl-name' }, label), h('span', { class: 'twirl-sub' }, db.templates && db.templates[type] ? 'customised' : 'default'))),
+      [...projectTemplates().map(t => [t.id, `${named(t)} (yours)`]), ...TYPES].map(([type, label]) => h('details', { class: 'twirl', open: TPL_OPEN.has(type), ontoggle: e => { if (!e.target.isConnected) return; if (e.target.open) TPL_OPEN.add(type); else TPL_OPEN.delete(type); } }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon('callsheet', 'key')), h('span', null, h('span', { class: 'twirl-name' }, label), h('span', { class: 'twirl-sub' }, db.templates && db.templates[type] ? 'customised' : 'default'))),
         h('div', { class: 'twirl-body' }, STAGES.map(([stage]) => { const lines = templateFor(type)[stage].map(x => x.t); const ta = h('textarea', { rows: Math.min(8, lines.length + 1), value: lines.join('\n'), readOnly: ro(), 'aria-label': `${label}: ${stage} checklist` }); ta.addEventListener('change', () => { const v = ta.value; setTimeout(() => update(d => { d.templates = d.templates || {}; d.templates[type] = { ...(d.templates[type] || {}), [stage]: v.split('\n').map(s => s.trim()).filter(Boolean) }; d.templates.updatedAt = Date.now(); }), 0); }); return h('div', { class: 'field' }, h('label', null, stage), ta); }),
           !ro() && h('button', { class: 'btn ghost small', onclick: () => { update(d => { if (d.templates) { delete d.templates[type]; d.templates.updatedAt = Date.now(); } }); toast('Reset to defaults'); draw(); } }, 'Reset this type to defaults'))))));
   };

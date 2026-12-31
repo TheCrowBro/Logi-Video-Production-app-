@@ -1,4 +1,4 @@
-import { h, sheet, toast, redrawKeeping, unpressed } from './util.js';
+import { h, sheet, toast, redrawKeeping, unpressed, icon } from './util.js';
 import { createRolodex } from './rolodex.js';
 import * as store from './store.js';
 import { storagePanel, backupPanel } from './storage-ui.js';
@@ -80,19 +80,19 @@ import { bookings } from './pages/bookings.js';
 
 // The Bookings card is the usual start, so it loads with the app. Every other section is fetched and parsed the first
 // time it is opened (the service worker keeps them all offline regardless), which keeps the start-up parse small.
-const section = (id, label, icon, load) => ({ id, label, icon, load });
+const section = (id, label, load) => ({ id, label, icon: icon(id, 'key'), load: () => load().then(m => m[id]) });
 // In alphabetical order of the names shown (1.7.14): a new section goes where its name falls.
 const mine = [
-  { id: bookings.id, label: bookings.label, icon: bookings.icon, page: bookings },
-  section('budget', 'Budget', '📊', () => import('./pages/budget.js').then(m => m.budget)),
-  section('crew', 'Crew', '👥', () => import('./pages/crew.js').then(m => m.crew)),
-  section('gear', 'Equipment', '🎥', () => import('./pages/gear.js').then(m => m.gear)),
-  section('field', 'Field', '☀️', () => import('./pages/field.js').then(m => m.field)),
-  section('insurance', 'Insurance', '🛡️', () => import('./pages/insurance.js').then(m => m.insurance)),
-  section('me', 'Me', '🪪', () => import('./pages/me.js').then(m => m.me)),
-  section('settings', 'Settings', '⚙️', () => import('./pages/settings.js').then(m => m.settings)),
-  section('tcnotes', 'TC Notes', '⏱️', () => import('./pages/tcnotes.js').then(m => m.tcnotes)),
-  section('venues', 'Venues', '📍', () => import('./pages/venues.js').then(m => m.venues)),
+  { id: bookings.id, label: bookings.label, icon: icon('bookings', 'key'), page: bookings },
+  section('budget', 'Budget', () => import('./pages/budget.js')),
+  section('crew', 'Contacts', () => import('./pages/crew.js')),
+  section('gear', 'Equipment', () => import('./pages/gear.js')),
+  section('field', 'Field', () => import('./pages/field.js')),
+  section('insurance', 'Insurance', () => import('./pages/insurance.js')),
+  section('me', 'Me', () => import('./pages/me.js')),
+  section('settings', 'Settings', () => import('./pages/settings.js')),
+  section('tcnotes', 'TC Notes', () => import('./pages/tcnotes.js')),
+  section('venues', 'Venues', () => import('./pages/venues.js')),
 ];
 let tabs = mine; // the sections on the drum: these, or a team's (window.logiShell, below)
 const pageOf = t => (t.page ? Promise.resolve(t.page) : (t.loading || (t.loading = t.load().then(p => { t.page = p; return p; }))));
@@ -110,7 +110,7 @@ function show(i, dir = 0) {
   showing = pageOf(tabs[i]).then(p => {
     if (token !== showToken) return; // the drum moved on while this section was loading
     cleanup && cleanup();
-    cleanup = null;
+    cleanup = null; page.style.cssText = ''; // (another page: the hold of drawPage() ends)
     const holder = h('section', { class: 'page-card' + (dir ? ' fade-in' : ''), 'aria-label': p.label });
     page.replaceChildren(holder);
     cleanup = p.render(holder) || null;
@@ -120,7 +120,7 @@ function show(i, dir = 0) {
 
 // Re-render the active page when data changes (field tools keep their own live state).
 // Redraws are coalesced: a burst of changes in one go (an import, a template applied, a merge) draws the page once.
-let redrawQueued = false, asStored = false;
+let redrawQueued = false, asStored = false, hold = 0;
 // The control that had the focus has it again afterwards, with what was being typed in it (redrawKeeping in js/util.js);
 // not after a change that was refused (store.redraw()): the box then shows what is stored, not what was typed.
 // Not under a press (unpressed in js/util.js): a box that saves as it is left (a call time, a rate in Settings) is left
@@ -133,13 +133,17 @@ function drawPage() {
   const y = window.scrollY;
   const holder = page.firstElementChild;
   if (!holder) return;
+  page.style.cssText = `min-height:${page.offsetHeight}px;overflow-anchor:none`; // (no jump as late parts arrive)
   redrawKeeping(holder, () => {
     cleanup && cleanup();
     holder.replaceChildren();
     cleanup = p.render(holder) || null;
     window.scrollTo(0, y);
   }, { typed });
+  clearTimeout(hold); hold = setTimeout(free, 600); // (from the latest)
 }
+const free = () => { page.style.cssText = ''; };
+addEventListener('click', free, true); // (what is pressed may be shorter)
 store.subscribe(reason => {
   if (!rolodex) return; // a team opened before the first page is drawn: the lines below draw it all
   paintCloud();
@@ -178,9 +182,10 @@ window.logiShell = {
 // by a team link. Only a device in a team waits, and only for its own cache (its files are kept offline).
 const orgAt = k => { try { return localStorage.getItem(k); } catch { return null; } };
 const inTeam = !!orgAt('logi-space');
-const orgBoot = () => import('./org/boot.js').then(m => m.boot(), () => null);
+const orgBoot = () => { const get = () => import('./org/boot.js'); return (window.vdexTwice ? window.vdexTwice(get, window.__vdexLink) : get()).then(m => m.boot(), () => null); };   // (a file that did not come is asked for once more)
 let org = inTeam || orgAt('vdex-org-status') || teamLink || (window.vdexDesktop && window.vdexDesktop.org) ? orgBoot() : null;
 if (inTeam) await Promise.race([org, new Promise(r => setTimeout(r, 1500))]);
+if (orgAt('logi-favs') || orgAt('logi-team-favs')) await Promise.race([import('./favs.js').then(m => m.ready).catch(() => {}), new Promise(r => setTimeout(r, 800))]); // the favourites bar, there with the first page
 drum(...(kept || [mine, startAt()]));
 // The Rolodex bar: hidden by a slide while the page scrolls down, back the moment it scrolls up, and always there near
 // the top, when a section changes, when something in it takes the focus, when a tour starts, and when Vdex itself has
@@ -192,7 +197,7 @@ window.logiShowNav = showNav;
 // Whatever the browser scrolls into view lands below the Rolodex bar, not under it: a control reached with Shift+Tab
 // (the upward scroll is what brings the bar back), a section a line of the checklist jumps to, a search result. The
 // bar's height changes with the window's width and the text size, so it is measured whenever it changes.
-{ const clear = () => { document.documentElement.style.scrollPaddingTop = `${nav.offsetHeight + 12}px`; }; clear(); if (window.ResizeObserver) new ResizeObserver(clear).observe(nav); else window.addEventListener('resize', clear); }
+{ const clear = () => { document.documentElement.style.scrollPaddingTop = `calc(${nav.offsetHeight + 12}px + var(--fav-top, 0px))`; }; clear(); if (window.ResizeObserver) new ResizeObserver(clear).observe(nav); else window.addEventListener('resize', clear); }
 // The top bar scrolls away with the page and the Rolodex bar does not, so once the top bar's search control is out of
 // sight the Rolodex bar carries a magnifier of its own: the search (and the results just left) stay one tap away from
 // deep in a long list. It comes and goes with the bar it sits on.
@@ -309,7 +314,7 @@ const idle = window.requestIdleCallback ? fn => requestIdleCallback(fn, { timeou
 idle(() => { import('./pages/gear.js').then(m => m.serviceNudge()); import('./money.js').then(m => m.moneyNudge()); });
 // Google's sign-in window has to open straight from a tap, so have its library ready before anyone taps "Sign in again".
 let provider = null; try { provider = localStorage.getItem('logi-provider'); } catch { /* blocked storage */ }
-if (provider === 'gdrive' || store.personalDb().calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {}); // service and overdue-invoice reminders, once the first paint is out of the way
+if (provider === 'gdrive' || store.personalDb().calSync?.provider === 'google') import('./providers.js').then(p => p.signIn.available('google') && p.loadGIS()).catch(() => {});
 // First launch: the set-up walkthrough (your details, calendar, sample people), once the licence's answer is in, 2 s at
 // most: where it says teams are on, the question "Personal or Organisation?" comes first, and a team has no walkthrough.
 if (firstStart) { const t0 = Date.now(); Promise.race([store.licenceKnown(), new Promise(r => setTimeout(r, 2000))]).then(async () => {

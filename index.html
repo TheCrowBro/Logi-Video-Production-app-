@@ -21,10 +21,10 @@
 <div id="app">
   <header class="top">
     <div class="brand"><span class="dot"></span>VDEX <small>production deck</small></div>
-    <div id="topSearch" class="top-search"><button id="searchBtn" class="cloud search-btn" type="button" aria-label="Search everything" title="Search everything (press /)" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K Meta+K"><svg class="search-ico" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12.8 12.8 17 17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="cloud-label">Search everything</span><kbd class="search-key" aria-hidden="true">/</kbd></button></div>
+    <div id="topSearch" class="top-search"><button id="searchBtn" class="cloud search-btn" type="button" aria-label="Search everything" title="Search everything (press /)" aria-haspopup="dialog" aria-expanded="false" aria-keyshortcuts="/ Control+K Meta+K"><svg class="vi" data-i="search" viewBox="2 2 20 20" aria-hidden="true"><path d="M5 11a6 6 0 1 0 12 0a6 6 0 1 0-12 0zM15.5 15.5l4.5 4.5" stroke-width="2.4"/></svg><span class="cloud-label">Search everything</span><kbd class="search-key" aria-hidden="true">/</kbd></button></div>
     <div class="top-actions">
-    <button id="lockBtn" class="cloud" hidden aria-label="Lock Vdex" title="Lock Vdex"><span class="cloud-ico" aria-hidden="true">🔒</span></button>
-    <button id="menuBtn" class="cloud menu-btn" aria-label="Menu" title="Menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu"><svg class="menu-bars" viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="cloud-label">Menu</span><span class="menu-dot" aria-hidden="true"></span></button>
+    <button id="lockBtn" class="cloud" hidden aria-label="Lock Vdex" title="Lock Vdex"><span class="cloud-ico" aria-hidden="true"><svg class="vi" data-i="lock" viewBox="2 2 20 20" aria-hidden="true"><path d="M8 11V8a4 4 0 0 1 8 0v3"/><path d="M5 10h14v10H5zM11 13v4h2v-4z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg></span></button>
+    <button id="menuBtn" class="cloud menu-btn" aria-label="Menu" title="Menu" aria-haspopup="dialog" aria-expanded="false" aria-controls="menu"><svg class="vi" data-i="menu" viewBox="2 2 20 20" aria-hidden="true"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span class="cloud-label">Menu</span><span class="menu-dot" aria-hidden="true"></span></button>
     </div>
   </header>
   <nav id="rolodex" class="rolodex" aria-label="Sections"></nav>
@@ -34,16 +34,39 @@
 <!-- The menu behind the hamburger: closed until js/menu.js opens it. Its rows keep the ids the top bar's buttons had. -->
 <div id="menuBack" class="menu-back" hidden>
   <div id="menu" class="menu" role="dialog" aria-modal="true" aria-labelledby="menuTitle" aria-describedby="menuStatus">
-    <div class="menu-head"><h2 id="menuTitle">Menu</h2><button id="menuClose" class="icon-btn" type="button" aria-label="Close menu">✕</button></div>
+    <div class="menu-head"><h2 id="menuTitle">Menu</h2><button id="menuClose" class="icon-btn" type="button" aria-label="Close menu"><svg class="vi" data-i="close" viewBox="2 2 20 20" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke-width="2.4"/></svg></button></div>
     <div id="menuStatus" class="menu-status" data-state="off"><div class="menu-words"><div><strong id="menuStatusTitle">Kept on this device only</strong><span id="menuStatusText" class="menu-sub"></span></div><div class="menu-room" aria-hidden="true"><strong></strong><span class="menu-sub"></span></div><div class="menu-room" aria-hidden="true"><strong></strong><span class="menu-sub"></span></div></div></div>
     <div class="menu-list">
-    <button id="helpBtn" class="menu-row" type="button"><span class="menu-ico" aria-hidden="true">?</span><span><span class="menu-name">Tutorial for this page</span><span class="menu-sub">A short walkthrough of what is on screen</span></span></button>
-    <button id="installBtn" class="menu-row" type="button" hidden><span class="menu-ico" aria-hidden="true">⤓</span><span><span class="menu-name">Install Vdex</span><span class="menu-sub">Add it to your home screen or desktop</span></span></button>
-    <button id="displayBtn" class="menu-row" type="button"><span class="menu-ico" aria-hidden="true">Aa</span><span><span class="menu-name">Text size and theme</span><span class="menu-sub">Display &amp; accessibility</span></span></button>
-    <button id="cloudBtn" class="menu-row" type="button" data-state="off"><span class="menu-ico" aria-hidden="true">☁</span><span><span class="menu-name">Storage, sync &amp; backups</span><span id="cloudLabel" class="menu-sub">Local</span></span></button>
+    <button id="helpBtn" class="menu-row" type="button"><span class="menu-ico" aria-hidden="true"><svg class="vi vi-key" data-i="help" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 9a4 4 0 1 1 5.5 3.7Q12 13.5 12 15" stroke-width="2.5"/><path d="M10.7 17h2.6v2.6h-2.6z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg></span><span><span class="menu-name">Tutorial for this page</span><span class="menu-sub">A short walkthrough of what is on screen</span></span></button>
+    <button id="installBtn" class="menu-row" type="button" hidden><span class="menu-ico" aria-hidden="true"><svg class="vi vi-key" data-i="install" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v10M8 10l4 4 4-4M5 15v4h14v-4"/></svg></span><span><span class="menu-name">Install Vdex</span><span class="menu-sub">Add it to your home screen or desktop</span></span></button>
+    <button id="displayBtn" class="menu-row" type="button"><span class="menu-ico" aria-hidden="true"><svg class="vi vi-key" data-i="display" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 19L8 6l4 13M6 15h4M14 15.5a2.5 2.5 0 1 0 5 0a2.5 2.5 0 1 0-5 0zM19 12v7"/></svg></span><span><span class="menu-name">Text size and theme</span><span class="menu-sub">Display &amp; accessibility</span></span></button>
+    <button id="cloudBtn" class="menu-row" type="button" data-state="off"><span class="menu-ico" aria-hidden="true"><svg class="vi vi-key" data-i="cloud" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18a4.5 4.5 0 0 1-.5-9A5.5 5.5 0 0 1 17.5 9.3 4.4 4.4 0 0 1 17 18z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg></span><span><span class="menu-name">Storage, sync &amp; backups</span><span id="cloudLabel" class="menu-sub">Local</span></span></button>
     </div>
     <p id="menuVersion" class="menu-foot"></p>
   </div>
+</div>
+<!-- Drawings the first screen needs, copies of js/icons.js's: the Rolodex's, the favourites bar's and the lock screen's. js/util.js's icon() takes them (and those above) from here. -->
+<div id="marks" hidden>
+<svg class="vi vi-key" data-i="bookings" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14v13H5zM9 3v3M15 3v3"/><path d="M5 6h14v4H5zM12 13h4v3h-4z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="budget" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14v10H5zM5 8l10-4v4"/><path d="M13 11h6v4h-6z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="crew" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4h11v15H7zM4 8h3M4 12h3M4 16h3"/><path d="M10.5 9a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM9 16c0-3 1-4 3.5-4s3.5 1 3.5 4z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="gear" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11h11v8H4zM16 14l4-2v6l-4-2zM4 7a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM10 7a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM6 7a1 1 0 1 0 2 0a1 1 0 1 0 -2 0zM12 7a1 1 0 1 0 2 0a1 1 0 1 0 -2 0z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="field" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 16h18M12 4v3M5 8l2 2M19 8l-2 2"/><path d="M7 15a5 5 0 0 1 10 0zM7 18h10v2H7z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="insurance" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4l7 2v5c0 4-3 6.5-7 8.5-4-2-7-4.5-7-8.5V6z"/><path d="M12 4v15.5c-4-2-7-4.5-7-8.5V6z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="me" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4zM14 10h3M14 14h3"/><path d="M7.2 10.3a1.8 1.8 0 1 0 3.6 0a1.8 1.8 0 1 0 -3.6 0zM6 16c0-2.5 1-3.5 3-3.5s3 1 3 3.5z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="settings" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v16M12 4v16M18 4v16"/><path d="M3 13h6v4H3zM9 6h6v4H9zM15 11h6v4h-6z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="tcnotes" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11h14v8H5z"/><path d="M3.2 6.1l2.9-.7 2.9 3.4-3.9 1zM8.1 4.9l3.9-.9 2.8 3.5-3.9.9zM13.9 3.6l3.9-.9 1.9 3.6-2.9.7z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="venues" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21c-4-4.5-6.5-7.5-6.5-11a6.5 6.5 0 0 1 13 0c0 3.5-2.5 6.5-6.5 11zM9.7 9.7a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi" data-i="up" viewBox="2 2 20 20" aria-hidden="true"><path d="M12 7l7 10H5z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi" data-i="down" viewBox="2 2 20 20" aria-hidden="true"><path d="M12 17L5 7h14z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi" data-i="more" viewBox="2 2 20 20" aria-hidden="true"><path d="M4 10h4v4H4zM10 10h4v4h-4zM16 10h4v4h-4z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi" data-i="face" viewBox="2 2 20 20" aria-hidden="true"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M8.5 14.5c2 2 5 2 7 0"/><path d="M8 8h2v3H8zM14 8h2v3h-2z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi" data-i="erase" viewBox="2 2 20 20" aria-hidden="true"><path d="M9 6h11v12H9l-5-6zM11.5 9.5l5 5M16.5 9.5l-5 5"/></svg>
+<svg class="vi" data-i="plus" viewBox="2 2 20 20" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke-width="2.4"/></svg>
+<svg class="vi" data-i="star" viewBox="2 2 20 20" aria-hidden="true"><path d="M12 3l2.7 5.7 6.1.8-4.5 4.3 1.2 6.2-5.5-3-5.5 3 1.2-6.2L3.2 9.5l6.1-.8z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi" data-i="star-off" viewBox="2 2 20 20" aria-hidden="true"><path d="M12 5.3l2 4.2 4.5.6-3.3 3.2.9 4.6-4.1-2.2-4.1 2.2.9-4.6-3.3-3.2 4.5-.6z"/></svg>
+<svg class="vi" data-i="edit" viewBox="2 2 20 20" aria-hidden="true"><path d="M4 20l1.2-5L12 8.2l3.8 3.8L9 18.8zM13.4 6.8L16 4.2 19.8 8l-2.6 2.6z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
+<svg class="vi vi-key" data-i="team" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 8a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM7 19c0-4.5 2-6.5 5-6.5s5 2 5 6.5zM3 10a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM17 10a2 2 0 1 0 4 0a2 2 0 1 0 -4 0zM2.5 17c0-3 .8-4 2.5-4 .6 0 1 .1 1.4.3-.8 1.1-1.1 2.3-1.2 3.7zM21.5 17c0-3-.8-4-2.5-4-.6 0-1 .1-1.4.3.8 1.1 1.1 2.3 1.2 3.7z" fill="currentColor" stroke="none" fill-rule="evenodd"/></svg>
 </div>
 <noscript>This app needs JavaScript.</noscript>
 <!-- The start-up modules, named here so a first visit fetches them all at once instead of discovering them level by level. -->

@@ -2,6 +2,7 @@
 // with a one-line description. Steps whose box is not on screen (an empty list, a hidden tool) are skipped, so the
 // same tutorial fits a fresh install and a full one. "Other pages…" opens any page's tutorial from anywhere.
 import { h, sheet, toast, ymd, todayISO, uid } from './util.js';
+import { icon } from './icons.js';
 import { runTour, startTour, resumeTourAt, tourSeen } from './tour.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
@@ -40,12 +41,23 @@ const prShow = (tab, twirl) => async () => { await prPanel(true)(); document.que
 // The open log's notes, script or prompter, on a phone or a wide screen alike.
 const view = v => async () => { const m = await import('./pages/tcnotes.js'); m.showView(v); await wait(250); };
 
+// The words of a step or a guide with the marks they name drawn as the buttons themselves are. A mark before the name
+// of its button is only a picture; one that stands alone is said by its name to a screen reader.
+const SIGNS = { '＋': ['plus', 'Add'], '✎': ['edit', 'the pencil'], '☰': ['menu', 'the menu button'], '⚑': ['flag', 'the flag'], '⋯': ['more', 'More'], '▲': ['up', 'Up'], '▼': ['down', 'Down'], '⚙': ['settings', 'the settings button'], '▶': ['play', 'Play'], '■': ['stop', 'Cut'], '✅': ['done', 'Done'], '🔗': ['link', 'the link button'], '⏺': ['stamp', 'Mark'], '✕': ['close', 'the cross'], '📖': ['book', 'the book'], '☆': ['star-off', 'the star'], '★': ['star', 'the star'], '›': ['next', 'Next'], '‹': ['back', 'Back'], '⚖': ['spread', 'Spread'], '↕': ['sort', 'Group'], '🖨': ['print', 'the printer'], '📍': ['venues', 'the map pin'], '●': ['roll', 'Roll'], '📜': ['prompter', 'Prompter'], '⛶': ['full', 'Full screen'], '🔒': ['lock', 'the padlock'], '👥': ['people', 'People'], '🔧': ['service', 'the spanner'], '📋': ['clipboard', 'the clipboard'], '⇋': ['mirror', 'Mirror'], '🎙': ['mic', 'the microphone'], '⊞': ['open-all', 'Expand all'], '⊟': ['close-all', 'Collapse all'], '≡': ['list', 'Outline'], '🖥': ['screen', 'the screen'], '💰': ['money', 'Money'] };
+const SIGN = new RegExp(`(${Object.keys(SIGNS).join('|')})(?! › )`, 'u');
+const drawn = text => (typeof text !== 'string' ? text : text.split(SIGN).map((part, i, all) => {
+  if (!(i % 2)) return part;
+  const [name, say] = SIGNS[part], svg = icon(name);
+  return /^ \p{Lu}/u.test(all[i + 1]) ? svg : h('span', { role: 'img', 'aria-label': say }, svg);
+}));
+const run = (steps, opts) => runTour(steps.map(s => ({ ...s, text: drawn(s.text) })), opts);
+
 /* ------------------------------- setting up ------------------------------- */
 // The first-run walkthrough does things as well as pointing: cards with a form save on Next, the calendar card
-// connects, and two sample people are added to try the Crew page on. Settings → General → About & Licence runs it again.
+// connects, and two sample people are added to try the Contacts page on. Settings → General → About & Licence runs it again.
 const SAMPLES = [
-  { id: 'sample-talent', name: 'Sample talent', role: 'Talent', phone: '+1 555 0101', email: 'talent@example.com', rate: 300, rateUnit: 'day', notes: 'Added by the set-up walkthrough to show how the Crew page works. Remove when you like: ✎ then Delete.', sample: true },
-  { id: 'sample-crew', name: 'Sample crew member', role: 'Camera Operator', phone: '+1 555 0102', email: 'crew@example.com', rate: 450, rateUnit: 'day', notes: 'Added by the set-up walkthrough to show how the Crew page works. Remove when you like: ✎ then Delete.', sample: true },
+  { id: 'sample-talent', name: 'Sample talent', role: 'Talent', phone: '+1 555 0101', email: 'talent@example.com', rate: 300, rateUnit: 'day', notes: 'Added by the set-up walkthrough to show how the Contacts page works. Remove when you like: ✎ then Delete.', sample: true },
+  { id: 'sample-crew', name: 'Sample crew member', role: 'Camera Operator', phone: '+1 555 0102', email: 'crew@example.com', rate: 450, rateUnit: 'day', notes: 'Added by the set-up walkthrough to show how the Contacts page works. Remove when you like: ✎ then Delete.', sample: true },
 ];
 const addSamples = () => { if (!store.canChangeQuietly()) return; for (const x of SAMPLES) if (!store.byId('crew', x.id)) store.upsert('crew', x); }; // none while Vdex is read-only
 const removeSamples = () => { for (const x of SAMPLES) if (store.byId('crew', x.id)) store.remove('crew', x.id); };
@@ -87,17 +99,17 @@ const setupSteps = () => [
   C('Welcome to Vdex', 'Your whole production in one deck: bookings, crew, kit, venues, insurance, field tools and timecode notes. This set-up takes about three minutes: a look at the deck, your details, your calendar, and two sample people to try things on. Next moves on, and Skip leaves at any point; Settings → General → About & Licence → Take the tour runs it again.'),
   C('Your PIN', (lock.enabled() ? (tourSeen() ? 'Vdex is locked with your PIN' : 'Vdex is locked with the PIN you just set') : 'Vdex locks with a PIN') + ', and your work and your sign-ins on this device are encrypted whenever it is locked, in the background or closed. A forgotten PIN cannot be recovered: the way back is to erase the device and restore from your cloud storage or a backup, so keep one of those current (a cloud copy and backup files need a licence). Settings → Security changes the PIN (' + lock.PIN_MIN + ' to ' + lock.PIN_MAX + ' digits), sets when it locks, adds fingerprint or face unlock, and has a switch to erase this device after 10 wrong PINs, which stays off unless you turn it on.'),
   T('The Rolodex', 'Spin it to move between sections: drag it, tap ▲ ▼, use the arrow keys, or scroll on it. It slides away as a page scrolls down and comes back as you scroll up.', '.binder', '#rolodex', { go: 'bookings' }),
-  C('What is in the deck', 'The sections are in alphabetical order. Bookings holds the calendar and, for each shoot, the call sheet, the stripboard, the crew link, the hours, the quote and the invoice. Budget adds up what you earn, spend and keep. Crew, Equipment and Insurance are your lists, and Venues the places you shoot. Field has the sun, Polaris, white balance, noise and range tools. Me is your contact card. Settings has the rest, and TC Notes stamps notes with the camera’s timecode. On any page, the magnifier at the top searches everything you keep here, and the menu ☰ at the top right has Tutorial for this page: that page’s own walkthrough.'),
+  C('What is in the deck', 'The sections are in alphabetical order. Bookings holds the calendar and, for each shoot, the call sheet, the stripboard, the crew link, the hours, the quote and the invoice. Budget adds up what you earn, spend and keep. Contacts (your crew and clients), Equipment and Insurance are your lists, and Venues the places you shoot. Field has the sun, Polaris, white balance, noise and range tools. Me is your contact card. Settings has the rest, and TC Notes stamps notes with the camera’s timecode. On any page, the magnifier at the top searches everything you keep here, and the menu ☰ at the top right has Tutorial for this page: that page’s own walkthrough.'),
   profileStep('You', 'Your name and business go on call sheets, quotes and invoices, and on your contact card. Type them here and tap Next.', [['Full name', 'name'], ['Business name', 'business']]),
   profileStep('How clients reach you', 'Phone and email go on your documents and your contact card, and the crew link shows them to the people on your shoots.', [['Phone', 'phone', 'tel'], ['Email', 'email', 'email']]),
   profileStep('Your website', 'Your site, showreel or portfolio goes on the contact card with a QR code anyone can scan, and on your documents. A job title, where you are based and a short bio can be added later under Settings → General → Profile.', [['Website', 'website', 'text', { inputMode: 'url', placeholder: 'https://…' }]]),
   T('Where they live', 'Settings → General → Profile holds everything you just entered, and the Me section shows it as a contact card with a QR code.', '#page details[data-s="Profile"]', { go: 'settings', before: revealSetting('Profile') }),
   calendarStep(),
-  T('Two sample people', 'Sample talent and Sample crew member were just added to your Crew list, so you can see how it works: a role, a day or hourly rate, phone and email, and the bookings they are on. A booking picks its crew from this list, and their rates price the quote.', '.crew-card[data-id="sample-talent"]', '.crew-card', { go: 'crew', before: addSamples }),
+  T('Two sample people', 'Sample talent and Sample crew member were just added to your Contacts, so you can see how it works: a role, a day or hourly rate, phone and email, and the bookings they are on. A booking picks its crew from this list, and their rates price the quote.', '.crew-card[data-id="sample-talent"]', '.crew-card', { go: 'crew', before: addSamples }),
   T('Removing someone', 'Tap ✎ on a card to edit the person; Delete at the bottom of the form removes them, and Vdex asks once to be sure.', '.crew-card[data-id="sample-talent"] .icon-btn', '.crew-card .icon-btn'),
-  { title: 'Keep the samples?', text: 'Sample talent and Sample crew member stay on the Crew page until you remove them: ✎ then Delete, or the button here. That is the set-up done. Open the menu ☰ at the top right of any page and tap Tutorial for this page for its walkthrough, and Other pages… on its first card for any other.', target: null,
+  { title: 'Keep the samples?', text: 'Sample talent and Sample crew member stay on the Contacts page until you remove them: ✎ then Delete, or the button here. That is the set-up done. Open the menu ☰ at the top right of any page and tap Tutorial for this page for its walkthrough, and Other pages… on its first card for any other.', target: null,
     body: ctx => h('div', { class: 'actions tour-done' }, samplesPresent()
-      ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { removeSamples(); toast('Samples removed'); ctx.refresh(); } }, '🗑 Remove the samples')
+      ? h('button', { class: 'btn ghost', type: 'button', onclick: () => { removeSamples(); toast('Samples removed'); ctx.refresh(); } }, icon('bin'), ' Remove the samples')
       : h('span', { class: 'small muted' }, store.canChangeQuietly() ? 'The samples have been removed.' : 'Vdex is read-only, so no samples were added.')) },
 ];
 
@@ -134,7 +146,7 @@ async function recordHalf() {
 }
 const moneyView = kind => async () => { await closeSheets(); await window.logiGo?.('bookings'); await wait(150); const m = await import('./pages/bookings.js'); m.openBooking(PRACTICE, { view: 'money', kind }); await wait(400); };
 const practiceRemover = ctx => h('div', { class: 'actions tour-done' }, practiceJob()
-  ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => { store.remove('bookings', PRACTICE); toast('Practice job removed'); (await import('./pages/bookings.js')).showMonth(); ctx.refresh(); } }, '🗑 Remove the practice job')
+  ? h('button', { class: 'btn ghost', type: 'button', onclick: async () => { store.remove('bookings', PRACTICE); toast('Practice job removed'); (await import('./pages/bookings.js')).showMonth(); ctx.refresh(); } }, icon('bin'), ' Remove the practice job')
   : h('span', { class: 'small muted' }, store.canChangeQuietly() ? 'The practice job has been removed.' : 'Vdex is read-only, so no practice job was made.'));
 
 export const TUTORIALS = {
@@ -146,7 +158,7 @@ export const TUTORIALS = {
     T('What to type', 'A name, a place, a serial number, a quote or invoice number, or a word from your notes. Several words narrow it down: every one of them must be there, in any order. Capitals and accents do not matter. It all happens on this device: nothing you type is sent anywhere or saved.', '#searchInput', { search: true }),
     T('What comes back', (word ? `Here Vdex has looked for “${word}”, a word from your own records. ` : '') + 'Results are grouped by the page they live on, the best match first, with the words you typed marked. The chips keep the results to one page and show how many each has. Tap a result to open that booking, person or item where it lives.', '#search .search-chips', '#search .search-blank', { search: true, before: () => window.logiSearch?.open({ show: true, query: word }) }),
     T('How syncing is going', 'The top of the menu says in words what the dot means: kept on this device only, synced, saving, paused, asking you to sign in again, or what went wrong.', '#menuStatus', { menu: true }),
-    T('The menu', 'Text size and theme opens Display & accessibility. Storage, sync & backups links your cloud storage and holds the backups.' + (native.isApp ? '' : ' Install Vdex is listed until Vdex is installed.') + ' The version of Vdex is at the bottom.', '#menu .menu-list', { menu: true }),
+    T('The menu', 'Text size and theme opens Display & accessibility. Favourites makes your own bar of shortcuts, on every page. Storage, sync & backups links your cloud storage and holds the backups.' + (native.isApp ? '' : ' Install Vdex is listed until Vdex is installed.') + ' The version of Vdex is at the bottom.', '#menu .menu-list', { menu: true }),
     T('Tutorial for this page', 'On any page, open the menu and tap this for that page’s tutorial. The first card has “Other pages…” to read about a page you are not on.', '#helpBtn', { menu: true }),
     T('The running clock', 'While the clock runs, this strip shows the time on every page: stop work or take a timed break from anywhere. Start it in the Hours box of the booking.', '#clockbar:not([hidden])'),
   ]; } },
@@ -167,7 +179,7 @@ export const TUTORIALS = {
     T('Bookings that day', 'Tap one to open it, or press and hold it for three seconds to delete it. Add another with + New or From template.', '.list', '.empty'),
   ] },
   booking: { name: 'A booking', page: 'bookings', steps: [
-    T('The booking', 'Project, client, dates, times and address. Edit changes the details, including the edit days that show on the calendar in their own colour. Press and hold this box for three seconds to delete the booking.', '.bk-detail .card.hero'),
+    T('The booking', 'Project, client, dates, times and address. A client on your Contacts opens their card from here; a name that is not there can be saved with ＋ Save to Contacts. Edit changes the details, including the edit days that show on the calendar in their own colour. Press and hold this box for three seconds to delete the booking.', '.bk-detail .card.hero'),
     T('More', 'The booking’s tools, each with a line on what it does: Share with crew (a read-only page for your cast and crew, never any prices; crew who use Vdex can add the shoot from it), Add to calendar, Share calendar event, Copy dates & times (the days and times as text, to paste into a message), Email, Hours & statistics, Gear list, Save as kit, Save as template, Apply template items and the Equipment page.', '.bk-detail .page-head .more-btn'),
     T('Weather and sun', 'One line over the booking: the sky, the high and low, the chance of rain, sunrise and sunset. Tap it for the full forecast (within two weeks of the day) and golden hour at the venue.', '.bk-detail .wx-bar'),
     T('Groups and folds', 'Below its summary the booking is in five groups: Production, People & places, Gear & media, Delivery and Business. Every part in them folds away, and its line says what is in it at a glance. Tap one to open it; Vdex remembers which ones you keep open.', '.bk-detail .bk-group-head', '#bk-callsheet > summary'),
@@ -176,7 +188,7 @@ export const TUTORIALS = {
     T('Shot list', 'The shots to tick off on the day. Import a shot list and its scene headings fill the board as well.', '#bk-shots', { before: openTw('shots') }),
     // The fold fetches its file when it is opened, and the step frames its box once: it waits for the file, so the frame is not drawn round a fold of one line.
     T('Colour palettes', 'The look of the film. Build a palette on the colour wheel (one hue, neighbours, opposites, or three or four evenly spaced), and give it to the scenes it belongs to. The stripboard and the shot list then show each scene’s colours.', '#bk-palettes', { before: async () => { openTw('palettes')(); await import('./palette.js').catch(() => {}); } }),
-    T('People', 'The client’s contacts, your crew with their call times and confirmations, and anyone hired in for the job. Hired people go on the call sheet and the crew link like crew, and their cost into the budget; their role comes from the same menu of roles as on the Crew page. Long lists fold after five.', '#bk-people', { before: openTw('people') }),
+    T('People', 'The client’s contacts, your crew with their call times and confirmations, and anyone hired in for the job. A stakeholder you typed can be saved as a client contact in one tap, and ＋ Crew team adds a whole team to the crew. Hired people go on the call sheet and the crew link like crew, and their cost into the budget; their role comes from the same menu of roles as on the Contacts page. Long lists fold after five.', '#bk-people', { before: openTw('people') }),
     T('Venue', 'The venue’s rules, access, parking and map, with a warning if your kit breaks a rule.', '#bk-venue', { before: openTw('venue') }),
     T('Equipment', 'The kit on this shoot, grouped by category, with a warning when an item is also booked elsewhere, and the items rented in with who they come from. More → Gear list prints it, or saves it as a PDF or a spreadsheet, with Out and In boxes to tick as it goes and comes back. More → Save as kit keeps the set for next time.', '#bk-kit', { before: openTw('kit') }),
     T('Media & backups', 'One row per card: tick as it reaches drive 1, drive 2, offsite and verified. A card can only be cleared once it is on two drives.', '#bk-media', { before: openTw('media') }),
@@ -212,13 +224,13 @@ export const TUTORIALS = {
     T('Build it', 'Edit the lines by hand, or add suggested lines: from the booking (shoot days, crew at their day or hourly rates, kit, deliverables), from your price list, from the quote, or from the hours logged. Mark as sent, accepted or paid ticks the pipeline.', '.money-page .actions'),
     T('Send it', 'Print, Save PDF, Email client (to the contacts on the booking; on a booking added from a shared link, to the person who shared it and the contacts you added yourself), Share, Web page, Copy text.', '.money-page .actions ~ .actions'),
     T('Get paid', 'Link for the client opens the document as a web page with Pay buttons for the balance; record payments as they arrive, and send a reminder when an invoice is overdue. Your PayPal, Venmo, Cash App, payment page, UPI and bank details live under Settings → Work & billing → Quotes & invoices.', '.money-page .pay-actions'),
-    T('The document', 'Your details from Settings → General → Profile, the client, the lines, tax and totals, the terms, and on an invoice the Pay buttons, bank details and a bank QR code from Settings → Work & billing → Quotes & invoices.', '.money-page .cs-paper'),
+    T('The document', 'Your details from Settings → General → Profile, the client with their billing address and VAT or tax number from Contacts, the lines, tax and totals, the terms, and on an invoice the Pay buttons, bank details and a bank QR code from Settings → Work & billing → Quotes & invoices.', '.money-page .cs-paper'),
     T('Start one', 'From the booking suggests the lines at your rates; From the price list adds the lines you tick; an invoice can also start from the quote or from the hours logged; or start blank.', '.money-page .stack .actions'),
   ] },
   moneycourse: { name: 'Quotes & invoices, start to finish', page: 'bookings', course: true, steps: [
     C('Quotes and invoices, start to finish', 'About five minutes, on a practice job that Vdex makes for you, so nothing touches your real numbering. Next moves on, Back re-reads, Skip leaves at any point, and the last card removes the practice job.'),
     C('How it works', 'Every booking has one quote and one invoice. A quote goes Draft → Sent → Accepted (or Declined); an invoice Draft → Sent → Paid. Marking the quote sent ticks the Quoted stage of the project’s checklist; marking the invoice sent and then paid ticks the Delivered stage. Numbers run on from the prefixes you set.'),
-    T('Your rates, once', 'Day rate, hour rate for editing, overtime, and the equipment package per day. They price the lines Vdex suggests; each crew member’s own rate is on their card on the Crew page.', '#page details[data-s="Quotes & invoices"] .grid2', { go: 'settings', before: revealSetting('Quotes & invoices') }),
+    T('Your rates, once', 'Day rate, hour rate for editing, overtime, and the equipment package per day. They price the lines Vdex suggests; each crew member’s own rate is on their card in Contacts.', '#page details[data-s="Quotes & invoices"] .grid2', { go: 'settings', before: revealSetting('Quotes & invoices') }),
     T('Tax, numbering and terms', 'The tax name and rate, the number prefixes and where numbering starts, how long quotes stay valid, when invoices fall due, and the payment terms printed on every invoice.', '#page details[data-s="Quotes & invoices"] .grid2 ~ .grid2'),
     T('Your price list', 'The things you charge for again and again, with your prices, to tick into a quote or an invoice: a filming day, a drone day, colour grading, rush delivery. It starts from typical rates where you work; change any price to yours.', '#page details[data-s="Quotes & invoices"] .price-list-btn'),
     T('Getting paid', 'Add the ways you like to be paid. Every invoice then carries a Pay button for each one with a link, your bank details with a QR code, and your own instructions.', '#page details[data-s="Quotes & invoices"] .pay-methods'),
@@ -246,13 +258,16 @@ export const TUTORIALS = {
     T('Regular and yearly costs', 'Subscriptions, servicing and your insurance premiums, with what to put aside each month. Paid it adds the payment to your costs and starts the next round.', '#bu-regular'),
     T('Your year', 'Profit by month, the most and least profitable jobs, and the year in review with a spreadsheet for your accountant.', '#bu-review', '#bu-months'),
   ] },
-  crew: { name: 'Crew', page: 'crew', steps: [
-    T('Your crew', 'The freelancers you work with. + Add creates a person with their role, phone, email, a day or hourly rate, and a link to their work.', '#crew .page-head', '.page-head'),
-    T('More: Add from a link', 'Under More, Add from a link takes a contact card someone shared from their Vdex (the QR code on their Me page): paste the link or scan the code, and they join this list with their role, phone, email and website.', '#crew .more-btn', '.more-btn'),
-    T('Find someone', 'Search by name or role.', '#crew .search', '.search'),
-    T('Filter by group, then by role', 'Tap a group, such as Camera, to see only those people. When the group holds more than one role, a second row narrows it to one. Roles you typed yourself are under My roles, and people with no role under No role.', '#crew .chips', '.chips'),
+  crew: { name: 'Contacts', page: 'crew', steps: [
+    T('Your contacts', 'The crew you hire and the clients who hire you. + Add creates a contact: choose Crew, Client, or both, then their details: for crew a role, a day or hourly rate and a link to their work; for a client a job title, a company, and a billing address and VAT or tax number for your quotes and invoices.', '#crew .page-head', '.page-head'),
+    T('Crew or clients', 'All, Crew and Clients show everyone, your crew, or your clients.', '#crew .chips.by-kind', '.chips'),
+    T('Filter by group, then by role', 'Tap a group, such as Camera, to see only those people. When the group holds more than one role, a second row narrows it to one. Roles you typed yourself are under My roles, and crew with no role under No role.', '#crew .chips.by-dept', '.chips'),
+    T('Crew teams and companies', 'A crew team is a named group of crew, such as your wedding crew. A company holds the client contacts who work there, and its own billing address and VAT or tax number. Make them under More, or with the buttons in their folds.', '#crew .ct-groups', '.page-head'),
+    T('Clients from your bookings', 'Under Clients, the client names you typed on bookings are listed: one tap makes each a company or a client.', '#crew .ct-from-bookings', '.page-head'),
+    T('More: Add from a link', 'Under More, Add from a link takes a contact card someone shared from their Vdex (the QR code on their Me page): paste the link or scan the code, and they join your Contacts as crew with their role, phone, email and website.', '#crew .more-btn', '.more-btn'),
+    T('Find someone', 'Search by name, role, company or job title.', '#crew .search', '.search'),
     T('Roles', 'A person’s role is picked with the Role button in their form (+ Add, or ✎ on a card): a menu of film, television and video roles in groups such as Producing, Camera, Lighting and Sound. Open a group and tap a role, search for it by any of its names, or type one of your own, which is kept under My roles for next time.', '#crew .page-head .btn.primary', '.page-head .btn.primary'),
-    T('A person', 'Call, text or email them from here, see their work, and which of your bookings they are on.', '.crew-card'),
+    T('A person', 'Call, text or email them from here, see their work, and which of your bookings they are on: for a client, the bookings they are client on.', '.crew-card'),
   ] },
   gear: { name: 'Equipment', page: 'gear', steps: [
     T('Items and kits', 'Items is everything you own. Kits are named sets of gear for the shoots you do most; tick a kit on a booking to load its gear.', '.seg[role=tablist]'),
@@ -279,7 +294,7 @@ export const TUTORIALS = {
   ] },
   me: { name: 'Me', page: 'me', steps: [
     T('Your card', 'Name, business, title and where you are based, as entered under Settings → General → Profile; your details also go on call sheets, quotes and invoices.', '.id-card'),
-    T('QR code', 'Contact card opens a small page with your details: whoever scans it can save you to their phone, or add you to the Crew list in their own Vdex. Phone contacts is the plain card a phone’s camera saves by itself. Website opens your site.', '#me .seg', '.seg'),
+    T('QR code', 'Contact card opens a small page with your details: whoever scans it can save you to their phone, or add you to their Contacts in their own Vdex. Phone contacts is the plain card a phone’s camera saves by itself. Website opens your site.', '#me .seg', '.seg'),
     T('The code', 'Anyone can scan it with their camera. Share contact (.vcf) hands over the contact file instead, and My card’s link… gives the link the code holds, to copy, share or email.', '.qr'),
     T('Contact lines', 'Phone and email, tappable.', '#me .card.kv', '.card.kv'),
   ] },
@@ -397,6 +412,11 @@ export const TUTORIALS = {
     C('Keys', 'A clicker or keyboard on this device drives it too: Space plays and pauses, Page Down and Page Up move a paragraph, ← → and ↑ ↓ the speed, R rolls and cuts, F marks, G and N rate the take just cut.'),
     T('Close', '✕ closes the remote and the prompter on the other screen. A take rolled from it in free run ends with it; in record run it stays rolling until Cut on the log.', '.pr-close'),
   ] },
+  favs: { name: 'Favourites', page: null, sheet: true, steps: [
+    T('Your favourites', 'What is in your bar, in its order. ▲ and ▼ move one, ✕ takes it out. The bar is under the top bar on a wide screen and along the bottom on a phone; swipe it, or turn the mouse wheel on it, when it holds more than fits.', '.fav-rows', '.fav-none'),
+    T('Add to it', 'Tap a page, something new or a single section to add it, and again to take it out. From then on the ☆ in the bar does the same for the page you are on.', '.fav-set'),
+    C('Whose list it is', 'Yours alone. With cloud storage linked it is the same on all your devices; otherwise it stays on this one. In a team you have another list, which your teammates cannot see. The line at the top says where the one shown goes.'),
+  ] },
   tcexport: { name: 'Timecode: exporting notes', page: null, sheet: true, steps: [
     T('Text or spreadsheet', 'Share as text for anyone, or as a spreadsheet (CSV) with the timecode, the note, the script line and the time it was captured, for the edit suite.', '.sheet-body'),
     T('Markers for the edit', 'A file for Avid Media Composer, DaVinci Resolve, Premiere Pro or Final Cut Pro, with every note that has the camera’s timecode as a marker there: takes with their rating, ⚑ marks, notes, and the script line each is pinned to. Under each, where to import it.', '.tc-markers'),
@@ -416,7 +436,7 @@ export function currentContext() {
   const q = s => !!document.querySelector(s);
   const page = (window.logiPage && window.logiPage()) || 'bookings';
   const sheets = document.querySelectorAll('.sheet[aria-label]'), title = sheets.length ? sheets[sheets.length - 1].getAttribute('aria-label') : '';
-  const bySheet = { 'Sync timecode': 'tcsync', 'Link another device': 'tclink', 'Add script': 'tcimport', 'Replace script': 'tcimport', 'Export notes': 'tcexport' }[title];
+  const bySheet = { 'Sync timecode': 'tcsync', 'Link another device': 'tclink', 'Add script': 'tcimport', 'Replace script': 'tcimport', 'Export notes': 'tcexport', 'Favourites': 'favs' }[title];
   if (bySheet) return bySheet;
   if (q('.pr-remote')) return 'tcremote';
   if (q('.prompter')) return 'tcprompt';
@@ -444,7 +464,7 @@ export function personalFirst(what) {
 export async function openSetup(from = 0) {
   if (!(await personalFirst('The set-up walkthrough'))) return undefined;
   const steps = stepsFor('setup');
-  return runTour(steps, { remember: true, from, footer: (n, stop) => (steps[n] && steps[n].footer ? steps[n].footer(stop) : null) });
+  return run(steps, { remember: true, from, footer: (n, stop) => (steps[n] && steps[n].footer ? steps[n].footer(stop) : null) });
 }
 
 // A page's walkthrough points at the page, so it never runs over a sheet that has no tutorial of its own (the ? in the
@@ -455,7 +475,7 @@ export function openTutorial(key = currentContext()) {
   if (!t.sheet && document.querySelector('.sheet-back')) return openChooser();
   const steps = stepsFor(key);
   if (!steps.length) return toast('Nothing to show here yet');
-  runTour(steps, { root: t.root || (t.sheet ? topSheet : null), footer: (n, stop) => n === 0 && !t.sheet && [h('button', { class: 'btn ghost small', onclick: () => { stop(); openChooser(); } }, 'Other pages…'), key.startsWith('tc') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openTcGuide(); } }, '📖 Guide'), (key === 'money' || key === 'moneycourse') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openMoneyGuide(); } }, '📖 Guide')] });
+  run(steps, { root: t.root || (t.sheet ? topSheet : null), footer: (n, stop) => n === 0 && !t.sheet && [h('button', { class: 'btn ghost small', onclick: () => { stop(); openChooser(); } }, 'Other pages…'), key.startsWith('tc') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openTcGuide(); } }, icon('book'), ' Guide'), (key === 'money' || key === 'moneycourse') && h('button', { class: 'btn ghost small', onclick: () => { stop(); openMoneyGuide(); } }, icon('book'), ' Guide')] });
 }
 
 // Reaches a page (and, for a booking, a call sheet or money, the first booking) before running its tutorial.
@@ -513,7 +533,7 @@ export function openChooser() {
   const body = h('div', { class: 'stack' },
     h('p', { class: 'small muted' }, 'A short walkthrough of any page. Each one highlights the boxes on that page with a line about what they do.'),
     h('div', { class: 'list' }, ...Object.entries(TUTORIALS).filter(([, t]) => !t.sheet && !t.hidden).map(([key, t]) => h('button', { class: 'card tap', type: 'button', onclick: start(key) }, h('strong', null, t.name)))),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openTcGuide(); } }, '📖 Timecode guide'), h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openMoneyGuide(); } }, '📖 Quotes & invoices guide'), h('button', { class: 'btn ghost small', onclick: () => overForm(sh, 'The set-up walkthrough', () => startTour()) }, '🧭 The set-up walkthrough again')));
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openTcGuide(); } }, icon('book'), ' Timecode guide'), h('button', { class: 'btn ghost small', onclick: () => { sh.close(); openMoneyGuide(); } }, icon('book'), ' Quotes & invoices guide'), h('button', { class: 'btn ghost small', onclick: () => overForm(sh, 'The set-up walkthrough', () => startTour()) }, icon('tour'), ' The set-up walkthrough again')));
   const sh = sheet('Tutorials', body);
 }
 
@@ -535,10 +555,10 @@ const GUIDE = [
 export function openTcGuide() {
   const body = h('div', { class: 'stack tc-guide-body' },
     h('p', { class: 'small muted' }, 'Everything about timecode notes in one read, in the order of a shoot day. Five minutes.'),
-    ...GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, t)))),
+    ...GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, drawn(t))))),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('tccourse')) openTutorial('tccourse'); }) }, '🎓 Walk me through it'),
-      h('button', { class: 'btn ghost', onclick: async () => { sh.close(); const m = await import('./pages/tcnotes.js'); m.openPracticeLog(); } }, '🧪 Open the practice log')));
+      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('tccourse')) openTutorial('tccourse'); }) }, icon('learn'), ' Walk me through it'),
+      h('button', { class: 'btn ghost', onclick: async () => { sh.close(); const m = await import('./pages/tcnotes.js'); m.openPracticeLog(); } }, icon('whatif'), ' Open the practice log')));
   const sh = sheet('Timecode guide', body);
 }
 
@@ -546,7 +566,7 @@ export function openTcGuide() {
 // The same read-through for money: opened from the Money page, the tutorials chooser and the money walkthroughs.
 const MONEY_GUIDE = [
   ['How quotes and invoices work', ['Every booking has one quote and one invoice, under Money in the box that also holds its workflow and budget. A quote goes Draft → Sent → Accepted or Declined; an invoice Draft → Sent → Paid, or Void. The numbers run on from the prefixes and starting numbers under Settings → Work & billing → Quotes & invoices, and nothing is sent anywhere until you send it.', 'Marking a quote sent ticks the Quoted stage of the project checklist; marking the invoice sent, and then paid, ticks the Delivered stage. So the money and the workflow keep each other honest.']],
-  ['Before the first quote', ['Set your rates once: the day rate, the hour rate for editing, overtime, and the equipment package per day. They price the lines Vdex suggests. Each crew member’s own rate, per day or per hour, lives on their card on the Crew page and prices the crew lines; an hourly rate is quoted for a standard day’s hours per shoot day.', 'Then the tax name and rate, how long quotes stay valid, when invoices fall due, and the payment terms printed on every invoice. Add the ways you like to be paid, so invoices carry Pay buttons, bank details and a QR code.', 'The price list is for the things you charge for again and again: a filming day, a drone day, colour grading, a music licence, rush delivery. It starts from typical freelance rates where you work; change any price to yours, and add your own lines.']],
+  ['Before the first quote', ['Set your rates once: the day rate, the hour rate for editing, overtime, and the equipment package per day. They price the lines Vdex suggests. Each crew member’s own rate, per day or per hour, lives on their card in Contacts and prices the crew lines; an hourly rate is quoted for a standard day’s hours per shoot day.', 'Then the tax name and rate, how long quotes stay valid, when invoices fall due, and the payment terms printed on every invoice. Add the ways you like to be paid, so invoices carry Pay buttons, bank details and a QR code.', 'The price list is for the things you charge for again and again: a filming day, a drone day, colour grading, a music licence, rush delivery. It starts from typical freelance rates where you work; change any price to yours, and add your own lines.']],
   ['Making the quote', ['Open the booking, open the Workflow, budget, quote & invoice box, and tap Create next to Quote. ＋ From the booking suggests the lines: a line per shoot day at your day rate, each crew member and hired person at theirs, the equipment package, and the deliverables. ＋ From the price list adds the lines you tick. Edit anything: descriptions, quantities, units, prices, the tax rate, the notes.', 'Save it as a draft. The total, the tax and the validity date are worked out for you.']],
   ['Sending it, and what happens next', ['Print it, Save PDF, or Email client, which addresses the contacts on the booking (on a booking added from a shared link: the person who shared it and the contacts you added yourself). Share, Web page and Copy text cover everything else. Link for the client opens the quote as a web page; the link holds the document itself, so there is no server in between.', 'Then Mark as sent. The quote now counts as quoted and awaiting in the Money overview. When the client agrees, ✅ Accepted records it; if not, Edit lets you mark it Declined.']],
   ['From quote to invoice', ['Switch to the Invoice tab on the same page. ＋ From the quote copies the accepted lines; ＋ From hours logged bills the shoot days, editing hours and overtime the clock recorded, at your rates; ＋ From the booking suggests again. A deposit already paid goes in the Already paid field.', 'Mark as sent when it has gone out. The due date comes from your Invoices due in setting; past it, unpaid, the invoice shows overdue everywhere.']],
@@ -557,9 +577,9 @@ const MONEY_GUIDE = [
 export function openMoneyGuide() {
   const body = h('div', { class: 'stack tc-guide-body money-guide-body' },
     h('p', { class: 'small muted' }, 'Quotes and invoices in one read, in the order of a job: from setting your rates to the accountant’s spreadsheet. Five minutes.'),
-    ...MONEY_GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, t)))),
+    ...MONEY_GUIDE.map(([head, paras]) => h('section', null, h('h3', null, head), ...paras.map(t => h('p', null, drawn(t))))),
     h('div', { class: 'actions' },
-      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('moneycourse')) openTutorial('moneycourse'); }) }, '🎓 Walk me through it'),
-      h('button', { class: 'btn ghost', onclick: () => overForm(sh, 'Opening the practice job', () => toPracticeJob()) }, '📐 Open the practice job')));
+      h('button', { class: 'btn primary', onclick: () => overForm(sh, 'This walkthrough', async () => { if (await reach('moneycourse')) openTutorial('moneycourse'); }) }, icon('learn'), ' Walk me through it'),
+      h('button', { class: 'btn ghost', onclick: () => overForm(sh, 'Opening the practice job', () => toPracticeJob()) }, icon('template'), ' Open the practice job')));
   const sh = sheet('Quotes & invoices guide', body);
 }

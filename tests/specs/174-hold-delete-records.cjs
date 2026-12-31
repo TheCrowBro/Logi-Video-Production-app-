@@ -42,7 +42,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
     await page.locator(title).getByRole('button', { name: 'Keep it' }).click(); await sleep(300);
     ok(`${label}: Keep it keeps it`, (await inStore()) && (await loc().count()) === 1 && (await page.locator(title).count()) === 0);
     await holdPress(page, loc()); await page.waitForSelector(title, { timeout: 3000 }).catch(() => {}); await sleep(200);
-    await page.locator(title).getByRole('button', { name: '🗑 Delete' }).click(); await sleep(500);
+    await page.locator(title).getByRole('button', { name: /^(🗑 )?Delete$/ }).click(); await sleep(500);
     const toast = what[0].toUpperCase() + what.slice(1) + ' deleted';
     ok(`${label}: Delete deletes it from the store and the page, with a toast`, !(await inStore()) && (await loc().count()) === 0 && (await page.locator('.toast', { hasText: toast }).count()) >= 1 && (await sheets(page)) === under, toast);
     await after();
@@ -63,6 +63,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   await kind(page, { label: 'equipment item', what: 'item', name: 'Hold Test Lens', loc: () => page.locator('.gear-card[data-id="hd-gear"]'), inStore: () => has(page, 'gear', 'hd-gear') });
 
+  // A redraw keeps the page's height for a moment; a shorter view opened within it has its own at once, so nothing moves under the next press.
+  const tall = await page.evaluate(async () => { const s = await import('./js/store.js'), pg = document.querySelector('#page'); s.upsert('gear', { id: 'hd-gear2', name: 'Held', category: 'Lens', qty: 1 }); await new Promise(r => setTimeout(r, 60)); const held = pg.style.minHeight; [...document.querySelectorAll('.seg button')].find(b => /Kits/.test(b.textContent)).click(); return { held, then: pg.style.minHeight, h: pg.offsetHeight }; });
+  ok('Kits opened just after a change on the longer Items list has its own height at once', !!tall.held && !tall.then && tall.h < parseInt(tall.held), JSON.stringify(tall));
   await page.locator('.seg button', { hasText: 'Kits' }).click(); await page.waitForSelector('.kit-card[data-id="hd-kit"]');
   await kind(page, { label: 'kit', what: 'kit', name: 'Hold Test Kit', loc: () => page.locator('.kit-card[data-id="hd-kit"]'), inStore: () => has(page, 'kits', 'hd-kit') });
 

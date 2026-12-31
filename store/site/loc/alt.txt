@@ -2,7 +2,7 @@ vdex-bookings.jpg Vdex’s Bookings page on a phone: a month calendar with the s
 vdex-booking.jpg A booking open in Vdex on a phone: the Harbour Brewing brand film with its day’s weather, client, address and the Production list below.
 vdex-call-sheet.jpg A call sheet in Vdex on a phone, filled in from the booking with the day’s forecast, and the paper page it prints and emails to the crew: call and wrap times, sunrise and sunset.
 vdex-equipment.jpg Vdex’s Equipment page on a phone: the kit’s count and value, search by kit, serial or place, filters by kind and by where it is kept, and the first item with where it is kept and when it is booked.
-vdex-crew.jpg Vdex’s Crew page on a phone: the people you work with, each with their role, day rate and buttons to call, text or email them.
+vdex-contacts.jpg Vdex’s Contacts page on a phone: crew and clients in one place, with groups for crew teams and companies: an editor with her rate and her crew team, then clients with their job title and company, each with buttons to call, text or email them.
 vdex-field.jpg Vdex’s Field tools on a phone: the sun’s path through the day with golden hour and blue hour marked, and the sun’s position now.
 vdex-timecode.jpg Timecode notes in Vdex on a phone: the camera’s running timecode, a box for the next note, and notes stamped with their timecode.
 vdex-money.jpg Vdex’s Money sheet on a phone: totals invoiced, overdue, quoted and paid, and each booking’s quote and invoice with its status.
@@ -17,7 +17,7 @@ vdex-venues.jpg Vdex’s Venues page on a phone: a place you film, with its addr
 vdex-insurance.jpg Vdex’s Insurance page on a phone: the policies with their cover, premium and days left, and a warning that the equipment cover is below the value of the kit.
 vdex-me.jpg Vdex’s Me page on a phone: a sample contact card with a QR code to scan.
 vdex-sync.jpg Vdex’s storage, sync and backups settings on a phone: connected to Google Drive and up to date.
-vdex-search.jpg Vdex’s search on a phone: “harbour” found in bookings, a venue, a stripboard and a quote, each group with its count.
+vdex-search.jpg Vdex’s search on a phone: “harbour” found in bookings and on Contacts (a client company and its people), each group with its count.
 vdex-walkthroughs.jpg A page tutorial in Vdex on a phone: a step of the Bookings walkthrough over the calendar it explains.
 vdex-teleprompter.jpg Vdex’s teleprompter on a phone: a script in large type for the talent to read, with Roll, Play and speed controls.
 vdex-themes.jpg Vdex’s display settings on a phone: the color themes, including themes in the colors of camera brands.

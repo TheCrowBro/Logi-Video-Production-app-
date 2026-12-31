@@ -18,6 +18,10 @@ export const blankDb = () => ({
   myRoles: [], // crew roles the person typed themselves, kept for the role menu: { id, name, updatedAt } (js/roles.js)
   costs: [], gearPlans: [], regulars: [], // the Budget section (js/pages/budget.js): business costs and mileage, gear to save for, regular costs
   finance: { updatedAt: 0 }, // its settings: tax rates, the tax year, the mileage rate, category limits, warnings
+  // Contacts' groups (js/contacts.js): crew teams and client companies. Who is in one is kept on the person (crewTeams,
+  // companies: lists of ids), as a booking keeps its crew, so two devices changing one group's people never lose a side.
+  crewTeams: [], companies: [],
+  favs: [], // the favourites bar (js/favs.js): { id: 'p:gear', pos, updatedAt }
 });
 
 function load() {
@@ -70,6 +74,7 @@ function normalise(raw) {
     billing: raw.billing && typeof raw.billing === 'object' ? raw.billing : { updatedAt: 0 },
     priceList: raw.priceList && typeof raw.priceList === 'object' ? raw.priceList : b.priceList,
     costs: recs(raw.costs).filter(x => typeof x.date === 'string'), gearPlans: recs(raw.gearPlans), regulars: recs(raw.regulars),
+    crewTeams: recs(raw.crewTeams), companies: recs(raw.companies), favs: recs(raw.favs),
     finance: raw.finance && typeof raw.finance === 'object' && !Array.isArray(raw.finance) ? raw.finance : b.finance,
     myRoles: (Array.isArray(raw.myRoles) ? raw.myRoles : []).filter(r => r && typeof r === 'object' && typeof r.id === 'string' && typeof r.name === 'string' && r.name.trim()),
   };
@@ -95,21 +100,36 @@ export const serialize = () => JSON.stringify(mine);
 // full the other window's encrypted copy could not be rewritten. So a window coming back merges the plain copy
 // first, as it would have merged the save itself, and what it has more is saved in turn. fresh: the caller reads the
 // disk anew right after (a start), so there is nothing to merge.
+// An encrypted copy (js/lock.js) can stand in the plain one's place for a moment: it is not a database.
+export const isVault = text => /^\{"v":\d,"iv":/.test(text || '');
 function takeDisk() {
   if (erased) return;
-  let theirs; try { const raw = localStorage.getItem(KEY); if (!raw) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
+  let theirs; try { const raw = localStorage.getItem(KEY); if (!raw || isVault(raw)) return; theirs = normalise(JSON.parse(raw)); } catch { return; }
   const merged = mergeDb(mine, theirs);
   if (JSON.stringify(merged) === JSON.stringify(mine)) return;
   keep(merged); rev++; if (!sameCopy(merged, theirs)) dirty = true;
   emit();
 }
+// The text of another copy of this person's data, merged in and saved. → whether it is on the disk (not while
+// sealed: then it is written when the plain copy is).
+export function takeCopy(text) {
+  let theirs; try { theirs = normalise(JSON.parse(text)); } catch { return false; }
+  const merged = mergeDb(mine, theirs);
+  if (JSON.stringify(merged) !== JSON.stringify(mine)) { keep(merged); rev++; emit(); }
+  return flush();
+}
 export function setSealed(on, fresh = false) { const was = sealed; if (on && writeQueued) writeNow(); sealed = on; if (!on) { if (was && !fresh) takeDisk(); if (dirty) { dirty = false; persistLocal(); } if (pendingSync) { pendingSync = false; sync({ quiet: true }); } } }
-export function flush() { rev++; writeNow(); }
-export function reload() { keep(load()); rev++; emit(); }
+export function flush() { rev++; return !!writeNow(); } // → whether it is on the disk
+// text: the copy to run on when the disk could not take it (js/lock.js: the encrypted copy has room, the plain one has not).
+export function reload(text) { let given = null; if (text) { try { given = normalise(JSON.parse(text)); } catch { /* the disk's, then */ } } keep(given || load()); rev++; emit(); }
 export const touch = () => { rev++; emit(); };
 const subs = new Set();
 export const subscribe = fn => { subs.add(fn); return () => subs.delete(fn); };
-const emit = (reason = 'data') => subs.forEach(fn => fn(reason)); // 'data' after a change, 'status' for cloud status only
+// 'data' after a change, 'status' for cloud status only. Favourites that came from another device bring their bar.
+const emit = (reason = 'data') => {
+  subs.forEach(fn => fn(reason));
+  if (mine.favs[0] && !lsGet('logi-favs') && window.logiShell?.current()) import('./favs.js').catch(() => {});
+};
 
 // Writes are coalesced: a burst of changes in one task (an import, a template, a merge) is serialised and written once,
 // at the end of that task. Sealing flushes first, so nothing plain is ever written after the lock has taken over.
@@ -119,17 +139,22 @@ const emit = (reason = 'data') => subs.forEach(fn => fn(reason)); // 'data' afte
 const NOT_SAVED = 'Not enough storage to save your last change: free some space, or erase old logs and bookings. Until then, changes may be gone when Vdex is closed.';
 const NO_STORAGE = 'This browser is not letting Vdex store anything, so your last change is not saved. Changes may be gone when Vdex is closed.';
 let writeQueued = false, notSavedAt = 0;
+// With a PIN the encrypted copy may still have room: js/lock.js, which writes it next, says so when it has not.
+let spare = () => false;
+export const setSpare = f => { spare = f; }, sayNotSaved = () => notSaved({ code: 22, both: true });
 function notSaved(e) {
+  const full = !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014);
+  if (full && !e.both && spare()) return;
   console.warn('The database could not be saved', e);
   if (Date.now() - notSavedAt < 60000) return;
   notSavedAt = Date.now();
-  const full = !!e && (e.name === 'QuotaExceededError' || e.name === 'NS_ERROR_DOM_QUOTA_REACHED' || e.code === 22 || e.code === 1014), text = full ? NOT_SAVED : NO_STORAGE;
+  const text = full ? NOT_SAVED : NO_STORAGE;
   toast(text); announce(text);
 }
 function writeNow() {
   writeQueued = false;
   if (sealed) { dirty = true; return; }
-  try { localStorage.setItem(KEY, JSON.stringify(mine)); } catch (e) { notSaved(e); }
+  try { localStorage.setItem(KEY, JSON.stringify(mine)); return true; } catch (e) { notSaved(e); }
 }
 function persistLocal() {
   rev++;
@@ -219,16 +244,17 @@ function outrank(d, top, fresh, now) {
 // place of the save and the sync.
 export function update(fn, opts) { return change(db, fn, opts); }
 export function updatePersonal(fn, opts) { return change(mine, fn, opts); }
-function change(db, fn, { keepTimes = false } = {}) {
+// pref: a display preference (the favourites), which works read-only too and redraws no page.
+function change(db, fn, { keepTimes = false, pref } = {}) {
   const own = db === mine;
-  if (own ? gate && !gate() : !space.gate()) return false;
+  if (pref ? !own : own ? gate && !gate() : !space.gate()) return false;
   const seen = Number(db.updatedAt) || 0, ahead = !keepTimes && seen > Date.now();
   const before = ahead ? new Map([...stamps(db)].map(([k, o, f]) => [k, o[f]])) : null, top = ahead ? newestOf(db) : null;
-  fn(db);
+  used = null; changing++; try { fn(db); } finally { changing--; }
   const now = Date.now(), high = ahead ? outrank(db, top, (k, v) => before.get(k) !== v, now) : 0;
   db.updatedAt = Math.max(now, Number(db.updatedAt) || 0, high, keepTimes ? newestIn(db) : 0);
   if (own) persistLocal(); else { rev++; teamRev++; space.changed(); }
-  emit();
+  emit(pref && 'status');
   if (own) schedulePush();
   return true;
 }
@@ -254,12 +280,18 @@ export function remove(list, id) {
     const less = (o, k) => { if (!(o[k] || []).includes(id)) return false; o[k] = o[k].filter(x => x !== id); return true; };
     const lessQty = o => { if (!(o.gearQty && id in o.gearQty)) return false; delete o.gearQty[id]; return true; };
     const lessKey = (o, k) => { if (o[k] !== id) return false; delete o[k]; return true; };
-    const each = (name, change) => d[name].forEach(o => { if (change(o)) o.updatedAt = ts(o) + 1; });
+    const each = (name, change) => (d[name] || []).forEach(o => { if (change(o)) o.updatedAt = ts(o) + 1; });
     if (list === 'gear') { each('bookings', b => [less(b, 'gear'), lessQty(b)].some(Boolean)); each('kits', k => [less(k, 'gear'), lessQty(k)].some(Boolean)); }
     if (list === 'bookings') { each('logs', l => lessKey(l, 'bookingId')); d.shifts.forEach(s => { if (s.bookingId === id) { s.bookingId = null; s.updatedAt = Date.now(); } }); }
     if (list === 'venues') each('bookings', b => lessKey(b, 'venueId'));
     if (list === 'kits') each('bookings', b => less(b, 'kits'));
-    if (list === 'crew') each('bookings', b => less(b, 'crew'));
+    // A client contact or a company named as a booking's client, or a contact a stakeholder row was linked to: the link
+    // goes and the typed text stays, so the booking still says who the client was (js/contacts.js resolveClient).
+    const unlinkClient = b => { if (b.clientId !== id) return false; delete b.clientId; delete b.clientLinkedAs; return true; };
+    const unlinkRows = b => { let hit = false; for (const r of Array.isArray(b.stakeholders) ? b.stakeholders : []) if (r && r.contactId === id) { delete r.contactId; delete r.linkedAs; hit = true; } return hit; };
+    if (list === 'crew') { each('bookings', b => [less(b, 'crew'), unlinkClient(b), unlinkRows(b)].some(Boolean)); }
+    if (list === 'crewTeams') each('crew', p => less(p, 'crewTeams'));
+    if (list === 'companies') { each('crew', p => less(p, 'companies')); each('bookings', unlinkClient); }
   });
 }
 
@@ -281,11 +313,24 @@ export const bookingsOn = date =>
 
 export const activeBookings = () => db.bookings.filter(b => b.status !== 'Cancelled');
 
-export const gearBookings = id =>
-  activeBookings().filter(b => (b.gear || []).includes(id)).sort((a, b) => a.date.localeCompare(b.date));
-
-export const crewBookings = id =>
-  activeBookings().filter(b => (b.crew || []).includes(id)).sort((a, b) => a.date.localeCompare(b.date));
+// The active bookings an item ('gear') or a person ('crew') is on, in the order of the list. A page asks this for every
+// card it draws, so all the answers are worked out in one go and kept until the end of the task, for this copy and this
+// list of bookings alone (a team's sync puts new lists into the same copy). While a change is being made, also one
+// inside another, nothing is kept: each question reads the bookings as they are at that moment.
+let used = null, changing = 0;
+const listOf = (b, k) => (Array.isArray(b[k]) ? b[k] : []);
+const usedOn = (k, id) => {
+  if (changing) return activeBookings().filter(b => listOf(b, k).includes(id));
+  if (!used || used.db !== db || used.list !== db.bookings) {
+    const all = { db, list: db.bookings, gear: new Map(), crew: new Map() };
+    for (const b of activeBookings()) for (const x of ['gear', 'crew']) for (const i of new Set(listOf(b, x))) { const on = all[x].get(i); if (on) on.push(b); else all[x].set(i, [b]); }
+    used = all; queueMicrotask(() => { used = null; });
+  }
+  return used[k].get(id) || [];
+};
+const byDate = list => [...list].sort((a, b) => a.date.localeCompare(b.date));
+export const gearBookings = id => byDate(usedOn('gear', id));
+export const crewBookings = id => byDate(usedOn('crew', id));
 
 // Quantities: an item can be owned in several units (g.qty); bookings and kits record how many they use.
 export const qtyOf = g => Math.max(1, Math.floor(Number(g && g.qty)) || 1);
@@ -297,7 +342,7 @@ export const totalValue = g => unitValue(g) * qtyOf(g);
 // more units than you own (so 4 lights shared 2 + 2 is fine, 2 + 3 is a clash).
 export const gearClash = (booking, gearId) => {
   const g = byId('gear', gearId);
-  const others = activeBookings().filter(b => b.id !== booking.id && overlaps(b, booking) && (b.gear || []).includes(gearId));
+  const others = usedOn('gear', gearId).filter(b => b.id !== booking.id && overlaps(b, booking));
   const need = usedQty(booking, gearId) + others.reduce((s, b) => s + usedQty(b, gearId), 0);
   return need > qtyOf(g) ? others : [];
 };
@@ -378,7 +423,7 @@ export async function eraseAll() {
   // location caches, the fingerprint or face key), except plain preferences and the terms already agreed to. The
   // licence sign-in stays: Sign out under About & Licence gives it up (terms section 17).
   try { dispatchEvent(new Event('vdex-erased')); } catch { /* ignore */ } // the lock lets go of its key first: no vault rewrite, no seal on the way out
-  const KEEP = new Set(['logi-terms', 'logi-prefs', 'logi-tour', 'logi-tour-at', 'logi-tab', 'logi-cal-view', 'logi-units', 'logi-wx-units', 'logi-stdday', 'logi-breakdefault', 'logi-notify', 'logi-hours-range', 'logi-eyeh', 'logi-decl', 'logi-sun-marks', 'logi-lock-setup', 'logi-bk-open']);
+  const KEEP = new Set(['logi-terms', 'logi-prefs', 'logi-favs', 'logi-tour', 'logi-tour-at', 'logi-tab', 'logi-cal-view', 'logi-units', 'logi-wx-units', 'logi-stdday', 'logi-breakdefault', 'logi-notify', 'logi-hours-range', 'logi-eyeh', 'logi-decl', 'logi-sun-marks', 'logi-lock-setup', 'logi-bk-open']);
   try { const keys = []; for (let i = 0; i < localStorage.length; i++) keys.push(localStorage.key(i)); keys.filter(k => k && (k.startsWith('logi-') || k.startsWith('msal.')) && !KEEP.has(k)).forEach(k => localStorage.removeItem(k)); } catch { /* blocked storage */ }
   try { await new Promise(res => { const r = indexedDB.deleteDatabase('logi'); r.onsuccess = r.onerror = r.onblocked = () => res(); }); } catch { /* ignore */ }
   await dropTeam();
@@ -413,11 +458,23 @@ export function loadSample() {
     { id: uid(), name: 'Mika Dahl', role: 'Gaffer', phone: '+1 555 0103', email: '', link: 'https://example.com/mika', rate: 425, rateUnit: 'day', notes: '' },
     { id: uid(), name: 'Priya Nair', role: 'Editor', phone: '', email: 'priya@example.com', link: 'https://example.com/priya', rate: 55, rateUnit: 'hour', notes: '' },
   ];
+  // Clients and groups for Contacts: Harbour's booking is linked to its company, Northline's bookings find theirs by
+  // name (as a booking typed before 1.8.0 does), and the other clients' names are left for "From your bookings".
+  const companies = [
+    { id: uid(), name: 'Harbour Brewing Co.', phone: '+1 555 0190', email: 'accounts@example.com', website: 'https://example.com/brewing', billingAddress: '12 Dock Road\nPortside PS1 4AB', taxNumber: 'GB123456789', notes: '' },
+    { id: uid(), name: 'Northline Legal', phone: '+1 555 0140', email: '', website: '', billingAddress: '88 King Street, Level 9\nCity CT2 9LL', taxNumber: '', notes: '' },
+  ];
+  const clients = [
+    { id: uid(), kind: 'client', name: 'Ana Ruiz', jobTitle: 'Marketing lead', phone: '+1 555 0199', email: 'ana@example.com', companies: [companies[0].id], notes: '' },
+    { id: uid(), kind: 'client', name: 'Dee Okafor', jobTitle: 'Comms', phone: '+1 555 0144', email: 'dee@example.com', companies: [companies[1].id], notes: '' },
+  ];
+  const crewTeams = [{ id: uid(), name: 'Brand film team', notes: 'Sound and focus for brand work.' }];
+  crew[0].crewTeams = [crewTeams[0].id]; crew[1].crewTeams = [crewTeams[0].id];
   keep(normalise({
     ...db,
-    gear, crew,
+    gear, crew: [...crew, ...clients], companies, crewTeams,
     bookings: [
-      { id: uid(), title: 'Harbour Brewing brand film', client: 'Harbour Brewing Co.', type: 'brand', date: iso(2), start: '07:30', end: '17:00', status: 'Prepped', venueId: venueA, checks: { 'confirmed:deposit-received': 1, 'confirmed:booking-in-the-calendar': 1, 'confirmed:crew-asked-and-confirmed': 1, 'confirmed:venue-confirmed-permits-requested': 1, 'confirmed:insurance-certificate-sent': 1, 'confirmed:hires-booked': 1, 'prepped:shot-list-storyboard-done': 1, 'prepped:treatment-and-shot-list-approved': 1 }, crewStatus: { [crew[0].id]: 'confirmed', [crew[1].id]: 'asked' }, crewCall: { [crew[0].id]: '07:30', [crew[1].id]: '07:00' }, shots: [{ id: uid(), text: 'Wide: steam over the mash tun at first light', done: false }, { id: uid(), text: 'Ana interview, two lights, 50mm', done: false }, { id: uid(), text: 'Keg roll to the van, tracking', done: false }], rentals: [{ id: uid(), item: 'Easyrig Vario 5', from: 'Dock Rentals', cost: 60, pickup: iso(1), return: iso(3), booked: 'yes' }], deliverables: [{ id: uid(), name: 'Brand film 16:9, 90 s', duration: '90 s', due: iso(23), status: 'Planned', link: '', delivered: '' }, { id: uid(), name: 'Social cut 9:16, 30 s', duration: '30 s', due: iso(27), status: 'Planned', link: '', delivered: '' }], address: '12 Dock Road, Portside', stakeholders: [{ name: 'Ana Ruiz', role: 'Marketing lead', phone: '+1 555 0199' }, { name: 'Tom Hale', role: 'Head brewer', phone: '' }], crew: [crew[0].id, crew[1].id], gear: [gear[0].id, gear[1].id, gear[3].id, gear[4].id, gear[5].id, gear[6].id], gearQty: { [gear[4].id]: 2 }, notes: 'Golden hour exterior at 17:30. Parking behind the loading bay.' },
+      { id: uid(), title: 'Harbour Brewing brand film', client: 'Harbour Brewing Co.', clientId: companies[0].id, clientLinkedAs: 'Harbour Brewing Co.', type: 'brand', date: iso(2), start: '07:30', end: '17:00', status: 'Prepped', venueId: venueA, checks: { 'confirmed:deposit-received': 1, 'confirmed:booking-in-the-calendar': 1, 'confirmed:crew-asked-and-confirmed': 1, 'confirmed:venue-confirmed-permits-requested': 1, 'confirmed:insurance-certificate-sent': 1, 'confirmed:hires-booked': 1, 'prepped:shot-list-storyboard-done': 1, 'prepped:treatment-and-shot-list-approved': 1 }, crewStatus: { [crew[0].id]: 'confirmed', [crew[1].id]: 'asked' }, crewCall: { [crew[0].id]: '07:30', [crew[1].id]: '07:00' }, shots: [{ id: uid(), text: 'Wide: steam over the mash tun at first light', done: false }, { id: uid(), text: 'Ana interview, two lights, 50mm', done: false }, { id: uid(), text: 'Keg roll to the van, tracking', done: false }], rentals: [{ id: uid(), item: 'Easyrig Vario 5', from: 'Dock Rentals', cost: 60, pickup: iso(1), return: iso(3), booked: 'yes' }], deliverables: [{ id: uid(), name: 'Brand film 16:9, 90 s', duration: '90 s', due: iso(23), status: 'Planned', link: '', delivered: '' }, { id: uid(), name: 'Social cut 9:16, 30 s', duration: '30 s', due: iso(27), status: 'Planned', link: '', delivered: '' }], address: '12 Dock Road, Portside', stakeholders: [{ name: 'Ana Ruiz', role: 'Marketing lead', phone: '+1 555 0199', contactId: clients[0].id, linkedAs: 'Ana Ruiz' }, { name: 'Tom Hale', role: 'Head brewer', phone: '' }], crew: [crew[0].id, crew[1].id], gear: [gear[0].id, gear[1].id, gear[3].id, gear[4].id, gear[5].id, gear[6].id], gearQty: { [gear[4].id]: 2 }, notes: 'Golden hour exterior at 17:30. Parking behind the loading bay.' },
       { id: uid(), title: 'Corporate interviews', client: 'Northline Legal', type: 'corporate', date: iso(2), start: '19:00', end: '21:00', status: 'Quoted', checks: { 'enquiry:brief-received-objectives-audience-deliverables': 1, 'enquiry:budget-range-known': 1, 'quoted:quote-estimate-sent': 1 }, address: '88 King Street, Level 9', stakeholders: [{ name: 'Dee Okafor', role: 'Comms', phone: '+1 555 0144' }], crew: [], gear: [gear[0].id, gear[4].id, gear[5].id], gearQty: { [gear[4].id]: 2 }, notes: '' },
       { id: uid(), title: 'Wedding weekend', client: 'Lee & Marcus', type: 'wedding', date: iso(9), endDate: iso(11), start: '10:00', end: '22:00', status: 'Confirmed', checks: { 'confirmed:deposit-received': 1 }, address: 'Elm Hall Gardens', stakeholders: [{ name: 'Lee Park', role: 'Client', phone: '+1 555 0177' }], crew: [crew[1].id], gear: [gear[0].id, gear[2].id, gear[8].id], notes: '' },
       { id: todayJob, title: 'Location recce — Elm Hall', client: 'Lee & Marcus', date: iso(0), start: '10:00', end: '14:00', status: 'Confirmed', address: 'Elm Hall Gardens', breakMinutes: 30, breakNote: '30 min lunch', stakeholders: [], crew: [], gear: [gear[0].id, gear[2].id], notes: 'Walk the ceremony route and check power at the marquee.' },
@@ -443,7 +500,7 @@ export function loadSample() {
   }));
   // What the examples replace is marked deleted and the examples count as made now, so a linked device ends with the
   // examples too, not with both (the shifts keep their own times: the hours chart reads them).
-  for (const list of ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance']) db[list] = db[list].map(x => ({ ...x, updatedAt: now }));
+  for (const list of ['bookings', 'crew', 'gear', 'kits', 'venues', 'insurance', 'crewTeams', 'companies']) db[list] = db[list].map(x => ({ ...x, updatedAt: now }));
   markGone(was, db, now);
   db.updatedAt = Math.max(now, Number(was.updatedAt) || 0, outrank(db, top, (k, v) => v === now, now));
   persistLocal(); emit(); schedulePush();
@@ -651,7 +708,7 @@ export function erasedElsewhere() {
 try {
   window.addEventListener('storage', e => {
     if (e.key === ERASING && e.newValue) return erasedElsewhere();
-    if (e.key !== KEY || !e.newValue || sealed || erased) return;
+    if (e.key !== KEY || !e.newValue || isVault(e.newValue) || sealed || erased) return;
     let theirs; try { theirs = normalise(JSON.parse(e.newValue)); } catch { return; }
     const merged = mergeDb(mine, theirs);
     if (JSON.stringify(merged) === JSON.stringify(mine)) return;
@@ -661,7 +718,7 @@ try {
 } catch { /* no page */ }
 
 /* --------------------------------- merging --------------------------------- */
-const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars']; // merged record by record (the logs too, with their notes)
+const LISTS = ['bookings', 'crew', 'gear', 'insurance', 'kits', 'venues', 'shifts', 'projectTemplates', 'myRoles', 'costs', 'gearPlans', 'regulars', 'crewTeams', 'companies', 'favs']; // merged record by record (the logs too, with their notes)
 // Two devices may edit at once, so copies are merged record by record rather than one copy replacing the other.
 const ts = r => Number(r && r.updatedAt) || 0;
 const nts = n => Number(n && n.upd) || Date.parse(n && n.at) || 0;
@@ -740,11 +797,16 @@ export function mergeDb(local, remote) {
   // the bookings and kits here as well, as remove() does on the device that deleted it (and never for a record that
   // is still on a list, such as one restored from a backup).
   { const gone = list => { const ids = new Set(out[list].map(x => x.id)); return id => !!dead[id] && !ids.has(id); };
-    const noGear = gone('gear'), noCrew = gone('crew'), noKit = gone('kits'), noVenue = gone('venues'), noBooking = gone('bookings');
+    const noGear = gone('gear'), noCrew = gone('crew'), noKit = gone('kits'), noVenue = gone('venues'), noBooking = gone('bookings'), noTeam = gone('crewTeams'), noCompany = gone('companies');
     const less = (o, k, test) => (Array.isArray(o[k]) && o[k].some(test) ? { ...o, [k]: o[k].filter(id => !test(id)) } : o);
     const lessQty = o => (o.gearQty && Object.keys(o.gearQty).some(noGear) ? { ...o, gearQty: Object.fromEntries(Object.entries(o.gearQty).filter(([id]) => !noGear(id))) } : o);
     const lessKey = (o, k, test) => { if (o[k] == null || !test(o[k])) return o; const c = { ...o }; delete c[k]; return c; }; // a venue on a booking, a booking on a log
-    out.bookings = out.bookings.map(b => lessKey(lessQty(less(less(less(b, 'gear', noGear), 'crew', noCrew), 'kits', noKit)), 'venueId', noVenue));
+    // A booking's client linked to a company or a client contact deleted elsewhere keeps its text (remove() does the same).
+    const clients = new Set([...out.crew, ...out.companies].map(x => x.id)), noClient = id => !!dead[id] && !clients.has(id); // (a person's or a company's id)
+    const unlink = b => { if (b.clientId == null || !noClient(b.clientId)) return b; const c = { ...b }; delete c.clientId; delete c.clientLinkedAs; return c; };
+    const unlinkRows = b => (Array.isArray(b.stakeholders) && b.stakeholders.some(r => r && r.contactId != null && noCrew(r.contactId)) ? { ...b, stakeholders: b.stakeholders.map(r => { if (!r || r.contactId == null || !noCrew(r.contactId)) return r; const c = { ...r }; delete c.contactId; delete c.linkedAs; return c; }) } : b);
+    out.bookings = out.bookings.map(b => unlinkRows(unlink(lessKey(lessQty(less(less(less(b, 'gear', noGear), 'crew', noCrew), 'kits', noKit)), 'venueId', noVenue))));
+    out.crew = out.crew.map(p => less(less(p, 'crewTeams', noTeam), 'companies', noCompany));
     out.kits = out.kits.map(k => lessQty(less(k, 'gear', noGear)));
     out.logs = out.logs.map(l => lessKey(l, 'bookingId', noBooking)); }
   out.profile = newer(local.profile, remote.profile);
@@ -847,7 +909,7 @@ async function pushNow() {
   if (sealed) { pendingSync = true; return; }
   try {
     setStatus('saving');
-    await a.write(exportJSON());
+    await a.write(serialize());
     lsSet('logi-sync-at', String(Date.now()));
     if (cloud.paused) { if (cloud.adapter === a) setStatus('paused'); return; } // paused meanwhile: no backup or feed after it
     await autoBackup(a);
@@ -891,7 +953,7 @@ async function autoBackup(a = cloud.adapter) {
   const names = [`vdex-backup-${['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'][now.getDay()]}.json`];
   if (last.month !== month) names.push(`vdex-backup-${month}.json`);
   try {
-    const text = exportJSON();
+    const text = serialize();
     for (const name of names) await a.writeExtra(name, text);
     lsSet('logi-backup-cloud', JSON.stringify({ day, month, at: Date.now(), name: names[0], provider: a.id }));
     cloud.backupError = '';
@@ -929,7 +991,7 @@ export async function createCloudFile() {
   mustBePaid();
   const handle = await window.showSaveFilePicker({ suggestedName: 'vdex-production-db.json', types: [{ description: 'Vdex database', accept: { 'application/json': ['.json'] } }] });
   const a = fileAdapter(handle);
-  await a.write(exportJSON()); // new file starts from the current data
+  await a.write(serialize()); // new file starts from the current data
   await link(a, null, handle);
 }
 

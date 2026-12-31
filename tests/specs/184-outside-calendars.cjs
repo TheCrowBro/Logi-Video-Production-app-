@@ -144,7 +144,8 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   const selfClash = await page.evaluate(t => import('./js/bookings-cal.js').then(m => [m.clashesWithOutside({ title: 'Dentist', date: t, start: '10:00', end: '11:00' }).length, m.clashesWithOutside({ title: 'Brand film', date: t, start: '10:00', end: '11:00' }).map(x => x.ev.title).join()]), TUE);
   ok('…while another booking at that time still clashes with it', selfClash[0] === 0 && selfClash[1] === 'Dentist', JSON.stringify(selfClash));
   await closeSheet();
-  await page.locator('.bk-ev-any.bk-xc').click().catch(async () => { await press('three'); await page.locator('.bk-ev-any.bk-xc').click(); });
+  await press('three');   // (the day shown, the Tuesday, is before it)
+  await page.locator('.bk-ev-any.bk-xc').click();
   await page.locator('.sheet .xc-event').waitFor().catch(() => {});
   const allDayText = await page.locator('.sheet .xc-event').innerText().catch(() => '');
   ok('an all-day event over two days says so', /→.*all day/.test(allDayText), allDayText);
@@ -157,7 +158,7 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   /* ---------------------------- 4. clashes ---------------------------- */
   await page.evaluate(() => import('./js/pages/bookings.js').then(m => m.openBooking('xb1'))); await page.waitForSelector('.bk-detail');
   const note = await page.locator('.bk-detail .hero .xc-clash').innerText().catch(() => '');
-  ok('the booking’s page: “⚠ Clashes with: Dentist (Work)” under its dates (Gym at 18:00 does not clash)', /^⚠ Clashes with: Dentist \(Work\)$/.test(note.trim()), note);
+  ok('the booking’s page: “⚠ Clashes with: Dentist (Work)” under its dates (Gym at 18:00 does not clash)', /^Clashes with: Dentist \(Work\)$/.test(note.trim()), note);
   await page.locator('.xc-clash button').click(); await page.locator('.sheet .xc-event').waitFor();
   ok('…tapping it shows the event', (await page.locator('.sheet h2').last().innerText()) === 'Dentist');
   await closeSheet();
@@ -210,7 +211,7 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   await page.locator('.xc-manage button', { hasText: 'Refresh now' }).click();
   await page.waitForFunction(() => /Couldn/.test(document.querySelector('.xc-cal .xc-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
   const st = (await cards())[0].status;
-  ok('a calendar that can no longer be read says why, in plain words, and that what was read before still shows', /^⚠ Couldn’t reach it: The calendar wasn’t found\. Its link may have been reset: copy it again from your calendar\. Showing what Vdex read just now\.$/.test(st), st);
+  ok('a calendar that can no longer be read says why, in plain words, and that what was read before still shows', /^Couldn’t reach it: The calendar wasn’t found\. Its link may have been reset: copy it again from your calendar\. Showing what Vdex read just now\.$/.test(st.trim()), st);
   await closeSheet(); await sleep(150);
   ok('…and its events stay on the calendar meanwhile', (await xcIn('.bk-col .bk-block.bk-xc .bk-block-title')).includes('Dentist'));
   workDown = false; extra = '';

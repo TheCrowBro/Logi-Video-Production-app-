@@ -51,7 +51,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // crew day rate + stakeholder email
   await page.evaluate(() => import('./js/store.js').then(s => { const c = s.db.crew[0]; s.upsert('crew', { ...c, rate: 350 }); const b = s.byId('bookings', window.__id); s.upsert('bookings', { ...b, crew: [c.id], stakeholders: [{ name: 'Priya Nair', role: 'Marketing lead', phone: '', email: 'priya@example.com' }] }); }));
   await page.evaluate(() => window.logiGo('bookings')); await sleep(300);
-  await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(200); // back from the call sheet page
+  await page.getByRole('button', { name: /^(‹ )?Booking$/ }).click(); await sleep(200); // back from the call sheet page
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300);
   await page.evaluate(() => { document.querySelectorAll('.card.tap').forEach(c => { if (c.textContent.includes('Harbour')) c.click(); }); }); await page.waitForSelector('.bk-detail');
   ok('booking page has a Money block', (await page.locator('.bk-detail h3', { hasText: 'Money' }).count()) === 1);
@@ -95,7 +95,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // hours-based invoice lines on a past booking with shifts
   const hoursLines = await page.evaluate(() => import('./js/store.js').then(async s => { const m = await import('./js/money.js'); const b = s.db.bookings.find(x => s.db.shifts.some(sh => sh.bookingId === x.id && sh.end)); return b ? m.suggestLines(b, 'invoice', 'hours') : null; }));
   ok('invoice lines can be built from the hours logged', Array.isArray(hoursLines) && hoursLines.length >= 1 && hoursLines[0].price === 600, JSON.stringify(hoursLines && hoursLines.map(l => [l.desc, l.qty, l.price])));
-  await page.getByRole('button', { name: '‹ Booking' }).click(); await sleep(200);
+  await page.getByRole('button', { name: /^(‹ )?Booking$/ }).click(); await sleep(200);
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300);
   await moreTool(page, /^Money\b/); await page.waitForSelector('.sheet .stats');
   const stats = await page.locator('.sheet .stats').innerText();
@@ -242,10 +242,10 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.sheet form input[data-key="location"]').fill('Van'); await page.locator('.sheet form button[type=submit]').click();
   await page.waitForFunction(() => import('./js/store.js').then(s => s.byId('gear', window.__g).location === 'Van'), null, { timeout: 8000 });
   await sleep(300);
-  ok('the item shows where it is', /📍 Van/.test(await page.locator(`.gear-card:has-text("${gName}")`).innerText()));
+  ok('the item shows where it is', /^\s*Van$/m.test(await page.locator(`.gear-card:has-text("${gName}")`).innerText()));
   await page.locator('.loc-chips .chip:has-text("Van")').click(); await sleep(300);
   const shown = await page.locator('.gear-card').allInnerTexts();
-  ok('the place chip filters the list to items in that place', shown.length >= 1 && shown.every(t => /📍 Van/.test(t)), shown.length + ' cards');
+  ok('the place chip filters the list to items in that place', shown.length >= 1 && shown.every(t => /^\s*Van$/m.test(t)), shown.length + ' cards');
   await page.locator('.loc-chips .chip:has-text("Anywhere")').click(); await sleep(300);
   await page.locator('#page .more-btn').scrollIntoViewIfNeeded(); await sleep(150);
   const [csv3] = await Promise.all([page.waitForEvent('download'), moreTool(page, 'Asset register')]);

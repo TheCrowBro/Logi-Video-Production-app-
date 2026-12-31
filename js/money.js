@@ -3,7 +3,7 @@
 // hours logged; the user edits them. Printed from the app, saved as PDF, emailed to the client's contacts, and
 // summed up on the Money overview. Rates, the price list, numbering, tax and payment terms live in Settings → Work & billing → Quotes &
 // invoices.
-import { h, sheet, toast, nodes, fmtShort, fmtLong, todayISO, parseISO, ymd, uid, backBtn, parseRate, personRate } from './util.js';
+import { h, sheet, toast, nodes, fmtShort, fmtLong, todayISO, parseISO, ymd, uid, backBtn, parseRate, personRate, icon } from './util.js';
 import * as U from './util.js';
 export { parseRate };
 import { db, byId, upsert, update, endOf, requirePaid, can, spaceShown, personalDb } from './store.js';
@@ -31,7 +31,8 @@ const sym = () => db.profile.currency || '$';
 // The currency a payment link asks in: the one chosen under Getting paid, else the one the profile's symbol plainly
 // means, else none ('': the link then leaves the currency to the payment service), never a guess.
 const code = () => billing().currencyCode || knownCode(sym());
-export const fmtMoney = (n, s = sym()) => { const v = Number(n) || 0; return (v < 0 ? '-' : '') + s + Math.abs(v).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+let CENTS = null; // (made once, on first use)
+export const fmtMoney = (n, s = sym()) => { const v = Number(n) || 0; return (v < 0 ? '-' : '') + s + (CENTS ||= new Intl.NumberFormat(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })).format(Math.abs(v)); };
 export const docOf = (b, kind) => (b && b[kind] ? { lines: [], ...b[kind] } : null);
 // Lines, tax, total, what has been paid (deposit plus recorded payments) and the balance due.
 export const totals = (doc, kind = 'invoice') => calc({ ...(doc || {}), kind });
@@ -45,6 +46,7 @@ export function nextNumber(kind) {
 // and gets its number here once the server answers.
 const asked = new Map();
 async function takeNumber(id, kind) {
+  const own = window.logiHook && window.logiHook('take-number', id, kind); if (own) return own; // (a team's number format, B4c)
   const k = id + kind, sp = spaceShown(), t = window.vdexTeam && window.vdexTeam.team;
   if (!t || Date.now() - (asked.get(k) || 0) < 5e3) return;
   asked.set(k, Infinity);
@@ -99,7 +101,7 @@ export function suggestLines(b, kind, source = 'booking') {
   if ((b.gear || []).length || (b.kits || []).length) line('kit', 'Equipment package', days, 'day', bl.kitRate);
   for (const dl of ownDeliverables(b)) line('deliv:' + dl.id, `${dl.name}${dl.duration ? ' (' + dl.duration + ')' : ''}`, 1, 'each', '');
   if (kind === 'invoice') for (const hr of rentalsOf(b)) line('hire:' + hr.id, `Hire: ${hr.item}${hr.from ? ' (' + hr.from + ')' : ''}`, 1, 'each', hr.cost);
-  return lines;
+  return (window.logiHook && window.logiHook('rate-lines', b, lines, days)) || lines; // (a team's rate cards price them: B4c)
 }
 // Suggested lines put onto a document that already has lines. A suggestion and a line are the same thing when they
 // carry the same src; a line from before lines carried one is known by what it says (the shoot days, the editing
@@ -173,7 +175,7 @@ export function editMoney(b, kind, onDone, preset) {
   const set = kind === 'quote' ? bl.validDays : bl.dueDays, given = set !== '' && set != null && Number.isFinite(Number(set));
   const days = kind === 'quote' ? (given && Number(set) > 0 ? Number(set) : 30) : (given && Number(set) >= 0 ? Number(set) : 14);
   const base = cur || { number: nextNumber(kind), date: todayISO(), [K.dateKey]: addDays(todayISO(), days), lines: [], taxRate: bl.taxRate, taxLabel: bl.taxLabel, notes: kind === 'invoice' ? bl.terms : '', status: 'Draft', deposit: '' };
-  const values = { ...base, ...(preset || {}) };
+  const values = { ...base, ...(!cur && window.logiHook && window.logiHook('rate-doc', b, kind) || {}), ...(preset || {}) }; // (a new one: its team rate card's tax, B4c)
   openForm({
     title: cur ? `Edit ${K.label.toLowerCase()}` : `New ${K.label.toLowerCase()}`,
     values,
@@ -189,7 +191,7 @@ export function editMoney(b, kind, onDone, preset) {
       { key: 'notes', label: kind === 'quote' ? 'What is included / notes' : 'Payment terms / notes', type: 'textarea', rows: 3 },
     ],
     onSave: v => { saveDoc(b.id, kind, { ...values, ...v, lines: (v.lines || []).map(l => ({ ...l, id: l.id || uid() })) }); toast(`${K.label} saved`); onDone && onDone(); },
-    onDelete: cur ? () => { update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
+    onDelete: cur ? () => { if (window.logiHook && window.logiHook('doc-delete', b, kind, cur)) return onDone && onDone(); /* (B4c: void) */ update(d => { const x = d.bookings.find(y => y.id === b.id); if (x) { delete x[kind]; x[kind + 'GoneAt'] = x.updatedAt = Date.now(); } }); toast(`${K.label} removed`); onDone && onDone(); } : null,
   });
 }
 
@@ -220,6 +222,8 @@ export function billTo(b) {
   const own = (b.client || '') !== linkClient ? b.client : '';
   return { head: own || (producer && (producer.business || producer.name)) || (mine[0] && mine[0].name) || '—', contacts };
 }
+// The client's billing address and tax number under the name (1.8.0): billLines() in js/contacts.js, fetched as Vdex starts.
+let CT = null; import('./contacts.js').then(m => { CT = m; }, () => {});
 // The name beside a quote or an invoice wherever the documents are listed rather than drawn: the head of the Money
 // page, a row of the Money overview, the Client column of the invoices spreadsheet, a search result. The booking's
 // client as always; on a booking added from someone's link it is the name the document is headed to (billTo above),
@@ -231,7 +235,7 @@ export function snapshot(b, kind) {
   const doc = docOf(b, kind), bl = billing(), p = db.profile, to = billTo(b), contacts = to.contacts.filter(s => s.name);
   return {
     v: 2, ...(doc.calc ? { calc: doc.calc } : {}), kind, number: doc.number, date: doc.date, due: doc.due, until: doc.until, status: doc.status, title: b.title, when: dateLabel(b),
-    from: partyLines(), to: [to.head, ...contacts.slice(0, 3).map(s => [s.name, s.role, s.email || s.phone].filter(Boolean).join(' · '))],
+    from: partyLines(), to: [to.head, ...(CT ? CT.billLines(b, to.head, doc.taxLabel || bl.taxLabel) : []), ...contacts.slice(0, 3).map(s => [s.name, s.role, s.email || s.phone].filter(Boolean).join(' · '))],
     lines: (doc.lines || []).map(({ desc, qty, unit, price }) => ({ desc, qty, unit, price })), taxLabel: doc.taxLabel || bl.taxLabel, taxRate: doc.taxRate, deposit: doc.deposit,
     payments: (doc.payments || []).map(({ date, amount, method }) => ({ date, amount, method: methodLabel(method) })), notes: doc.notes,
     currency: sym(), code: code(), payee: p.business || p.name || '', email: p.email || '',
@@ -274,7 +278,7 @@ export async function openShareSheet(b, kind) {
   sheet(`Link for the client · ${K.label} ${doc.number}`, h('div', { class: 'stack' },
     h('p', { class: 'small muted' }, `The whole ${K.label.toLowerCase()} is inside the link itself, so nothing is stored online. Anyone who has the link can read it, so send it to the client only.${kind === 'invoice' && payButtons(snap).length ? ' It opens with Pay buttons for the balance.' : ''}`),
     area,
-    h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: copy }, '📋 Copy link'), h('button', { class: 'btn ghost', onclick: share }, '📤 Share…'), h('a', { class: 'btn ghost', href: mailtoFor(b, kind, url, 'send') }, '✉ Email it'), h('a', { class: 'btn ghost small', href: url, target: '_blank', rel: 'noopener' }, 'Open preview')),
+    h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: copy }, icon('clipboard'), ' Copy link'), h('button', { class: 'btn ghost', onclick: share }, icon('share'), ' Share…'), h('a', { class: 'btn ghost', href: mailtoFor(b, kind, url, 'send') }, icon('mail'), ' Email it'), h('a', { class: 'btn ghost small', href: url, target: '_blank', rel: 'noopener' }, 'Open preview')),
     qrBox, h('p', { class: 'small muted', style: 'text-align:center' }, 'Scan to open it on a phone')));
 }
 
@@ -295,7 +299,7 @@ export function recordPayment(b, onDone) {
       const payments = [...(doc.payments || []), { id: uid(), date: v.date, amount, method: v.method, note: v.note }];
       const left = totals({ ...doc, payments, status: 'Sent' }).balance, paidAll = left <= 0.005;
       saveDoc(b.id, 'invoice', { ...doc, payments, status: paidAll ? 'Paid' : doc.status === 'Draft' ? 'Sent' : doc.status, paidAt: paidAll ? parseISO(v.date).getTime() : doc.paidAt });
-      toast(paidAll ? 'Paid in full 🎉' : `Payment recorded · balance ${fmtMoney(left)}`); onDone && onDone();
+      toast(paidAll ? 'Paid in full' : `Payment recorded · balance ${fmtMoney(left)}`); onDone && onDone();
     },
   });
 }
@@ -340,52 +344,52 @@ export function moneyPage(b, kind, go) {
   const mark = status => { setDocStatus(b.id, kind, status); queueMicrotask(() => { const line = document.querySelector('.money-page [data-fk="m-status"]'); if (line && (!document.activeElement || document.activeElement === document.body)) line.focus({ preventScroll: true }); }); };
   const stateCls = doc && (doc.status === 'Paid' || doc.status === 'Accepted' ? 'synced' : isOverdue(b) || doc.status === 'Declined' ? 'error' : '');
   // The email carries the client's link once it is made (it is packed asynchronously); the plain text goes first.
-  const mailA = doc && h('a', { class: 'btn ghost', href: `mailto:${emails.join(',')}?` + new URLSearchParams({ subject: `${K.label} ${doc.number} — ${b.title}`, body: text() }).toString().replace(/\+/g, '%20'), title: emails.length ? `To: ${emails.join(', ')}` : leftOut ? 'On a booking added from a shared link this goes to the person who shared it and to contacts you add yourself: give one of them an email address on the booking' : 'Add contact emails on the booking' }, emails.length ? `✉ Email client (${emails.length})` : '✉ Email');
+  const mailA = doc && h('a', { class: 'btn ghost', href: `mailto:${emails.join(',')}?` + new URLSearchParams({ subject: `${K.label} ${doc.number} — ${b.title}`, body: text() }).toString().replace(/\+/g, '%20'), title: emails.length ? `To: ${emails.join(', ')}` : leftOut ? 'On a booking added from a shared link this goes to the person who shared it and to contacts you add yourself: give one of them an email address on the booking' : 'Add contact emails on the booking' }, icon('mail'), emails.length ? ` Email client (${emails.length})` : ' Email');
   if (doc) shareLink(b, kind).then(url => { mailA.href = mailtoFor(b, kind, url, 'send'); }).catch(() => {});
   const remind = () => shareLink(b, kind).then(url => { location.href = mailtoFor(b, kind, url, 'remind'); }).catch(e => toast('Could not make the link: ' + (e.message || e)));
   const partPaid = doc && kind === 'invoice' && doc.status !== 'Paid' && t.received > 0;
   return h('div', { class: 'cs-page money-page' },
     h('div', { class: 'page-head' },
       backBtn('Booking', () => go({ view: 'booking', id: b.id })),
-      h('div', { class: 'seg', role: 'tablist' }, ...Object.entries(KINDS).map(([k, v]) => h('button', { role: 'tab', class: k === kind ? 'on' : '', 'aria-selected': k === kind, onclick: () => go({ kind: k }) }, v.label + (b[k] ? ' ✓' : ''))))),
+      h('div', { class: 'seg', role: 'tablist' }, ...Object.entries(KINDS).map(([k, v]) => h('button', { role: 'tab', class: k === kind ? 'on' : '', 'aria-selected': k === kind, onclick: () => go({ kind: k }) }, v.label, b[k] ? [' ', h('span', { role: 'img', 'aria-label': 'made' }, icon('check'))] : '')))),
     h('h1', null, K.label), h('div', { class: 'muted' }, [b.title, billedName(b)].filter(Boolean).join(' · ')),
     doc ? [
       h('div', { class: 'card-row' }, h('p', { class: 'status-line', 'data-state': stateCls, 'data-fk': 'm-status', tabindex: '-1' }, `${doc.status}${isOverdue(b) ? ' · overdue' : ''}${partPaid ? ' · part paid' : ''} · ${fmtMoney(t.total)}${kind === 'invoice' && t.paid > 0 && t.balance > 0 ? ' · balance ' + fmtMoney(t.balance) : ''}${doc.sentAt ? ' · sent ' + fmtShort(ymd(new Date(doc.sentAt))) : ''}${doc.paidAt ? ' · paid ' + fmtShort(ymd(new Date(doc.paidAt))) : ''}`)),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn primary', onclick: () => editMoney(b, kind, refresh) }, '✏️ Edit'),
+        h('button', { class: 'btn primary', onclick: () => editMoney(b, kind, refresh) }, icon('edit'), ' Edit'),
         doc.status === 'Draft' && !wait && h('button', { class: 'btn ghost', onclick: () => mark('Sent') }, 'Mark as sent'),
-        kind === 'quote' && doc.status === 'Sent' && h('button', { class: 'btn ghost', onclick: () => mark('Accepted') }, '✅ Accepted'),
-        kind === 'invoice' && doc.status === 'Sent' && h('button', { class: 'btn ghost', onclick: () => mark('Paid') }, '✅ Paid in full'),
-        h('button', { class: 'btn ghost small', onclick: () => addLines('booking', 'the booking') }, '＋ Lines from the booking'),
-        h('button', { class: 'btn ghost small', onclick: fromList }, '＋ From the price list'),
-        kind === 'invoice' && b.quote && h('button', { class: 'btn ghost small', onclick: () => addLines('quote', 'the quote') }, '＋ Lines from the quote'),
-        kind === 'invoice' && h('button', { class: 'btn ghost small', onclick: () => addLines('hours', 'the hours logged') }, '＋ Lines from hours logged')),
+        kind === 'quote' && doc.status === 'Sent' && h('button', { class: 'btn ghost', onclick: () => mark('Accepted') }, icon('done'), ' Accepted'),
+        kind === 'invoice' && doc.status === 'Sent' && h('button', { class: 'btn ghost', onclick: () => mark('Paid') }, icon('done'), ' Paid in full'),
+        h('button', { class: 'btn ghost small', onclick: () => addLines('booking', 'the booking') }, icon('plus'), ' Lines from the booking'),
+        h('button', { class: 'btn ghost small', onclick: fromList }, icon('plus'), ' From the price list'),
+        kind === 'invoice' && b.quote && h('button', { class: 'btn ghost small', onclick: () => addLines('quote', 'the quote') }, icon('plus'), ' Lines from the quote'),
+        kind === 'invoice' && h('button', { class: 'btn ghost small', onclick: () => addLines('hours', 'the hours logged') }, icon('plus'), ' Lines from hours logged')),
       wait ? h('p', { class: 'warn small' }, 'Gets its number when you are online.') : [h('div', { class: 'actions' },
-        h('button', { class: 'btn ghost', onclick: () => finishedDoc(byId('bookings', b.id), kind).then(printElement) }, '🖨 Print'),
-        h('button', { class: 'btn ghost', onclick: pdf }, '📄 Save PDF'),
+        h('button', { class: 'btn ghost', onclick: () => finishedDoc(byId('bookings', b.id), kind).then(printElement) }, icon('print'), ' Print'),
+        h('button', { class: 'btn ghost', onclick: pdf }, icon('file'), ' Save PDF'),
         mailA,
-        h('button', { class: 'btn ghost small', onclick: share }, '📤 Share'), h('button', { class: 'btn ghost small', onclick: web }, '💾 Web page'), h('button', { class: 'btn ghost small', onclick: copy }, 'Copy text')),
+        h('button', { class: 'btn ghost small', onclick: share }, icon('share'), ' Share'), h('button', { class: 'btn ghost small', onclick: web }, icon('window'), ' Web page'), h('button', { class: 'btn ghost small', onclick: copy }, 'Copy text')),
       h('div', { class: 'actions pay-actions' },
-        h('button', { class: 'btn ghost', onclick: () => openShareSheet(b, kind) }, '🔗 Link for the client'),
-        kind === 'invoice' && doc.status !== 'Void' && t.balance > 0 && h('button', { class: 'btn ghost', onclick: () => recordPayment(b, refresh) }, '💳 Record a payment'),
-        kind === 'invoice' && doc.status === 'Sent' && t.balance > 0 && h('button', { class: 'btn ghost small', onclick: remind }, '⏰ Send a reminder'))],
+        h('button', { class: 'btn ghost', onclick: () => openShareSheet(b, kind) }, icon('link'), ' Link for the client'),
+        kind === 'invoice' && doc.status !== 'Void' && t.balance > 0 && h('button', { class: 'btn ghost', onclick: () => recordPayment(b, refresh) }, icon('card'), ' Record a payment'),
+        kind === 'invoice' && doc.status === 'Sent' && t.balance > 0 && h('button', { class: 'btn ghost small', onclick: remind }, icon('soon'), ' Send a reminder'))],
       kind === 'invoice' && (doc.payments || []).length > 0 && h('section', { class: 'card stack pay-list' }, h('h4', null, 'Payments received'),
         ...doc.payments.map(p => holdDel(h('div', { class: 'card-row' }, h('div', null, h('strong', null, fmtMoney(p.amount)), h('div', { class: 'muted small' }, [p.date && fmtShort(p.date), methodLabel(p.method), p.note].filter(Boolean).join(' · '))),
-          h('button', { class: 'icon-btn', 'aria-label': 'Remove payment', onclick: () => { if (confirm('Remove this payment?')) removePayment(b, p.id, refresh); } }, '✕')),
+          h('button', { class: 'icon-btn', 'aria-label': 'Remove payment', onclick: () => { if (confirm('Remove this payment?')) removePayment(b, p.id, refresh); } }, icon('close'))),
           'payment', [fmtMoney(p.amount), p.date && fmtShort(p.date)].filter(Boolean).join(' · '), () => { removePayment(b, p.id, refresh); return false; })),
         h('div', { class: 'muted small' }, `Paid ${fmtMoney(t.paid)} of ${fmtMoney(t.total)} · balance ${fmtMoney(t.balance)}`)),
       h('div', { class: 'cs-paper' }, renderMoneyDoc(b, kind)),
     ] : h('div', { class: 'stack' },
       h('p', { class: 'muted' }, kind === 'quote' ? 'No quote yet. Start from the booking and Vdex suggests the lines: shoot days at your day rate, each crew member at their day or hourly rate, the kit, and the deliverables. Edit anything, then send it.' : 'No invoice yet. Start from the quote, from the hours logged on the shoot, or from the booking.'),
       h('div', { class: 'actions' },
-        h('button', { class: 'btn primary', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'booking') }) }, '＋ From the booking'),
-        kind === 'invoice' && b.quote && h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'quote'), taxRate: b.quote.taxRate }) }, '＋ From the quote'),
-        kind === 'invoice' && h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'hours') }) }, '＋ From hours logged'),
-        h('button', { class: 'btn ghost', onclick: fromList }, '＋ From the price list'),
+        h('button', { class: 'btn primary', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'booking') }) }, icon('plus'), ' From the booking'),
+        kind === 'invoice' && b.quote && h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'quote'), taxRate: b.quote.taxRate }) }, icon('plus'), ' From the quote'),
+        kind === 'invoice' && h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh, { lines: suggestLines(b, kind, 'hours') }) }, icon('plus'), ' From hours logged'),
+        h('button', { class: 'btn ghost', onclick: fromList }, icon('plus'), ' From the price list'),
         h('button', { class: 'btn ghost', onclick: () => editMoney(b, kind, refresh) }, 'Start blank')),
-      !billing().dayRate && h('p', { class: 'small muted' }, 'Tip: set your day, hour and kit rates under Settings → Work & billing → Quotes & invoices, and each person’s day or hourly rate on the Crew page, and the suggested lines come priced.'),
+      !billing().dayRate && h('p', { class: 'small muted' }, 'Tip: set your day, hour and kit rates under Settings → Work & billing → Quotes & invoices, and each person’s day or hourly rate on their card in Contacts, and the suggested lines come priced.'),
       // New to this? A read-through and a walkthrough on a practice job (the tutorials load on first use).
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small walk-btn', type: 'button', onclick: () => import('./tutorials.js').then(m => m.openMoneyGuide()).catch(e => toast('Could not open the guide: ' + (e.message || e))) }, '🎓 New to quoting? Start here'))));
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small walk-btn', type: 'button', onclick: () => import('./tutorials.js').then(m => m.openMoneyGuide()).catch(e => toast('Could not open the guide: ' + (e.message || e))) }, icon('learn'), ' New to quoting? Start here'))));
 }
 export function moneyBlock(b, go) {
   if (!can('money')) return null;
@@ -466,8 +470,8 @@ export function budgetBlock(b) {
         : h('p', { class: 'muted small' }, 'Plan what this job will cost you: crew, hires, travel, locations and more. Only you see it: it never goes into a quote, an invoice or a crew link.'),
       h('div', { class: 'actions' },
         h('button', { class: 'btn ghost small', onclick: () => editBudgetLine(b, null) }, '+ Add line'),
-        h('button', { class: 'btn ghost small', onclick: () => { const n = fillBudget(b); toast(n ? `${n} line${n === 1 ? '' : 's'} added from the booking` : 'Nothing new to add from the booking'); } }, '↻ Fill from booking'),
-        t.lines.length > 0 && h('button', { class: 'btn ghost small', onclick: () => requirePaid('export') && saveOrShare(budgetCsv(b), `budget-${String(b.title || 'job').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}.csv`, 'text/csv') }, '⬇ Export CSV'))));
+        h('button', { class: 'btn ghost small', onclick: () => { const n = fillBudget(b); toast(n ? `${n} line${n === 1 ? '' : 's'} added from the booking` : 'Nothing new to add from the booking'); } }, icon('refresh'), ' Fill from booking'),
+        t.lines.length > 0 && h('button', { class: 'btn ghost small', onclick: () => requirePaid('export') && saveOrShare(budgetCsv(b), `budget-${String(b.title || 'job').toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 40)}.csv`, 'text/csv') }, icon('download'), ' Export CSV'))));
 }
 
 /* --------------------------------- overview --------------------------------- */
@@ -507,8 +511,8 @@ export function openMoney(onOpen) {
         h('div', { class: 'money-pills' }, b.quote && h('span', { class: 'pill ' + (b.quote.status === 'Accepted' ? 'st-confirmed' : b.quote.status === 'Declined' ? 'st-cancelled' : 'st-enquiry') }, `Q ${b.quote.status} ${fmtMoney(totals(b.quote).total)}`),
           b.invoice && h('span', { class: 'pill ' + (b.invoice.status === 'Paid' ? 'st-confirmed' : isOverdue(b) ? 'st-cancelled' : 'st-enquiry') }, `Inv ${isOverdue(b) ? 'Overdue' : b.invoice.status}${b.invoice.status !== 'Paid' && totals(b.invoice).received > 0 ? ' (part paid)' : ''} ${fmtMoney(totals(b.invoice).total)}`))))))
       : h('p', { class: 'muted' }, 'No quotes or invoices yet. Open a booking and create one under Money.'),
-    h('div', { class: 'actions' }, real.some(b => b.invoice) && h('button', { class: 'btn ghost small', onclick: csv }, '⬇ Invoices (CSV) for the accountant'),
-      !spaceShown() && window.logiPage && window.logiPage() !== 'budget' && h('button', { class: 'btn ghost small', onclick: () => { close(); window.logiGo('budget'); } }, '📊 Budget: earnings, costs and tax')));
+    h('div', { class: 'actions' }, real.some(b => b.invoice) && h('button', { class: 'btn ghost small', onclick: csv }, icon('download'), ' Invoices (CSV) for the accountant'),
+      !spaceShown() && window.logiPage && window.logiPage() !== 'budget' && h('button', { class: 'btn ghost small', onclick: () => { close(); window.logiGo('budget'); } }, icon('chart'), ' Budget: earnings, costs and tax')));
   ({ close } = sheet('Money', body));
 }
 
@@ -533,7 +537,7 @@ function payMethodsList() {
     const now = payMethods(), key = JSON.stringify(m), j = now.findIndex(x => JSON.stringify(x) === key); return j >= 0 && save(now.filter((_, k) => k !== j)); }) : el);
   return h('div', { class: 'stack pay-methods' },
     methods.length ? h('div', { class: 'list' }, ...methods.map((m, i) => held(m, h('div', { class: 'card card-row' }, h('div', null, h('strong', null, typeOf(m.type).name), h('div', { class: 'muted small' }, summaryOf(m) || '—')),
-      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => edit(m, i) }, 'Edit'), h('button', { class: 'icon-btn', 'aria-label': `Remove ${typeOf(m.type).name}`, onclick: () => { if (confirm('Remove this way to pay?')) { save(methods.filter((_, j) => j !== i)); toast('Removed'); } } }, '✕'))))))
+      h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', onclick: () => edit(m, i) }, 'Edit'), h('button', { class: 'icon-btn', 'aria-label': `Remove ${typeOf(m.type).name}`, onclick: () => { if (confirm('Remove this way to pay?')) { save(methods.filter((_, j) => j !== i)); toast('Removed'); } } }, icon('close')))))))
       : h('p', { class: 'muted small' }, 'No ways to pay yet: invoices show only the free text below until you add one.'),
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', onclick: add }, '+ Add a way to pay')));
 }
@@ -554,8 +558,8 @@ export function billingPanel() {
     h('div', { class: 'grid2' }, field('Tax name', 'taxLabel'), field('Tax rate (%)', 'taxRate', 'number', { min: 0 }), field('Quote number prefix', 'quotePrefix'), !spaceShown() && field('Next quote number', 'nextQuote', 'number', { min: 1 }), field('Invoice number prefix', 'invoicePrefix'), !spaceShown() && field('Next invoice number', 'nextInvoice', 'number', { min: 1 }), field('Quotes valid for (days)', 'validDays', 'number', { min: 1 }), field('Invoices due in (days)', 'dueDays', 'number', { min: 0 })),
     field('Payment terms (on every invoice)', 'terms', 'textarea'),
     h('h4', { class: 'pay-head' }, 'Price list'),
-    h('p', { class: 'small muted' }, 'The lines you charge for again and again, with your prices, to pick into a quote or an invoice with ＋ From the price list. It starts from typical freelance rates where you work: change any price to yours.'),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost price-list-btn', onclick: () => import('./price-list.js').then(m => m.openPriceList()).catch(e => toast('Could not open the price list: ' + (e.message || e))) }, '🏷 Edit the price list')),
+    h('p', { class: 'small muted' }, 'The lines you charge for again and again, with your prices, to pick into a quote or an invoice with From the price list. It starts from typical freelance rates where you work: change any price to yours.'),
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost price-list-btn', onclick: () => import('./price-list.js').then(m => m.openPriceList()).catch(e => toast('Could not open the price list: ' + (e.message || e))) }, icon('tag'), ' Edit the price list')),
     h('h4', { class: 'pay-head' }, 'Getting paid'),
     h('p', { class: 'small muted' }, 'Add the ways you like to be paid, as many as you want. Every invoice then carries a Pay button for each one that has a link, with the balance filled in, plain instructions for the ones that do not, bank details (with a QR code banking apps can scan, when the account is an IBAN), and the invoice number as the reference. The link you send a client opens the invoice with the same buttons.'),
     h('div', { class: 'field' }, h('label', null, 'Currency for payment links'), h('select', { 'aria-label': 'Currency for payment links', onchange: e => setBilling({ currencyCode: e.target.value }) }, h('option', { value: '', selected: code() === '' ? 'selected' : null }, 'Not listed: leave the currency out'), ...CURRENCIES.map(([c, sy]) => h('option', { value: c, selected: c === code() ? 'selected' : null }, `${c} ${sy.trim()}`))),

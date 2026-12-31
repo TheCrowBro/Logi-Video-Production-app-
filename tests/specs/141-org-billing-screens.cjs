@@ -80,7 +80,7 @@ async function newDevice(browser, { width = 420, height = 860, init = null, at =
   const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip } });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('../helpers.cjs').teamGroupsOpen());
   if (init) await ctx.addInitScript(init);
   const d = { ctx, ip, errors: [], requests: [], opened: [] };
   ctx.on('request', q => { const u = new URL(q.url()); d.requests.push(q.method() + ' ' + u.pathname + u.search); });
@@ -101,7 +101,7 @@ const top = page => page.evaluate(() => { const all = document.querySelectorAll(
 async function signIn(org, d, email) {
   const page = d.page, after = Date.now();
   await page.fill('#org-email', email); await page.check('#org-agree');
-  await tap(page, 'Email me a code'); await sheetIs(page, 'Check your email');
+  await tap(page, /^(Email me a code|Continue)$/); await sheetIs(page, 'Check your email');
   await page.fill('#org-code', (await org.codeFor(email, { after })) || '');
   await tap(page, 'Continue');
 }
@@ -222,7 +222,7 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
     // ---- the refusals of Buy, in words ----
     await holdState(page, { state: 'readonly', readonlySince: Date.now() - 10 * DAY, deleteOn: Date.now() + 80 * DAY, seats: 10, members: 2, invitations: 0, sell: true });
     await page.evaluate(async () => { (await import('./js/org/billing.js')); });
-    for (const [why, words] of [['link', 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.'], ['paid', 'The team is paid for already: its subscription runs on. Nothing was charged.'], ['base-first', 'Seats are added to a team that is paid for. Buy the subscription first.']]) {
+    for (const [why, words] of [['link', 'Your payment can still be completed at Link, where you paid. Do that instead of paying again.'], ['paid', 'The team is paid for already: its subscription runs on. Nothing was charged.'], ['base-first', 'Seats are added to a team that is paid for. Buy the subscription first.'], ['seat-subs', 'This team has bought seats as many times as it can. To change its seats, write to support.'], ['seats-max', 'This team has all the extra seats a team can have (200). Nothing was charged.']]) {
       await page.route('**/org/t/*/buy', r => r.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ error: 'bad-request', why }) }));
       await openTeam(page);
       await press(page, '[data-part="banner"]', 'Pay to carry on');
@@ -308,6 +308,13 @@ const dateOf = t => new Date(t).toLocaleDateString('en-GB', { day: 'numeric', mo
     await sheetIs(page, 'Your PIN'); await page.locator('.sheet').last().locator('input').first().fill('111111'); await page.locator('.sheet').last().locator('button', { hasText: 'Continue' }).click();
     await sleep(800);
     ok('…a wrong PIN deletes nothing', S.cancelled.length === 0 && await page.evaluate(() => !window.vdexTeam.team._.gone));
+    // Stripe failed part way (review 24): the server names what it cancelled all the same, and the team stays.
+    await page.route('**/org/t/*/end', r => r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'server', cancelled: ['sub_test0000a', 'sub_test0000b'] }) }));
+    await tap(page, 'Delete Copper Lens');
+    await sheetIs(page, 'Your PIN'); await page.locator('.sheet').last().locator('input').first().fill(PIN); await page.locator('.sheet').last().locator('button', { hasText: 'Continue' }).click();
+    await tryFor(async () => /could not reach Stripe/.test((await top(page) || {}).said || ''), 10000);
+    s = await top(page); await page.unroute('**/org/t/*/end');
+    ok('…when Stripe fails part way the admin is told how many subscriptions were cancelled all the same, and that the team was not deleted', s && s.said === 'Vdex cancelled 2 of the team’s subscriptions at Stripe, then could not reach Stripe for the rest, so Copper Lens has not been deleted. Try again in a few minutes.' && await page.evaluate(() => !window.vdexTeam.team._.gone), s);
     await tap(page, 'Delete Copper Lens');
     await sheetIs(page, 'Your PIN'); await page.locator('.sheet').last().locator('input').first().fill(PIN); await page.locator('.sheet').last().locator('button', { hasText: 'Continue' }).click();
     await tryFor(async () => /Copper Lens was deleted\./.test(await toasts(page)), 30000);

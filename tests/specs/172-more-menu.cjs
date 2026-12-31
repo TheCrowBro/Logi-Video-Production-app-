@@ -38,7 +38,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const { ctx, page } = await open();
   // 5 and the head of each page
   const head = await page.evaluate(() => ({ tiles: document.querySelectorAll('#page .bk-tiles, #page .bk-add-link, #page .subactions').length, btns: [...document.querySelectorAll('#page .bk-home .page-head button')].map(b => b.textContent.trim()) }));
-  ok('5. Bookings: the tiles and Add from a link are gone; the head is More and + New', head.tiles === 0 && head.btns.join('|') === '⋯More|+ New', JSON.stringify(head));
+  ok('5. Bookings: the tiles and Add from a link are gone; the head is More and + New', head.tiles === 0 && head.btns.join('|') === 'More|+ New', JSON.stringify(head));
   // 2
   const btn = page.locator('#page .more-btn');
   ok('2. More is a menu button, closed, named for what it holds', (await btn.getAttribute('aria-haspopup')) === 'menu' && (await btn.getAttribute('aria-expanded')) === 'false' && /^More/.test(await btn.getAttribute('aria-label')));
@@ -114,7 +114,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // Equipment
   await page.evaluate(() => window.logiGo('gear')); await page.waitForSelector('#page .more-btn');
   const gh = await page.evaluate(() => ({ rows: document.querySelectorAll('#page .subactions').length, btns: [...document.querySelectorAll('#page .page-head button')].map(b => b.textContent.trim()) }));
-  ok('5. Equipment: the row of buttons is gone; the head is More and + Add', gh.rows === 0 && gh.btns.join('|') === '⋯More|+ Add', JSON.stringify(gh));
+  ok('5. Equipment: the row of buttons is gone; the head is More and + Add', gh.rows === 0 && gh.btns.join('|') === 'More|+ Add', JSON.stringify(gh));
   await shot(page, 'gear-412-dark');
   await page.locator('#page .more-btn').click(); await page.waitForSelector('.more-menu');
   const gn = await names(page);
@@ -136,12 +136,12 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const empty = await names(page); await page.keyboard.press('Escape');
   ok('1. with no equipment: no Gear list… and no Share…', empty.join('|') === 'Import…|Add from a link|Asset register (CSV)', empty.join('|'));
 
-  // Crew
+  // Contacts
   await page.evaluate(() => window.logiGo('crew')); await page.waitForSelector('#page .more-btn');
   const ch = await page.evaluate(() => ({ rows: document.querySelectorAll('#page .subactions').length, btns: [...document.querySelectorAll('#page .page-head button')].map(b => b.textContent.trim()) }));
-  ok('5. Crew: Add from a link moved into More; the head is More and + Add', ch.rows === 0 && ch.btns.join('|') === '⋯More|+ Add', JSON.stringify(ch));
+  ok('5. Contacts: Add from a link moved into More; the head is More and + Add', ch.rows === 0 && ch.btns.join('|') === 'More|+ Add', JSON.stringify(ch));
   await moreTool(page, 'Add from a link'); const crewAdd = await page.waitForSelector('.sheet textarea', { timeout: 5000 }).then(() => true, () => false);
-  ok('1. Crew → More → Add from a link opens it', crewAdd); await page.keyboard.press('Escape');
+  ok('1. Contacts → More → Add from a link opens it', crewAdd); await page.keyboard.press('Escape');
   await ctx.close();
 
   // 4: a 360 px screen, light; and 1200 px

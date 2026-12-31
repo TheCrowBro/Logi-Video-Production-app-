@@ -30,9 +30,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
   let { ctx, page, reqs } = await open();
   let r = await page.evaluate(() => [...document.querySelectorAll('#rolodex .tab')].map(t => t.getAttribute('aria-label')).join('|'));
-  ok('Budget is on the drum, after Bookings, as section 2 of 10', /^Bookings, section 1 of 10\|Budget, section 2 of 10\|Crew, section 3 of 10/.test(r), r);
+  ok('Budget is on the drum, after Bookings, as section 2 of 10', /^Bookings, section 1 of 10\|Budget, section 2 of 10\|Contacts, section 3 of 10/.test(r), r);
   r = await page.evaluate(() => [...document.querySelectorAll('#rolodex .tab')].map(t => t.getAttribute('aria-label').replace(/, section \d+ of \d+$/, '')));
-  ok('the drum holds its ten sections in alphabetical order of their names', r.join() === 'Bookings,Budget,Crew,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && r.join() === [...r].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).join(), r);
+  ok('the drum holds its ten sections in alphabetical order of their names', r.join() === 'Bookings,Budget,Contacts,Equipment,Field,Insurance,Me,Settings,TC Notes,Venues' && r.join() === [...r].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })).join(), r);
   ok('its code and its stylesheet are not loaded at the start', !reqs.some(u => /budget(-calc)?\.(js|css)/.test(u)), reqs.filter(u => /budget/.test(u)));
   await page.evaluate(() => window.logiGo('budget'));
   await page.waitForSelector('.bu-page');
@@ -71,7 +71,7 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
   await page.evaluate(() => { document.getElementById('bu-costs').open = true; });
   await page.locator('#bu-costs [aria-label="Show the receipt photo"]').click();
   r = await page.locator('.sheet img.bu-receipt').getAttribute('alt').catch(() => '');
-  ok('🧾 shows the photo, described in words', /^Receipt: editco, \$20\.00/.test(r || ''), r);
+  ok('the receipt button shows the photo, described in words', /^Receipt: editco, \$20\.00/.test(r || ''), r);
   await page.keyboard.press('Escape'); await sleep(200);
 
   r = await page.evaluate(async () => {

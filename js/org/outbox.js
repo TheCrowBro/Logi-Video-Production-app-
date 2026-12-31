@@ -14,7 +14,9 @@
 //    what was queued waits.
 //  - Log entries are never queued signed: log() builds, signs and sends one now, on this device's own head, and builds
 //    it again if another device got there first.
-import { LIMITS, TIMES, scopeOfKind, scopeOfRoom, mayWriteKind } from './proto.js';
+import { LIMITS, TIMES, SCOPES, scopeOfKind, scopeOfRoom, mayWriteKind, BUDGET_READS, floorFor } from './proto.js';
+import { dayOfRoom, lockOf } from './proto.js';   // (B5b: a shoot day's room; B5d: the device lock rule)
+const isDay = room => !!dayOfRoom(room);
 import { b64u, blindOf, newScope, kcOf, ringWith } from './keys.js';
 import { append, reduce, dueFor, holders, scopesOf, roleOf } from './log.js';
 import { sealRecord, sealMessage, pvOf, EnvelopeError } from './envelope.js';
@@ -22,6 +24,7 @@ import { check } from './shape.js';
 import { merge3, MergeError } from './merge3.js';
 import { ApiError } from './api.js';
 import * as live from './live.js';
+import * as act from './act.js'; // the admin activity log's entries (B2, idea 9)
 
 const kindOf = rid => rid.slice(0, rid.indexOf(':'));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -32,8 +35,8 @@ let cur = null, paused = false;
 function wire(team) {
   const x = team._;
   if (!x.out) {
-    Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map() });
-    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), rekey: (s, e) => rotate(x, s, st => st.scopes[s].e === e && roleOf(st, x.me.did) === 'admin'), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
+    Object.assign(x, { items: new Map(), byRid: new Map(), byMsg: new Map(), dirty: new Set(), going: new Set(), flushing: false, lastKey: 0, tries: 0, timer: 0, lapsed: new Map(), own: b64u.enc(crypto.getRandomValues(new Uint8Array(9))), toJot: new Set(), jots: new Map(), jotted: Promise.resolve(), jotAt: 0, saying: 0 });
+    x.out = { queue: rids => queue(x, rids), log: build => doLog(x, build), fail: (rid, why) => fail(x, rid, why), done: rid => done(x, rid), load: first => load(x, first), busy: () => x.dirty.size > 0 || x.flushing || x.going.size > 0 || x.saying > 0, mine: rid => x.dirty.has(rid) || x.going.has(rid), drain: () => doDrain(x), rekey: (s, e) => rotate(x, s, st => st.scopes[s].e === e && roleOf(st, x.me.did) === 'admin'), kick: () => { if (!x.kicked) { x.kicked = true; setTimeout(() => { x.kicked = false; if (cur && cur._ === x) kick(cur); }, 0); } } };
   }
   cur = team;
   return x;
@@ -52,6 +55,7 @@ async function load(x, first = false) {
   const edits = [], reads = [];
   for (const { key, value } of await x.db.all('out')) {
     x.lastKey = Math.max(x.lastKey, key);
+    if (x.leader && value.own === x.own) continue;                  // (this page's own safe copy of an edit it still holds: jot())
     if (value.kind === 'rec' && has(value, 'edit')) { edits.push([key, value]); if (x.leader) continue; }
     if (value.kind === 'read' && value.from && x.leader) { reads.push([key, value]); continue; }
     x.items.set(key, value); if (value.kind === 'rec') x.byRid.set(value.rid, key); if (value.kind === 'msg') x.byMsg.set(value.id, key);
@@ -59,7 +63,9 @@ async function load(x, first = false) {
   if (!x.leader) { for (const [, it] of edits) { if (it.edit) x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kindOf(it.rid), it.edit.body), base: it.edit.base || null, at: it.at }); else x.local.delete(it.rid); } for (const [k, it] of mine) x.items.set(k, it); return; }
   const taken = [], asked = [];
   for (const [, it] of edits) {
-    const had = x.local.get(it.rid), kind = kindOf(it.rid);
+    const had = x.local.get(it.rid), kind = kindOf(it.rid), row = x.rows.get(x.ridKey.get(it.rid)), at = had ? had.base : row && row.ok ? row : null;
+    // (a safe copy older than what its page went on to merge the edit with, or had sent: what the cache holds beside the record is the later)
+    if (it.own && it.edit && at && at.ver > (it.edit.base ? it.edit.base.ver : 0)) { if (had && !taken.includes(it.rid)) taken.push(it.rid); continue; }
     if (!it.edit) x.local.delete(it.rid);
     else if (has(it.edit, 'from')) { const why = await takeOver(x, it, had); if (why) asked.push([it.rid, why]); }
     else { x.local.set(it.rid, { body: it.edit.body, text: x.sync.text(kind, it.edit.body), base: had ? had.base : it.edit.base || null, at: it.at }); if (!had) await x.sync.rebase(it.rid); }   // (a version this tab took in meanwhile: merged, as from any device)
@@ -103,9 +109,21 @@ async function takeOver(x, it, had) {
 // change is held in memory, and a page closed in that instant is asked to wait.
 export function record(team, rid) {
   const x = wire(team); x.dirty.add(rid);
+  if (x.leader && x.on) { x.toJot.add(rid); if (!x.jotAt) x.jotAt = setTimeout(() => { x.jotAt = 0; jot(x); }, 0); }
   if (x.flushing) return;
   x.flushing = true;
-  x.run(async () => { const rids = [...x.dirty]; x.dirty.clear(); x.flushing = false; x.going = new Set(rids); try { await (x.leader ? queue(x, rids) : hand(x, rids)); } finally { x.going = new Set(); } }).then(() => { if (x.leader) { kick(team); x.tell({ t: 'in' }); } else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
+  x.run(async () => { const rids = [...x.dirty], jots = [...x.jots.values()]; x.dirty.clear(); x.toJot.clear(); x.jots.clear(); x.flushing = false; x.going = new Set(rids); try { await x.jotted; await (x.leader ? queue(x, rids, jots) : hand(x, rids)); } finally { x.going = new Set(); } }).then(() => { if (x.leader) { kick(team); x.tell({ t: 'in' }); } else x.tell({ t: 'out' }); }, e => { x.flushing = false; console.error('org:', e); });
+}
+// The tab that leads writes an edit in its turn, and that turn may be the network's: a push or a pull that hangs keeps
+// it for as long as a request may take. So an edit that has to wait is also written into the cache at once, as a tab that
+// follows hands one over: a page closed (or ended by the phone) meanwhile loses nothing, and its next start takes it in.
+// queue() takes the copy away in the transaction that writes the edit itself; load() passes over this page's own (`own`).
+function jot(x) {
+  if (!x.toJot.size) return;
+  x.jotted = x.jotted.then(() => {
+    const rids = [...x.toJot]; x.toJot.clear(); if (!rids.length) return undefined;
+    return x.db.tx(['out'], t => { for (const rid of rids) { const l = x.local.get(rid); if (!x.jots.has(rid)) x.jots.set(rid, nextKey(x)); t.put('out', x.jots.get(rid), { kind: 'rec', rid, own: x.own, edit: l ? { body: l.body, base: l.base || null } : null, tries: 0, error: '', at: Date.now() }); } });
+  }).catch(e => console.warn('org:', e));
 }
 // In a tab that follows: each edit goes into the queue as it is, for the tab that leads to take in.
 async function hand(x, rids) {
@@ -113,7 +131,7 @@ async function hand(x, rids) {
   for (const rid of rids) { const loc = x.local.get(rid), key = nextKey(x); x.items.set(key, { kind: 'rec', rid, edit: loc ? { body: loc.body, base: loc.base || null, ...(has(loc, 'from') ? { from: loc.from } : {}) } : null, tries: 0, error: '', at: Date.now() }); x.byRid.set(rid, key); keys.push(key); }
   await x.db.tx(['out'], t => { for (const key of keys) putItem(x, key, t); });
 }
-async function queue(x, rids) {
+async function queue(x, rids, jots = []) {
   const rows = [], dels = [], touched = [], gone = [];
   for (const rid of rids) {
     const scope = scopeOfKind(kindOf(rid)), loc = x.local.get(rid); let k = x.ridKey.get(rid);
@@ -131,7 +149,7 @@ async function queue(x, rids) {
     }
   }
   const out = r => { const l = x.local.get(r.rid); return { s: r.s, rid: r.rid, ver: r.ver || 0, e: r.e || 0, f: r.f || 0, hn: r.hn || 0, ct: r.ct || '', ok: !!r.ok, ...(r.bad ? { bad: r.bad } : {}), ...(l ? { local: { body: l.body, over: !!l.over }, base: l.base || null } : {}) }; };
-  await x.db.tx(['recs', 'out'], async t => { for (const r of rows) t.put('recs', r.k, out(r)); for (const k of dels) t.del('recs', k); for (const key of touched) putItem(x, key, t); for (const key of gone) await dropItem(x, key, t); });
+  await x.db.tx(['recs', 'out'], async t => { for (const r of rows) t.put('recs', r.k, out(r)); for (const k of dels) t.del('recs', k); for (const key of touched) putItem(x, key, t); for (const key of gone) await dropItem(x, key, t); for (const key of jots) t.del('out', key); });
 }
 // The edit of a record is through (sent, or merged away): nothing of it waits any more.
 async function done(x, rid) { const key = x.byRid.get(rid); if (key !== undefined) await dropItem(x, key); }
@@ -150,20 +168,29 @@ async function fail(x, rid, why) {
 export function log(team, op, body, extra = {}) { const x = wire(team); return x.run(() => doLog(x, () => ({ op, body, extra }))).then(r => r && r.entry); }
 // build(state) → { op, body, extra } | null (nothing to do any more), asked again each time the head has moved.
 // extra.still(): asked once the entry is signed, just before it is sent; false sends nothing (→ null).
+// `first` (B6): an entry another device signed at this head (the primary admin's step-down), sent before this one in one
+// batch; when the head has moved past it, ApiError 'conflict' (why 'handover'): it is to be signed again.
 // Nothing is signed for a team this device is out of (the history alert, removed, or the team deleted): the screens
 // offer nothing that would, and the engine refuses it too (§7.6, §11.7), with the reason the device has.
 const outError = x => new ApiError(x.gone === 'ended' ? 'ended' : x.gone === 'removed' ? 'removed' : 'alert', { status: x.gone === 'ended' ? 410 : 403 });
+// How often an entry is built again because the head had moved: five times for what people do at the same moment, and once
+// for each scope. When a device or a member is taken out, every scope falls due at once, and the other devices change the
+// keys one after another, each change an entry of its own: what the person asked for here has to outlast all of them.
+const HEAD_TRIES = 5 + SCOPES.length;
 async function doLog(x, build) {
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < HEAD_TRIES; i++) {
     if (x.gone) throw outError(x);
     const st = x.state, plan = await build(st);
     if (!plan) return null;
-    const entry = await append(st, x.me, plan.op, plan.body, Date.now());
-    const next = await reduce(st, entry), extra = plan.extra || {};
+    const first = plan.first || null;
+    if (first && first.prev !== st.head) throw new ApiError('conflict', { status: 409, body: { error: 'conflict', why: 'handover' } });
+    const st1 = first ? await reduce(st, first) : st;
+    const entry = await append(st1, x.me, plan.op, plan.body, Date.now());
+    const next = await reduce(st1, entry), extra = plan.extra || {};
     const wraps = typeof extra.wraps === 'function' ? await extra.wraps(next) : extra.wraps;
     if (extra.still && !(await extra.still())) return null;      // (asked last thing before it is sent: still wanted?)
     let res;
-    try { res = await x.req('log', { body: { prev: st.head, entries: [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}) } }); } catch (e) {
+    try { res = await x.req('log', { body: { prev: st.head, entries: first ? [first, entry] : [entry], ...(wraps && wraps.length ? { wraps } : {}), ...(extra.bundle ? { bundle: extra.bundle } : {}), ...(extra.pack ? { pack: extra.pack } : {}), ...(extra.mail ? { mail: extra.mail } : {}), ...(extra.email ? { email: extra.email } : {}), ...(extra.own && extra.own.length ? { own: extra.own } : {}) } }); } catch (e) {
       if (!(e instanceof ApiError) || e.code !== 'head') throw e;
       const was = x.head.n;                                        // another device got there first: its entries, verified, then again
       await x.sync.takeLog(e.body && e.body.log, e.body && e.body.head);
@@ -171,21 +198,25 @@ async function doLog(x, build) {
       if (x.head.n === was) throw e;
       continue;
     }
+    if (first) await x.sync.applyOwn(first, st1);
     await x.sync.applyOwn(entry, next);
     return { entry, res };
   }
   throw new ApiError('head', { status: 409 });
 }
 // What a device does for the team before it sends anything (§7.4): `lapse` for invitations past their time by this
-// device's own clock (the server checks its own too), then a new key for every due scope this device holds, with a
-// wrap for itself, for the recovery key and for every other holder in the same request.
+// device's own clock (the server checks its own too), and for guests in the team past their end (B2: any device of the
+// team signs it, as for an invitation; the server already refuses the guest's own devices from that end), then a new
+// key for every due scope this device holds, with a wrap for itself, for the recovery key and for every other holder in
+// the same request.
+const lapses = (m, now) => !!m && ((m.state === 'invited' && now > m.exp) || (m.state === 'member' && !!m.until && now > m.until));
 async function dueWork(x) {
   for (const d of dueFor(x.state, x.me.did, Date.now())) {
     if (x.gone) return;
     if (d.do === 'lapse') {
       if (Date.now() - (x.lapsed.get(d.mid) || 0) < 60e3) continue;
       x.lapsed.set(d.mid, Date.now());
-      try { await doLog(x, s => (s.members[d.mid] && s.members[d.mid].state === 'invited' ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
+      try { await doLog(x, s => (lapses(s.members[d.mid], Date.now()) ? { op: 'lapse', body: { mid: d.mid } } : null)); } catch (e) { if (!(e instanceof ApiError) || NET.includes(e.code)) throw e; }   // the server's clock is not past it yet: later
     } else { try { await rotate(x, d.s); } catch (e) { if (!(e instanceof ApiError) || !REFUSED_KEY.includes(e.code)) throw e; } }   // the server would not take this device's new key: another holder changes it, and what else waits here still goes
   }
 }
@@ -226,28 +257,36 @@ export function message(team, m) {
     await x.db.tx(['msgs', 'out'], t => { t.put('msgs', [m.room, 'p', id], p); putItem(x, key, t); });
     x.emit('change', { rids: [], rooms: [m.room] });
   });
-  kept.then(() => { if (x.leader) kick(team); else x.tell({ t: 'out' }); }, () => {});
+  x.saying++;                                                       // (a page closed before it is in the cache is asked to wait)
+  kept.then(() => { x.saying--; if (x.leader) kick(team); else x.tell({ t: 'out' }); }, () => { x.saying--; });
   return kept.then(() => ({ id }));
 }
 async function sendMsg(x, key, it) {
   const pk = [it.room, 'p', it.id], p = await x.db.get('msgs', pk), scope = scopeOfRoom(it.room);
   if (!p) return dropItem(x, key);
   const failed = async why => { it.error = why; p.failed = why; await x.db.tx(['msgs', 'out'], t => { t.put('msgs', pk, p); putItem(x, key, t); }); x.emit('refused', { room: it.room, id: it.id, why, item: key }); x.emit('change', { rids: [], rooms: [it.room] }); };
-  if (!x.scopes().includes(scope)) return failed('forbidden');
+  // A booking's room shared with this freelancer (B2): written with the room's own key, given in the share, for the
+  // Bookings key's epoch now; until it has come (the admin's device shares it again after a new key) the message waits.
+  const given = !x.scopes().includes(scope) && scope === 'bookings' && roleOf(x.state, x.me.did) === 'freelancer' && x.roomKeys && x.roomKeys.get(it.room);
+  if (!x.scopes().includes(scope) && !given) return failed('forbidden');
   const sc = x.state.scopes[scope];
-  if (sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
+  if (given ? !given.keys[sc.e] : sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) return 'held';
+  // Once every device of the team reads it, a booking's message is sealed with its room's key (ROOM_READS, B2).
+  const keyed = !!given || (scope === 'bookings' && !!x.team && x.team.roomsReady === true) || isDay(it.room); // (a shoot day's room: always with its own key, B5b)
   const c = await x.sync.chat(it.room);
   let sealed = p.sealed && p.sealed.e === sc.e ? p.sealed : null;      // sent before and not answered: the same bytes again, which answers the same place
   if (!sealed) {
     const seq = c.ids.get(it.id), held = seq ? c.msgs.get(seq) : null, top = Math.max(0, ...c.msgs.keys()), last = top ? c.msgs.get(top) : null;
     try {
-      const s = await sealMessage({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, room: it.room, id: it.id, ver: p.ver, after: held ? held.after : last ? [last.seq, last.id, last.mid] : [0, '', ''], mid: p.mid, ...(p.gone ? { gone: true } : { text: p.text, mentions: p.mentions, files: p.files, reply: p.reply, edited: p.edited }), at: p.at });
+      const s = await sealMessage({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, room: it.room, id: it.id, ver: p.ver, after: held ? held.after : last ? [last.seq, last.id, last.mid] : [0, '', ''], mid: p.mid, ...(p.gone ? { gone: true } : { text: p.text, mentions: p.mentions, files: p.files, reply: p.reply, edited: p.edited }), at: p.at,
+        ...(keyed ? { keyed: true, epoch: sc.e, roomKey: (r, e) => (given ? given.keys[e] || null : null) } : {}) });
       sealed = { e: s.e, f: s.f, ct: s.ct };
     } catch (e) { if (!(e instanceof EnvelopeError)) throw e; return failed(e.code === 'size' ? 'too-large' : e.code); }
     p.sealed = sealed; await x.db.put('msgs', pk, p);
   }
   let r;
-  try { r = await x.req('msg', { body: { room: it.room, id: it.id, ver: p.ver, e: sealed.e, f: sealed.f, ct: sealed.ct, files: p.gone ? [] : (p.files || []).map(f => f.fid) } }); } catch (e) {
+  const seqH = c.ids.get(it.id), entry = await act.seal(x, act.filesActs(x, it.room, p, seqH ? c.msgs.get(seqH) : null)); // files added or taken away (B2, idea 9)
+  try { r = await x.req('msg', { body: { room: it.room, id: it.id, ver: p.ver, e: sealed.e, f: sealed.f, ct: sealed.ct, files: p.gone ? [] : (p.files || []).map(f => f.fid), ...(entry ? { act: entry } : {}) } }); } catch (e) {
     if (!(e instanceof ApiError) || NET.includes(e.code) || e.code === 'removed' || e.code === 'ended' || e.code === 'unauthorised') throw e;
     if (SHUT.includes(e.code)) { shut(x, e.code); return 'shut'; }
     if (e.code === 'epoch') { p.sealed = null; await x.db.put('msgs', pk, p); return 'epoch'; }
@@ -309,27 +348,41 @@ async function doDrain(x) {
   }
 }
 function again(x) { const ms = TIMES.outboxRetryMs[Math.min(x.tries, TIMES.outboxRetryMs.length - 1)]; x.tries++; clearTimeout(x.timer); x.timer = setTimeout(() => { if (cur && cur._ === x) kick(cur); }, ms); }
+// An admin's write of a freelancer's days names the freelancer (B4b review: cloudflare/org/fown.mjs), so the record is
+// theirs to write on the server, even where someone else wrote it first.
+const ownOf = (x, role, kind, body) => { const m = kind === 'avail' && role === 'admin' && body && typeof body.id === 'string' ? x.state.members[body.id] : null; return m && m.role === 'freelancer' && m.state !== 'gone' ? { own: body.id } : {}; };
+// The approvals floor (§15.15): every push says what this build reads (`reads`), and an admin's write of team:main names
+// the level its rule needs of every writer (`floor`: proto.js floorFor, TB_READS while a Team Budget approval is on, APPR_READS while anything else needs approval, else 0), which the server
+// then holds older devices to (cloudflare/org/team.mjs op_push). Sent with each team:main, so the server's floor follows
+// the rule as merged, whichever admin wrote it last.
+const floorOf = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body ? { floor: floorFor(body.approve) } : {});
+// …and the device lock rule (B5d, §15.21), which the server keeps and tells every device: sent with each team:main that has one.
+const lockItem = (role, rid, body) => (role === 'admin' && rid === 'team:main' && body && lockOf(body.lock) ? { lock: lockOf(body.lock) } : {});
 async function pushRecords(x) {
   let any = false;
   for (let round = 0; round < 12; round++) {
     const batch = [], role = roleOf(x.state, x.me.did), scopes = scopesOf(x.state, x.me.did); let bytes = 0, behind = false;
     for (const [key, it] of [...x.items]) {
       if (it.kind !== 'rec' || it.error) continue;
-      const rid = it.rid, kind = kindOf(rid), scope = scopeOfKind(kind), loc = x.local.get(rid);
+      const rid = it.rid, kind = kindOf(rid), scope = scopeOfKind(kind); let loc = x.local.get(rid);
       if (!loc) { await dropItem(x, key); continue; }
       if (!scopes.includes(scope) || !mayWriteKind(role, kind)) { await fail(x, rid, 'forbidden'); continue; }
       const sc = x.state.scopes[scope];
       if (sc.due || !x.ring[scope] || !x.ring[scope].keys[sc.e]) continue;            // held back until the scope's new key is in (§7.4)
       const row = x.rows.get(it.k), on = row && row.bad && row.bad.ver > (row.ver || 0) && row.bad.why !== 'epoch' && row.bad.why !== 'ahead' ? row.bad : row && row.ver > 0 ? row : null, at = Date.now();
+      // A booking's stage goes through the approval gate as it is sent, as on the page (space.js changed()): a change that
+      // waited (one an older Vdex made before it was updated, Not saved's Try again) never moves it past Confirmed unapproved.
+      if (kind === 'booking' && x.apprGate && loc.body) { const fixed = x.apprGate(loc.body, on && on.ok ? on.body : null); if (fixed) x.local.set(rid, (loc = { ...loc, body: fixed, text: x.sync.text(kind, fixed) })); }
       let sealed;
       try { sealed = await sealRecord({ tid: x.tid, me: x.me, head: x.head, ring: x.ring, rid, ver: (on ? on.ver : 0) + 1, pv: on ? await pvOf(on.ct) : '', body: loc.body, at }); } catch (e) { if (!(e instanceof EnvelopeError)) throw e; await fail(x, rid, e.code === 'size' ? 'too-large' : e.code); continue; }
       if (batch.length && bytes + sealed.ct.length > LIMITS.pushBytes) break;
       bytes += sealed.ct.length;
-      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0 } });
+      batch.push({ rid, text: loc.text, sent: { ...sealed, at, body: loc.body === null ? null : check(kind, loc.body).body, text: loc.text }, item: { ...sealed, base: on ? on.ver : 0, ...ownOf(x, role, kind, loc.body), ...floorOf(role, rid, loc.body), ...lockItem(role, rid, loc.body) }, was: !on ? null : on.ok ? on.body : undefined });
       if (batch.length >= LIMITS.pushItems) break;
     }
     if (!batch.length) break;
-    const r = await x.req('push', { body: { items: batch.map(b => b.item) } }), changed = [];
+    const entry = await act.seal(x, batch.map((b, i) => act.describe(x, b.rid, b.sent.body, b.was, i)), true); // (B2, idea 9)
+    const r = await x.req('push', { body: { items: batch.map(b => b.item), reads: BUDGET_READS, ...(entry ? { act: entry } : {}) } }), changed = [];
     for (let i = 0; i < batch.length; i++) {
       const b = batch[i], res = (r.results || [])[i] || { error: 'server' };
       if (res.ok) { if (await x.sync.confirm(b.rid, b.sent)) await done(x, b.rid); any = true; changed.push(b.rid); }
@@ -369,11 +422,11 @@ export function resume() { paused = false; if (cur) kick(cur); }
 // by its id: `what` is “its title” (its kind), or its kind alone ("a booking") when it has no title on this device;
 // `title` and `of` are the two parts. A message is `what` 'a message'; one refused for a file the server no longer has
 // (`file-gone`) lists the files' names in `files`. `text` is what was typed, so that it can be copied.
-const OF = { booking: ['a booking', 'booking'], bmoney: ['a booking’s money', 'booking’s money'], crew: ['a crew member', 'crew member'], cmoney: ['a crew member’s rate', 'crew member’s rate'], gear: ['an item of equipment', 'equipment'], kit: ['a kit', 'kit'], venue: ['a venue', 'venue'], policy: ['an insurance policy', 'insurance policy'], log: ['a timecode log', 'timecode log'], tpl: ['a project template', 'project template'], chk: ['the checklist templates', 'checklist templates'], billing: ['the billing settings', 'billing settings'], pricelist: ['the price list', 'price list'], team: ['the team’s details', 'team’s details'], dir: ['a member’s details', 'member’s details'], dev: ['a device’s name', 'device’s name'], role: ['a crew role', 'crew role'], arch: ['an archived booking’s note', 'archived booking’s note'] };
+const OF = { booking: ['a booking', 'booking'], bmoney: ['a booking’s money', 'booking’s money'], crew: ['a crew member', 'crew member'], cmoney: ['a crew member’s rate', 'crew member’s rate'], gmoney: ['an item’s maintenance costs', 'item’s maintenance costs'], gear: ['an item of equipment', 'equipment'], kit: ['a kit', 'kit'], venue: ['a venue', 'venue'], policy: ['an insurance policy', 'insurance policy'], log: ['a timecode log', 'timecode log'], tpl: ['a project template', 'project template'], chk: ['the checklist templates', 'checklist templates'], billing: ['the billing settings', 'billing settings'], pricelist: ['the price list', 'price list'], team: ['the team’s details', 'team’s details'], dir: ['a member’s details', 'member’s details'], dev: ['a device’s name', 'device’s name'], role: ['a crew role', 'crew role'], arch: ['an archived booking’s note', 'archived booking’s note'], cli: ['a client contact', 'client contact'], cteam: ['a crew team', 'crew team'], comp: ['a company', 'company'] }; // (cli, cteam, comp: Contacts, 1.8.0)
 const titleOf = b => (b && typeof b === 'object' ? String(b.title || b.name || b.label || '').trim() : '');
 function named(x, rid) {
-  const kind = kindOf(rid), core = { bmoney: 'booking', cmoney: 'crew' }[kind], seen = r => { const l = x.local.get(r), k = x.ridKey.get(r), row = k ? x.rows.get(k) : null; return titleOf(l && l.body) || titleOf(row && row.ok ? row.body : null) || titleOf(l && l.base && l.base.body); };
-  const title = seen(rid) || (core ? seen(core + ':' + rid.slice(kind.length + 1)) : ''), [a, of] = OF[kind] || ['a record', 'record'];
+  const kind = kindOf(rid), cores = { bmoney: ['booking'], cmoney: ['crew', 'cli'], gmoney: ['gear'], cli: ['crew'] }[kind] || [], seen = r => { const l = x.local.get(r), k = x.ridKey.get(r), row = k ? x.rows.get(k) : null; return titleOf(l && l.body) || titleOf(row && row.ok ? row.body : null) || titleOf(l && l.base && l.base.body); };
+  const title = seen(rid) || cores.map(c => seen(c + ':' + rid.slice(kind.length + 1))).find(Boolean) || '', [a, of] = OF[kind] || ['a record', 'record'];
   return { what: title ? `“${title.slice(0, 80)}” (${of})` : a, title, of };
 }
 export function list(team) {

@@ -1,10 +1,11 @@
 // Shared things arriving in Vdex: a booking, a contact card or an equipment list that someone packed into a link.
 // The link comes in through "Add to my Vdex" on a shared page (index.html#add=…, which js/app.js parks for this tab),
-// or pasted or scanned under "Add from a link" on the Bookings, Crew and Equipment pages. It waits until Vdex is
+// or pasted or scanned under "Add from a link" on the Bookings, Contacts and Equipment pages. It waits until Vdex is
 // really open (unlocked, the terms agreed, the PIN set, no walkthrough running), then a sheet lists exactly what
 // would be added. Nothing is added without the tap on Add, and nothing in a link is trusted: js/share-data.js cleans
 // it first, and everything is drawn as text. Adding respects read-only mode and needs no licence. Loaded on first use.
 import { h, sheet, toast, fmtLong, money } from './util.js';
+import { icon } from './icons.js';
 import * as store from './store.js';
 import * as lock from './lock.js';
 import { tourSeen, tourActive } from './tour.js';
@@ -53,7 +54,7 @@ const again = what => h('p', { class: 'note small add-again' }, `Your ${what} ch
 // The read above gets nothing when the storage wants a new sign-in first (Google Drive does an hour after the last
 // one) or cannot be reached, and then no later read puts the preview right before the tap. A preview that would add
 // says so, since the same thing added on another device would then be here twice after the next sync.
-const unread = () => { const c = store.cloud, signIn = c.status === 'needs-permission'; return !!c.adapter && !c.paused && (signIn || c.status === 'error') && h('p', { class: 'note small add-unread', role: 'note' }, `Vdex could not sync with your cloud storage just now${signIn ? `: it needs ${c.adapter.id === 'file' ? 'your permission to use the file again' : 'you to sign in again'} (the menu ☰ at the top, then Storage, sync & backups)` : ''}, so this device may not have what your other devices have added. If one of them has added this already, adding it here makes a second copy.`); };
+const unread = () => { const c = store.cloud, signIn = c.status === 'needs-permission'; return !!c.adapter && !c.paused && (signIn || c.status === 'error') && h('p', { class: 'note small add-unread', role: 'note' }, `Vdex could not sync with your cloud storage just now${signIn ? `: it needs ${c.adapter.id === 'file' ? 'your permission to use the file again' : 'you to sign in again'} (the menu at the top, then Storage, sync & backups)` : ''}, so this device may not have what your other devices have added. If one of them has added this already, adding it here makes a second copy.`); };
 
 // A link that came in with the address. Shown once Vdex is ready; a link that cannot be read says why.
 export async function arrived(link) {
@@ -150,7 +151,7 @@ async function previewBooking(snap, redrawn = false) {
       ['When', when], ['Type', snap.type], ['Client', snap.client], ['Place', [L.venue, L.address].filter(Boolean).join(', ')],
       p.venue && ['Venue', p.venue.isNew ? `“${p.venue.record.name}” goes into your Venues, with what the link says about access, parking, power, the nearest hospital and the rules` : `Your venue “${p.venue.record.name}” is used${p.venue.filled ? ', and its details are filled in from the link' : ''}`],
       ['Call sheet', [C.general && `general call ${C.general}`, C.lunch && `lunch ${C.lunch}`, C.wrap && `wrap ${C.wrap}`, snap.schedule.length && plural(snap.schedule.length, 'schedule line'), C.breaks && 'breaks', C.dress && 'dress code', C.weather && 'weather note', C.emergency && 'emergency contact', snap.onSet && 'who is on set', snap.notes && 'instructions'].filter(Boolean).join(', ')],
-      ['Crew', snap.crew.length && `${plural(snap.crew.length, 'person').replace('persons', 'people')} (${names(snap.crew.map(c => c.name || c.role))}), kept on this booking with their call times, not added to your Crew list`],
+      ['Crew', snap.crew.length && `${plural(snap.crew.length, 'person').replace('persons', 'people')} (${names(snap.crew.map(c => c.name || c.role))}), kept on this booking with their call times, not added to your Contacts`],
       ['Contacts', p.people.length && `${plural(p.people.length, 'contact')} on the booking (${names(p.people.map(s => s.name))})`],
       ['Scenes', scenes + banners > 0 && `${[scenes && plural(scenes, 'scene'), banners && plural(banners, 'banner')].filter(Boolean).join(' and ')} on its stripboard, over ${plural(snap.scenes.filter(d => d.items.length).length, 'shooting day')}${snap.cut ? `. The link holds more than one shoot may bring: ${plural(snap.cut, 'more strip')} ${snap.cut === 1 ? 'is' : 'are'} left out` : ''}`],
       ['Colour palettes', pals.length && `${plural(pals.length, 'colour palette')} for its scenes (${names(pals)})`],
@@ -165,9 +166,9 @@ async function previewBooking(snap, redrawn = false) {
 const MATCHED = { email: 'email address', phone: 'phone number', name: 'name' };
 async function previewContact(c, redrawn = false) {
   const m = await import('./share-import.js'), p = m.planContact(c), name = p.person.name, found = p.match;
-  const about = x => [x.own, x.match && x.match.person.id, x.match && x.match.sure].join(); // whom on the Crew list the card is about
+  const about = x => [x.own, x.match && x.match.person.id, x.match && x.match.sure].join(); // whom on Contacts the card is about
   if (p.own) {
-    const sh = dialog('This is your own card', h('div', { class: 'stack' }, h('p', null, 'This card was made from your own details, so there is nobody to add to your Crew list.'),
+    const sh = dialog('This is your own card', h('div', { class: 'stack' }, h('p', null, 'This card was made from your own details, so there is nobody to add to your Contacts.'),
       h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => sh.close() }, 'Close'))));
     return;
   }
@@ -177,20 +178,20 @@ async function previewContact(c, redrawn = false) {
   const add = as => async () => {
     if (about(m.planContact(c)) !== about(p)) return previewContact(c, true);
     const done = m.applyContact(c, as); if (!done) return;
-    sh.close(); toast(done.existing ? 'Contact updated' : 'Added to your Crew');
+    sh.close(); toast(done.existing ? 'Contact updated' : 'Added to your Contacts');
     await afterAdd(async () => (await import('./pages/crew.js')).showPerson(done.person.id));
   };
-  const f = foot(was ? [['Update the contact', add('update'), 'primary']] : maybe ? [['Add as a new person', add('new'), 'primary'], [`Update ${maybe.name}`, add('update')]] : [['Add to my Crew', add('new'), 'primary']], () => sh.close());
+  const f = foot(was ? [['Update the contact', add('update'), 'primary']] : maybe ? [['Add as a new person', add('new'), 'primary'], [`Update ${maybe.name}`, add('update')]] : [['Add to my Contacts', add('new'), 'primary']], () => sh.close());
   const sh = dialog(was ? 'Update this contact?' : 'Add this contact?', h('div', { class: 'stack add-preview' },
     h('div', { class: 'card-row add-who' }, h('div', { class: 'avatar', 'aria-hidden': 'true' }, initials(name)), h('div', { class: 'grow' }, h('h3', { class: 'add-title' }, name), h('div', { class: 'muted small' }, [c.title, c.name && c.business].filter(Boolean).join(' · ')))),
-    redrawn && again('Crew list'), !was && unread(),
-    was && h('p', { class: 'note small' }, `${was.name} is on your Crew list already${found.card ? ', from this card' : ', with this name and email address'}. Adding the card${found.card ? ' again' : ''} updates the details below; the rate and notes you keep for them stay as they are.`),
+    redrawn && again('Contacts'), !was && unread(),
+    was && h('p', { class: 'note small' }, `${was.name} is on your Contacts already${found.card ? ', from this card' : ', with this name and email address'}. Adding the card${found.card ? ' again' : ''} updates the details below; the rate and notes you keep for them stay as they are.`),
     rows([['Role', c.title], ['Phone', c.phone], ['Email', c.email], ['Their work', c.website], ['In the notes', [c.name && c.business && `Business: ${c.business}`, c.location && `Based in: ${c.location}`].filter(Boolean).join(' · ')]]),
-    maybe && h('section', { class: 'add-group add-maybe', 'aria-label': 'Someone on your Crew list' },
-      h('h4', null, `On your Crew list, with the same ${MATCHED[found.by]}`),
+    maybe && h('section', { class: 'add-group add-maybe', 'aria-label': 'Someone on your Contacts' },
+      h('h4', null, `On your Contacts, with the same ${MATCHED[found.by]}`),
       h('div', { class: 'card-row add-who' }, h('div', { class: 'avatar', 'aria-hidden': 'true' }, initials(maybe.name || '?')), h('div', { class: 'grow' }, h('strong', null, maybe.name), h('div', { class: 'muted small' }, [maybe.role, maybe.phone, maybe.email].filter(Boolean).join(' · ')))),
       h('p', { class: 'note small' }, `Two people can share ${found.by === 'name' ? 'a name' : found.by === 'phone' ? 'a phone number' : 'an email address'}. If this card is for someone else, add it as a new person. If it is ${maybe.name}, Update puts the card’s name and details on their record and keeps the rate and notes you have for them.`)),
-    !was && !maybe && h('p', { class: 'small muted' }, 'It goes into your Crew list. A rate and your own notes can be added afterwards.'),
+    !was && !maybe && h('p', { class: 'small muted' }, 'It goes into your Contacts as crew. A rate and your own notes can be added afterwards.'),
     newer(c), f.el));
 }
 
@@ -229,7 +230,7 @@ async function previewGear(g, redrawn = false) {
     go.off = go.disabled = !(c.add + c.update + made);
   };
   const WHY = { ref: r => (mine(r) ? 'This is your own item: the list was made from it' : `Added from this list before${r.match.name !== r.item.name ? `, as “${r.match.name}”` : ''}`), serial: r => `Same serial number as your “${r.match.name}”`, name: r => `Same name as your “${r.match.name}”` };
-  const line = r => { const x = r.item; return [h('div', null, h('strong', null, x.name), x.qty > 1 && ` × ${x.qty}`), h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value !== '' && money(x.value, cur) + (x.qty > 1 ? ' each' : ''), x.location && '📍 ' + x.location].filter(Boolean).join(' · '))]; };
+  const line = r => { const x = r.item; return [h('div', null, h('strong', null, x.name), x.qty > 1 && ` × ${x.qty}`), h('div', { class: 'muted small' }, [x.category, x.serial && 'S/N ' + x.serial, x.value !== '' && money(x.value, cur) + (x.qty > 1 ? ' each' : ''), x.location && 'in ' + x.location].filter(Boolean).join(' · '))]; };
   const pick = r => { const sel = h('select', { 'aria-label': `What to do with ${r.item.name}`, onchange: e => { r.action = e.target.value; paint(); } }, m.ACTIONS.map(([v, label]) => h('option', { value: v, selected: v === r.action }, label))); selects.push(sel); return sel; };
   const all = dup.length > 1 && h('label', { class: 'add-all small' }, 'All of these: ', h('select', { 'aria-label': 'What to do with every item you already have', onchange: e => { if (!e.target.value) return; dup.forEach(r => { r.action = e.target.value; }); selects.forEach(s => { s.value = e.target.value; }); paint(); } }, h('option', { value: '' }, 'Choose…'), m.ACTIONS.map(([v, label]) => h('option', { value: v }, label))));
   const sh = dialog('Add this equipment?', h('div', { class: 'stack add-preview' },
@@ -292,8 +293,8 @@ export function openAddFromLink() {
     h('p', { class: 'small' }, 'Did someone share a booking, their contact card or an equipment list with you from Vdex? Paste the link here, or scan its QR code. You see what it holds before anything is added.'),
     area, msg,
     h('div', { class: 'actions' }, h('button', { class: 'btn primary', type: 'button', onclick: () => go() }, 'Show what it holds'),
-      navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost', type: 'button', onclick: paste }, '📋 Paste'),
-      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && h('button', { class: 'btn ghost', type: 'button', onclick: () => scanNow().catch(() => toast('The camera could not be opened here')) }, '📷 Scan a QR code')),
+      navigator.clipboard && navigator.clipboard.readText && h('button', { class: 'btn ghost', type: 'button', onclick: paste }, icon('clipboard'), ' Paste'),
+      navigator.mediaDevices && navigator.mediaDevices.getUserMedia && h('button', { class: 'btn ghost', type: 'button', onclick: () => scanNow().catch(() => toast('The camera could not be opened here')) }, icon('scan'), ' Scan a QR code')),
     camBox,
     h('p', { class: 'small muted' }, 'Nothing is sent anywhere: the booking, card or list is inside the link itself.')), { onClose: () => { gone = true; stop(); } });
   setTimeout(() => area.focus(), 60);

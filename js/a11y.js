@@ -1,5 +1,5 @@
 // Display & accessibility preferences, stored on this device only.
-import { h, sheet } from './util.js';
+import { h, sheet, icon } from './util.js';
 import { startTour } from './tour.js';
 import * as native from './native.js';
 
@@ -66,13 +66,13 @@ export function displayPanel({ onTour } = {}) {
         return h('button', { type: 'button', class: 'theme-row', role: 'radio', 'aria-checked': on, onclick: () => { prefs.palette = p.id; save(); haptic(); drawTheme(); themeBody.querySelector('[role=radio][aria-checked=true]')?.focus(); } },
           h('span', { class: 'swatches', 'aria-hidden': 'true' }, ['bg', 'card', 'accent', 'text'].map(k => h('i', { style: `background:${c[k]}` }))),
           h('span', null, p.name, h('span', { class: 'twirl-sub' }, p.blurb ? p.blurb : p.id === 'brass' ? 'the original: warm dark with amber' : p.id === 'noir' ? 'black, white and record-light red' : p.id === 'forest' ? 'deep greens with a gold accent' : p.id === 'ocean' ? 'navy and teal' : p.id === 'plum' ? 'aubergine and rose' : 'greyscale, no colour at all')),
-          h('span', { class: 'check' }, on ? '✓' : ''));
+          h('span', { class: 'check' }, on ? icon('check') : ''));
       })()])));
   };
   drawTheme();
-  const theme = h('details', { class: 'twirl' }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, '🎨'), h('span', null, h('span', { class: 'twirl-name' }, 'Colour theme'), themeSum)), themeBody);
+  const theme = h('details', { class: 'twirl' }, h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon('palette', 'key')), h('span', null, h('span', { class: 'twirl-name' }, 'Colour theme'), themeSum)), themeBody);
   const el = h('div', { class: 'stack' }, theme, groups,
-    onTour && h('div', { class: 'pref' }, h('div', { class: 'pref-label' }, 'Help'), h('button', { class: 'btn ghost', onclick: onTour }, '🧭 Take the tour again')),
+    onTour && h('div', { class: 'pref' }, h('div', { class: 'pref-label' }, 'Help'), h('button', { class: 'btn ghost', onclick: onTour }, icon('tour'), ' Take the tour again')),
     h('p', { class: 'muted small' }, '“Small touches” are short, gentle effects: buttons pressing, cards lifting, new notes popping in, the menu sliding in from the side, the tour spotlight gliding. Nothing else slides across the screen. Choose Rolodex only or None to stop them; everything also stops if your phone is set to reduce motion.'));
   return { el, destroy: () => {} };
 }

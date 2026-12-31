@@ -3,13 +3,14 @@
 // Only the fields js/share-data.js allows are ever shown. "Add to my Vdex" hands the same packed link to the app
 // (index.html#add=…), which shows what would be added and asks before adding anything (js/share-add.js).
 import { h, telUrl } from './util.js';
+import { icon } from './icons.js';
 import { readShared, addHref, elsewhere, vcard, fromLine, GEAR_MAX } from './share-data.js';
 
 const bar = document.getElementById('bar'), box = document.getElementById('doc');
 addEventListener('hashchange', () => location.reload()); // another shared link opened in this same tab
 const fail = msg => { box.replaceChildren(h('div', { class: 'msg' }, h('h1', null, 'This link does not open'), h('p', null, msg))); };
 const save = (text, name, type) => { const a = h('a', { href: URL.createObjectURL(new File([text], name, { type })), download: name }); document.body.append(a); a.click(); a.remove(); };
-const addBtn = what => h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: `Opens Vdex and shows what would be added to your ${what}, before anything is` }, '＋ Add to my Vdex');
+const addBtn = what => h('a', { class: 'btn primary', href: addHref(location.hash, document.referrer), title: `Opens Vdex and shows what would be added to your ${what}, before anything is` }, icon('plus'), ' Add to my Vdex');
 const sent = made => (made ? new Date(made).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' }) : '');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
@@ -18,15 +19,15 @@ function contact(c) {
   document.title = `${name} — contact card`;
   bar.replaceChildren(
     h('div', { class: 'who' }, 'Contact card', h('small', null, 'shared with Vdex')),
-    h('div', { class: 'acts' }, addBtn('Crew list'), h('button', { class: 'btn', type: 'button', onclick: () => save(vcard(c), `${name.replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40) || 'contact'}.vcf`, 'text/vcard') }, 'Save to my contacts (.vcf)')),
-    elsewhere('Crew'));
+    h('div', { class: 'acts' }, addBtn('Contacts'), h('button', { class: 'btn', type: 'button', onclick: () => save(vcard(c), `${name.replace(/[^\p{L}\p{N}]+/gu, '_').slice(0, 40) || 'contact'}.vcf`, 'text/vcard') }, 'Save to my contacts (.vcf)')),
+    elsewhere('Contacts'));
   const rows = [['Phone', c.phone && h('a', { href: telUrl(c.phone) }, c.phone)], ['Email', c.email && h('a', { href: 'mailto:' + c.email }, c.email)], ['Website', c.website && h('a', { href: c.website, target: '_blank', rel: 'noopener noreferrer' }, c.website.replace(/^https?:\/\//, '').replace(/\/$/, ''))], ['Based in', c.location]].filter(r => r[1]);
   box.replaceChildren(h('div', { class: 'paper card' },
     h('div', { class: 'top' },
       h('div', { class: 'avatar', 'aria-hidden': 'true' }, name.split(/\s+/).map(w => [...w][0] || '').slice(0, 2).join('').toUpperCase()),
       h('div', null, h('h1', null, name), h('p', { class: 'sub' }, [c.title, c.name && c.business].filter(Boolean).join(' · ')))),
     rows.length > 0 && h('dl', { class: 'kv' }, rows.flatMap(([k, v]) => [h('dt', null, k), h('dd', null, v)])),
-    h('p', { class: 'note' }, 'Add to my Vdex puts this card in your Crew list, after showing you what it holds. Save to my contacts downloads it as a contact file (.vcf), which a phone or a computer opens in its own contacts.')));
+    h('p', { class: 'note' }, 'Add to my Vdex puts this card in your Contacts, after showing you what it holds. Save to my contacts downloads it as a contact file (.vcf), which a phone or a computer opens in its own contacts.')));
 }
 
 function gear(g) {

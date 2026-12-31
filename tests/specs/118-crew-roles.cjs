@@ -66,10 +66,10 @@ const setup = async ctx => {
   // ---- the menu, from the crew form ----
   await page.evaluate(() => window.logiGo('crew')); await sleep(400);
   // (without the time each record was last changed: the backup brought back further down stamps every record as changed then, so a restore outranks deletions made before it; spec 97)
-  const before = await store(() => import('./js/store.js').then(s => JSON.stringify(s.db.crew.map(({ updatedAt, ...c }) => c))));
+  const before = await store(() => import('./js/store.js').then(s => JSON.stringify(s.db.crew.filter(c => ['Sam Rivera', 'Jo Chen', 'Mika Dahl', 'Priya Nair'].includes(c.name)).map(({ updatedAt, ...c }) => c))));
   await addCrew('Ana Grip');
-  ok('the form\'s Role box is a button with its label, saying nothing is chosen yet (no free-text box, no datalist)', (await roleBtn.count()) === 1 && (await roleBtn.getAttribute('aria-label')) === 'Role: none chosen' && (await roleBtn.getAttribute('aria-haspopup')) === 'dialog' && (await roleBtn.getAttribute('type')) === 'button'
-    && (await page.locator('.sheet form label', { hasText: 'Role' }).getAttribute('for')) === (await roleBtn.getAttribute('id')) && (await roleBtn.innerText()).includes('Choose a role') && (await page.locator('.sheet form input[data-key="role"], .sheet form datalist').count()) === 0);
+  ok('the form\'s Role box is a button with its label, saying nothing is chosen yet (no free-text box, no list of roles to type from; the Company box for clients keeps its own list)', (await roleBtn.count()) === 1 && (await roleBtn.getAttribute('aria-label')) === 'Role: none chosen' && (await roleBtn.getAttribute('aria-haspopup')) === 'dialog' && (await roleBtn.getAttribute('type')) === 'button'
+    && (await page.locator('.sheet form label', { hasText: 'Role' }).getAttribute('for')) === (await roleBtn.getAttribute('id')) && (await roleBtn.innerText()).includes('Choose a role') && (await page.locator('.sheet form input[data-key="role"], .sheet form datalist[id$="-role-l"]').count()) === 0);
   await openMenu();
   ok('the menu is loaded when the button is first tapped', rolesLoaded().includes('role-picker.js') && rolesLoaded().includes('roles.js'));
   const shown = await page.evaluate(() => [...document.querySelectorAll('.role-menu .role-group')].map(d => ({ name: d.querySelector('.twirl-name').textContent, n: d.querySelectorAll('.role-opt').length, pill: d.querySelector('summary .pill').textContent, open: d.open, summary: d.firstElementChild.tagName })));
@@ -236,15 +236,18 @@ const setup = async ctx => {
   ok('a card with one of the old roles opens the menu on that role in its group', sam.open === 'Sound' && sam.current === 'Sound Recordist', JSON.stringify(sam));
   await page.keyboard.press('Escape'); await sleep(200); await page.keyboard.press('Escape'); await sleep(200);
 
-  // ---- the Crew page's chips: group first, then role ----
+  // ---- the Contacts page's chips: group first, then role ----
   const chips = sel => page.locator(sel + ' .chip').allInnerTexts();
   const names = () => page.locator('.crew-card strong').allInnerTexts();
   const chip = (row, text) => page.locator(row + ' .chip', { hasText: new RegExp('^' + text + '$') });
-  ok('the chips are All, then one for each group that has people in the menu\'s order, My roles for roles of your own, and No role', JSON.stringify(await chips('.chips:not(.by-role)')) === JSON.stringify(['All', 'Camera', 'Lighting', 'Grip', 'Sound', 'Editing and colour', 'My roles', 'No role']) && (await page.locator('.chips.by-role').count()) === 0, (await chips('.chips:not(.by-role)')).join(' | '));
+  // (the sample has two clients since Contacts, 1.8.0: the department chips are the crew's, shown under the Crew chip)
+  await page.locator('#page [data-chip="k:crew"]').click(); await sleep(250);
+  ok('the department chips are a row of their own, named for a screen reader', (await page.locator('#page .chips.by-dept').getAttribute('aria-label')) === 'Show one kind of role');
+  ok('the chips are All, then one for each group that has people in the menu\'s order, My roles for roles of your own, and No role', JSON.stringify(await chips('.chips.by-dept')) === JSON.stringify(['All', 'Camera', 'Lighting', 'Grip', 'Sound', 'Editing and colour', 'My roles', 'No role']) && (await page.locator('.chips.by-role').count()) === 0, (await chips('.chips.by-dept')).join(' | '));
   ok('the people are listed by group in that order', JSON.stringify(await names()) === JSON.stringify(['Jo Chen', 'Kit Keys', 'Mika Dahl', 'Ana Grip', 'Sam Rivera', 'Priya Nair', 'Zed Own', 'Odd Role', 'No Role Yet']), (await names()).join(', '));
-  await chip('.chips:not(.by-role)', 'Camera').click(); await sleep(250);
-  ok('choosing a group shows its people, and a second row with the roles in use in it', JSON.stringify(await names()) === JSON.stringify(['Jo Chen', 'Kit Keys']) && JSON.stringify(await chips('.chips.by-role')) === JSON.stringify(['Whole group', '1st AC', 'Focus Puller']) && (await chip('.chips:not(.by-role)', 'Camera').getAttribute('aria-pressed')) === 'true' && (await chip('.chips:not(.by-role)', 'All').getAttribute('aria-pressed')) === 'false' && (await chip('.chips.by-role', 'Whole group').getAttribute('aria-pressed')) === 'true');
-  ok('the chip that was tapped keeps the focus, and both rows are named for a screen reader', (await page.evaluate(() => document.activeElement.textContent)) === 'Camera' && (await page.locator('.chips:not(.by-role)').getAttribute('role')) === 'group' && (await page.locator('.chips.by-role').getAttribute('aria-label')) === 'Show one role in Camera');
+  await chip('.chips.by-dept', 'Camera').click(); await sleep(250);
+  ok('choosing a group shows its people, and a second row with the roles in use in it', JSON.stringify(await names()) === JSON.stringify(['Jo Chen', 'Kit Keys']) && JSON.stringify(await chips('.chips.by-role')) === JSON.stringify(['Whole group', '1st AC', 'Focus Puller']) && (await chip('.chips.by-dept', 'Camera').getAttribute('aria-pressed')) === 'true' && (await chip('.chips.by-dept', 'All').getAttribute('aria-pressed')) === 'false' && (await chip('.chips.by-role', 'Whole group').getAttribute('aria-pressed')) === 'true');
+  ok('the chip that was tapped keeps the focus, and both rows are named for a screen reader', (await page.evaluate(() => document.activeElement.textContent)) === 'Camera' && (await page.locator('.chips.by-dept').getAttribute('role')) === 'group' && (await page.locator('.chips.by-role').getAttribute('aria-label')) === 'Show one role in Camera');
   await chip('.chips.by-role', '1st AC').click(); await sleep(250);
   ok('choosing a role in the second row narrows it to that role', JSON.stringify(await names()) === JSON.stringify(['Jo Chen']) && (await chip('.chips.by-role', '1st AC').getAttribute('aria-pressed')) === 'true' && (await chip('.chips.by-role', 'Whole group').getAttribute('aria-pressed')) === 'false');
   await page.locator('.search').fill('kit'); await sleep(250);
@@ -254,13 +257,13 @@ const setup = async ctx => {
   await page.locator('.search').fill('kit'); await sleep(250);
   ok('the search box works with the chips: within the role, then within the group', /No matches/.test(none) && JSON.stringify(await names()) === JSON.stringify(['Kit Keys']) && (await page.evaluate(() => document.activeElement.classList.contains('search'))));
   await page.locator('.search').fill(''); await sleep(250);
-  await chip('.chips:not(.by-role)', 'My roles').click(); await sleep(250);
+  await chip('.chips.by-dept', 'My roles').click(); await sleep(250);
   ok('a role of your own belongs to My roles', JSON.stringify(await names()) === JSON.stringify(['Zed Own', 'Odd Role']) && JSON.stringify(await chips('.chips.by-role')) === JSON.stringify(['Whole group', 'Jib assistant', 'Sound recordist / fixer']));
-  await chip('.chips:not(.by-role)', 'No role').click(); await sleep(250);
+  await chip('.chips.by-dept', 'No role').click(); await sleep(250);
   ok('people with no role have a chip of their own, with no second row', JSON.stringify(await names()) === JSON.stringify(['No Role Yet']) && (await page.locator('.chips.by-role').count()) === 0);
-  await chip('.chips:not(.by-role)', 'Lighting').click(); await sleep(250);
+  await chip('.chips.by-dept', 'Lighting').click(); await sleep(250);
   ok('a group with one role in use needs no second row', JSON.stringify(await names()) === JSON.stringify(['Mika Dahl']) && (await page.locator('.chips.by-role').count()) === 0);
-  await chip('.chips:not(.by-role)', 'All').click(); await sleep(250);
+  await chip('.chips.by-dept', 'All').click(); await sleep(250);
   await page.locator('.search').fill('sam'); await sleep(250);
   const byName = await names();
   await page.locator('.search').fill('lighting'); await sleep(250);
@@ -269,9 +272,9 @@ const setup = async ctx => {
   const byOther = await names();
   await page.locator('.search').fill(''); await sleep(250);
   ok('the search finds people by name as before, and now by their group or another name for their role', JSON.stringify(byName) === JSON.stringify(['Sam Rivera']) && JSON.stringify(byGroup) === JSON.stringify(['Mika Dahl']) && JSON.stringify(byOther) === JSON.stringify(['Sam Rivera']), JSON.stringify([byName, byGroup, byOther]));
-  await chip('.chips:not(.by-role)', 'Grip').click(); await sleep(250);
+  await chip('.chips.by-dept', 'Grip').click(); await sleep(250);
   await store(() => import('./js/store.js').then(s => s.remove('crew', s.db.crew.find(c => c.name === 'Ana Grip').id))); await sleep(400);
-  ok('when the last person of the chosen group goes, the filter lets go and everyone is shown', !(await chips('.chips:not(.by-role)')).includes('Grip') && (await names()).length === 8 && (await chip('.chips:not(.by-role)', 'All').getAttribute('aria-pressed')) === 'true', (await names()).join(', '));
+  ok('when the last person of the chosen group goes, the filter lets go and everyone is shown', !(await chips('.chips.by-dept')).includes('Grip') && (await names()).length === 8 && (await chip('.chips.by-dept', 'All').getAttribute('aria-pressed')) === 'true', (await names()).join(', '));
 
   // ---- hiring someone for a job uses the same menu ----
   const harbour = await store(() => import('./js/store.js').then(s => { const b = s.db.bookings.find(x => /Harbour/.test(x.title)); s.update(d => { const x = d.bookings.find(y => y.id === b.id); delete x.endDate; x.hires = []; }); return b.id; }));
@@ -308,11 +311,11 @@ const setup = async ctx => {
     await p.goto(URL); await p.waitForSelector('#rolodex .drum-btn');
     await p.evaluate(() => import('./js/store.js').then(s => { s.loadSample(); s.upsert('crew', { id: 'w1', name: 'Dee Dop', role: 'DOP', phone: '', email: '', rate: 800, rateUnit: 'day', notes: '' }); s.upsert('crew', { id: 'w2', name: 'Uma Underwater', role: 'Underwater Camera Operator', phone: '', email: '', rate: '', notes: '' }); s.upsert('crew', { id: 'w3', name: 'Kai Custom', role: 'Assistant to the second unit’s travelling circus', phone: '', email: '', rate: '', notes: '' }); }));
     await p.evaluate(() => window.logiGo('crew')); await sleep(400);
-    await p.locator('.chips:not(.by-role) .chip', { hasText: /^Camera$/ }).click(); await sleep(300);
+    await p.locator('.chips.by-dept .chip', { hasText: /^Camera$/ }).click(); await sleep(300);
     const crewPage = await p.evaluate(() => ({ wide: document.documentElement.scrollWidth - innerWidth, chips: Math.min(...[...document.querySelectorAll('.chip')].map(c => c.getBoundingClientRect().height)), rows: [...document.querySelectorAll('.chips')].map(r => r.getBoundingClientRect()).every(r => r.left >= 0 && r.right <= innerWidth) }));
     ok(`${w} px: the Crew page with both rows of chips fits the width, and every chip is at least 44 px tall`, crewPage.wide <= 0 && crewPage.chips >= FULL && crewPage.rows, JSON.stringify(crewPage));
     await p.screenshot({ path: `${OUT}/roles-${w}-crew.png` });
-    await p.locator('.chips:not(.by-role) .chip', { hasText: /^All$/ }).click(); await sleep(250);
+    await p.locator('.chips.by-dept .chip', { hasText: /^All$/ }).click(); await sleep(250);
     await p.locator('.crew-card button[aria-label="Edit Kai Custom"]').click(); await p.waitForSelector('.sheet form');
     const btn = await p.locator('.sheet form button[data-key="role"]').evaluate(b => { const r = b.getBoundingClientRect(), f = b.closest('.field').getBoundingClientRect(); return { h: r.height, inField: r.left >= f.left - 1 && r.right <= f.right + 1, clipped: b.querySelector('.role-pick-text').scrollWidth > b.querySelector('.role-pick-text').clientWidth, oneLine: r.height < 60 }; });
     ok(`${w} px: the Role button is a full-size target inside its field, and a long role is cut short on one line instead of spilling`, btn.h >= FULL && btn.inField && btn.oneLine && (w > 400 || btn.clipped), JSON.stringify(btn));

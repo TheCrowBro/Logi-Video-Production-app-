@@ -1,0 +1,25 @@
+/* The Team page's reports (js/org/asset-report.js, js/org/use-report.js): tables that scroll sideways on a phone, and
+   small bar charts drawn in SVG. */
+.org-rep-scroll { overflow-x: auto; max-width: 100%; }
+.org-rep-table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+.org-rep-table th, .org-rep-table td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line, rgba(127,127,127,.25)); vertical-align: top; }
+.org-rep-table thead th { font-weight: 600; color: var(--muted); white-space: nowrap; }
+.org-rep-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.org-rep-uncovered > th:first-child { box-shadow: inset 3px 0 0 var(--danger, #c0392b); }
+.org-rep-flag { color: var(--danger, #c0392b); font-size: .8rem; font-weight: 600; }
+.org-rep-bad b { color: var(--danger, #c0392b); }
+.org-rep-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; }
+.org-rep-filter { display: flex; flex-direction: column; gap: 2px; font-size: .8rem; color: var(--muted); }
+.org-rep-kit { display: flex; gap: 8px; align-items: center; }
+.org-rep-policy { max-width: 14rem; }
+.org-rep-paid { width: 7rem; text-align: right; }
+.org-rep-chart { width: 100%; height: auto; display: block; }
+.org-rep-chart .bar { fill: var(--accent, #3b6fd8); }
+.org-rep-chart text { fill: var(--text, currentColor); font-size: 11px; }
+.org-rep-chart .lbl { fill: var(--muted, currentColor); }
+.org-rep-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+@media print {
+  #print-root .org-rep-paper { font-size: 11px; color: #000; }
+  #print-root .org-rep-paper table { border-collapse: collapse; width: 100%; margin-bottom: 12px; }
+  #print-root .org-rep-paper th, #print-root .org-rep-paper td { border-bottom: 1px solid #999; padding: 3px 5px; text-align: left; }
+}

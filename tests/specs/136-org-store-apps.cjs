@@ -23,7 +23,7 @@ async function newDevice(browser, { width = 420, height = 860, init = null, at =
   const ctx = await browser.newContext({ viewport: { width, height }, extraHTTPHeaders: { 'X-Test-IP': ip }, hasTouch: true });
   await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
   await ctx.addInitScript(() => { try { localStorage.setItem('logi-tour', 'done'); } catch (e) {} });
-  await ctx.addInitScript(acceptTerms());
+  await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(require('../helpers.cjs').teamGroupsOpen());
   if (init) await ctx.addInitScript(init);
   const d = { ctx, ip, errors: [], requests: [] };
   ctx.on('request', q => { const u = new URL(q.url()); d.requests.push(q.method() + ' ' + u.pathname + u.search); });
@@ -41,7 +41,7 @@ const tryFor = async (fn, ms = 10000) => { const until = Date.now() + ms; for (;
 async function signIn(org, d, email) {
   const page = d.page, after = Date.now();
   await page.fill('#org-email', email); await page.check('#org-agree');
-  await tap(page, 'Email me a code'); await sheetIs(page, 'Check your email');
+  await tap(page, /^(Email me a code|Continue)$/); await sheetIs(page, 'Check your email');
   await page.fill('#org-code', (await org.codeFor(email, { after })) || '');
   await tap(page, 'Continue');
 }
