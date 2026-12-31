@@ -9,6 +9,7 @@
 import { h, toast, announce, sheet, fmtShort, redrawKeeping } from '../util.js';
 import * as U from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { AVAIL } from './proto.js';
 import * as A from './avail.js';
 import { css } from './where.js';
@@ -34,7 +35,7 @@ export function bookedOf(T, m, from, to, db = store.db) {
   return (db.bookings || []).filter(b => b && ISO.test(b.date || '') && !DEAD.includes(b.status) && b.date <= to && endOf(b) >= from && (b.crew || []).some(id => ids.has(id)));
 }
 const WORD = { busy: 'Busy', part: 'Busy part of the day', free: 'Free', asked: 'Time off asked for', '': 'Nothing said' };
-const MARK = { busy: '✕', part: '◐', free: '✓', asked: '?', '': '' };
+const MARK = { busy: 'close', part: 'half', free: 'check', asked: 'help', '': '' };
 
 /* --------------------------------------------------- the card --------------------------------------------------- */
 let span = 'week', start = '', dept = '', role = '';
@@ -44,7 +45,7 @@ let span = 'week', start = '', dept = '', role = '';
 let last = null;
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());   // (openMore and unpressed are newer than some builds a page may have started on)
 // What a day's menu offers: its mark, words, kind and part of the day.
-const PICKS = [['✓', 'Free', 'available', ''], ['✕', 'Busy', 'unavailable', ''], ['◐', 'Busy in the morning', 'unavailable', 'am'], ['◐', 'Busy in the afternoon', 'unavailable', 'pm'], ['✕', 'On hold', 'hold', ''], ['✕', 'Time off', 'off', '']];
+const PICKS = [['check', 'Free', 'available', ''], ['close', 'Busy', 'unavailable', ''], ['half', 'Busy in the morning', 'unavailable', 'am'], ['half', 'Busy in the afternoon', 'unavailable', 'pm'], ['close', 'On hold', 'hold', ''], ['close', 'Time off', 'off', '']];
 const monday = d => { const [y, m, dd] = d.split('-').map(Number), t = new Date(y, m - 1, dd), back = (t.getDay() + 6) % 7; return A.addDays(d, -back); };
 const firstOfMonth = d => d.slice(0, 8) + '01';
 const monthLen = d => { const [y, m] = d.split('-').map(Number); return new Date(y, m, 0).getDate(); };
@@ -77,7 +78,7 @@ export function card(el, T) {
       const detail = mine.map(s => [A.KIND_WORDS[s.kind], s.part ? A.PART_WORDS[s.part].toLowerCase() : '', s.ask && askWord(T, s.ask) !== 'approved' ? askWord(T, s.ask) : '', s.note ? '“' + s.note + '”' : ''].filter(Boolean).join(', ')).join('; ');
       const words = [nameOf(m), fmtShort(d), bk.length ? 'on ' + plural(bk.length, 'booking') + ' (' + bk.map(b => b.title || 'a booking').join(', ') + ')' : '', detail || WORD[st]].filter(Boolean).join(', ');
       const may = d >= A.oldest() && mayMark(T, m.mid);   // (a day too long ago is not kept)
-      const inner = [h('span', { 'aria-hidden': 'true', class: 'org-av-mark' }, MARK[st]), bk.length ? h('span', { 'aria-hidden': 'true', class: 'org-av-bk' }, 'B') : null];
+      const inner = [h('span', { 'aria-hidden': 'true', class: 'org-av-mark' }, icon(MARK[st])), bk.length ? h('span', { 'aria-hidden': 'true', class: 'org-av-bk' }, 'B') : null];
       return h('td', { class: 'org-av-cell org-av-' + (st || 'none') + (bk.length ? ' org-av-booked' : '') },
         may ? h('button', { type: 'button', class: 'org-av-btn', 'aria-label': words, title: words, tabindex: '-1', 'data-fk': `av-${m.mid}-${d}`, 'aria-haspopup': U.openMore ? 'menu' : null, 'aria-expanded': U.openMore ? 'false' : null, onfocus: e => { stop(e.currentTarget); C.focus = true; }, onblur: e => { const b = e.currentTarget; setTimeout(() => { if (b.isConnected && document.activeElement !== b) C.focus = false; }); }, onclick: e => dayMenu(T, m, d, sp || [], e.currentTarget, () => C.draw()) }, inner) : h('span', { class: 'org-av-btn', role: 'img', 'aria-label': words, title: words }, inner));
     };
@@ -92,16 +93,16 @@ export function card(el, T) {
       T.apprReady === false ? h('p', { class: 'muted small', role: 'note' }, 'Not every device in the team has the newest Vdex yet: days can be marked once they have.') : null,
       h('div', { class: 'org-av-tools' },
         h('div', { class: 'org-av-seg', role: 'group', 'aria-label': 'Show' }, [['week', 'Week'], ['month', 'Month']].map(([v, w]) => h('button', { type: 'button', class: 'btn ghost small', 'aria-pressed': String(span === v), onclick: () => { span = v; C.draw(); } }, w))),
-        h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Previous week' : 'Previous month', onclick: () => move(-1) }, '‹'),
+        h('div', { class: 'org-av-move' }, h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Previous week' : 'Previous month', onclick: () => move(-1) }, icon('back')),
         h('span', { class: 'org-av-when', 'aria-live': 'polite' }, label()),
-        h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Next week' : 'Next month', onclick: () => move(1) }, '›'),
+        h('button', { type: 'button', class: 'btn ghost small', 'aria-label': span === 'week' ? 'Next week' : 'Next month', onclick: () => move(1) }, icon('next'))),
         deptPick, rolePick),
       ps.length ? h('div', { class: 'org-av-wrap', tabindex: '0', role: 'region', 'aria-label': mayMark(T) ? 'Availability grid. The arrow keys move between the days you may set' : 'Availability grid', onkeydown: arrows, onscroll: e => { if (e.currentTarget.isConnected) C.x = e.currentTarget.scrollLeft; } }, h('table', { class: 'org-av-grid' },
         h('caption', { class: 'sr-only' }, 'Availability, ' + label()),
         h('thead', null, h('tr', null, h('th', { scope: 'col' }, 'Person'), ds.map(d => h('th', { scope: 'col', abbr: fmtShort(d) }, h('span', { class: 'org-av-dow' }, new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'narrow' })), h('span', null, String(Number(d.slice(8)))))))),
         h('tbody', null, ps.map(m => h('tr', null, h('th', { scope: 'row', class: 'org-av-who' }, h('span', { class: 'org-av-name' + (m.name ? '' : ' org-av-mail'), title: nameOf(m) }, nameOf(m)), m.role === 'freelancer' ? h('span', { class: 'muted small' }, ' freelancer') : null), ds.map(d => cell(m, d)))))))
         : h('p', { class: 'muted' }, 'Nobody to show.'),
-      h('p', { class: 'muted small org-av-key' }, '✓ free · ✕ busy · ◐ busy part of the day · ? time off asked for · B on a booking'),
+      h('p', { class: 'muted small org-av-key' }, icon('check'), ' free · ', icon('close'), ' busy · ', icon('half'), ' busy part of the day · ', icon('help'), ' time off asked for · B on a booking'),
       h('div', { class: 'actions' }, mayMark(T) ? h('button', { type: 'button', class: 'btn primary', 'data-av-mine': '', onclick: () => markSheet(T, T.me.mid) }, 'My days') : h('p', { class: 'muted small' }, T._.ring.team ? '' : 'Your admin marks your days for you.')));
     // Not under a press, nor while a day's menu is open on it (the menu would go with its square): then a little later.
     // The focus stays on its square, whose name says the new state, and the days stay scrolled where they were.
@@ -145,9 +146,9 @@ function dayMenu(T, m, d, list, btn, after) {
     } catch (e) { toast(e.message || 'Could not save.'); }
   };
   U.openMore(btn, [
-    ...PICKS.map(([ico, label, kind, part]) => { const on = !!one && one.kind === kind && one.part === part; return { ico, label, on, sub: kind === 'off' && mine && needsOff(T) ? 'Asks for approval' : '', onclick: on ? () => {} : pick(label.toLowerCase(), kind, part) }; }),
-    day.length ? { ico: '', label: 'Clear this day', onclick: pick('nothing said', '', '') } : null,
-    { ico: '…', label: 'More days, or a note', onclick: () => markSheet(T, m.mid, d) }].filter(Boolean), `${nameOf(m)}, ${fmtShort(d)}`);
+    ...PICKS.map(([ico, label, kind, part]) => { const on = !!one && one.kind === kind && one.part === part; return { ico: icon(ico, 'key'), label, on, sub: kind === 'off' && mine && needsOff(T) ? 'Asks for approval' : '', onclick: on ? () => {} : pick(label.toLowerCase(), kind, part) }; }),
+    day.length ? { ico: icon('erase', 'key'), label: 'Clear this day', onclick: pick('nothing said', '', '') } : null,
+    { ico: icon('more', 'key'), label: 'More days, or a note', onclick: () => markSheet(T, m.mid, d) }].filter(Boolean), `${nameOf(m)}, ${fmtShort(d)}`);
 }
 // One day set to one kind (or to nothing said: ''), in place of what that day was; the days around it stay as they were.
 // One after another, so two quick choices never lose one. → true: time off was asked for; null: left to the sheet.

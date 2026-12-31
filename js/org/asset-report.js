@@ -16,6 +16,7 @@
 // only on a device that holds the Money page (an admin's always does).
 import { h, sheet, toast, money as fmt, todayISO } from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { css } from './where.js';
 
 export const CONDITIONS = ['ok', 'repair', 'retired'];
@@ -169,7 +170,7 @@ function body(T, R, redraw) {
       h('div', { class: 'stat' }, h('b', null, String(R.total.items)), h('span', null, 'items')),
       m && h('div', { class: 'stat' }, h('b', null, f(R.total.value)), h('span', null, 'replacement value')),
       h('div', { class: 'stat' + (R.uncovered.items ? ' org-rep-bad' : '') }, h('b', null, String(R.uncovered.items)), h('span', null, 'not covered'))),
-    R.uncovered.items > 0 && h('div', { class: 'warn small', 'data-uncovered': R.uncovered.items }, `⚠ ${R.uncovered.items} item${R.uncovered.items === 1 ? ' is' : 's are'} not covered by a policy that is in force${m && R.uncovered.value ? ` (${f(R.uncovered.value)} to replace)` : ''}. They are marked below.`),
+    R.uncovered.items > 0 && h('div', { class: 'warn small', 'data-uncovered': R.uncovered.items }, icon('warn'), ` ${R.uncovered.items} item${R.uncovered.items === 1 ? ' is' : 's are'} not covered by a policy that is in force${m && R.uncovered.value ? ` (${f(R.uncovered.value)} to replace)` : ''}. They are marked below.`),
     policies.length === 0 && h('p', { class: 'muted small' }, 'The team has no insurance policies yet. Add them on the Insurance page, then link items to them here.'),
     R.rows.length
       ? table(['Item', 'Serial', 'Bought', ...(m ? ['Paid', 'Value'] : []), 'Condition', 'Who has it', 'Policy'], R.rows.map(r => h('tr', { 'data-id': r.id, class: r.covered ? '' : 'org-rep-uncovered' },
@@ -230,7 +231,7 @@ export function open(T) {
   const off = store.subscribe(() => { if (box.isConnected) draw(); });
   const s = sheet('Insurance and assets', h('div', { class: 'stack' }, box,
     h('div', { class: 'actions' },
-      h('button', { class: 'btn ghost', type: 'button', 'data-rep': 'csv', onclick: () => saveCsv(T) }, '⬇ Spreadsheet (CSV)'),
-      h('button', { class: 'btn ghost', type: 'button', 'data-rep': 'print', onclick: () => print(T) }, '🖨 Print'))), { onClose: () => off() });
+      h('button', { class: 'btn ghost', type: 'button', 'data-rep': 'csv', onclick: () => saveCsv(T) }, icon('download'), ' Spreadsheet (CSV)'),
+      h('button', { class: 'btn ghost', type: 'button', 'data-rep': 'print', onclick: () => print(T) }, icon('print'), ' Print'))), { onClose: () => off() });
   return s;
 }

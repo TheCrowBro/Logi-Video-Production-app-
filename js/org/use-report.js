@@ -14,6 +14,7 @@
 // the sheet and the CSV say so, item by item (`outFrom`). No money: nothing here has a price.
 import { h, sheet, toast, ymd, todayISO, fmtShort } from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { css } from './where.js';
 import { categoryOf } from './asset-report.js';
 import * as D from './depts.js';
@@ -191,5 +192,5 @@ export function open(T) {
   draw();
   const off = store.subscribe(() => { if (box.isConnected) draw(); });
   return sheet('How things are used', h('div', { class: 'stack' }, box,
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', 'data-rep': 'use-csv', onclick: () => saveCsv(T) }, '⬇ Spreadsheet (CSV)'))), { onClose: () => off() });
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost', type: 'button', 'data-rep': 'use-csv', onclick: () => saveCsv(T) }, icon('download'), ' Spreadsheet (CSV)'))), { onClose: () => off() });
 }

@@ -7,6 +7,7 @@
 // the admin and members holding Bookings (each sees only the parts of it their pages allow), never a freelancer or a
 // guest, who hold no page of the team's own.
 import { h, toast } from '../util.js';
+import { icon } from '../icons.js';
 
 const outside = T => !!T && !!T.me && (T.me.role === 'freelancer' || T.me.role === 'guest');
 export const mayAssets = T => !!T && !outside(T) && T.can('admin') && T.can('gear') && T.can('insurance');
@@ -24,8 +25,8 @@ export function card(el, T) {
       h('h2', { id: 'org-reports-h' }, 'Reports'),
       h('p', { class: 'muted small' }, 'Worked out on this device from what you can see of the team. Nothing is sent anywhere.'),
       h('div', { class: 'actions' },
-        a && h('button', { class: 'btn ghost', type: 'button', 'data-report': 'assets', onclick: () => openAssets(T) }, '🛡️ Insurance and assets'),
-        u && h('button', { class: 'btn ghost', type: 'button', 'data-report': 'use', onclick: () => openUse(T) }, '📊 How things are used')))]));
+        a && h('button', { class: 'btn ghost', type: 'button', 'data-report': 'assets', onclick: () => openAssets(T) }, icon('insurance'), ' Insurance and assets'),
+        u && h('button', { class: 'btn ghost', type: 'button', 'data-report': 'use', onclick: () => openUse(T) }, icon('chart'), ' How things are used')))]));
   };
   draw();
   const off = T.on ? T.on('change', e => { if (e && e.log) draw(); }) : null;

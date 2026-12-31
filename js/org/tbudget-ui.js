@@ -15,6 +15,7 @@
 // Loaded with import() only, while a team shows; never at start-up.
 import { h, sheet, toast, fmtShort, uid } from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import { openForm } from '../form.js';
 import { fmtMoney } from '../money.js';
 import { TBUDGET, PAGE_LABEL } from './proto.js';
@@ -31,9 +32,9 @@ const m = (n, cur) => (cur && T.curCode(cur) !== T.settingsOf(db()).base ? `${Nu
 const bagText = b => [m(b.v), ...Object.entries(b.apart || {}).map(([c, n]) => `+ ${m(n, c)}`)].join(' ');
 const pct = n => `${Number(n).toLocaleString(undefined, { maximumFractionDigits: 2 })}%`;
 const stat = (v, l, cls = '') => h('div', { class: 'stat ' + cls }, h('b', null, v), h('span', null, l));
-const ICO = { overview: '🏢', shoots: '🎬', team: '👥', groups: '📁', forecast: '🔭', overheads: '🧾', pay: '💷', whatif: '🧪', reports: '📑' };
+const ICO = { overview: 'company', shoots: 'shoot', team: 'people', groups: 'folder', forecast: 'forecast', overheads: 'receipt', pay: 'money', whatif: 'whatif', reports: 'report' };
 const twirl = (key, name, sub, body) => h('details', { class: 'twirl bu-twirl', id: 'tb-' + key, open: S.open.has(key), ontoggle: e => { if (!e.target.isConnected) return; if (e.target.open) S.open.add(key); else S.open.delete(key); } },
-  h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, ICO[key] || ''), h('span', null, h('span', { class: 'twirl-name' }, name), sub && h('span', { class: 'twirl-sub' }, sub))), h('div', { class: 'twirl-body stack' }, body));
+  h('summary', null, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon(ICO[key], 'key')), h('span', null, h('span', { class: 'twirl-name' }, name), sub && h('span', { class: 'twirl-sub' }, sub))), h('div', { class: 'twirl-body stack' }, body));
 const mayAdmin = t => !!t && t.can('admin') && t.can('money');
 const pad = n => String(n).padStart(2, '0');
 const spanOf = (period, year, now) => (period === 'month' ? { from: now.slice(0, 8) + '01', to: lastDay(now) } : period === 'year' ? { from: `${year}-01-01`, to: `${year}-12-31` } : null);
@@ -57,7 +58,7 @@ export function rateWords(tx, sales) {
   const part = tx.parent ? (tx.parent.part ?? tx.parent.rate) : 0, fed = tx.parent ? ` (${pct(Math.round((tx.rate - part) * 10000) / 10000)} here + ${tx.parent.name} ${pct(part)})` : '';
   return `${tx.name}: income ${pct(tx.rate)}${fed} + ${pct(tx.buffer)} buffer = ${pct(tx.total)} to set aside${tx.overridden ? ' (the team’s own rate)' : ''}.` + (sales ? ` ${sales.label === 'No sales tax' ? 'No sales tax' : sales.label + ' ' + pct(sales.rate)} on quotes and invoices${sales.overridden ? ' (the team’s own rate)' : ''}.` : '');
 }
-const staleWords = tx => `⚠ The rate for ${tx.name} is dated ${tx.effective}, more than ${TBUDGET.staleMonths} months ago. Check it, and set the team’s own rate in Finance settings if it has changed.`;
+const staleWords = tx => [icon('warn'), ` The rate for ${tx.name} is dated ${tx.effective}, more than ${TBUDGET.staleMonths} months ago. Check it, and set the team’s own rate in Finance settings if it has changed.`];
 function rateBlock(t, f) {
   const tx = T.taxFor(db(), '', 'income'), sales = T.taxFor(db(), '', 'sales'), admin = mayAdmin(t);
   if (!tx) return h('div', { class: 'card stack tb-region' }, h('p', null, h('strong', null, 'Choose the team’s tax region')),
@@ -71,7 +72,7 @@ function rateBlock(t, f) {
 
 /* ------------------------------------------------ the page ------------------------------------------------ */
 export const page = {
-  id: 'budget', label: 'Budget', icon: '📊',
+  id: 'budget', label: 'Budget', icon: 'budget',
   render(root) {
     css('reports'); css('tbudget'); budgetCss();
     S.root = root; const t = teamOf(), money = !!t && t.can('money');
@@ -324,7 +325,7 @@ function reportsBlock(t, span, o) {
   const kind = T.REPORTS.some(r => r[0] === S.report) ? S.report : 'month', rep = T.report(db(), kind, span, o);
   const pick = h('label', { class: 'bu-year' }, h('span', null, 'Report '), h('select', { 'aria-label': 'Report', 'data-tb': 'report', onchange: e => { S.report = e.target.value; S.open.add('reports'); redraw(); } }, T.REPORTS.map(([k, l]) => h('option', { value: k, selected: k === kind }, l))));
   return [pick, table(rep), ...rep.notes.map(n => h('p', { class: 'small muted' }, n)),
-    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'data-tb': 'csv', onclick: () => saveCsv(t, kind, span, o) }, '⬇ Spreadsheet (CSV)'), h('button', { class: 'btn ghost small', type: 'button', 'data-tb': 'print', onclick: () => print(t, kind, span, o) }, '🖨 Print'))];
+    h('div', { class: 'actions' }, h('button', { class: 'btn ghost small', type: 'button', 'data-tb': 'csv', onclick: () => saveCsv(t, kind, span, o) }, icon('download'), ' Spreadsheet (CSV)'), h('button', { class: 'btn ghost small', type: 'button', 'data-tb': 'print', onclick: () => print(t, kind, span, o) }, icon('print'), ' Print'))];
 }
 const spanWords = span => (span ? `${fmtShort(span.from)} to ${fmtShort(span.to)}` : 'All time');
 export async function saveCsv(t, kind, span, o = opts(t)) {

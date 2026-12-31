@@ -8,6 +8,7 @@
 // Equipment that is in repair or retired (its condition, js/org/upkeep.js) is said too, on a booking not yet over.
 // Another booking is named only when this device may see it; otherwise it is "another booking".
 import { h, sheet, fmtShort, todayISO } from '../util.js';
+import { icon } from '../icons.js';
 
 const DEAD = ['Cancelled', 'Archived'];
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
@@ -88,7 +89,7 @@ export function box(b, db, open = null) {
   const r = find(b, dataOf(db)); if (!any(r)) return null;
   const all = new Map(db.bookings.map(x => [x.id, x])), named = [...new Set([...r.gear, ...r.crew].flatMap(x => x.with).filter(w => w.title).map(w => w.id))];
   return h('div', { class: 'warn org-clash', role: 'note' },
-    h('strong', null, r.gear.length || r.crew.length ? '⚠ Double-booked' : '⚠ Equipment not ready'),
+    h('strong', null, icon('warn'), r.gear.length || r.crew.length ? ' Double-booked' : ' Equipment not ready'),
     h('ul', null, lines(r, db.bookings).map(t => h('li', null, t))),
     open && named.length ? h('div', { class: 'actions' }, named.slice(0, 3).map(id => h('button', { class: 'btn ghost small', type: 'button', onclick: () => open(id) }, 'Open “' + all.get(id).title + '”'))) : null);
 }

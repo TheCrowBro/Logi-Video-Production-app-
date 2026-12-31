@@ -11,6 +11,7 @@
 // wherever `room` is taken, `{ booking: <a booking or its id> }` does too.
 import { h, sheet, toast, announce, hold, fmtTime, covered } from '../util.js';
 import * as U from '../util.js';
+import { icon } from '../icons.js';
 import * as native from '../native.js';
 import * as space from './space.js';
 import * as sync from './sync.js';
@@ -39,14 +40,6 @@ const drafts = new Map();              // what was typed and not sent, by room (
 const said = new Map();                // room → the unread count last announced, and the mention last toasted
 let uid = 0;
 const NO_PAGE = 'Bookings isn’t one of your pages in this team, so this chat isn’t either.';
-// Small drawings for the buttons (fixed text of this file, never anything a teammate sent).
-const svg = d => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" focusable="false">${d}</svg>`;
-const ICON = {
-  clip: svg('<path d="M21 11.5l-8.6 8.6a5.5 5.5 0 0 1-7.8-7.8l8.6-8.6a3.7 3.7 0 0 1 5.2 5.2l-8.5 8.5a1.8 1.8 0 0 1-2.6-2.6l7.9-7.9"/>'),
-  camera: svg('<path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z"/><circle cx="12" cy="13" r="3.5"/>'),
-  file: svg('<path d="M14 3H7a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4"/>'),
-  play: svg('<path d="M8 5l11 7-11 7z"/>'),
-};
 
 /* ------------------------------------------------------ small things ------------------------------------------------------ */
 // The stylesheet of chat and the archive, loaded once, before the first screen is drawn.
@@ -347,8 +340,8 @@ function fileEl(f) {
   const thumb = safeThumb(f.thumb), video = showAs(f) === 'video', pic = !!thumb && !!showAs(f);
   const label = (pic ? (video ? 'Open video ' : 'Open photo ') : 'Open file ') + f.name + ', ' + bytesText(sizeOf(f));
   const b = h('button', { class: 'org-file' + (pic ? ' pic' : ''), type: 'button', 'aria-label': label, title: f.name, 'data-fk': 'org-file-' + f.fid },
-    pic ? h('img', { src: thumb, alt: '', style: picBox(f) }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true', html: video ? ICON.play : ICON.file }),
-    pic && video ? h('span', { class: 'org-file-play', 'aria-hidden': 'true' }, '▶' + (f.secs ? ' ' + Math.floor(f.secs / 60) + ':' + String(Math.round(f.secs % 60)).padStart(2, '0') : '')) : null,
+    pic ? h('img', { src: thumb, alt: '', style: picBox(f) }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true' }, icon(video ? 'play' : 'file')),
+    pic && video ? h('span', { class: 'org-file-play', 'aria-hidden': 'true' }, icon('play'), (f.secs ? ' ' + Math.floor(f.secs / 60) + ':' + String(Math.round(f.secs % 60)).padStart(2, '0') : '')) : null,
     h('span', { class: 'org-file-words' }, pic ? null : h('span', { class: 'org-file-name' }, f.name || 'File'), h('span', { class: 'org-file-note muted small' }, (video && reviewTag(f.name) ? reviewTag(f.name) + ' · ' : '') + bytesText(sizeOf(f)))));
   b.addEventListener('click', () => openFile(f, b));
   return b;
@@ -521,13 +514,13 @@ function mount(el, opts = {}) {
     if (o.wait) notes.push(o.wait);
     const body = h('div', { class: 'org-msg-body' },
       gone ? h('p', { class: 'org-msg-text muted' }, h('em', null, 'Message deleted')) : text ? h('p', { class: 'org-msg-text' }, textOf({ ...m, text })) : null,
-      !gone && fl.length ? h('div', { class: 'org-msg-files' }, fl.map(f => (f.fid && f.key ? fileEl(f) : h('span', { class: 'org-file waiting' }, safeThumb(f.thumb) ? h('img', { src: safeThumb(f.thumb), alt: '' }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true', html: ICON.file }), h('span', { class: 'org-file-words' }, h('span', { class: 'org-file-name' }, f.name), h('span', { class: 'org-file-note muted small' }, f.note || bytesText(f.size))))))) : null,
+      !gone && fl.length ? h('div', { class: 'org-msg-files' }, fl.map(f => (f.fid && f.key ? fileEl(f) : h('span', { class: 'org-file waiting' }, safeThumb(f.thumb) ? h('img', { src: safeThumb(f.thumb), alt: '' }) : h('span', { class: 'org-file-ico', 'aria-hidden': 'true' }, icon('file')), h('span', { class: 'org-file-words' }, h('span', { class: 'org-file-name' }, f.name), h('span', { class: 'org-file-note muted small' }, f.note || bytesText(f.size))))))) : null,
       notes.filter(Boolean).length ? h('p', { class: 'org-msg-note muted small' }, notes.filter(Boolean).join(' · ')) : null,
       o.problem ? h('p', { class: 'org-msg-problem small', role: 'alert' }, o.problem) : null,
       o.buttons ? h('div', { class: 'org-actions' }, o.buttons) : null);
     const acts = compact ? [] : actionsOf(m, { ...o, text: gone ? '' : text });
     const label = `${who}, ${when}. ${gone ? 'Message deleted' : text || ''}${!gone && fl.length ? ' ' + plural(fl.length, 'file', 'files') + '.' : ''}${o.wait ? ' ' + o.wait : ''}`;
-    const more = acts.length ? h('button', { class: 'icon-btn org-msg-more', type: 'button', 'aria-label': 'Actions for this message', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-fk': 'org-more-' + m.id, onclick: e => openMenu(e.currentTarget, acts) }, h('span', { 'aria-hidden': 'true' }, '⋯')) : null;
+    const more = acts.length ? h('button', { class: 'icon-btn org-msg-more', type: 'button', 'aria-label': 'Actions for this message', 'aria-haspopup': 'menu', 'aria-expanded': 'false', 'data-fk': 'org-more-' + m.id, onclick: e => openMenu(e.currentTarget, acts) }, h('span', { 'aria-hidden': 'true' }, icon('more'))) : null;
     const item = h('div', { class: 'org-msg' + (mine ? ' mine' : '') + (gone ? ' gone' : '') + (o.wait ? ' pending' : '') + (o.problem ? ' failed' : ''), role: 'listitem', tabindex: '-1', 'aria-label': label, 'data-id': m.id, 'data-seq': String(m.seq || 0), 'data-fk': 'org-msg-' + m.id },
       h('div', { class: 'org-msg-head' }, h('span', { class: 'org-msg-who' }, who), h('span', { class: 'org-msg-time muted small' }, when)),
       h('div', { class: 'org-msg-row' }, body, more ? h('div', { class: 'org-msg-tools' }, more) : null));
@@ -614,8 +607,8 @@ function mount(el, opts = {}) {
   const pick = h('input', { type: 'file', multiple: true, hidden: true, 'aria-hidden': 'true', tabindex: '-1' });
   const shoot = h('input', { type: 'file', accept: 'image/*', hidden: true, 'aria-hidden': 'true', tabindex: '-1' }); shoot.setAttribute('capture', 'environment');
   const sendBtn = h('button', { class: 'btn primary org-send', type: 'submit' }, 'Send');
-  const attachBtn = h('button', { class: 'icon-btn org-attach', type: 'button', 'aria-label': 'Add photos or files', title: 'Add photos or files', onclick: () => pick.click() }, h('span', { class: 'org-ico', 'aria-hidden': 'true', html: ICON.clip }));
-  const shootBtn = h('button', { class: 'icon-btn org-shoot', type: 'button', 'aria-label': 'Take a photo', title: 'Take a photo', onclick: () => shoot.click() }, h('span', { class: 'org-ico', 'aria-hidden': 'true', html: ICON.camera }));
+  const attachBtn = h('button', { class: 'icon-btn org-attach', type: 'button', 'aria-label': 'Add photos or files', title: 'Add photos or files', onclick: () => pick.click() }, h('span', { class: 'org-ico', 'aria-hidden': 'true' }, icon('clip')));
+  const shootBtn = h('button', { class: 'icon-btn org-shoot', type: 'button', 'aria-label': 'Take a photo', title: 'Take a photo', onclick: () => shoot.click() }, h('span', { class: 'org-ico', 'aria-hidden': 'true' }, icon('camera')));
   const form = h('form', { class: 'org-composer', novalidate: true }, editBar, trayEl, mentionsEl, h('div', { class: 'org-composer-row' }, attachBtn, shootBtn, input, sendBtn), note, pick, shoot);
   const grow = () => { input.style.height = 'auto'; input.style.height = Math.min(input.scrollHeight + 2, 160) + 'px'; };
   const say = (text, bad = false) => { note.textContent = text; note.classList.toggle('bad', !!bad); };
@@ -630,8 +623,8 @@ function mount(el, opts = {}) {
   function drawTray() {
     trayEl.replaceChildren(); trayEl.hidden = !tray.length;
     if (!tray.length) return;
-    for (const a of tray) trayEl.append(h('span', { class: 'org-chip' }, a.url ? h('img', { src: a.url, alt: '' }) : h('span', { class: 'org-ico', 'aria-hidden': 'true', html: isVideo(a.file) ? ICON.play : ICON.file }), h('span', { class: 'org-chip-name' }, a.file.name), h('span', { class: 'muted small' }, bytesText(a.file.size)),
-      h('button', { class: 'icon-btn org-chip-x', type: 'button', 'aria-label': 'Remove ' + a.file.name, onclick: () => { if (a.url) URL.revokeObjectURL(a.url); tray = tray.filter(x => x !== a); drawTray(); input.focus(); } }, '✕')));
+    for (const a of tray) trayEl.append(h('span', { class: 'org-chip' }, a.url ? h('img', { src: a.url, alt: '' }) : h('span', { class: 'org-ico', 'aria-hidden': 'true' }, icon(isVideo(a.file) ? 'play' : 'file')), h('span', { class: 'org-chip-name' }, a.file.name), h('span', { class: 'muted small' }, bytesText(a.file.size)),
+      h('button', { class: 'icon-btn org-chip-x', type: 'button', 'aria-label': 'Remove ' + a.file.name, onclick: () => { if (a.url) URL.revokeObjectURL(a.url); tray = tray.filter(x => x !== a); drawTray(); input.focus(); } }, icon('close'))));
     trayEl.append(levelPick(level || T.smaller || 'standard', v => { level = v; }));   // this message's level: the team's unless changed (§9.6.1)
     const vids = tray.filter(a => isVideo(a.file)), forced = vids.filter(a => a.big).length;
     if (vids.length && canReview()) trayEl.append(reviewPick(review, forced === vids.length, v => { review = v; }, forced > 0));   // B5c (§15.20): its videos as filmed, or review copies (one over 200 MB only as a copy)

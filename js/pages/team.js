@@ -9,6 +9,7 @@
 import { h, redrawKeeping, sheet, toast } from '../util.js';
 import * as U from '../util.js';
 import * as store from '../store.js';
+import { icon } from '../icons.js';
 import * as M from '../org/members.js';
 import * as B from '../org/billing.js';
 import { outNote, goneWhy, signedOut } from '../org/shell.js';
@@ -32,7 +33,7 @@ let goTo = null, wanted = '';
 export function reveal(id) { if (goTo) return goTo(id); wanted = id; if (window.logiGo) window.logiGo('team'); return true; }
 
 export const team = {
-  id: 'team', label: 'Team', icon: '🤝',
+  id: 'team', label: 'Team', icon: 'team',
   // line() → why changes made on this device cannot go to the team now ('' while they can), for the shell and the
   // other pages to show where a member would otherwise type (§12.7).
   line() { const T = teamOf(); return T ? B.closedLine(T) : ''; },
@@ -76,36 +77,36 @@ export const team = {
     const share = kind => { const u = T.usage(), of = Number(u.quota && u.quota[kind]) || 0; return of ? Number(u[kind]) / of : 0; };
     const full = (kind, name) => { const s = admin() ? share(kind) : 0; return s >= 1 ? [1, `${name} full`] : s >= 0.8 && [1, `${name} ${Math.floor(s * 100)}% full`]; };
     const PAY = ['deleted', 'last-week', 'read-only', 'over-seats', 'late', 'seats'];
-    // The groups and their sections, both A to Z: [id, icon, name, what waits → [[how many, words]…], sections], and each
+    // The groups and their sections, both A to Z: [id, its drawing, name, what waits → [[how many, words]…], sections], and each
     // section [id, title, who sees it, draw]. A section or group nobody here may see is not shown; `now` marks one that is
     // drawn with the page even while its group is closed (its notices come from it, or only it knows whether it is offered).
     const GROUPS = [
-      ['chat', '💬', 'Chat & notices', () => { const u = unread(ROOM_GENERAL), n = (M.needs ? M.needs(T).notices : 0) + noticeRows().length; return [u.n && [u.n, plural(u.n, 'unread message') + (u.mention ? ', you were mentioned' : '')], n && [n, plural(n, 'notice')]]; }, [
+      ['chat', 'chat', 'Chat & notices', () => { const u = unread(ROOM_GENERAL), n = (M.needs ? M.needs(T).notices : 0) + noticeRows().length; return [u.n && [u.n, plural(u.n, 'unread message') + (u.mention ? ', you were mentioned' : '')], n && [n, plural(n, 'notice')]]; }, [
         ['digest', 'Email summary', always, () => keepSlot(T, offs, () => import('../org/digest.js')), 'now'],
         ['general', 'General chat', always, () => slot('org-chat-slot', V.chatCard)],
         ['notices', 'Notices', always, () => part('notices', () => M.noticesCard(T, () => again('notices', 'devices', 'banner'), noticeRows()))]]],
-      ['devices', '📱', 'Devices & sign-in', () => { const n = M.needs ? M.needs(T).joins : 0; return [n && [n, plural(n, 'device') + ' waiting to be let in']]; }, [
+      ['devices', 'devices', 'Devices & sign-in', () => { const n = M.needs ? M.needs(T).joins : 0; return [n && [n, plural(n, 'device') + ' waiting to be let in']]; }, [
         ['activity', 'Activity log', admin, () => keepSlot(T, offs, () => import('../org/activity.js'))],
         ['sso', 'Company sign-in', admin, () => ssoSlot(T, offs, again), 'now'],   // (B6)
         ['lock', 'Device lock', () => admin() || !!T.lock, () => lockSlot(T, offs)],   // (B5d: the rule, and how each device stands)
         ['devices', 'Devices', always, () => part('devices', () => M.devicesCard(T, all))],
         ['scim', 'Staff list', admin, () => scimSlot(T, offs, again), 'now']]],   // (B6: the one their provider keeps)
-      ['files', '🗄️', 'Files & storage', () => { const n = archMod ? archMod.waiting() : 0; return [n && [n, plural(n, 'booking') + ' ready to archive'], full('files', 'Files'), full('text', 'Text')]; }, [
+      ['files', 'files', 'Files & storage', () => { const n = archMod ? archMod.waiting() : 0; return [n && [n, plural(n, 'booking') + ' ready to archive'], full('files', 'Files'), full('text', 'Text')]; }, [
         ['archive', 'Archive', () => admin() || T.archived().length > 0, () => slot('org-arch-slot', V.archiveCard)],
         ['everything', 'Download everything', always, () => everythingCard(V)],
         ['keeping', 'Keeping', always, () => keepSlot(T, offs, () => import('../org/keeping.js'))],
         ['storage', 'Storage', always, () => keepSlot(T, offs, () => import('../org/storage.js'))],
         ['usage', 'Usage', always, () => part('usage', () => B.usageCard(T))]]],
-      ['money', '💷', 'Money', () => [owing && [owing, plural(owing, 'expense claim') + ' to pay back']], [
+      ['money', 'money', 'Money', () => [owing && [owing, plural(owing, 'expense claim') + ' to pay back']], [
         ['claims', 'Expense claims', notGuest, () => claimSlot(T, offs)],
         ['wishes', 'Gear wish list', () => inside() && T.can('gear'), () => wishSlot(T, offs)],
         ['numbers', 'Quote and invoice numbers', () => admin() && T.can('money'), () => numberSlot(T, offs)],
         ['rates', 'Rate cards', () => inside() && T.can('money'), () => rateSlot(T, offs)]]],
-      ['people', '👥', 'People', () => { const n = inside() ? unread().departments || 0 : 0; return [n && [n, plural(n, 'unread message') + ' in departments']]; }, [
+      ['people', 'people', 'People', () => { const n = inside() ? unread().departments || 0 : 0; return [n && [n, plural(n, 'unread message') + ' in departments']]; }, [
         ['availability', 'Availability', notGuest, () => availSlot(T, offs)],
         ['depts', 'Departments', inside, () => deptSlot(T, offs)],
         ['members', 'Members', inside, () => part('members', () => M.membersCard(T, all))]]],
-      ['planning', '🗓️', 'Planning & clients', () => { const n = apprN(), u = outside() ? unread().bookings || 0 : 0; return [n && [n, `${n} waiting for your approval`], u && [u, plural(u, 'unread message') + ' in shared bookings']]; }, [
+      ['planning', 'planning', 'Planning & clients', () => { const n = apprN(), u = outside() ? unread().bookings || 0 : 0; return [n && [n, `${n} waiting for your approval`], u && [u, plural(u, 'unread message') + ' in shared bookings']]; }, [
         ['approvals', 'Approvals', () => notGuest() && (admin() || !!(apprMod && apprMod.inUse && apprMod.inUse(T))), () => apprSlot(T, offs)],
         ['clinks', 'Client links', () => inside() && T.can('bookings'), () => clinkSlot(T, offs)],   // (B5a)
         ['feed', 'My calendar feed', always, () => feedSlot(T, offs)],   // (B4c: everyone's own, a freelancer's and a guest's too)
@@ -113,18 +114,18 @@ export const team = {
         ['reports', 'Reports', () => inside() && (admin() || T.can('bookings')), () => reportSlot(T, offs)],
         ['shared', 'Shared with you', outside, () => sharedSlot(T, offs)],
         ['templates', 'Templates', () => inside() && T.can('bookings'), () => templateSlot(T, offs)]]],
-      ['team', '⚙️', 'Your team', () => [admin() && PAY.includes(B.bannerKind(T)) && [1, 'The subscription needs attention']], [
+      ['team', 'settings', 'Your team', () => [admin() && PAY.includes(B.bannerKind(T)) && [1, 'The subscription needs attention']], [
         // (signed out, a Leave could not be sent: Account's note and the line offer Sign in again and Remove from this device)
         ['leave', 'Leave the team', stays, () => part('leave', () => (stays() ? leaveCard() : null))],
         // (out of the team, under the history alert or after it: the device cannot sign for the team, so the admin's
         // settings, every one of which signs, give way to a line that says why: §7.6, §11.7)
         ['settings', 'Team settings', admin, () => part('settings', () => { sessionOff(); return !admin() ? null : goneWhy() ? h('section', { class: 'card org-card', 'aria-labelledby': 'org-settings-h' }, h('h2', { id: 'org-settings-h' }, 'Team settings'), h('p', { class: 'org-out-line' }, M.outWords(T))) : settingsCard(T, all); })]]],
     ];
-    const groups = GROUPS.map(([id, icon, name, needs, list]) => {
+    const groups = GROUPS.map(([id, ico, name, needs, list]) => {
       const need = h('span', { class: 'twirl-sub org-need' }), sub = h('span', { class: 'twirl-sub' }), chip = h('span', { class: 'chip-n', 'aria-hidden': 'true' });
       const secs = list.map(([sid, title, may, draw, when]) => ({ sid, title, may, draw, when, el: h('div', { class: 'org-sec', 'data-section': sid }), done: false }));
       const el = h('details', { class: 'twirl org-group', id: 'team-g-' + id, 'data-group': id, open: opened().has(id), ontoggle: () => { if (!el.isConnected) return; remember(id, el.open); paint(); } },
-        h('summary', { 'data-fk': 'team-g-' + id }, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon), h('span', null, h('span', { class: 'twirl-name' }, name), need, sub), h('span', null, chip)),
+        h('summary', { 'data-fk': 'team-g-' + id }, h('span', { class: 'twirl-ico', 'aria-hidden': 'true' }, icon(ico, 'key')), h('span', null, h('span', { class: 'twirl-name' }, name), need, sub), h('span', null, chip)),
         h('div', { class: 'twirl-body' }, secs.map(s => s.el)));
       const say = (at, words) => { if (at.textContent !== words) at.textContent = words; };
       const show = () => {
