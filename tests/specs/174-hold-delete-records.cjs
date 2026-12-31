@@ -63,6 +63,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   await kind(page, { label: 'equipment item', what: 'item', name: 'Hold Test Lens', loc: () => page.locator('.gear-card[data-id="hd-gear"]'), inStore: () => has(page, 'gear', 'hd-gear') });
 
+  // A redraw keeps the page's height for a moment; a shorter view opened within it has its own at once, so nothing moves under the next press.
+  const tall = await page.evaluate(async () => { const s = await import('./js/store.js'), pg = document.querySelector('#page'); s.upsert('gear', { id: 'hd-gear2', name: 'Held', category: 'Lens', qty: 1 }); await new Promise(r => setTimeout(r, 60)); const held = pg.style.minHeight; [...document.querySelectorAll('.seg button')].find(b => /Kits/.test(b.textContent)).click(); return { held, then: pg.style.minHeight, h: pg.offsetHeight }; });
+  ok('Kits opened just after a change on the longer Items list has its own height at once', !!tall.held && !tall.then && tall.h < parseInt(tall.held), JSON.stringify(tall));
   await page.locator('.seg button', { hasText: 'Kits' }).click(); await page.waitForSelector('.kit-card[data-id="hd-kit"]');
   await kind(page, { label: 'kit', what: 'kit', name: 'Hold Test Kit', loc: () => page.locator('.kit-card[data-id="hd-kit"]'), inStore: () => has(page, 'kits', 'hd-kit') });
 
