@@ -2,7 +2,9 @@
 // fetched, until it is opened from the menu; the first choice brings the bar. Under the top bar on a wide screen, along the
 // bottom edge on a phone, and there it covers nothing: what floats at the bottom stands above it, and the page ends
 // above it. Pages, sections of Settings and new things can be kept, put in order and taken out, by touch and by
-// keyboard. The list is this device's own: in no backup, kept by an erase as the display settings are.
+// keyboard. The list is part of the person's own data (js/store.js `favs`): in backups, kept by an erase as the display
+// settings are, and changed with a tap also where Vdex is read-only. One this device had before that is taken in. (How it
+// goes between devices: spec 488.)
 const { chromium } = require('playwright');
 const { acceptTerms, openMenu, menuClick } = require('../helpers.cjs');
 const URL = process.env.VDEX_URL || 'http://localhost:8123/', S = process.env.S || '/tmp';
@@ -25,6 +27,8 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   const fetched = page => page.evaluate(() => performance.getEntriesByType('resource').some(r => /js\/favs\.js/.test(r.name)));
   const kept = page => page.evaluate(() => JSON.parse(localStorage.getItem('logi-favs')));
   const names = page => page.locator('#favs .fav-name').allInnerTexts();
+  const inData = page => page.evaluate(() => import('./js/store.js').then(s => [...s.personalDb().favs].sort((a, b) => a.pos - b.pos).map(f => f.id)));
+  const put = (l, page) => page.evaluate(x => import('./js/store.js').then(s => s.updatePersonal(d => { const now = Date.now(); for (const f of d.favs) if (!x.includes(f.id)) d.deleted[f.id] = Math.max(now, f.updatedAt + 1); d.favs = x.map((id, i) => ({ id, pos: (i + 1) * 1024, updatedAt: Math.max(now, (d.deleted[id] || 0) + 1) })); }, { pref: true })), l);
   const rect = (page, sel) => page.evaluate(s => { const e = document.querySelector(s); if (!e) return null; const r = e.getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right), h: Math.round(r.height), w: Math.round(r.width) }; }, sel);
   const at = page => page.evaluate(() => window.logiPage());
   const tapAdd = (page, text) => page.locator('.fav-sheet .fav-add', { hasText: text }).first().click();
@@ -38,7 +42,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('the way to start is a row of the menu', (await page.locator('#favBtn .menu-name').innerText()) === 'Favourites');
   await page.keyboard.press('Escape');
   await menuClick(page, '#favBtn'); await page.waitForSelector('.sheet[aria-label="Favourites"]');
-  ok('it opens the sheet, which says there are none yet and who the list is for', /None yet/.test(await page.locator('.fav-sheet').innerText()) && /every page of My Vdex, on this device/.test(await page.locator('.fav-sheet').innerText()));
+  ok('it opens the sheet, which says there are none yet and who the list is for', /None yet/.test(await page.locator('.fav-sheet').innerText()) && /every page of My Vdex, on this device\. Link cloud storage/.test(await page.locator('.fav-sheet').innerText()));
   const offered = await page.evaluate(() => ({ pages: [...document.querySelectorAll('.fav-sheet [data-at^="p:"]')].map(b => b.dataset.at.slice(2)), tabs: window.logiShell.tabs().map(t => t.id), team: document.querySelectorAll('.fav-sheet [data-at^="t:"]').length, pressed: [...document.querySelectorAll('.fav-add')].every(b => b.getAttribute('aria-pressed') === 'false') }));
   ok('every page of the Rolodex can be chosen, and nothing of a team outside one', offered.pages.join() === offered.tabs.join() && offered.team === 0 && offered.pressed, offered);
   await tapAdd(page, 'Equipment');
@@ -46,7 +50,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await tapAdd(page, 'Bookings'); await tapAdd(page, 'New booking'); await tapAdd(page, 'New equipment item');
   await page.locator('.fav-fold > summary', { hasText: 'Sections of Settings' }).click(); await tapAdd(page, 'Security'); await tapAdd(page, 'Quotes & invoices');
   ok('…and a fold stays open while things in it are chosen', await page.locator('.fav-fold', { hasText: 'Security' }).evaluate(d => d.open));
-  ok('the list is kept in the order it was made, in the settings of this device', (await kept(page)).join() === 'p:gear,p:bookings,n:booking,n:item,s:Security,s:Quotes & invoices', await kept(page));
+  ok('the list is kept in the order it was made, in the person\'s data and as this device\'s words', (await kept(page)).join() === 'p:gear,p:bookings,n:booking,n:item,s:Security,s:Quotes & invoices' && (await inData(page)).join() === (await kept(page)).join(), await kept(page));
   await page.locator('[data-at="upp:bookings"]').click();
   ok('▲ moves one up, and with nowhere further to go the focus is on its ▼', (await kept(page)).slice(0, 2).join() === 'p:bookings,p:gear' && (await page.evaluate(() => document.activeElement.dataset.at)) === 'downp:bookings');
   await page.locator('[data-at="offn:item"]').focus(); await page.keyboard.press('Enter');
@@ -81,7 +85,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('New booking opens the form, on Bookings, and the bar behind it is out of reach', (await at(page)) === 'bookings' && await page.evaluate(() => document.getElementById('app').inert && document.getElementById('app').contains(document.getElementById('favs'))));
   await closeSheet(page);
   for (const [id, title, tab] of [['contact', 'New contact', 'crew'], ['cost', '', 'budget'], ['item', '', 'gear'], ['policy', '', 'insurance'], ['log', 'New timecode log', 'tcnotes'], ['venue', '', 'venues']]) {
-    await page.evaluate(x => { localStorage.setItem('logi-favs', JSON.stringify(['n:' + x, 'p:field'])); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); }, id);
+    await put(['n:' + id, 'p:field'], page);
     await page.locator(`#favs [data-fav="n:${id}"]`).click(); await page.waitForSelector('.sheet .form-actions');
     ok(`${await page.locator('.fav-name').first().innerText()} opens its form`, (await at(page)) === tab, await at(page)); await closeSheet(page);
   }
@@ -92,7 +96,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.fav-star').click();
   ok('…and takes it out again', (await kept(page)).join() === 'n:venue,p:field' && (await page.locator('.fav-star.on').count()) === 0);
   // an entry of a newer Vdex, or of a page that is not here
-  await page.evaluate(() => { localStorage.setItem('logi-favs', JSON.stringify(['z:later', 'p:nowhere', 7, 'p:me', 'p:me'])); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); });
+  await put(['z:later', 'p:nowhere', 'p:me'], page);
   ok('one that is not here now is left out of the bar and kept in the list', (await names(page)).join() === 'Me');
   await page.locator('.fav-edit').click(); await page.waitForSelector('.fav-sheet');
   ok('…where the sheet shows it can be taken out', (await page.locator('.fav-row').count()) === 3 && (await page.locator('.fav-row', { hasText: 'Something not here now' }).count()) === 2);
@@ -100,17 +104,14 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('its ? explains the sheet', /favourites/i.test(said) && /in its order/.test(said), said); await page.keyboard.press('Escape'); await page.waitForFunction(() => !document.querySelector('.tour'));
   await closeSheet(page);
   ok('the sheet gives the focus back to the pencil', await page.evaluate(() => document.activeElement.classList.contains('fav-edit')));
-  await page.evaluate(() => { localStorage.setItem('logi-favs', '{broken'); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); });
-  ok('a list that cannot be read is no list', (await page.locator('#favs').count()) === 0);
   // another window changes the list while the sheet is open here: what is pressed next acts on the list as it is now
-  const put = (l, q = page) => q.evaluate(x => { localStorage.setItem('logi-favs', JSON.stringify(x)); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); }, l);
-  await put(['p:me', 'p:gear', 'p:field']); await page.locator('.fav-edit').click(); await page.waitForSelector('.fav-sheet'); await page.locator('[data-at="downp:gear"]').focus();
+  await put(['p:me', 'p:gear', 'p:field'], page); await page.locator('.fav-edit').click(); await page.waitForSelector('.fav-sheet'); await page.locator('[data-at="downp:gear"]').focus();
   const other = await ctx.newPage(); await other.goto(URL); await other.waitForSelector('#favs'); await put(['p:gear', 'p:field', 'p:me'], other); await page.waitForFunction(() => document.querySelector('.fav-row').textContent.includes('Equipment'), null, { timeout: 3000 }).catch(() => {}); await other.close(); await page.bringToFront();
   ok('the sheet follows a change made in another window, the focus where it was', (await page.locator('.fav-row .grow').allInnerTexts()).join() === 'Equipment,Field,Me' && (await page.evaluate(() => document.activeElement.dataset.at)) === 'downp:gear', await page.locator('.fav-row .grow').allInnerTexts());
   await page.locator('[data-at="downp:gear"]').click();
   ok('…and ▼ moves the one it stands by', (await kept(page)).join() === 'p:field,p:gear,p:me', await kept(page)); await closeSheet(page);
   // Budget comes with a licence, and its form does not get round that
-  await put(['n:cost', 'p:me']); await page.evaluate(async () => { const s = await import('./js/store.js'); s.setPaid(false, null, { links: false }); });
+  await put(['n:cost', 'p:me'], page); await page.evaluate(async () => { const s = await import('./js/store.js'); s.setPaid(false, null, { links: false }); });
   await page.locator('#favs [data-fav="n:cost"]').click(); await page.waitForSelector('.bu-locked'); await sleep(400);
   ok('New cost without a licence shows the page that says so, and no form', (await page.locator('.sheet').count()) === 0); await page.evaluate(() => { document.querySelectorAll('.sheet .sheet-tools button:last-child').forEach(b => b.click()); });
   // a browser with no room left
@@ -118,10 +119,35 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.fav-star').click();
   ok('with no room to keep the list, a change still holds while Vdex is open', (await names(page)).includes('Venues'), await names(page)); await page.evaluate(() => { Storage.prototype.setItem = window.realSet; });
   // backups and an erase
-  await page.evaluate(() => { localStorage.setItem('logi-favs', '["p:gear"]'); localStorage.setItem('logi-team-favs', '["p:gear"]'); });
-  ok('the list is in no backup', !(await page.evaluate(() => import('./js/store.js').then(s => s.exportJSON()))).includes('p:gear'));
-  await Promise.all([page.waitForNavigation(), page.evaluate(() => import('./js/store.js').then(s => s.eraseAll()))]); await sleep(300);
-  ok('Erase leaves this device\'s own list, as it does the display settings, and takes a team\'s', await page.evaluate(() => localStorage.getItem('logi-favs') === '["p:gear"]' && localStorage.getItem('logi-team-favs') === null));
+  await put(['p:gear', 'z:later', 'p:me'], page);
+  const back = await page.evaluate(async () => {
+    const s = await import('./js/store.js'), file = JSON.parse(s.exportJSON()), list = () => s.personalDb().favs.slice().sort((a, b) => a.pos - b.pos).map(f => f.id).join(), out = { carried: file.favs.map(f => f.id).join() };
+    document.querySelector('#favs .fav-star').click(); out.changed = list();                                                 // (Venues is on show: added)
+    const old = JSON.parse(s.exportJSON()); delete old.favs; s.replaceAll(old); out.older = list();                          // a backup from before favourites
+    s.replaceAll(file); out.restored = list(); out.bar = [...document.querySelectorAll('#favs .fav')].map(b => b.dataset.fav).join(); out.marked = !!s.personalDb().deleted['p:venues'];
+    s.loadSample(); out.sample = list(); return out;
+  });
+  ok('a backup carries the list', back.carried === 'p:gear,z:later,p:me', back);
+  ok('restoring one from before favourites leaves the list, and one that has it puts it back, on every device', back.changed === 'p:gear,z:later,p:me,p:venues' && back.older === back.changed && back.restored === 'p:gear,z:later,p:me' && back.bar === 'p:gear,p:me' && back.marked, back);
+  ok('the example data leaves it too', back.sample === back.restored, back);
+  await page.evaluate(() => { localStorage.setItem('logi-team-favs', '["p:gear"]'); localStorage.setItem('logi-team-favs-at', '{"v":1,"tid":"t","m":{}}'); });
+  await Promise.all([page.waitForNavigation(), page.evaluate(() => import('./js/store.js').then(s => s.eraseAll()))]); await page.waitForSelector('#favs'); await sleep(300);
+  ok('Erase leaves the person\'s own list, as it does the display settings, and takes a team\'s', (await kept(page)).join() === 'p:gear,z:later,p:me' && (await inData(page)).join() === 'p:gear,z:later,p:me' && await page.evaluate(() => localStorage.getItem('logi-team-favs') === null && localStorage.getItem('logi-team-favs-at') === null), [await kept(page), await inData(page)]);
+  await put([], page); await page.evaluate(() => localStorage.setItem('logi-favs', '{broken')); await page.reload(); await page.waitForSelector('#rolodex .drum-btn'); await sleep(300);
+  ok('a list that cannot be read is no list', (await page.locator('#favs').count()) === 0 && (await inData(page)).length === 0);
+  await ctx.close();
+
+  /* ------------------------------ a list from before it was part of the data; read-only ------------------------------ */
+  ({ ctx, page } = await open({ w: 1280, h: 860, favs: ['z:later', 'p:venues', 7, 'p:me', 'p:me', 'p:gear'] })); await page.waitForSelector('#favs');
+  const took = await page.evaluate(() => import('./js/store.js').then(s => s.personalDb().favs.map(f => [f.id, f.updatedAt])));
+  ok('a list this device kept by itself becomes the person\'s, in its order, stamped older than anything done elsewhere', took.map(x => x[0]).join() === 'z:later,p:venues,p:me,p:gear' && took.every(x => x[1] === 1) && (await names(page)).join() === 'Venues,Me,Equipment', took);
+  await page.evaluate(async () => { const s = await import('./js/store.js'); s.setGate(o => { if (!(o && o.quiet)) window.asked = 1; return false; }); await window.logiGo('bookings'); document.querySelector('#page > section').dataset.same = '1'; });
+  await page.locator('.fav-star').click(); await sleep(200);
+  ok('a tap on the star works while Vdex is read-only, asks for no licence, and does not draw the page again', (await inData(page)).join() === 'z:later,p:venues,p:me,p:gear,p:bookings' && await page.evaluate(() => !window.asked && document.querySelector('#page > section').dataset.same === '1'));
+  // moved between two that stand on the same place (two devices' lists come together): the order is the one asked for
+  await page.evaluate(() => import('./js/store.js').then(s => s.updatePersonal(d => { d.favs.forEach(f => { f.pos = 5; f.updatedAt = Date.now(); }); }, { pref: true })));
+  await page.locator('.fav-edit').click(); await page.waitForSelector('.fav-sheet'); await page.locator('[data-at="downp:gear"]').click();
+  ok('one moves where it is told to, also where several had the same place', (await inData(page)).join() === 'p:bookings,p:me,p:gear,p:venues,z:later', await inData(page)); await closeSheet(page);
   await ctx.close();
 
   /* ------------------------------ a phone ------------------------------ */
@@ -160,7 +186,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('it is on no printed page', (await page.locator('#favs').isVisible()) === false);
   await page.emulateMedia({ media: null });
   // the last one taken out with the star
-  await page.evaluate(() => { localStorage.setItem('logi-favs', '["p:gear"]'); dispatchEvent(new StorageEvent('storage', { key: 'logi-favs' })); return window.logiGo('gear'); });
+  await put(['p:gear'], page); await page.evaluate(() => window.logiGo('gear'));
   await page.locator('.fav-star').tap();
   ok('with the last one gone the bar goes, nothing is kept, and the focus is on the menu', (await page.locator('#favs').count()) === 0 && (await kept(page)) === null && (await page.evaluate(() => document.activeElement.id)) === 'menuBtn');
   await ctx.close();

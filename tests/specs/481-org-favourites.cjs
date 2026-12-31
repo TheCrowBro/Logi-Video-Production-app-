@@ -1,5 +1,6 @@
 // Favourites in a team (js/favs.js): a list of the team's own beside the person's, each shown with its own Vdex; the
-// sections of the Team page, for those who may see them; and none of it in what the team shares, or left behind on leaving.
+// sections of the Team page, for those who may see them; and none of it in what the team shares,
+// or left behind on leaving. (The same list on the person's other devices: spec 489.)
 const { chromium } = require('playwright');
 const path = require('path'), REPO = path.resolve(__dirname, '../..');
 const { startOrg, sleep } = require(path.join(REPO, 'tests/org-harness.cjs')), B = require(path.join(REPO, 'tests/org-browser.cjs'));
@@ -12,12 +13,14 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
     const again = async q => { await q.reload(); await q.waitForFunction(() => window.vdexTeam && window.vdexTeam.team && window.logiShell && window.logiShell.tabs().some(t => t.id === 'team'), null, { timeout: 30000 }); await q.evaluate(async () => { const O = window.O = {}; for (const m of ['api', 'proto', 'space', 'sync', 'outbox']) O[m] = await import('./js/org/' + m + '.js'); O.team = window.vdexTeam.team; O.settle = () => new Promise(r => setTimeout(r, 1500)); }); await sleep(500); };
     await again(p);
     const kept = () => p.evaluate(() => [localStorage.getItem('logi-favs'), localStorage.getItem('logi-team-favs')]);
+    // the list as if it had been made so, tap by tap: what is in it, in this order, and all else taken out
+    const put = (q, ids) => q.evaluate(ids => { let v; try { v = JSON.parse(localStorage.getItem('logi-team-favs-at')); } catch { v = null; } const now = Date.now(), m = (v && v.m) || {}; for (const k of Object.keys(m)) m[k] = [Math.max(now, m[k][0] + 1), m[k][1], 0]; ids.forEach((id, i) => { m[id] = [Math.max(now, ((m[id] || [0])[0]) + 1), (i + 1) * 1024, 1]; }); localStorage.setItem('logi-team-favs-at', JSON.stringify({ v: 1, tid: window.vdexTeam.team.tid, m })); localStorage.setItem('logi-team-favs', JSON.stringify(ids)); dispatchEvent(new StorageEvent('storage', { key: 'logi-team-favs' })); }, ids);
     const names = q => q.locator('#favs .fav-name').allInnerTexts();
     const openSheet = async q => { await q.evaluate(() => { document.querySelectorAll('.sheet .sheet-tools button:last-child').forEach(b => b.click()); }); await q.locator('#menuBtn').click(); await q.locator('#favBtn').click(); await q.waitForSelector('.fav-sheet'); };
     const ids = q => q.evaluate(() => [...document.querySelectorAll('.fav-sheet [data-at^="t:"]')].map(b => b.dataset.at.slice(2)));
     const add = (q, id) => q.evaluate(x => document.querySelector(`.fav-sheet .fav-add[data-at="${x}"]`).click(), id);
     await openSheet(p); const all = await ids(p);
-    ok('in a team the sheet offers the sections of the Team page, and says the list is the person\'s own', all.includes('members') && all.includes('settings') && !all.includes('shared') && /Only you see it/.test(await p.locator('.fav-sheet').innerText()), all);
+    ok('in a team the sheet offers the sections of the Team page, and says the list is the person\'s own, on all their devices', all.includes('members') && all.includes('settings') && !all.includes('shared') && /your team’s Vdex, on all your devices\. Only you can see it/.test(await p.locator('.fav-sheet').innerText()), all);
     for (const id of ['p:team', 'p:bookings', 't:members', 't:usage', 's:Security']) await add(p, id);
     await p.keyboard.press('Escape');
     ok('the team\'s list is kept apart from the person\'s own', JSON.stringify(await kept()) === JSON.stringify([null, '["p:team","p:bookings","t:members","t:usage","s:Security"]']), await kept());
@@ -29,11 +32,11 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
     // every section an admin is offered is there, under the name it is offered by (one renamed there is renamed here)
     const gone = []; for (const [id, title] of await p.evaluate(async () => { const src = await (await fetch('js/favs.js')).text(), part = src.slice(src.indexOf('const SECTIONS'), src.indexOf('const ok =')); return [...part.matchAll(/\['(\w+)', '([^']+)'/g)].map(m => [m[1], m[2]]); })) {
       if (!all.includes(id)) continue;
-      await p.evaluate(x => { localStorage.setItem('logi-team-favs', JSON.stringify(['t:' + x])); dispatchEvent(new StorageEvent('storage', { key: 'logi-team-favs' })); }, id);
+      await put(p, ['t:' + id]);
       if (!await land(p, id, title === 'General chat' ? 'General' : title)) gone.push(id);
     }
     ok(`each of the ${all.length} sections offered to an admin opens`, all.length > 20 && !gone.length, gone);
-    await p.evaluate(() => { localStorage.setItem('logi-team-favs', '["p:team","t:members"]'); dispatchEvent(new StorageEvent('storage', { key: 'logi-team-favs' })); });
+    await put(p, ['p:team', 't:members']);
     // the other Vdex
     await p.evaluate(() => O.space.show(false)); await p.waitForFunction(() => window.logiShell.tabs().some(t => t.id === 'me'));
     ok('in My Vdex the team\'s bar is not shown', (await p.locator('#favs').count()) === 0);
@@ -54,7 +57,7 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
     await q.evaluate(() => O.space.show(true)); await q.waitForFunction(() => window.logiShell.tabs().some(t => t.id === 'team'));
     await q.keyboard.press('Escape');
     await q.evaluate(() => import('./js/org/space.js').then(s => s.remove())); await q.waitForFunction(() => localStorage.getItem('logi-team-favs') === null, null, { timeout: 15000 });
-    ok('with the team off the device its list is gone too', (await q.evaluate(() => localStorage.getItem('logi-space'))) === null);
+    ok('with the team off the device its list is gone too', await q.evaluate(() => ['logi-space', 'logi-team-favs-at'].every(k => localStorage.getItem(k) === null)));
     ok('no script errors', !a.errors.length && !b.errors.length, [a.errors, b.errors]);
   } finally { await browser.close(); await org.stop(); }
 })().catch(e => { console.error('TEST CRASHED', e); process.exit(1); });

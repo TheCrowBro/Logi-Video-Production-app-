@@ -415,7 +415,7 @@ export const TUTORIALS = {
   favs: { name: 'Favourites', page: null, sheet: true, steps: [
     T('Your favourites', 'What is in your bar, in its order. ▲ and ▼ move one, ✕ takes it out. The bar is under the top bar on a wide screen and along the bottom on a phone; swipe it, or turn the mouse wheel on it, when it holds more than fits.', '.fav-rows', '.fav-none'),
     T('Add to it', 'Tap a page, something new or a single section to add it, and again to take it out. From then on the ☆ in the bar does the same for the page you are on.', '.fav-set'),
-    C('Whose list it is', 'Yours, on this device only: it is in no backup and goes to no other device. In a team it has a list of its own, which your teammates do not see.'),
+    C('Whose list it is', 'Yours alone. With cloud storage linked it is the same on all your devices; otherwise it stays on this one. In a team you have another list, which your teammates cannot see. The line at the top says where the one shown goes.'),
   ] },
   tcexport: { name: 'Timecode: exporting notes', page: null, sheet: true, steps: [
     T('Text or spreadsheet', 'Share as text for anyone, or as a spreadsheet (CSV) with the timecode, the note, the script line and the time it was captured, for the edit suite.', '.sheet-body'),

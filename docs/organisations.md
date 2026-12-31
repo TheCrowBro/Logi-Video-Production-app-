@@ -926,8 +926,12 @@ made for clients stay open until they are removed; and a domain that stops being
   you refund it by hand. Set the seats link's maximum quantity to 200 too (stage B step 5.1), so fewer get that far.
 - **Favourites** (the menu ☰ → **Favourites**): each person's own bar of shortcuts, on every page (`js/favs.js`). In a
   team it can hold the team's pages, new things and single sections of the Team page and of Settings, only those the
-  person may see. The list stays on their device (`logi-team-favs`, apart from their own Vdex's `logi-favs`): the
-  server and teammates never have it, a second device starts without one, and leaving the team takes it away.
+  person may see. The list is the same on all of an admin's or a member's devices (`js/org/favs-sync.js`), and only that
+  person can read it: not teammates, not admins, not the server. So nobody can bring it back for someone who loses their
+  only device, and a new device has it once one of the person's others has opened the team again. A freelancer's or
+  guest's stays on their device. A teammate's device can tell that somebody keeps a list, when it was last changed and
+  for how many devices, but not what is in it. In their own Vdex the list goes with their own data. Leaving the team
+  takes the team's list off the device.
 - **Names.** Starting a team asks for **Your name** (it may be left empty: the team then sees the address). An admin
   changes anyone's name, their own too, under Team → People → Members → the person → **Change name**; a member asks an
   admin. Every screen shows the new name once each device has synced. Files already saved, and an @mention already typed
