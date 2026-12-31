@@ -49,6 +49,13 @@ const SIGN = /[\u{1F000}-\u{1FAFF}\u2190-\u21FF\u2300-\u23FF\u2460-\u27BF\u29C9\
   await page.evaluate(() => import('./js/pages/tcnotes.js').then(m => m.openPracticeLog())); await page.locator('.tc-views button', { hasText: 'Script' }).click(); await page.waitForSelector('.sc-bar .sc-edit svg');
   const rows = await page.evaluate(() => [...new Set([...document.querySelectorAll('.sc-bar .btn')].map(b => Math.round(b.getBoundingClientRect().top)))].length);
   ok('5. the four buttons of a script’s Mark bar stand on two rows', rows === 2, rows + ' rows');
+  // An item with no place: its chip is one row, as the others' are (it has the class of an empty page's box, too).
+  const chip = await page.evaluate(async () => { const s = await import('./js/store.js'); s.update(d => { d.gear.push({ id: 'g_noplace', name: 'No place yet', qty: 1, category: 'Camera', updatedAt: Date.now() }); }); await window.logiGo('gear'); await new Promise(r => setTimeout(r, 500)); const c = document.querySelector('.loc-chip.empty'), o = document.querySelector('.loc-chip:not(.empty)'); return [c, o].map(x => x && Math.round(x.getBoundingClientRect().height)); });
+  ok('5. the place chip of an item with no place is as high as the others', chip[0] > 0 && chip[0] === chip[1], chip.join(' and '));
+  // The work clock's three buttons on the narrowest phone with the largest text.
+  await page.setViewportSize({ width: 320, height: 700 });
+  const clock = await page.evaluate(async () => { document.documentElement.dataset.text = 'xlarge'; const s = await import('./js/store.js'), c = await import('./js/clock.js'); const b = s.db.bookings.find(x => /Harbour/.test(x.title)); [...c.clockCard(b).querySelectorAll('button')].find(x => /Start/.test(x.textContent)).click(); await window.logiGo('gear'); await new Promise(r => setTimeout(r, 600)); return { size: getComputedStyle(document.documentElement).fontSize, there: !!document.querySelector('.clock-btns')?.getClientRects().length, over: document.documentElement.scrollWidth - innerWidth }; });
+  ok('5. with the work clock running a page still fits a 320 px phone at the largest text', clock.there && clock.over <= 0, JSON.stringify(clock));
   ok('4. no control that is a drawing alone is without a name', bare.length === 0, bare.join(', '));
   ok('5. every page fits a phone 375 px wide', wide.length === 0, wide.join(', ')); ok('5. nothing threw', errors.length === 0, errors.join(' / '));
   await browser.close();

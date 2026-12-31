@@ -617,7 +617,7 @@ html[data-motion=off] *, html[data-motion=off] *::before, html[data-motion=off] 
 .clock .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--muted); flex: none; }
 .clock.working .dot { background: var(--ok); animation: recBlink 1.3s ease-in-out infinite; } .clock.on-break .dot { background: var(--accent); }
 .clock-sub { font-variant-numeric: tabular-nums; }
-.clock-btns { display: flex; gap: 8px; align-items: center; } .clock-btns .btn { flex: 1 1 auto; justify-content: center; }
+.clock-btns { display: flex; gap: 8px; align-items: center; } .clock-btns .btn { flex: 1 1 auto; justify-content: center; } @media (max-width: 340px) { .clock-btns { flex-wrap: wrap; } }
 .clock-btns .btn.over { border-color: var(--danger); color: var(--danger); }
 .clock-break.overrun { color: var(--danger); font-weight: 700; }
 .clock select { width: auto; max-width: 60%; }
@@ -799,7 +799,7 @@ body.has-licence-bar.has-update-bar #page { padding-bottom: 180px; }
 
 /* Where an item is */
 .loc-chip { margin-top: 6px; }
-.loc-chip.empty { opacity: .65; }
+.loc-chip.empty { opacity: .65; display: inline-block; }
 /* An equipment card: the name, then how booked it is with the service-log and edit buttons. They sit beside the name
    while it keeps 6rem; with less room (a 320 px phone, large text or large buttons) they move to a line of their own. */
 .gear-card .card-row { flex-wrap: wrap; }

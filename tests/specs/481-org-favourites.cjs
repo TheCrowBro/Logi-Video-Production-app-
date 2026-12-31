@@ -51,6 +51,17 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
     ok('at the next start in a team the bar is the team\'s, without what the person may not see', (await names(q)).join() === 'Projects,Team', await names(q));
     await openSheet(q); const his = await ids(q);
     ok('…who is offered neither the admins\' sections nor those of pages they lack', his.includes('members') && !['settings', 'sso', 'activity', 'rates', 'wishes'].some(x => his.includes(x)), his);
+    // Approvals is there for him once an admin has said what needs it; the page learns that a moment after it is drawn
+    await q.keyboard.press('Escape');
+    await p.evaluate(() => { localStorage.setItem('logi-team-open', '["planning","team","people","money"]'); window.logiGo('team'); }); await p.waitForSelector('[data-appr-settings]', { state: 'attached' }); await p.evaluate(() => document.querySelector('[data-appr-settings]').click()); await p.waitForSelector('.org-appr-settings');
+    await p.check('[data-appr-what="confirm"]'); await p.selectOption('#org-appr-who', 'admin'); await p.click('[data-appr-save]'); await sleep(1500);
+    await q.evaluate(async () => { await O.sync.pull(O.team); localStorage.setItem('logi-team-open', '[]'); }); await put(q, ['t:approvals']);
+    const seen = []; for (let i = 0; i < 2; i++) {
+      await q.evaluate(() => window.logiGo('bookings')); await sleep(400); await q.locator('#favs [data-fav="t:approvals"]').click(); await sleep(1500);
+      seen.push(await q.evaluate(() => { const s = document.querySelector('[data-section=approvals]'); return { shown: !!s && s.getClientRects().length > 0, open: !!s && !!s.closest('details').open, said: /not on the Team page/.test(document.body.innerText) }; }));
+    }
+    ok('a member\'s Approvals favourite opens it from another page', seen.every(x => x.shown && x.open && !x.said), seen);
+    await openSheet(q);
     // the sheet open as the team gives way to My Vdex: it is that list from then on, and nothing of the team's goes in it
     await q.evaluate(() => O.space.show(false)); await q.waitForFunction(() => window.logiShell.tabs().some(t => t.id === 'me'));
     ok('the sheet left open across a change of Vdex becomes the other one\'s', (await ids(q)).length === 0 && /every page of My Vdex, on this device/.test(await q.locator('.fav-sheet').innerText()) && (await q.locator('.fav-row').count()) === 0);

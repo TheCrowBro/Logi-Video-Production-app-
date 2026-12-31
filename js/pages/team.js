@@ -150,8 +150,10 @@ export const team = {
 
     // Goes to a section (or a group): its group opens, and it is put on screen again as what is above it arrives, unless
     // the person has moved on.
-    const go = id => {
+    const go = (id, again) => {
       const g = groups.find(x => x.id === id && !x.secs.some(s => s.sid === id)) || groups.find(x => x.secs.some(s => s.sid === id)), s = g && g.secs.find(x => x.sid === id);
+      // (whether Approvals is in use is known once its file is here: a favourite pressed on another page asks as this one is drawn)
+      if (id === 'approvals' && s && s.el.hidden && !again && notGuest()) return import('../org/approvals.js').then(async m => { await m.refresh(T); apprMod = m; if (left) return true; g.show(); return go(id, true); });
       if (!g || g.el.hidden || (s && s.el.hidden)) return false;
       g.el.open = true; g.show();
       const at = s ? s.el : g.el, to = s ? s.el : g.el.querySelector('summary'); let on = true; if (s) s.el.tabIndex = -1;
