@@ -190,7 +190,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('…and Escape closes the form, nothing added', (await page.locator('.sheet').count()) === 0, await page.locator('.sheet').count().then(String));
   await sleep(1600); // a tap just after a hold is the hold's own (js/util.js hold), as on a card
   await blk.click(); await page.waitForSelector('.bk-detail');
-  ok('a tap on a block opens the booking, and its Back names the day', (await page.locator('.bk-detail .page-head .back-btn').textContent()).trim() === '‹ ' + (await page.evaluate(() => import('./js/util.js').then(u => u.fmtShort('2027-01-15')))));
+  ok('a tap on a block opens the booking, and its Back names the day', (await page.locator('.bk-detail .page-head .back-btn').textContent()).trim() === (await page.evaluate(() => import('./js/util.js').then(u => u.fmtShort('2027-01-15')))));
   await page.locator('.bk-detail .page-head .back-btn').click(); await sleep(300);
 
   // ---- 5. the chips; 6. edit days in their own colour in every view ----

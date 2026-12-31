@@ -211,7 +211,7 @@ const FEED = () => cal('Vdex bookings', ev('vdex-x@vdex.app', 'Shoot', `DTSTART:
   await page.locator('.xc-manage button', { hasText: 'Refresh now' }).click();
   await page.waitForFunction(() => /Couldn/.test(document.querySelector('.xc-cal .xc-status')?.textContent || ''), null, { timeout: 5000 }).catch(() => {});
   const st = (await cards())[0].status;
-  ok('a calendar that can no longer be read says why, in plain words, and that what was read before still shows', /^Couldn’t reach it: The calendar wasn’t found\. Its link may have been reset: copy it again from your calendar\. Showing what Vdex read just now\.$/.test(st), st);
+  ok('a calendar that can no longer be read says why, in plain words, and that what was read before still shows', /^Couldn’t reach it: The calendar wasn’t found\. Its link may have been reset: copy it again from your calendar\. Showing what Vdex read just now\.$/.test(st.trim()), st);
   await closeSheet(); await sleep(150);
   ok('…and its events stay on the calendar meanwhile', (await xcIn('.bk-col .bk-block.bk-xc .bk-block-title')).includes('Dentist'));
   workDown = false; extra = '';

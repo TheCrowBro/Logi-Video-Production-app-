@@ -351,7 +351,7 @@ export function moneyPage(b, kind, go) {
   return h('div', { class: 'cs-page money-page' },
     h('div', { class: 'page-head' },
       backBtn('Booking', () => go({ view: 'booking', id: b.id })),
-      h('div', { class: 'seg', role: 'tablist' }, ...Object.entries(KINDS).map(([k, v]) => h('button', { role: 'tab', class: k === kind ? 'on' : '', 'aria-selected': k === kind, onclick: () => go({ kind: k }) }, v.label, b[k] ? [' ', icon('check')] : '')))),
+      h('div', { class: 'seg', role: 'tablist' }, ...Object.entries(KINDS).map(([k, v]) => h('button', { role: 'tab', class: k === kind ? 'on' : '', 'aria-selected': k === kind, onclick: () => go({ kind: k }) }, v.label, b[k] ? [' ', h('span', { role: 'img', 'aria-label': 'made' }, icon('check'))] : '')))),
     h('h1', null, K.label), h('div', { class: 'muted' }, [b.title, billedName(b)].filter(Boolean).join(' · ')),
     doc ? [
       h('div', { class: 'card-row' }, h('p', { class: 'status-line', 'data-state': stateCls, 'data-fk': 'm-status', tabindex: '-1' }, `${doc.status}${isOverdue(b) ? ' · overdue' : ''}${partPaid ? ' · part paid' : ''} · ${fmtMoney(t.total)}${kind === 'invoice' && t.paid > 0 && t.balance > 0 ? ' · balance ' + fmtMoney(t.balance) : ''}${doc.sentAt ? ' · sent ' + fmtShort(ymd(new Date(doc.sentAt))) : ''}${doc.paidAt ? ' · paid ' + fmtShort(ymd(new Date(doc.paidAt))) : ''}`)),

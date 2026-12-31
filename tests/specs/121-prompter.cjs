@@ -384,7 +384,7 @@ const URL = process.env.VDEX_URL || 'http://localhost:8123/';
   await page.locator('.pr-panel .pr-find').fill('six weeks'); await sleep(150);
   ok('Find a line finds a few words, marked in the line', (await page.locator('.pr-panel .pr-found .pr-jump-item').count()) === 1 && (await page.locator('.pr-panel .pr-found mark').innerText()) === 'six weeks');
   await page.locator('.pr-panel .pr-find').press('r'); await sleep(150);
-  ok('…typing there is not the prompter’s keys (R rolled no take)', (await page.locator('.pr-roll').innerText()) === 'Roll' && (await page.locator('.pr-panel .pr-find').inputValue()) === 'six weeksr');
+  ok('…typing there is not the prompter’s keys (R rolled no take)', (await page.locator('.pr-roll').innerText()).trim() === 'Roll' && (await page.locator('.pr-panel .pr-find').inputValue()) === 'six weeksr');
   await page.locator('.pr-panel .pr-find').press('Backspace'); await sleep(150);
   await page.locator('.pr-panel .pr-found .pr-jump-item').click(); await sleep(300);
   ok('…and a tap goes to that line', /^That colour is six weeks/.test(await now(page)), await now(page));

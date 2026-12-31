@@ -120,7 +120,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   const kept = async () => page.evaluate(() => [...document.querySelectorAll('.cs-page button, .cs-page a.btn')].filter(b => !b.closest('.page-head') && !b.closest('.cs-paper')).map(b => b.textContent.trim()));
   let k = await kept();
   ok('2. Print (the main button) and Email stay on the page, and nothing else of the old row', k.includes('Print') && k.some(t => /^Email/.test(t)) && !k.some(t => /Save PDF|Share|Web page|Copy text|Mark as sent/.test(t)) && (await page.locator('.cs-page .cs-send .btn.primary').innerText()) === 'Print', k.join('|'));
-  ok('2. the footnote says Save PDF and Web page are in ⋯ More', /In ⋯ More, Save PDF makes a file for the share sheet and Web page makes a file/.test(await page.locator('.cs-page > p.small.muted').last().innerText()));
+  ok('2. the footnote says Save PDF and Web page are in ⋯ More', /In More, Save PDF makes a file for the share sheet and Web page makes a file/.test(await page.locator('.cs-page > p.small.muted').last().innerText()));
   await page.evaluate(x => import('./js/store.js').then(s => s.update(D => { const b = D.bookings.find(z => z.id === x); b.callSheet = { generalCall: '08:00' }; b.updatedAt = Date.now(); })), id);
   await sleep(400);
   items = await menu('.cs-page');

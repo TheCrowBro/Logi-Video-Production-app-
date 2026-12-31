@@ -381,7 +381,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   // every cell of the wheel is the colour js/palette-core.js gives that place on that wheel at that strength
   const wheelIs = (wheel, sat) => page.evaluate(([wheel, sat]) => import('./js/palette-core.js').then(m => { const c = [...document.querySelectorAll('.pal-cell')]; return c.length === 60 && c.every(x => x.getAttribute('fill') === m.colourAt(wheel, +x.dataset.h, +x.dataset.r, sat) && x.getAttribute('aria-label') === m.colourName(wheel, +x.dataset.h, +x.dataset.r)); }), [wheel, sat]);
 
-  const emptyCard = await page.evaluate(sel => { const c = document.querySelector(sel); return c && { title: c.querySelector('strong').textContent, buttons: [...c.querySelectorAll('button')].map(b => b.textContent).join('|'), text: c.querySelector('p').textContent }; }, card);
+  const emptyCard = await page.evaluate(sel => { const c = document.querySelector(sel); return c && { title: c.querySelector('strong').textContent, buttons: [...c.querySelectorAll('button')].map(b => b.textContent.trim()).join('|'), text: c.querySelector('p').textContent }; }, card);
   ok('with no palettes the card is its title, ＋ New palette… and a line on what palettes are for', !!emptyCard && emptyCard.title === 'Colour palettes' && emptyCard.buttons === 'New palette…' && /^Settle the look before the shoot: build a palette on the colour wheel/.test(emptyCard.text), J(emptyCard));
   await newPalette();
   ok('＋ New palette… opens the editor, a sheet that a tap beside it does not close', (await page.locator('.sheet').getAttribute('aria-label')) === 'New colour palette' && (await page.locator('.sheet-back[data-keeps]').count()) === 1);
@@ -478,7 +478,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   // the tools
   await newPalette();
   ok('the tools act on the selected colour', (await page.locator('.pal-tools button').allInnerTexts()).join('|') === 'Lighter|Darker|More of the frame|Less of the frame|Tint or shade|Keep vivid|Remove' && (await page.locator('.pal-tools').getAttribute('aria-label')) === 'Colour 1');
-  const offNow = async () => (await page.locator('.pal-tools button').evaluateAll(l => l.filter(b => b.getAttribute('aria-disabled') === 'true').map(b => b.textContent.slice(2) + (b.disabled ? ' (disabled)' : '')))).join('|');
+  const offNow = async () => (await page.locator('.pal-tools button').evaluateAll(l => l.filter(b => b.getAttribute('aria-disabled') === 'true').map(b => b.textContent.trim() + (b.disabled ? ' (disabled)' : '')))).join('|');
   ok('a tool with nothing to do says so and stays in reach of the keyboard: the main colour cannot take more of the frame, and a hue’s only colour cannot be removed', (await offNow()) === 'More of the frame|Remove', await offNow());
   await tool('More of the frame').click({ force: true });
   const idle = J(await rows()) === J(['1 Blue-green Main · #21A097 *', '2 Red-orange Second · #D26139']) && await stays('More of the frame');
@@ -535,7 +535,7 @@ const PINS = [['complementary', 'paint', 3, 0, 2, 'natural', '#21a097'], ['compl
   ok('the sheet closes and says “Palette saved”', (await page.locator('.sheet').count()) === 0 && J(await toasts()) === '["Palette saved"]');
   a = await active();
   ok('the focus lands on the new palette’s button on the page', a.fk === 'pal-' + P1 && !a.inSheet, J(a));
-  const item = pid => page.evaluate(([sel, pid]) => { const b = document.querySelector(`${sel} [data-fk="pal-${pid}"]`), it = b && b.closest('.pal-item'); return b && { label: b.getAttribute('aria-label'), name: b.querySelector('strong').textContent, line: b.querySelector('.muted.small').textContent, note: (b.querySelector('.pal-note') || {}).textContent || '', bar: b.querySelector('.pal-bar[aria-hidden=true]').getAttribute('style'), actions: [...it.querySelectorAll('.actions button')].map(x => x.textContent).join('|') }; }, [card, pid]);
+  const item = pid => page.evaluate(([sel, pid]) => { const b = document.querySelector(`${sel} [data-fk="pal-${pid}"]`), it = b && b.closest('.pal-item'); return b && { label: b.getAttribute('aria-label'), name: b.querySelector('strong').textContent, line: b.querySelector('.muted.small').textContent, note: (b.querySelector('.pal-note') || {}).textContent || '', bar: b.querySelector('.pal-bar[aria-hidden=true]').getAttribute('style'), actions: [...it.querySelectorAll('.actions button')].map(x => x.textContent.trim()).join('|') }; }, [card, pid]);
   let it = await item(P1);
   ok('the card counts the palette and shows it: its bar, name, scheme and strength, its note, and Scenes…, Copy colours and Save picture', (await page.locator(`${card} strong`).first().innerText()) === 'Colour palettes · 1' && !!it && it.name === 'Harbour at night' && it.line === 'Complementary · natural · No scenes yet' && it.note === 'Wardrobe and the night exteriors.' && it.bar === 'background:linear-gradient(90deg, #d26139 0 70%, #a6e1dd 70% 100%)' && it.actions === 'Scenes…|Copy colours|Save picture', J(it));
   ok('…and its button says what it is', it.label === 'Harbour at night: complementary, natural, 2 colours, no scenes yet. Edit', it.label);

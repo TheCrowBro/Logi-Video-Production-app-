@@ -766,8 +766,8 @@ async function toolsGroup() {
   // Vdex 1.8.0 (Contacts) raised store.js by 3525 (crew teams and companies: lists, merges, clean-ups, sample clients), backup.js by 257 and money.js by 278 (the client's billing lines under the name, worked out in js/contacts.js, which money.js fetches as Vdex starts).
   // The quicker lists raised store.js by 1024 (who uses an item or a person, worked out once for a draw), backup.js by 76 and money.js by 74.
   // Vdex 1.8.2 raised lock.js by 5692 and store.js by 1237 (a long encrypted copy is squeezed; one an older Vdex put aside is taken in; starts and windows with no room for the plain copy).
-  // (lock.js + 66 for Vdex's own icons, drawn by name in place of the device's emoji: a fix to Vdex itself, as in spec 50; then money.js + 337, clock.js + 207, calendar.js + 67, hours.js + 35, backup.js + 16, and notify.js 4 smaller, for the drawings inside them)
-  const WAS = { 'js/store.js': 80839, 'js/lock.js': 64089, 'js/calendar.js': 44358, 'js/backup.js': 15894, 'js/money.js': 61559, 'js/hours.js': 18561, 'js/clock.js': 10887, 'js/notify.js': 7504 };
+  // (lock.js + 66 for Vdex's own icons, drawn by name in place of the device's emoji: a fix to Vdex itself, as in spec 50; then money.js + 387, clock.js + 207, calendar.js + 67, hours.js + 35, backup.js + 16, and notify.js 4 smaller, for the drawings inside them)
+  const WAS = { 'js/store.js': 80839, 'js/lock.js': 64089, 'js/calendar.js': 44358, 'js/backup.js': 15894, 'js/money.js': 61609, 'js/hours.js': 18561, 'js/clock.js': 10887, 'js/notify.js': 7504 };
   const { BUDGET } = await import('data:text/javascript,' + encodeURIComponent(fs.readFileSync(path.join(ROOT, 'js/org/proto.js'), 'utf8'))); // (it imports nothing)
   const weigh = f => Buffer.byteLength(fs.readFileSync(path.join(ROOT, f), 'utf8').replace(/\r\n/g, '\n'));
   const grown = Object.fromEntries(Object.keys(WAS).map(f => [f, weigh(f) - WAS[f]])), total = Object.values(grown).reduce((a, b) => a + b, 0);
