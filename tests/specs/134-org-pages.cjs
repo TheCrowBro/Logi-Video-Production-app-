@@ -798,7 +798,9 @@ async function barGroup(browser, org, admin) {
 // + 333 bookings.js for B6 (the booking's form saved on top of what changed elsewhere while it was open: one call,
 // window.logiHook('booking-form'), which only a team's shell answers).
 // + 828 gear.js for Vdex 1.8.2 (a long Equipment list stays where it is when something changes).
-const BASE = { 'js/pages/bookings.js': 39726, 'js/pages/gear.js': 21717, 'js/pages/venues.js': 9751, 'js/callsheet.js': 41160, 'js/workflow.js': 48059 };
+// + 518 bookings.js, + 252 gear.js and + 14 venues.js for Vdex's own icons (js/icons.js) in place of emoji; + 52 gear.js for the
+// favourites (its addNew, for js/favs.js).
+const BASE = { 'js/pages/bookings.js': 40244, 'js/pages/gear.js': 22021, 'js/pages/venues.js': 9765, 'js/callsheet.js': 41160, 'js/workflow.js': 48059 };
 async function budgetGroup() {
   const { BUDGET } = await import(path.join(ROOT, 'js/org/proto.js'));
   const grown = Object.entries(BASE).reduce((s, [f, n]) => s + fs.statSync(path.join(ROOT, f)).size - n, 0);

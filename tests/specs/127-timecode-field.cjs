@@ -217,7 +217,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   // ---- the Link sheet: closed with a code showing, it can be started again; unlinked, it says so ----
   await openLog(page, 'L1');
   // Link device: a button in a log's head; on the logs page it is under More until a device is linked (1.7.2)
-  const linkBtn = p => ({ click: async () => { const b = p.locator('.page-head').getByRole('button', { name: /^🔗/ }); if (await b.count()) return b.first().click(); return moreTool(p, 'Link device'); } });
+  const linkBtn = p => ({ click: async () => { const b = p.locator('.page-head button:has(svg[data-i=link])'); if (await b.count()) return b.first().click(); return moreTool(p, 'Link device'); } });
   await linkBtn(page).click(); await sleep(300);
   await page.getByRole('button', { name: 'Show a code' }).click(); await page.waitForSelector('.sheet .link-text', { timeout: 15000 });
   await closeSheet(page);
