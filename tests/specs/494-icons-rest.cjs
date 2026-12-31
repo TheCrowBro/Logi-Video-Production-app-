@@ -56,7 +56,7 @@ const iso = n => { const d = new Date(); d.setDate(d.getDate() + n); return `${d
   await page.locator('#page .btn', { hasText: 'Open the prompter' }).click(); await page.waitForSelector('.prompter .pr-roll', { state: 'attached' });
   ok('the prompter: Edit, Prompt, Controls, Roll, Play and the rest are drawn', (await left('.pr-modes button, .pr-roll, .pr-play, .pr-panel .btn:not(.pr-look)')) === '' && await marks('.pr-modes button', false) && (await page.locator('.pr-roll svg[data-i="roll"], .pr-play svg[data-i="play"]').count()) === 2, [await left('.pr-modes button'), await left('.pr-roll'), await left('.pr-play'), await left('.pr-panel .btn')]);
   const gap = await page.evaluate(() => { const o = []; for (const s of document.querySelectorAll('.pr-twirl > summary')) { const k = s.querySelector('.vi-key'), t = s.children[1]; if (k && k.getBoundingClientRect().width) o.push(t.getBoundingClientRect().left - k.getBoundingClientRect().right); } return o; });
-  ok('a key in the Controls does not touch its title', gap.every(g => g >= 5), gap);
+  ok('a key in the Controls does not touch its title', gap.length > 3 && gap.every(g => g >= 5), gap);
 
   // a mark is only a picture: a press lands on the button it stands in, which may be drawn again while it is held down
   await page.evaluate(() => { const s = document.querySelector('.prompter'); s.querySelector('.pr-panel-close')?.click(); }); await sleep(200);
