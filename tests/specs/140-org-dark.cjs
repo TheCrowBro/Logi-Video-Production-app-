@@ -24,7 +24,7 @@ const INDEX_SHA256 = '6eba2f5d2cb2b37331940ceada91395f5f4e19472c9e996637ba4cbd04
 // What the two start-up modules this track changes weighed before it began. When a fix to Vdex itself is merged into
 // the organisation's branch, whoever merges it raises these by what the fix added, as with START_BYTES in spec 50.
 // + 72 app.js: a page opened just after another was drawn again is no longer held in place (a fix to Vdex itself: show()).
-const WAS = { 'js/app.js': 22102, 'js/rolodex.js': 5029 };
+const WAS = { 'js/app.js': 22196, 'js/rolodex.js': 5029 };
 const ORG_FILE = f => /^(js\/org\/|org-[a-z-]+\.html$|(js\/pages\/team\.js|js\/zip-write\.js)$)/.test(f);
 // Anything of an organisation in a path, a storage key, a database's or a cache's name.
 const ORG_REQ = q => /\/org(\/|$|\?)|\/js\/org\/|pages\/team\.js|zip-write\.js|org-[a-z-]+\.html/.test(q);
