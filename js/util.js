@@ -77,7 +77,7 @@ export function toast(msg) {
 let marks = null;
 export function icon(name, key) {
   if (marks) return marks.icon(name, key);
-  if (!/^[a-z]+(-[a-z]+)*$/.test(name)) return name || '';
+  if (!name || !/^[a-z]+(-[a-z]+)*$/.test(name)) return name || '';
   const at = document.querySelector(`svg.vi[data-i=${name}]:not(:empty)`), svg = at ? at.cloneNode(true) : document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   const set = (k, v) => svg.setAttribute(k, v);
   set('class', key ? 'vi vi-key' : 'vi'); set('data-i', name); set('aria-hidden', 'true'); set('viewBox', key ? '0 0 24 24' : '2 2 20 20');

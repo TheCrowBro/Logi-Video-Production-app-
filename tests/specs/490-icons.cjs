@@ -13,9 +13,10 @@ const EMOJI = '\\p{Extended_Pictographic}|[\\u2190-\\u21ff\\u2300-\\u23ff\\u25a0
 
 (async () => {
   const browser = await chromium.launch(), errors = [];
-  const open = async ({ w = 420, h = 860, scheme = 'dark', forced = 'none', favs = null, touch = false, block = false, init = null } = {}) => {
+  const open = async ({ w = 420, h = 860, scheme = 'dark', forced = 'none', favs = null, touch = false, block = false, old = false, init = null } = {}) => {
     const ctx = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, colorScheme: scheme, forcedColors: forced, hasTouch: touch, isMobile: touch, reducedMotion: 'reduce', serviceWorkers: 'block' });
     await ctx.route('https://api.open-meteo.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: '{"daily":{"time":[]}}' }));
+    if (old) await ctx.route('**/js/favs.js', r => r.fulfill({ contentType: 'text/javascript; charset=utf-8', body: fs.readFileSync(path.join(ROOT, 'js/favs.js'), 'utf8').replace('U.icon ||', 'U.noIcon ||') }));
     if (block) await ctx.route('**/js/icons.js', r => r.abort());
     await ctx.addInitScript(acceptTerms()); await ctx.addInitScript(f => { localStorage.setItem('logi-tour', 'done'); if (f) localStorage.setItem('logi-favs', JSON.stringify(f)); }, favs);
     if (init) await ctx.addInitScript(init);
@@ -75,12 +76,17 @@ const EMOJI = '\\p{Extended_Pictographic}|[\\u2190-\\u21ff\\u2300-\\u23ff\\u25a0
   ({ ctx, page } = await open());
   const late = await page.evaluate(async () => {
     const u = await import('./js/util.js'), here = u.icon('gear'), later = u.icon('trophy', 'key'), word = u.icon('nosuchmark'), box = document.createElement('p'); box.append(later, word);
-    const was = { here: here.childNodes.length > 0 && here.getAttribute('viewBox') === '2 2 20 20' && here.getAttribute('class') === 'vi', empty: later.childNodes.length === 0 && later.getAttribute('class') === 'vi vi-key', emoji: u.icon('📅') };
+    const was = { here: here.childNodes.length > 0 && here.getAttribute('viewBox') === '2 2 20 20' && here.getAttribute('class') === 'vi', empty: later.childNodes.length === 0 && later.getAttribute('class') === 'vi vi-key', emoji: u.icon('📅'), none: u.icon(undefined) === '' && u.icon(null) === '' && u.icon('') === '' };
     for (let i = 0; i < 100 && !later.childNodes.length; i++) await new Promise(r => setTimeout(r, 50));
-    return { ...was, filled: later.childNodes.length > 0 && later.parentNode === box, text: box.textContent, now: u.icon('trophy').childNodes.length > 0 };
+    return { ...was, filled: later.childNodes.length > 0 && later.parentNode === box, text: box.textContent, now: u.icon('trophy').childNodes.length > 0, none: was.none };
   });
-  ok('for the start-up modules icon() takes a drawing that is in the page, keeps the place of one that is not and fills it, and leaves other text alone', late.here && late.empty && late.emoji === '📅' && late.filled && late.text === 'nosuchmark' && late.now, late);
+  ok('for the start-up modules icon() takes a drawing that is in the page, keeps the place of one that is not and fills it, and leaves other text alone', late.here && late.empty && late.emoji === '📅' && late.filled && late.text === 'nosuchmark' && late.now && late.none, late);
   await ctx.close();
+
+  // A page open since before util.js had icon() may fetch the newer favs.js: it shows the signs of then.
+  ({ ctx, page } = await open({ favs: ['p:gear', 'n:booking'], old: true })); await page.waitForSelector('#favs .fav');
+  const then = await page.evaluate(() => [...document.querySelectorAll('#favs .fav-ico, #favs .fav-btn')].map(e => e.textContent)); await ctx.close();
+  ok('in a page from before the drawings the favourites bar has its signs', then.length === 4 && then[1] === '＋' && then[2] === '☆' && then[3] === '✎', then);
 
   /* ------------------------------ favourites: a key where there is no button round it ------------------------------ */
   const favs = ['p:gear', 'n:booking', 's:Security'];

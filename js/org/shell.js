@@ -25,7 +25,8 @@ import * as lock from '../lock.js';
 import { LOCK, lockShut as lockShutFor } from './proto.js';   // the enforced device lock (B5d, §15.21)
 export { css };
 
-const icon = U.icon || (await import('../icons.js')).icon; // (the second for a page open since before util.js had it)
+// (a page open since before util.js had icon() shows the signs of then; no await while loading, as in js/favs.js)
+const icon = U.icon || (n => ({ team: '🤝', person: '◉', radio: '●', 'radio-off': '○' }[n] || (MINE[n] || {}).icon || ''));
 const drumOf = window.logiShell;
 // unpressed (js/util.js) is newer than 1.6.0: a page started on an older build draws at once, as it did
 const unpressed = f => (U.unpressed ? U.unpressed(f) : f());

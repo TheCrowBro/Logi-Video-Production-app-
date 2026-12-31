@@ -67,8 +67,9 @@ function what(id) {
   if (kind === 't:') { const s = SECTIONS.find(x => x[0] === rest), t = inTeam() && tab('team'); return s && t && ok(s[2]) ? { label: s[1], ico: named(t), why: 'on the Team page', open: () => openSection(...s) } : null; }
   return null;
 }
-// (a page open since before util.js had icon() takes it from its own file)
-const icon = U.icon || (await import('./icons.js')).icon;
+// (a page open since before util.js had icon() shows the signs of then; not awaited here, as this file is asked for from
+// several places at once, which some versions of Safari do not manage for a module that waits while it loads)
+const icon = U.icon || (n => ({ plus: '＋', check: '✓', close: '✕', up: '▲', down: '▼', more: '…', edit: '✎', star: '★', 'star-off': '☆' }[n] || n));
 // A page's own icon by its name (the tab holds the drawing), or as it is where the page open is one from before the drawings.
 const named = t => (t.icon && t.icon.dataset ? t.icon.dataset.i : t.icon);
 const pic = (i, key) => h('span', { class: 'fav-ico', 'aria-hidden': 'true' }, icon(i, key));
