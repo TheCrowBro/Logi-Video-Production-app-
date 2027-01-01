@@ -126,6 +126,22 @@ const join = async (org, a, d, who) => {
     ok('(Settings has My devices)', await until(() => b.page.evaluate(() => { const x = [...document.querySelectorAll('#page button')].find(e => e.textContent === 'My devices'); if (x) x.click(); return !!x; })));
     ok('My devices in Settings goes to Devices, its group open', await until(() => b.page.evaluate(() => { const s = document.querySelector('#page [data-section="devices"]'); return !!s && s.closest('details').open && document.activeElement === s && s.getBoundingClientRect().top < innerHeight; })), await b.page.evaluate(() => document.activeElement.outerHTML.slice(0, 200)));
 
+    /* ---- every tick box sits to the left of its words, on their first lines (the owner's note of 1 January 2027) ---- */
+    const astray = () => a.page.evaluate(() => { const all = [...document.querySelectorAll('.sheet input[type=checkbox]')], list = (all.length ? all : [...document.querySelectorAll('#page input[type=checkbox]')]).filter(i => i.getClientRects().length); return { n: list.length, off: list.filter(i => {
+      const l = i.labels[0], r = i.getBoundingClientRect(), g = document.createRange(), w = l && document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let t = null;
+      while (w && !t && w.nextNode()) if (w.currentNode.textContent.trim()) { g.selectNodeContents(w.currentNode); t = g.getClientRects()[0]; }
+      return !(t && r.width < 40 && r.right <= t.left + 1 && r.bottom > t.top && r.top < t.bottom); }).map(i => (i.labels[0] || i).textContent.trim().slice(0, 60)) }; });
+    for (const width of [390, 1280]) {
+      await a.page.setViewportSize({ width, height: 900 }); await teamPage(a); await a.page.evaluate(() => { for (const d of document.querySelectorAll('#page .org-group, #page .org-group details')) d.open = true; });
+      await until(() => a.page.evaluate(() => !!document.querySelector('.org-arch-rules input') && !!document.querySelector('.org-send-group input')));
+      let x = await astray(); ok(`Team page, ${width} px: every tick box is to the left of its line`, x.n > 10 && !x.off.length, x);
+      await a.page.evaluate(async () => { O.store.update(db => { if (!db.gear.some(y => y.id === 'g-tick')) db.gear.push({ id: 'g-tick', name: 'Sennheiser MKH 416', qty: 1, updatedAt: Date.now() }); }); (await import('./js/org/labels.js')).labelSheet(O.team); });
+      await a.page.waitForSelector('.sheet [data-label-pick]'); x = await astray(); ok(`…and on the Print labels sheet, ${width} px`, x.n > 1 && !x.off.length, x);
+      if (SHOTS) await a.page.screenshot({ path: path.join(SHOTS, `ticks-labels-${width}.png`) });
+      await a.page.locator('.sheet .btn.ghost', { hasText: 'Cancel' }).click();
+      if (SHOTS) await a.page.locator('.org-arch').screenshot({ path: path.join(SHOTS, `ticks-archive-${width}.png`) });
+    }
+
     /* ---- the memory goes with the team ---- */
     await b.page.evaluate(async () => { localStorage.setItem('logi-team-open', '["people"]'); await O.space.remove(); });
     ok('taking the team off a device takes the memory of open groups with it', await b.page.evaluate(() => localStorage.getItem('logi-team-open') === null));

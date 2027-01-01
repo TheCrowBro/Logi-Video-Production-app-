@@ -49,8 +49,8 @@ export function labelSheet(T) {
   } }, 'Print labels');
   const s = sheet('Print labels', h('div', { class: 'stack org-gear-sheet' },
     h('p', { class: 'muted small' }, 'Each label has a QR code, the item’s name and a short code. The QR code holds only the short code, which means nothing outside your team. Stick it on the item or its case, then Scan finds it.'),
-    h('label', { class: 'org-label-all' }, all, ' All items'),
-    h('ul', { class: 'org-gear-list' }, gear.map((g, i) => h('li', null, h('label', null, boxes[i], ' ', g.name, C.labelOf(g) ? h('span', { class: 'muted small' }, ' · ' + C.showCode(C.labelOf(g))) : '')))),
+    h('label', { class: 'check org-label-all' }, all, h('span', null, 'All items')),
+    h('ul', { class: 'org-gear-list' }, gear.map((g, i) => h('li', null, h('label', { class: 'check' }, boxes[i], h('span', null, g.name, C.labelOf(g) ? h('span', { class: 'muted small' }, ' · ' + C.showCode(C.labelOf(g))) : ''))))),
     h('div', { class: 'actions' }, go, h('button', { class: 'btn ghost', type: 'button', onclick: () => s.close() }, 'Cancel'))), { dismissOnBackdrop: false });
   return s;
 }

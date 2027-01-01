@@ -600,7 +600,7 @@ function ruleEls(team, rule, busy, redraw) {
   const months = h('select', { 'aria-label': 'Archive bookings this long after they end', disabled: busy, onchange: e => save(rule.auto, Number(e.target.value)) }, KEEP.archiveMonths.map(m => h('option', { value: String(m), selected: m === rule.months }, plural(m, 'month', 'months') + ' after they end')));
   const auto = h('input', { type: 'checkbox', checked: rule.auto, disabled: busy, onchange: e => save(e.target.checked, rule.months) });
   return h('div', { class: 'org-arch-rules' }, h('p', { class: 'small org-arch-rule' }, words),
-    h('label', { class: 'small' }, 'Archive ', months), h('label', { class: 'small' }, auto, ' Archive automatically to my Google Drive'));
+    h('label', { class: 'small' }, 'Archive ', months), h('label', { class: 'check small' }, auto, h('span', null, 'Archive automatically to my Google Drive')));
 }
 
 /* -------------------------------------------------------- the card -------------------------------------------------------- */
