@@ -157,9 +157,8 @@ const fill = (d, values) => d.page.evaluate(async ({ values, sheetEl }) => {
 
     /* ---- a booking's Shoot budget ---- */
     await a.page.evaluate(async () => { await window.logiGo('bookings'); await new Promise(r => setTimeout(r, 200)); (await import('./js/pages/bookings.js')).openBooking('b1'); });
-    await until(() => a.page.evaluate(() => !!document.querySelector('#bk-tbudget')), 10000);
-    await a.page.evaluate(() => { const x = document.querySelector('#bk-tbudget').closest('details'); if (x) x.open = true; });
-    t = await a.page.evaluate(() => document.querySelector('#bk-tbudget').innerText);
+    // (found, opened and read in one go: the page may be drawn again between two, and the card comes a moment after it)
+    t = await until(() => a.page.evaluate(() => { const c = document.querySelector('#bk-tbudget'); if (!c) return ''; const x = c.closest('details'); if (x) x.open = true; return c.innerText; }), 10000) || '';
     ok('a booking shows its Shoot budget: budgeted, forecast, margin, tax at the team\'s region, buffer, after', /Budgeted/.test(t) && /Forecast cost/.test(t) && /Tax set aside \(Scotland, 21%\)/.test(t) && /Buffer \(3%\)/.test(t) && /After tax and buffer/.test(t), t);
     await a.page.click('[data-tb="shoot"]'); await a.page.waitForSelector('.sheet [data-key="region"]');
     await fill(a, { region: 'DE', contingency: '10' });
