@@ -31,6 +31,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   })));
   await page.evaluate(() => window.logiGo('bookings')); await sleep(500);
   const views = () => page.evaluate(() => [...document.querySelectorAll('.bk-views .bk-view')].map(b => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '*' : '')).join(','));
+  const YR = new Date().getFullYear() === 2027 ? '' : ' 2027'; // (a range says its year only when it is not this one)
   const title = () => page.evaluate(() => document.querySelector('.cal-panel .cal-title').textContent.replace(/\s*–\s*/g, '–').replace(/\u00a0/g, ' '));
   const rawTitle = () => page.evaluate(() => document.querySelector('.cal-panel .cal-title').textContent);
   const wide = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth);
@@ -88,26 +89,26 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // ---- 2. the views remember; 6. a booking over several days on each of its days ----
   await press('three');
-  ok('3 days pressed shows the day and the two after it, and is kept on this device', (await title()) === '12–14 Jan 2027' && (await views()).includes('3 days*') && (await page.evaluate(() => localStorage.getItem('logi-cal-view'))) === 'three', await title());
+  ok('3 days pressed shows the day and the two after it, and is kept on this device', (await title()) === '12–14 Jan' + YR && (await views()).includes('3 days*') && (await page.evaluate(() => localStorage.getItem('logi-cal-view'))) === 'three', await title());
   const span = await page.evaluate(() => { const el = document.querySelector('#bk-ev-cv-c-any'); return el && { col: el.style.gridColumn, from: el.classList.contains('bk-any-from') }; });
   ok('a booking over several days with no time is one pill across its days, marked as begun before the first day shown', span && /1 \/ 3/.test(span.col) && span.from, JSON.stringify(span));
   ok('three days: each day shaded for its own venue, and the legend names a day it could not shade', (await page.locator('.bk-col[data-day="2027-01-12"] .bk-sun').count()) > 0 && (await page.locator('.bk-col[data-day="2027-01-14"] .bk-sun').count()) === 0 && /No sun shading on Thu,? 14 Jan/.test(await page.locator('.bk-sun-legend').innerText()), await page.locator('.bk-sun-legend').innerText());
   ok('every view stays inside a 360 px phone', await wide());
   await step(1);
-  ok('› steps three days', (await title()) === '15–17 Jan 2027');
+  ok('› steps three days', (await title()) === '15–17 Jan' + YR);
   await step(-1);
   await press('week');
-  ok('the week runs Monday to Sunday', (await title()) === '11–17 Jan 2027' && (await page.locator('.bk-cal-week .day.bk-day-tall').count()) === 7);
+  ok('the week runs Monday to Sunday', (await title()) === '11–17 Jan' + YR && (await page.locator('.bk-cal-week .day.bk-day-tall').count()) === 7);
   const doc = await page.evaluate(() => ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14'].map(d => /Doc series/.test(document.getElementById('bk-sq-' + d).textContent)));
   ok('…the booking over several days is on each day it covers, and not after', doc.join() === 'true,true,true,false', doc.join());
   const sq = await page.evaluate(() => { const el = document.getElementById('bk-sq-2027-01-12'); return { label: el.getAttribute('aria-label'), times: [...el.querySelectorAll('.bk-mini-time')].map(x => x.textContent) }; });
   ok('a square of the week shows each booking’s start time and says them all to a screen reader', sq.times.join() === '10:00,15:00' && /Tuesday,? 12 January 2027, 3 bookings, edit day: Doc series .*; 10:00 to 14:00 Brand film \(Confirmed\); 15:00 to 17:00 Wedding, edit day \(Shot\)/.test(sq.label), JSON.stringify(sq));
   await step(1);
-  ok('› steps a week', (await title()) === '18–24 Jan 2027');
+  ok('› steps a week', (await title()) === '18–24 Jan' + YR);
   await press('two');
-  ok('2 weeks from the Monday, › steps two weeks', (await title()) === '18–31 Jan 2027' && (await page.locator('.bk-cal-two .day.bk-day-tall').count()) === 14);
+  ok('2 weeks from the Monday, › steps two weeks', (await title()) === '18–31 Jan' + YR && (await page.locator('.bk-cal-two .day.bk-day-tall').count()) === 14);
   await step(-1);
-  ok('‹ steps two weeks back', (await title()) === '4–17 Jan 2027', await title());
+  ok('‹ steps two weeks back', (await title()) === '4–17 Jan' + YR, await title());
   await press('month');
   ok('the month of the day in view, › a month on', (await title()) === 'January 2027' && (await step(1), (await title()) === 'February 2027'));
   await step(-1);
@@ -259,7 +260,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   ok('3 free days keep the working day’s hours, the sun and its legend, with a line that nothing is booked', free.grid && free.sun > 0 && free.legend && /Nothing booked/.test(free.note), JSON.stringify(free) + ' ' + (await title()));
   const swipeAt = async yAt => { await page.evaluate(() => window.scrollTo(0, document.querySelector('.bk-cal-panel').getBoundingClientRect().top + scrollY)); await sleep(80); const b = await page.locator('.bk-cal-panel').boundingBox(), y = b.y + yAt; await page.mouse.move(b.x + 300, y); await page.mouse.down(); await page.mouse.move(b.x + 180, y + 4, { steps: 4 }); await page.mouse.move(b.x + 50, y + 8, { steps: 4 }); await page.mouse.up(); await sleep(350); };
   const t0 = await title(); await swipeAt(400); const t1 = await title(); await swipeAt(400); const t2 = await title();
-  ok('…and two swipes in the same place step on twice', t0 !== t1 && t1 !== t2 && t2 === '9–11 Mar 2027', [t0, t1, t2].join(' → '));
+  ok('…and two swipes in the same place step on twice', t0 !== t1 && t1 !== t2 && t2 === '9–11 Mar' + YR, [t0, t1, t2].join(' → '));
   await page.locator('#bk-gh-2027-03-10').click(); await sleep(300);
   const freeDay = await page.evaluate(() => ({ grid: !!document.querySelector('.bk-grid-body'), sun: document.querySelectorAll('.bk-sun').length, body: document.querySelector('.bk-body').getBoundingClientRect().height }));
   ok('a free day in the Day view keeps its hours and sun', freeDay.grid && freeDay.sun > 0 && freeDay.body > 300, JSON.stringify(freeDay));
@@ -284,7 +285,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
 
   // the titles: two weeks across months keep each date together; a phone's month says "+N" beside its dots
   await press('week'); await step(1); await press('two');
-  ok('2 weeks across two months: each date kept on one line, a break only at the dash', /^25 Jan – 7 Feb 2027$/.test(await rawTitle()), JSON.stringify(await rawTitle()));
+  ok('2 weeks across two months: each date kept on one line, a break only at the dash', /^25 Jan – 7 Feb( 2027)?$/.test(await rawTitle()), JSON.stringify(await rawTitle()));
   await press('month');
   const more = await page.evaluate(() => { const m = document.querySelector('#bk-sq-2027-01-12 .more'); return m && { text: m.innerText.trim(), word: getComputedStyle(m.querySelector('.bk-more-word')).display }; });
   ok('a phone’s month: “+1” beside the dots, without “more”', more && more.text === '+1' && more.word === 'none', JSON.stringify(more) + ' ' + (await title()));
