@@ -119,7 +119,10 @@ const LOAD = {
   settings: () => import('../pages/settings.js').then(m => m.settings),
   budget: () => import('./tbudget-ui.js').then(m => m.page),   // (Team Budget, §15.17)
 };
-const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: icon(id, 'key'), load: LOAD[id] }));
+// The pages already here go with their sections: a drum made again draws the page at once, where one fetched again would
+// be drawn a moment later, under a press begun in between.
+const here = {};
+const sections = () => TEAM_TABS.filter(id => (id === 'budget' ? !!LOAD.budget && budgetFor(team) : !TAB_PAGE[id] || team.can(TAB_PAGE[id]))).map(id => ({ id, label: LABEL(id), icon: icon(id, 'key'), page: here[id], load: () => LOAD[id]().then(p => { if (p !== standIn) here[id] = p; return p; }) }));
 // The team's tab memory is by section id (`logi-team-tab`); the personal space keeps its own in `logi-tab`, also by
 // section id (js/app.js reads an older number as the id it stood for).
 drumOf.onShow(id => { if (drumFor === 'team') ls.set(STORAGE.tab, id); });

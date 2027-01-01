@@ -782,6 +782,13 @@ async function switchGroup(browser, org) {
   await sleep(300);
   r = await sheetNow(); s = await look(flo.page);
   ok('a page given while the member presses a button: the drum is made again once the press ends, not under it, so the click comes (its sheet opens) and the page is given', plain && !early && pullMs < 600 && pressed.kept && r === plain && s.tabs.join() === 'Bookings,Contacts,Field,Settings,Team' && s.page === 'crew', { plain, early, pullMs, pressed, r, s: [s.tabs.join(), s.page] });
+  // The page they are on is drawn again together with the drum, not a moment later: a press begun in between would lose its button.
+  const pagesNow = async (list, has) => { await d.page.evaluate(([m, l]) => window.vdexTeam.team.admin.pages(m, l), [mid, list]); await settle(d.page); await pull(d); await flo.page.keyboard.press('Escape'); await pull(flo); await tryFor(async () => (await look(flo.page)).tabs.includes('Bookings') === has, 5000); };
+  await pagesNow(['crew'], false);
+  await flo.page.evaluate(() => { window.__drawn = null; const at = () => document.querySelector('#page').firstElementChild, was = at(); const ob = new MutationObserver(() => { if (!window.logiShell.tabs().some(t => t.id === 'bookings')) return; ob.disconnect(); const c = new MessageChannel(); c.port1.onmessage = () => { window.__drawn = { was, next: at() }; }; c.port2.postMessage(0); }); ob.observe(document.querySelector('#rolodex'), { childList: true, subtree: true }); });
+  await pagesNow(['bookings', 'crew'], true); await sleep(400);
+  r = await flo.page.evaluate(() => { const w = window.__drawn; return w && { again: w.next !== w.was, last: w.next === document.querySelector('#page').firstElementChild }; });
+  ok('…and the page they are on is drawn at once with it, leaving no gap for a press to fall into', r && r.again && r.last, r);
   await flo.page.keyboard.press('Escape'); await sleep(200);
 
   // --- the store closes the team by itself (the sample data, a restore): the shell follows ---
