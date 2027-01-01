@@ -17,6 +17,12 @@ import { VERSION } from './version.js';
 
 export const NOTES = [
   {
+    version: '1.9.1', date: '2027-01-01', big: false,
+    fixed: [
+      'A small repair behind the scenes. Nothing you use looks or works differently.',
+    ],
+  },
+  {
     version: '1.9.0', date: '2026-12-31', big: true,
     new: [
       'Vdex has its own icons, drawn for it in brass to match the Rolodex, in place of your device’s emoji. They follow your colour theme, in dark and light, and look the same on every phone and computer.',
