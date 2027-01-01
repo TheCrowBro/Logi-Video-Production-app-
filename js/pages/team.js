@@ -30,6 +30,7 @@ const remember = (id, on) => { const s = opened(); if (s.has(id) === on) return;
 const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
 // reveal('devices'): the Team page with that section's group open, and the section on screen with the focus.
 let goTo = null, wanted = '';
+let keep = null;   // the section being kept on screen while the page settles, through a redraw too: { id, put, stop, last, end, timer }
 export function reveal(id) { if (goTo) return goTo(id); wanted = id; if (window.logiGo) window.logiGo('team'); return true; }
 
 export const team = {
@@ -150,18 +151,29 @@ export const team = {
 
     // Goes to a section (or a group): its group opens, and it is put on screen again as what is above it arrives, unless
     // the person has moved on.
-    const go = (id, again) => {
+    const go = (id, again, resumed) => {
       const g = groups.find(x => x.id === id && !x.secs.some(s => s.sid === id)) || groups.find(x => x.secs.some(s => s.sid === id)), s = g && g.secs.find(x => x.sid === id);
       // (whether Approvals is in use is known once its file is here: a favourite pressed on another page asks as this one is drawn)
-      if (id === 'approvals' && s && s.el.hidden && !again && notGuest()) return import('../org/approvals.js').then(async m => { await m.refresh(T); apprMod = m; if (left) return true; g.show(); return go(id, true); });
+      if (id === 'approvals' && s && s.el.hidden && !again && notGuest()) return import('../org/approvals.js').then(async m => { await m.refresh(T); apprMod = m; if (left) return true; g.show(); return go(id, true, resumed); });
       if (!g || g.el.hidden || (s && s.el.hidden)) return false;
       g.el.open = true; g.show();
-      const at = s ? s.el : g.el, to = s ? s.el : g.el.querySelector('summary'); let on = true; if (s) s.el.tabIndex = -1;
-      const stop = () => { on = false; for (const e of ['pointerdown', 'keydown', 'wheel']) removeEventListener(e, stop, true); }, put = () => { if (on && !left) at.scrollIntoView({ block: 'start' }); };
-      for (const e of ['pointerdown', 'keydown', 'wheel']) addEventListener(e, stop, true);
-      put(); to.focus({ preventScroll: true }); setTimeout(put, 250); setTimeout(() => { put(); stop(); }, 900);
+      const at = s ? s.el : g.el, to = s ? s.el : g.el.querySelector('summary'); if (s) s.el.tabIndex = -1;
+      if (keep && !resumed) keep.stop();
+      const k = resumed || { id, end: Date.now() + 8000 }, now = () => at.scrollIntoView({ block: 'start' });
+      k.last = Date.now(); k.put = now;
+      if (!resumed) {
+        const evs = ['pointerdown', 'keydown', 'wheel'];
+        k.stop = () => { clearInterval(k.timer); for (const e of evs) removeEventListener(e, k.stop, true); if (keep === k) keep = null; };
+        for (const e of evs) addEventListener(e, k.stop, true);
+        // until nothing of the page has changed its height for a second (at most eight in all), or another page is shown
+        k.timer = setInterval(() => { if (window.logiPage && window.logiPage() !== 'team') return k.stop(); k.put(); if (Date.now() - k.last > 1000 || Date.now() > k.end) k.stop(); }, 250);
+        keep = k;
+      }
+      if (window.ResizeObserver) { const ob = new ResizeObserver(() => { if (keep !== k || left) return ob.disconnect(); k.last = Date.now(); now(); }); ob.observe(root); offs.push(() => ob.disconnect()); }
+      now(); if (!resumed) to.focus({ preventScroll: true });
       return true;
     };
+    if (keep && !wanted) { const k = keep; setTimeout(() => { if (!left && keep === k) go(k.id, false, k); }, 0); } // (drawn again while a section was being kept in place)
     goTo = go; if (wanted) { const id = wanted; wanted = ''; setTimeout(() => { if (!left) go(id); }, 50); }
 
     // What the Availability and Expense claims cards do unseen as they are drawn, done with their groups closed too: this

@@ -29,6 +29,15 @@ const S = process.env.S || '/tmp', ok = (name, cond, extra = '') => console.log(
     ok('Members opens the Team page at its members', await land(p, 'members', 'Members'));
     await sleep(1200); await p.screenshot({ path: S + '/favourites-team-desktop-dark.png' });
     ok('…and Usage, near its end, at that', await land(p, 'usage', 'Usage'));
+    // the page drawn again (a colleague's change) as its parts are still arriving: the section stays on screen, until the person moves on
+    const late = async (key) => {
+      await put(p, ['t:everything']); await p.evaluate(() => window.logiGo('bookings')); await p.locator('#favs [data-fav="t:everything"]').click(); await sleep(600);
+      if (key) await p.keyboard.press('Shift');
+      return p.evaluate(async () => { const wait = ms => new Promise(r => setTimeout(r, ms)), top = () => Math.round(document.querySelector('#page [data-section="everything"]').getBoundingClientRect().top), root = document.documentElement;
+        root.style.overflowAnchor = 'none'; (await import('./js/store.js')).redraw(); await wait(450); const was = top(), part = document.createElement('div'); part.style.height = '900px'; document.querySelector('#page .org-group').before(part); await wait(700); const now = top(); part.remove(); root.style.overflowAnchor = ''; return { was, now }; });
+    };
+    let moved = await late(false); ok('a part of the page that arrives late, after a colleague’s change, does not push the section away', Math.abs(moved.now - moved.was) < 3, moved);
+    moved = await late(true); ok('…and once a key is pressed the page is left where the person has it', moved.now - moved.was > 800, moved);
     // every section an admin is offered is there, under the name it is offered by (one renamed there is renamed here)
     const gone = []; for (const [id, title] of await p.evaluate(async () => { const src = await (await fetch('js/favs.js')).text(), part = src.slice(src.indexOf('const SECTIONS'), src.indexOf('const ok =')); return [...part.matchAll(/\['(\w+)', '([^']+)'/g)].map(m => [m[1], m[2]]); })) {
       if (!all.includes(id)) continue;
