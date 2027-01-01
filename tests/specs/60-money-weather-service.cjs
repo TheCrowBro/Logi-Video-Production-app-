@@ -99,7 +99,7 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('.bk-detail .page-head button').first().click(); await sleep(200); await page.getByRole('button', { name: 'Calendar' }).click(); await sleep(300);
   await moreTool(page, /^Money\b/); await page.waitForSelector('.sheet .stats');
   const stats = await page.locator('.sheet .stats').innerText();
-  ok('Money overview sums paid this year', /paid in 2026/.test(stats) && !/NaN/.test(stats), stats.replace(/\n/g, ' | '));
+  ok('Money overview sums paid this year', stats.includes('paid in ' + new Date().getFullYear()) && !/NaN/.test(stats), stats.replace(/\n/g, ' | '));
   // A 360-pixel phone with a big job on the books: every total and badge stays on screen.
   await page.keyboard.press('Escape'); await sleep(200);
   await page.evaluate(() => import('./js/store.js').then(s => { const doc = (n, status, extra) => ({ number: n, date: '2026-09-01', lines: [{ id: n + 'l', desc: 'Shoot days', qty: 12, price: 1850 }], taxRate: 0, taxLabel: 'Tax', notes: '', status, deposit: '', ...extra }); s.upsert('bookings', { id: 'wide-money', title: 'Feature documentary, second unit', client: 'Northern Lights Productions', date: '2026-10-01', status: 'Delivered', checks: {}, quote: doc('Q-9001', 'Sent', { until: '2026-12-01' }), invoice: doc('INV-9001', 'Sent', { due: '2026-10-16', payments: [] }) }); }));

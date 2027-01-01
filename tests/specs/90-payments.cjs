@@ -118,7 +118,9 @@ const ok = (name, cond, extra = '') => console.log((cond ? 'PASS ' : 'FAIL ') + 
   await page.locator('button:has-text("Calendar")').first().click(); await sleep(300);
   await moreTool(page, 'Money'); await page.waitForSelector('.sheet .stats');
   const stats = await page.locator('.sheet .stats').innerText();
-  ok('the overview counts the open balance and what was received this year', /€620\.00\s*invoiced, unpaid/.test(stats) && /€700\.00\s*paid in/.test(stats), stats.replace(/\s+/g, ' '));
+  // (the invoice is dated 20 days ago: early in January its €200 deposit was received last year)
+  const sameYear = await page.evaluate(() => import('./js/store.js').then(m => m.byId('bookings', window.__b).invoice.date.slice(0, 4) === String(new Date().getFullYear())));
+  ok('the overview counts the open balance and what was received this year', /€620\.00\s*invoiced, unpaid/.test(stats) && (sameYear ? /€700\.00\s*paid in/ : /€500\.00\s*paid in/).test(stats), stats.replace(/\s+/g, ' '));
   const [csv] = await Promise.all([page.waitForEvent('download', { timeout: 15000 }), page.locator('.sheet button:has-text("Invoices (CSV)")').click()]);
   const csvText = fs.readFileSync(await csv.path(), 'utf8');
   ok('the CSV carries Paid and Balance columns', /"Paid","Balance"/.test(csvText) && /"INV-0041".*"700\.00","620\.00"/.test(csvText));

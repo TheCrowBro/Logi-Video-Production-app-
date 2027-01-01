@@ -100,7 +100,8 @@ const fill = (d, values) => d.page.evaluate(async ({ values, sheetEl }) => {
     ok('shoots against their budgets: the Harbour day over its budget, with its margin after tax and buffer', /Harbour day one/.test(t) && /Over budget by/.test(t) && /after tax/.test(t), t);
     ok('the cost of the team: Sam by the day, Kim on a salary (not by the day as well)', /Sam Rivers/.test(t) && /Kim Producer/.test(t) && /not costed by the day as well/.test(t));
     ok('projects: the Harbour series with its money in', /Harbour series/.test(t));
-    ok('the forecast takes the confirmed Berlin interview', /1 confirmed shoot/.test(t), t.slice(t.indexOf('Forecast'), t.indexOf('Forecast') + 600));
+    // (the month's other shoot is on its first day: on that day it is still to come, too)
+    ok('the forecast takes the confirmed Berlin interview', (new Date().getDate() === 1 ? /2 confirmed shoots · £3,000\.00 in/ : /1 confirmed shoot/).test(t), t.slice(t.indexOf('Forecast'), t.indexOf('Forecast') + 600));
     ok('overheads say the plan, seats and storage prices', /\$1,000 a year for the admin and 10 seats/.test(t) && /200 GB \$200/.test(t));
     ok('reports for the accountant: profit and loss by month, as a table', !!(await a.page.$('#tb-reports table')) && /Profit and loss by month/.test(t));
 
